@@ -1046,6 +1046,12 @@ try {
   await page.getByRole("listbox", { name: "right files", exact: true }).getByRole("option", { name: /^notes.txt/ }).waitFor();
   assert.equal(await readFile(join(dst, "notes.txt"), "utf8"), "Dirlume\n");
   assert.equal(await readFile(join(dst, "second.txt"), "utf8"), "Second file\n");
+  const operationMarks = left.locator(".file-row.marked");
+  await operationMarks.first().waitFor({ state: "detached" });
+  await left.and(page.locator('[aria-busy="false"]')).waitFor();
+  await left.press("Control+Shift+m");
+  await left.getByRole("option", { name: /^notes.txt/ }).and(operationMarks).waitFor();
+  await left.getByRole("option", { name: /^second.txt/ }).and(operationMarks).waitFor();
   await left.getByRole("option", { name: /^notes.txt/ }).click({ modifiers: ["Control"] });
   await left.getByRole("option", { name: /^second.txt/ }).click({ modifiers: ["Control"] });
   await writeFile(join(dst, "notes.txt"), "Previous version\n");
