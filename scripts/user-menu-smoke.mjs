@@ -151,8 +151,15 @@ try {
   await shell().fill("pwd");
   const insert = page.getByRole("combobox", { name: "Insert value" });
   await insert.selectOption("activeFolder");
-  assert.match(await shell().inputValue(), /\{\{activeFolder\}\}/);
+  const commandWithToken = await shell().inputValue();
+  const token = "{{activeFolder}}";
+  assert.ok(commandWithToken.includes(token));
+  await page.waitForFunction(({ value, caret }) => {
+    const field = document.activeElement;
+    return field instanceof HTMLTextAreaElement && field.value === value && field.selectionStart === caret && field.selectionEnd === caret;
+  }, { value: commandWithToken, caret: commandWithToken.indexOf(token) + token.length });
   await shell().fill("pwd");
+  assert.equal(await shell().inputValue(), "pwd");
   assert.equal(await editor.locator('[data-access-key="m"]').count(), 0);
   if (process.env.DIRLUME_USER_MENU_PREVIEW) {
     await page.evaluate(() => new Promise((ready) => requestAnimationFrame(() => requestAnimationFrame(ready))));
