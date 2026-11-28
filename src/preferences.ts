@@ -74,6 +74,7 @@ export const commands = {
   pageDown: { label: "Next page", key: "PageDown" },
   mark: { label: "Mark or unmark item", key: "Insert" },
   clearMarks: { label: "Clear marks", key: "Space" },
+  restoreOperationMarks: { label: "Restore operation marks", key: "Ctrl+Shift+M" },
   open: { label: "Open", key: "Enter" },
   openInSystem: { label: "Open in system", key: "Shift+Enter" },
   parent: { label: "Parent folder", key: "" },

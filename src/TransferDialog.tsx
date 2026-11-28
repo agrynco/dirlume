@@ -18,7 +18,7 @@ import { isLocalMovePath, movePath, resolveMoveDestination, type MoveDestination
 export interface Transfer {
   kind: "copy" | "move";
   source: FilePlace;
-  items: { place: FilePlace; entry: Entry; searchPath?: string; collectionDestination?: string[] }[];
+  items: { place: FilePlace; entry: Entry; sourceKey?: string; searchPath?: string; collectionDestination?: string[] }[];
   target: string;
   remoteDestination?: FtpPlace | SshPlace;
   serverDestination?: WritableServerPlace;
@@ -123,11 +123,13 @@ async function prepareRemoteCollectionFolders(id: number, root: FilePlace, paths
   return folders;
 }
 
-export function TransferDialog({ transfer, side, showHidden, onClose, onFinished, onRename }: {
+export function TransferDialog({ transfer, side, showHidden, onClose, onStarted, onItemCompleted, onFinished, onRename }: {
   transfer: Transfer;
   side: Side;
   showHidden: boolean;
   onClose: () => void;
+  onStarted?: () => void;
+  onItemCompleted?: (item: Transfer["items"][number], moving: boolean) => void;
   onFinished: (success: boolean, movedPaths: readonly string[], destination?: MoveDestination) => void;
   onRename?: (name: string) => Promise<void>;
 }) {
@@ -169,6 +171,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onFinished
   const resolvedDestination = useRef<{ profile: string; parent: string } | undefined>(undefined);
   const resolvedMove = useRef<MoveDestination | undefined>(undefined);
   const cancelled = useRef(false);
+  const incompleteItems = useRef(new Set<Transfer["items"][number]>());
   const failedDecision = useRef(false);
   const reportedBytes = useRef(new Map<string, number>());
   const estimate = useRef<TransferEstimate | null>(null);
@@ -322,6 +325,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onFinished
     const id = previousSession ?? nextTransferId();
     session.current = id;
     running.current = id;
+    if (!retry) onStarted?.();
     failedDecision.current = false;
     const archiveCopy = !moving && !remoteCollectionRoot && transfer.items.every(({ place }) => place.kind === "local") ? archiveTarget : undefined;
     const move = resolvedMove.current;
@@ -363,6 +367,9 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onFinished
         const output = transferEvents(id);
         const result = await api.copyIntoArchive(id, archiveCopy, sources, policy, output)
           .finally(() => { output.onmessage = () => {}; });
+        result.forEach((written, index) => {
+          if (written) onItemCompleted?.(transfer.items[index], false);
+        });
         const written = result.filter(Boolean).length;
         skippedItems = result.length - written;
         setCompleted(written);
@@ -429,9 +436,13 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onFinished
           }
         }
         if (result?.kind === "completed") {
+          if (!incompleteItems.current.has(item) && index >= jobs.length - transfer.items.length) onItemCompleted?.(item, moving);
           if (moving && item.searchPath) movedPaths.push(item.searchPath);
           setCompleted((count) => count + 1);
-        } else if (result?.kind === "skipped") setSkipped(++skippedItems);
+        } else {
+          incompleteItems.current.add(item);
+          if (result?.kind === "skipped") setSkipped(++skippedItems);
+        }
         estimate.current?.finishItem();
         reportedBytes.current.clear();
         setProcessed(index + 1);

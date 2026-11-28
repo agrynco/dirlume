@@ -73,6 +73,7 @@ try {
             counts.completed++;
             args.onProgress.onmessage({ phase: "removing", progress: { path: first.join("/"),
               currentTotal: 1, currentProcessed: 1, counts }, selection });
+            args.onProgress.onmessage({ phase: "removed", segments: first });
             await new Promise((done) => { fixture.cancel = done; });
             counts.unprocessed = paths.length - 1;
             cancelled = true;
@@ -142,12 +143,19 @@ try {
   await expectCompactLabel(copy.getByRole("combobox", { name: "Access rights" }));
   await expectCompactLabel(copy.getByRole("combobox", { name: "Existing files" }));
   await button(copy, "Copy").click();
-  await button(dialog("File already exists"), "Skip").click();
+  const skip = button(dialog("File already exists"), "Skip");
+  await skip.waitFor();
+  assert.equal(await row(one).evaluate((element) => element.classList.contains("marked")), false);
+  assert.equal(await row(two).evaluate((element) => element.classList.contains("marked")), true);
+  await skip.click();
   await button(dialog("Transfer complete"), "Done").click();
   assert.deepEqual((await calls("transfer_item")).map(([, dir, name]) => [dir, name]),
     [["/fixture/one", "demo.mp4"], ["/fixture/two", "demo.mp4"]]);
   await row(one).waitFor();
   await row(two).waitFor();
+  await list().press("Control+Shift+m");
+  await row(one).and(list().locator(".marked")).waitFor();
+  await row(two).and(list().locator(".marked")).waitFor();
 
   await page.evaluate(() => {
     window.searchFixture.files["/destination"] = [];
@@ -174,6 +182,8 @@ try {
   await row(two).waitFor();
   await row(keep).waitFor();
   await button(stopped, "Cancel").click();
+  await list().press("Control+Shift+m");
+  assert.deepEqual(await list().locator(".marked").evaluateAll((rows) => rows.map((row) => row.dataset.tooltip)), [two]);
   await row(two).click();
   await list().press("F8");
   const trash = dialog("Move to Trash");
@@ -213,10 +223,15 @@ try {
   await row("one/new.mp4").waitFor();
   await list().press("Shift+Delete");
   await button(permanent, "Delete permanently").click();
+  await row("one/new.mp4").and(list().locator(":not(.marked)")).waitFor();
+  await row(two).and(list().locator(".marked")).waitFor();
   await button(dialog("Deletion progress"), "Cancel deletion").click();
   await button(dialog("Deletion cancelled"), "Done").click();
   await removeRow("one/new.mp4");
   await row(two).waitFor();
+  await list().press("Space");
+  await list().press("Control+Shift+m");
+  await row(two).and(list().locator(".marked")).waitFor();
   assert.deepEqual(await calls("delete_selection"), [
     ["delete_selection", "/fixture", [["two", "demo.mp4"]], false],
     ["delete_selection", "/fixture", [["one", "new.mp4"], ["two", "demo.mp4"]], true],
@@ -266,7 +281,7 @@ try {
         count, before);
     } else assert.equal((await calls("list_directory")).length, before);
   }
-  console.log("Verified Search results copy, partial move, Trash failure, permanent deletion cancellation, and configurable refresh.");
+  console.log("Verified Search results copy, partial move, Trash failure, cancellation, operation marks, and configurable refresh.");
 } finally {
   await browser.close();
 }
