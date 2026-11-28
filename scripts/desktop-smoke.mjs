@@ -47,6 +47,7 @@ import { testOsTimestamps } from "./os-timestamps-smoke.mjs";
 import { testStoppedTransfer } from "./transfer-retry-smoke.mjs";
 import { testNativeQuickView } from "./quick-view-smoke.mjs";
 import { testNativeOptionalStatusBar } from "./status-bar-smoke.mjs";
+import { verifyFindResultsContext } from "./find-results-context-smoke.mjs";
 import { appendDiagnosticFixture, checkDiagnosticLog } from "./diagnostic-log-smoke.mjs";
 import { checkResizeMarker, closeToolWindow, keepSuggestedColorSchemeName, openOptionsWindow, testMarkdownOptionsDismissal } from "./tool-window-smoke.mjs";
 
@@ -785,6 +786,7 @@ try {
   await search.getByText("2 matches.", { exact: true }).waitFor();
   const matches = search.getByRole("listbox", { name: "Search results", exact: true });
   await matches.getByRole("option", { name: "overlap/data.bin", exact: true }).waitFor();
+  await verifyFindResultsContext(search);
   await matches.selectOption("measured/data.bin");
   if (process.env.DIRLUME_SEARCH_SCREENSHOT) await page.screenshot({ path: process.env.DIRLUME_SEARCH_SCREENSHOT, scale: "css" });
   await search.getByRole("button", { name: "Show in panel", exact: true }).click();
