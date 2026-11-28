@@ -333,6 +333,7 @@ try {
       assert.deepEqual(await markedNames(side), batch.slice(index));
       assert.deepEqual(await markedNames(other), ["current.txt"]);
       await page.evaluate(() => window.finishMarkItem());
+      await item(side, batch[index]).and(files(side).locator(":not(.marked)")).waitFor();
     }
     await dialog("Copying…").waitFor({ state: "hidden" });
     assert.deepEqual(await markedNames(side), []);
