@@ -159,7 +159,7 @@ try {
   await button(copy, "Copy").click();
   const skip = button(dialog("File already exists"), "Skip");
   await skip.waitFor();
-  assert.equal(await row(one).evaluate((element) => element.classList.contains("marked")), false);
+  await row(one).and(list().locator(":not(.marked)")).waitFor();
   assert.equal(await row(two).evaluate((element) => element.classList.contains("marked")), true);
   await skip.click();
   await button(dialog("Transfer complete"), "Done").click();
