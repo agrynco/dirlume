@@ -97,7 +97,7 @@ import type { TransferEvent, TransferSudoRequest } from "./api";
 import { useArchiveChange } from "./useArchiveChange";
 import {
   applyListing, breadcrumbTrail, childPlace, closeSearchResults, connectionSource, filesystemPlace, formatSize, localPath, opposite,
-  paneCursorIndex, paneItem, parentPath, parentPlace, previousPath,
+  paneCursorIndex, paneItem, parentPath, parentPlace, placeKey, previousPath,
   readPlace, replaceSearchMatches, selectableRange, showSearchResults, SmbCredentialsRequired, toggleMarkAndMoveCursor,
   updateSearchMatches, visibleEntries, type DeniedSshListing, type FilePaneView, type ListingAction, type PaneState, type SearchMatch,
   type SearchQuery, type Side, type SortColumn,
@@ -166,9 +166,19 @@ function localSearchRoot(pane: PaneState) {
   return root?.kind === "local" && !smbHost(root) ? root : null;
 }
 
+type OperationMarks = {
+  location: string;
+  search: SearchQuery | undefined;
+  tree: boolean;
+  original: readonly string[];
+  removed: Set<string>;
+};
+
+type DeletionSource = { side: Side; started?: true };
+
 type ActionModal = (
   | { kind: "rename" | "newFile"; path: string; name: string; side?: Side }
-  | { kind: "recycle" | "delete"; path: string; names: string[]; directories?: string[]; relativePaths?: string[][]; searchSide?: Side }
+  | { kind: "recycle" | "delete"; path: string; names: string[]; directories?: string[]; relativePaths?: string[][]; searchSide?: Side; source?: DeletionSource }
 ) & { remote?: FtpPlace | SshPlace; archive?: ArchivePlace; kswitcher?: KSwitcherPlace; shared?: WritableServerPlace;
   drive?: { place: GoogleDrivePlace; itemIds: string[]; side: Side } };
 
@@ -192,7 +202,7 @@ type Modal =
   | { kind: "transfer"; side: Side; transfer: Transfer; temporary?: Resource[] }
   | { kind: "fileHistory"; direction?: "undo" | "redo" }
   | { kind: "userMenu"; side: Side; context: MenuContext }
-  | { kind: "deletion"; deletion: Deletion; searchSide?: Side }
+  | { kind: "deletion"; deletion: Deletion; searchSide?: Side; sourceSide?: Side }
   | { kind: "search"; side: Side; place: FileLocation }
   | { kind: "mkdir"; side: Side; place: Extract<Place, { kind: "local" | "archive" | "kswitcher" | "ftp" | "ssh" }> | WritableServerPlace | GoogleDrivePlace }
   | { kind: "createArchive"; side: Side; directory: string; names: string[] }
@@ -309,6 +319,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   }));
   const visiblePanes = useRef(panes);
   visiblePanes.current = panes;
+  const operationMarks = useRef<Record<Side, OperationMarks | undefined>>({ left: undefined, right: undefined });
   const [rowRename, setRowRename] = useState<RowRename | null>(null);
   const transferArchiveRename = useArchiveChange();
   const [locations, setLocations] = useState<QuickLocation[]>([]);
@@ -2467,7 +2478,42 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     const state = panes[side];
     return selectedEntries(side, selected, useMarks).flatMap((entry) => {
       const item = paneItem(state, entry);
-      return item ? [{ ...item, searchPath: state.search ? entry.name : undefined }] : [];
+      return item ? [{ ...item, sourceKey: entry.name, searchPath: state.search ? entry.name : undefined }] : [];
+    });
+  }
+
+  function operationViewMatches(state: PaneState, side: Side, snapshot: OperationMarks) {
+    return state.place && state.place.kind !== "connections" && placeKey(state.place) === snapshot.location &&
+      state.search?.query === snapshot.search && trees[side].enabled === snapshot.tree;
+  }
+
+  function rememberOperationMarks(side: Side) {
+    const state = visiblePanes.current[side];
+    if (!state.place || state.place.kind === "connections") return;
+    operationMarks.current[side] = { location: placeKey(state.place), search: state.search?.query,
+      tree: trees[side].enabled, original: state.marked, removed: new Set() };
+  }
+
+  function completeOperationItem(side: Side, key: string, removed: boolean) {
+    const snapshot = operationMarks.current[side];
+    if (!snapshot) return;
+    const includes = (name: string) => name === key || removed && name.startsWith(key + "/");
+    if (removed) {
+      for (const name of snapshot.original) if (includes(name)) snapshot.removed.add(name);
+    }
+    updatePane(side, (state) => operationViewMatches(state, side, snapshot) && state.marked.some(includes)
+      ? { ...state, marked: state.marked.filter((name) => !includes(name)) } : state);
+  }
+
+  function restoreOperationMarks(side: Side) {
+    const snapshot = operationMarks.current[side];
+    if (!snapshot) return;
+    updatePane(side, (state) => {
+      if (state.loading || !operationViewMatches(state, side, snapshot)) return state;
+      const present = new Set(state.entries.map(({ name }) => name));
+      const marked = snapshot.original.filter((name) => !snapshot.removed.has(name) && (state.search
+        ? state.search.matches.has(name) : snapshot.tree ? Boolean(trees[side].lookup(state, name)) : present.has(name)));
+      return { ...state, marked };
     });
   }
 
@@ -2567,7 +2613,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   }
 
   function confirmDeletion(command: "recycle" | "delete", place: RenameLocation | SshPlace | ArchivePlace | KSwitcherPlace | WritableServerPlace,
-    entries: readonly Entry[], tree = false, searchSide?: Side) {
+    entries: readonly Entry[], tree = false, sourceSide?: Side, searchSide?: Side) {
     if (!entries.length) return;
     const remote = place.kind === "ftp" || place.kind === "ssh" ? place : undefined;
     const archive = place.kind === "archive" ? place : undefined;
@@ -2579,7 +2625,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       directories: entries.filter(({ directory, link }) => directory && !link).map(({ name }) => name),
       relativePaths: searchSide ? entries.map(({ name }) => name.split("/")) :
         tree ? entries.map((entry) => [...(entry.tree?.segments ?? [entry.name])]) : undefined,
-      searchSide,
+      source: sourceSide ? { side: sourceSide } : undefined, searchSide,
     });
   }
 
@@ -2588,14 +2634,14 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (busy || state.loading) return;
     if (state.search) {
       const root = localSearchRoot(state);
-      if (root) confirmDeletion(command, root, selectedEntries(side, selected, useMarks), false, side);
+      if (root) confirmDeletion(command, root, selectedEntries(side, selected, useMarks), false, side, side);
       return;
     }
     const place = state.place;
     if (place?.kind === "googleDrive") {
       const items = selectedEntries(side, selected, useMarks, false).filter((entry) => entry.googleDrive);
       if (items.length) setModal({
-        kind: command, path: placePath(place),
+        kind: command, path: placePath(place), source: { side },
         names: items.map(({ googleDrive }) => googleDrive!.name),
         drive: { place, side, itemIds: items.map(({ googleDrive }) => googleDrive!.id) },
       });
@@ -2603,7 +2649,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     }
     if (place?.kind === "local" || isFileServer(place) || isWritableServerPlace(place) || place?.kind === "archive" && place.writable ||
       place?.kind === "kswitcher" && place.path && place.capabilities?.delete) {
-      confirmDeletion(command, place, selectedEntries(side, selected, useMarks), trees[side].enabled);
+      confirmDeletion(command, place, selectedEntries(side, selected, useMarks), trees[side].enabled, side);
     }
   }
 
@@ -3293,6 +3339,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     connected.current = swapSides(connected.current);
     failedFtp.current = { left: failedFtp.current.right, right: failedFtp.current.left };
     selectionAnchor.current = swapSides(selectionAnchor.current);
+    operationMarks.current = swapSides(operationMarks.current);
     scans.current = swapSides(scans.current);
     setActive(opposite(focusedSide));
     const id = next + (diskActive ? "-disk-information" : environmentActive ? "-environment" : recentActive ? "-recent" :
@@ -3551,6 +3598,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           updatePane(active, (state) => ({ ...state, marked: [], selected: currentRow?.name ?? state.selected }));
         }
         break;
+      case "restoreOperationMarks": restoreOperationMarks(active); break;
       case "copy": if (!busy) transfer("copy"); break;
       case "move": if (!busy) transfer("move"); break;
       case "fileOperationHistory": if (!modal) setModal({ kind: "fileHistory" }); break;
@@ -3737,7 +3785,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       }
       return;
     }
-    if (command === "clearMarks" && (!onFiles || inField || !filesAvailable || catalog || event.repeat)) return;
+    if ((command === "clearMarks" || command === "restoreOperationMarks") &&
+        (!onFiles || inField || !filesAvailable || catalog || event.repeat)) return;
     if (command === "openInSystem" && (!onFiles || inField || !canOpenInSystem || event.repeat)) return;
     if (command?.startsWith("sort") && (inField || target.closest("[role=menu]") || !canSelectPanelMode(active))) return;
     if (command && (commandPanelMode(command) || (folderGroupCommand(command)?.add === false)) &&
@@ -4451,6 +4500,11 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       {modal?.kind === "collectionArchivePassword" && <ArchivePasswordDialog onOpen={modal.submit} onClose={modal.cancel} />}
       {modal?.kind === "transfer" && (
         <TransferDialog transfer={modal.transfer} side={modal.side} showHidden={preferences.hidden}
+          onStarted={modal.transfer.items.some(({ sourceKey }) => sourceKey !== undefined)
+            ? () => rememberOperationMarks(modal.side) : undefined}
+          onItemCompleted={(item, moved) => {
+            if (item.sourceKey !== undefined) completeOperationItem(modal.side, item.sourceKey, moved);
+          }}
           onRename={modal.transfer.kind === "move" && !panes[modal.side].search && modal.transfer.items.length === 1 &&
             canRenameTransferItem(modal.transfer.items[0]) ? (name) => renameTransferItem(modal.side, modal.transfer.items[0], name) : undefined}
           onClose={() => {
@@ -4757,7 +4811,13 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         showHidden={preferences.hidden} onClose={() => setModal(null)} onCreated={() => { refresh("left"); refresh("right"); }} />}
       {modal?.kind === "archivePassword" && <ArchivePasswordDialog onClose={() => setModal(null)}
         onOpen={async (password) => { await openArchive(modal.side, modal.path, password, modal.segments); setModal(null); }} />}
-      {modal?.kind === "deletion" && <DeletionDialog deletion={modal.deletion} onClose={() => setModal(null)} onFinished={(result) => {
+      {modal?.kind === "deletion" && <DeletionDialog deletion={modal.deletion} onClose={() => setModal(null)}
+        onItemRemoved={(segments) => {
+          if (modal.sourceSide) completeOperationItem(modal.sourceSide, segments.join("/"), true);
+        }} onFinished={(result) => {
+        if (modal.sourceSide && result) {
+          for (const segments of result.removedPaths) completeOperationItem(modal.sourceSide, segments.join("/"), true);
+        }
         if (modal.searchSide && result?.removedPaths.length) {
           const removed = new Set(result.removedPaths.map((segments) => segments.join("/")));
           removeSearchMatches(modal.searchSide, (match) => removed.has(match.relativePath));
@@ -4789,6 +4849,14 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           } : undefined}
           onSubmit={async (operation, recursive, progress, sudoPassword) => {
           const remote = modal.remote;
+          const source = "names" in modal ? modal.source : undefined;
+          if (source && !source.started) {
+            source.started = true;
+            rememberOperationMarks(source.side);
+          }
+          const itemRemoved = (key: string) => {
+            if (source) completeOperationItem(source.side, key, true);
+          };
           if (modal.drive) {
             const { place, side, itemIds } = modal.drive;
             if (operation?.kind === "create_file") {
@@ -4802,6 +4870,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
               try {
                 for (const item of itemIds) {
                   await api.changeGoogleDrive(place.id, { kind: modal.kind === "delete" ? "delete" : "trash", item });
+                  itemRemoved(item);
                   completed += 1;
                 }
               } catch (error) {
@@ -4825,6 +4894,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
                     await api.changeServerItem(shared, modal.relativePaths?.[index] ?? [name], {
                       kind: "delete", recursive: recursive && Boolean(modal.directories?.includes(name)),
                     });
+                    itemRemoved(name);
                     removed += 1;
                   }, progress);
                 } catch (failure) {
@@ -4851,6 +4921,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
                   const path = kswitcherPath(modal.path, (modal.relativePaths?.[index] ?? [name]).join("\\"));
                   await api.changeKSwitcher(peer, path, modal.kind === "recycle" ? { kind: "recycle" } :
                     { kind: "delete", recursive: recursive && (modal.directories?.includes(name) ?? false) });
+                  itemRemoved(name);
                 }, progress);
               } else if (operation?.kind === "rename") {
                 await api.changeKSwitcher(peer, kswitcherPath(modal.path, operation.name), { kind: "rename", name: operation.new_name });
@@ -4868,6 +4939,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             const archive = modal.archive;
             await api.deleteArchiveEntries(archive.id, modal.names.map((name, index) =>
               [...archive.segments, ...(modal.relativePaths?.[index] ?? [name])]));
+            modal.names.forEach(itemRemoved);
             refresh("left");
             refresh("right");
           } else if ("names" in modal && remote) {
@@ -4881,6 +4953,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
                   if (!progress?.ssh) throw new Error("The SSH deletion request has closed.");
                   await api.deleteSsh(remote.id, segments, directory, recycle, progress.ssh.id, progress.ssh.output);
                 } else await api.deleteFtp(remote.id, segments, directory, recycle);
+                itemRemoved(name);
                 completed.push(segments);
               }, progress);
               if (progress?.signal.aborted) {
@@ -4916,7 +4989,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
               }
             }
           } else if ("names" in modal) {
-            setModal({ kind: "deletion", searchSide: modal.searchSide, deletion: { directory: modal.path, names: modal.names,
+            setModal({ kind: "deletion", searchSide: modal.searchSide, sourceSide: source?.side, deletion: { directory: modal.path, names: modal.names,
               permanent: modal.kind === "delete", relativePaths: modal.relativePaths } });
             return;
           } else if (operation) {

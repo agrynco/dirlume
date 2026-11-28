@@ -10,6 +10,7 @@ import { formatSize } from "./panes";
 import { ElevationButton, LockDialog } from "./ProcessTools";
 
 type Locked = Extract<DeletionEvent, { phase: "locked" }>;
+type Removal = Extract<DeletionEvent, { phase: "removed" }>;
 let nextDeletion = 0;
 
 function Meter({ label, current, total, secondary }: { label: string; current?: number; total?: number; secondary?: boolean }) {
@@ -70,11 +71,12 @@ function LockDecision({ locked, suspended, onCancel, onInspect, onDecide, waitin
   </Dialog>;
 }
 
-export function DeletionDialog({ deletion, onClose, onFinished }: {
+export function DeletionDialog({ deletion, onClose, onItemRemoved, onFinished }: {
   deletion: Deletion; onClose: () => void; onFinished: (result: DeletionResult | null) => void;
+  onItemRemoved?: (segments: string[]) => void;
 }) {
   const [id] = useState(() => ++nextDeletion);
-  const [event, setEvent] = useState<Exclude<DeletionEvent, Locked> | null>(null);
+  const [event, setEvent] = useState<Exclude<DeletionEvent, Locked | Removal> | null>(null);
   const [locked, setLocked] = useState<Locked | null>(null);
   const [lockPaths, setLockPaths] = useState<string[] | null>(null);
   const [result, setResult] = useState<DeletionResult | null>(null);
@@ -84,6 +86,7 @@ export function DeletionDialog({ deletion, onClose, onFinished }: {
   const cancelRequested = useRef(false);
   const finished = useRef(false);
   const close = useRef<HTMLButtonElement>(null);
+  const itemRemoved = useEffectEvent((segments: string[]) => onItemRemoved?.(segments));
   const complete = useEffectEvent((next: DeletionResult | null) => {
     onFinished(next);
     if (next && !next.cancelled && next.counts.failed + next.counts.skipped + next.counts.unprocessed === 0) onClose();
@@ -102,7 +105,8 @@ export function DeletionDialog({ deletion, onClose, onFinished }: {
         }
         if (next.phase === "locked") return;
       }
-      if (next.phase === "locked") setLocked(next);
+      if (next.phase === "removed") itemRemoved(next.segments);
+      else if (next.phase === "locked") setLocked(next);
       else setEvent(next);
     };
     void api.deleteSelection(id, deletion, output).then((next) => {
