@@ -77,6 +77,11 @@ async function fixture(browser, remote = false, { platform = "Windows NT 10.0; W
   }
   await page.waitForFunction((path) => document.getElementById("right-path")?.dataset.path === path &&
     document.getElementById("right-files")?.getAttribute("aria-busy") === "false", remote ? "/incoming" : target);
+  if (remote) {
+    // Opening the connection schedules focus on the right pane for the next frame.
+    await page.evaluate(() => new Promise((ready) => requestAnimationFrame(ready)));
+    await page.waitForFunction(() => document.activeElement?.id === "right-files");
+  }
   return page;
 }
 

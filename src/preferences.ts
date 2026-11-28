@@ -1,4 +1,4 @@
-import { readRetainedFonts, readSchemes, readSystemScheme, readTheme, type RetainedFonts, type Scheme, type Theme } from "./appearance";
+import { isRetiredTheme, readRetainedFonts, readSchemes, readSystemScheme, readTheme, type RetainedFonts, type Scheme, type Theme } from "./appearance";
 import { migrateSharedViewerZoom, validViewFontSize, viewFontKeys, type ViewFontSizes } from "./viewFonts";
 import { readLanguage, t, type Language } from "./i18n";
 import { reportFrontendError } from "./diagnostics";
@@ -64,6 +64,8 @@ export const commands = {
   downRow: { label: "Next item", key: "ArrowDown" },
   selectUpRow: { label: "Extend selection up", key: "Shift+ArrowUp" },
   selectDownRow: { label: "Extend selection down", key: "Shift+ArrowDown" },
+  selectLeftRow: { label: "Toggle mark and move left", key: "Shift+ArrowLeft" },
+  selectRightRow: { label: "Toggle mark and move right", key: "Shift+ArrowRight" },
   firstRow: { label: "First item", key: "Home" },
   lastRow: { label: "Last item", key: "End" },
   leftRow: { label: "Previous page or first item", key: "ArrowLeft" },
@@ -72,6 +74,7 @@ export const commands = {
   pageDown: { label: "Next page", key: "PageDown" },
   mark: { label: "Mark or unmark item", key: "Insert" },
   clearMarks: { label: "Clear marks", key: "Space" },
+  restoreOperationMarks: { label: "Restore operation marks", key: "Ctrl+Shift+M" },
   open: { label: "Open", key: "Enter" },
   openInSystem: { label: "Open in system", key: "Shift+Enter" },
   parent: { label: "Parent folder", key: "" },
@@ -621,6 +624,8 @@ function preferenceValues(value: unknown): PreferenceValues {
 
 export function migratePreferenceValues(value: unknown): PreferenceValues {
   const saved = { ...preferenceValues(value) };
+  if (isRetiredTheme(saved.theme)) saved.theme = "system";
+  if (isRetiredTheme(saved.systemDarkScheme)) saved.systemDarkScheme = "dark";
   const legacyAlignment = readMenuAlignment(saved.menuPosition);
   if (legacyAlignment && !readMenuAlignment(saved.mainMenuAlignment)) saved.mainMenuAlignment = legacyAlignment;
 

@@ -47,6 +47,7 @@ import { testOsTimestamps } from "./os-timestamps-smoke.mjs";
 import { testStoppedTransfer } from "./transfer-retry-smoke.mjs";
 import { testNativeQuickView } from "./quick-view-smoke.mjs";
 import { testNativeOptionalStatusBar } from "./status-bar-smoke.mjs";
+import { verifyFindResultsContext } from "./find-results-context-smoke.mjs";
 import { appendDiagnosticFixture, checkDiagnosticLog } from "./diagnostic-log-smoke.mjs";
 import { checkResizeMarker, closeToolWindow, keepSuggestedColorSchemeName, openOptionsWindow, testMarkdownOptionsDismissal } from "./tool-window-smoke.mjs";
 
@@ -785,6 +786,7 @@ try {
   await search.getByText("2 matches.", { exact: true }).waitFor();
   const matches = search.getByRole("listbox", { name: "Search results", exact: true });
   await matches.getByRole("option", { name: "overlap/data.bin", exact: true }).waitFor();
+  await verifyFindResultsContext(search);
   await matches.selectOption("measured/data.bin");
   if (process.env.DIRLUME_SEARCH_SCREENSHOT) await page.screenshot({ path: process.env.DIRLUME_SEARCH_SCREENSHOT, scale: "css" });
   await search.getByRole("button", { name: "Show in panel", exact: true }).click();
@@ -1044,6 +1046,12 @@ try {
   await page.getByRole("listbox", { name: "right files", exact: true }).getByRole("option", { name: /^notes.txt/ }).waitFor();
   assert.equal(await readFile(join(dst, "notes.txt"), "utf8"), "Dirlume\n");
   assert.equal(await readFile(join(dst, "second.txt"), "utf8"), "Second file\n");
+  const operationMarks = left.locator(".file-row.marked");
+  await operationMarks.first().waitFor({ state: "detached" });
+  await left.and(page.locator('[aria-busy="false"]')).waitFor();
+  await left.press("Control+Shift+m");
+  await left.getByRole("option", { name: /^notes.txt/ }).and(operationMarks).waitFor();
+  await left.getByRole("option", { name: /^second.txt/ }).and(operationMarks).waitFor();
   await left.getByRole("option", { name: /^notes.txt/ }).click({ modifiers: ["Control"] });
   await left.getByRole("option", { name: /^second.txt/ }).click({ modifiers: ["Control"] });
   await writeFile(join(dst, "notes.txt"), "Previous version\n");
@@ -2336,8 +2344,8 @@ try {
     return (light + 0.05) / (dark + 0.05);
   };
   const modernAppearance = await openAppearance();
-  for (const [modernTheme, colorScheme] of [["lavender", "light"], ["emerald", "dark"], ["aurora", "dark"], ["midnight", "dark"],
-    ["sunrise", "light"], ["graphite", "dark"]]) {
+  for (const [modernTheme, colorScheme] of [["lavender", "light"], ["emerald", "dark"], ["midnight", "dark"],
+    ["sunrise", "light"]]) {
     await modernAppearance.getByLabel("Color scheme", { exact: true }).selectOption(modernTheme);
     await modernAppearance.locator(`.preview-frame[data-theme=${modernTheme}]`).waitFor();
     await modernAppearance.getByRole("button", { name: "Apply", exact: true }).click();
@@ -2366,7 +2374,7 @@ try {
     }
   }
   await closeToolWindow(optionsPage, () => modernAppearance.getByRole("button", { name: "Done", exact: true }).click());
-  console.log("Verified the Lavender, Emerald, Aurora, Midnight blue, Sunrise, and Graphite themes.");
+  console.log("Verified the Lavender, Emerald, Midnight blue, and Sunrise themes.");
   const themeRoot = () => page.locator("html[data-theme=classic-blue]");
   const appearance = await openAppearance();
   await appearance.getByLabel("Color scheme", { exact: true }).selectOption("classic-blue");

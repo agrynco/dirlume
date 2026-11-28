@@ -154,9 +154,12 @@ export function SearchDialog({ root, showHidden, onClose, onReveal, onShowResult
           {current && <>
             <select aria-label={t("Search results")} size={8} value={current.relativePath}
               onChange={(event) => setSelected(event.currentTarget.value)}
+              onContextMenu={(event) => event.preventDefault()}
               onDoubleClick={(event) => reveal(results.find((result) => result.relativePath === event.currentTarget.value))}
               onKeyDown={(event) => {
-                if (event.key === "Enter") {
+                if (event.key === "ContextMenu" || event.shiftKey && event.key === "F10") {
+                  event.preventDefault();
+                } else if (event.key === "Enter") {
                   event.preventDefault();
                   reveal(current);
                 }
