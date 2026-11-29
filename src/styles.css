@@ -2966,3 +2966,12 @@ button.color-swatch {
 .preview-file-current-marked svg { color: var(--panel-marked); }
 .computer-settings-list { list-style: none; padding: 0; margin: 0; }
 .computer-settings-list > li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-block: 4px; }
+.lan-pairing-list > li + li { border-top: 1px solid var(--line); }
+.lan-pairing-peer { display: flex; align-items: center; gap: .6em; min-width: 0; overflow-wrap: anywhere; }
+.lan-pairing-peer svg { flex: none; width: 1.1em; height: 1.1em; }
+.lan-pairing-peer small { color: var(--muted); }
+.lan-pairing-dialog { display: grid; gap: .75em; }
+.lan-pairing-dialog p { margin: 0; }
+.lan-pairing-number { justify-self: start; font: 600 2.5em/1.25 var(--mono); letter-spacing: .1em; }
+.lan-pairing-choices.dialog-actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .5em; }
+.lan-pairing-choices button { justify-content: center; min-height: 2.75em; font: 600 1.15em var(--mono); }

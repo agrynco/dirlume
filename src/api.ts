@@ -124,6 +124,22 @@ export interface LanGroupStatus {
   storageError: string | null;
 }
 
+export interface LanPeer {
+  id: string;
+  name: string;
+  online: boolean;
+}
+
+export interface LanPairStatus {
+  available: LanPeer[];
+  paired: LanPeer[];
+  attempt: { id: string; peer: string; incoming: boolean; number: number | null;
+    choices: number[] | null; finishing: boolean } | null;
+  notice: { id: string; peer: string; incoming: boolean; error: string | null } | null;
+  writable: boolean;
+  discovering: boolean;
+}
+
 export type GoogleDriveItem = {
   id: string; name: string; directory: boolean; size: number | null; modified: number | null;
   webViewLink: string | null; download: boolean;
@@ -1065,7 +1081,14 @@ export const api = {
   startLanGroup: (code?: string) => invoke<LanGroupStatus>("start_lan_group", { code }),
   copyLanGroupCode: () => invoke<void>("copy_lan_group_code"),
   leaveLanGroup: () => invoke<LanGroupStatus>("leave_lan_group"),
-  lanGroupPeers: () => invoke<{ id: string; name: string; online: boolean }[]>("list_lan_group_peers"),
+  lanGroupPeers: () => invoke<LanPeer[]>("list_lan_group_peers"),
+  lanPairingStatus: () => invoke<LanPairStatus>("lan_pairing_status"),
+  lanPairedPeers: () => invoke<LanPeer[]>("list_lan_paired_peers"),
+  beginLanPairing: (peer: string) => invoke<void>("begin_lan_pairing", { peer }),
+  answerLanPairing: (id: string, number: number) => invoke<void>("answer_lan_pairing", { id, number }),
+  cancelLanPairing: (id: string) => invoke<void>("cancel_lan_pairing", { id }),
+  forgetLanPairing: (peer: string) => invoke<void>("forget_lan_pairing", { peer }),
+  setLanPairingWritable: (writable: boolean) => invoke<void>("set_lan_pairing_writable", { writable }),
   listLanGroupDrives: (peer: string) => invoke<ComputerDrive[]>("list_lan_group_drives", { peer }),
   connectLanGroupPeer: (peer: string, segments: string[]) =>
     invoke<Connection & { share: string }>("connect_lan_group_peer", { peer, segments }),

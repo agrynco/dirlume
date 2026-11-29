@@ -91,7 +91,9 @@ export function PaneSources({ side, overlay, open, locations, shortcuts, onToggl
     let groupHosts = new Map<string, Extract<LanHost, { kind: "group" }>>();
     async function loadGroup() {
       try {
-        const peers = await api.lanGroupPeers();
+        const [group, paired] = await Promise.allSettled([api.lanGroupPeers(), api.lanPairedPeers()]);
+        if (group.status === "rejected" && paired.status === "rejected") return;
+        const peers = [group, paired].flatMap((result) => result.status === "fulfilled" ? result.value ?? [] : []);
         if (!current) return;
         const next = new Map<string, Extract<LanHost, { kind: "group" }>>();
         const updated: LanHost[] = [];

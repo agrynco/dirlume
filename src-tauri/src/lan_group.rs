@@ -69,7 +69,7 @@ impl GroupIdentity {
         Zeroizing::new(URL_SAFE_NO_PAD.encode(self.0.as_slice()))
     }
 
-    fn signer(&self) -> Result<Ed25519KeyPair> {
+    pub(crate) fn signer(&self) -> Result<Ed25519KeyPair> {
         Ed25519KeyPair::from_seed_unchecked(&self.0[..])
             .map_err(|_| "Could not initialize the Dirlume LAN identity.".to_owned())
     }
@@ -186,25 +186,25 @@ impl Announcement {
     }
 }
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs()
 }
 
-fn valid_ip(ip: Ipv4Addr) -> bool {
+pub(crate) fn valid_ip(ip: Ipv4Addr) -> bool {
     ip.is_private() || ip.is_link_local() || ip.is_loopback()
 }
 
-fn discovery_socket(ip: Ipv4Addr) -> Result<UdpSocket> {
+pub(crate) fn discovery_socket(ip: Ipv4Addr, port: u16) -> Result<UdpSocket> {
     let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP)).map_err(message)?;
     socket.set_reuse_address(true).map_err(message)?;
     // macOS requires SO_REUSEPORT for multiple listeners on the multicast port.
     #[cfg(target_os = "macos")]
     socket.set_reuse_port(true).map_err(message)?;
     socket
-        .bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, PORT).into())
+        .bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port).into())
         .map_err(message)?;
     socket
         .join_multicast_v4(&MULTICAST_ADDRESS, &ip)
@@ -222,9 +222,9 @@ struct Member {
 
 #[derive(Serialize)]
 pub(crate) struct Peer {
-    id: String,
-    name: String,
-    online: bool,
+    pub(crate) id: String,
+    pub(crate) name: String,
+    pub(crate) online: bool,
 }
 
 pub(crate) struct LanGroup {
@@ -249,7 +249,7 @@ impl LanGroup {
         }
         let key = code.map_or_else(GroupKey::generate, GroupKey::parse)?;
         let signer = identity.signer()?;
-        let socket = discovery_socket(ip)?;
+        let socket = discovery_socket(ip, PORT)?;
         let writable = Arc::new(AtomicBool::new(false));
         let server = DesktopServer::start_computer_with_group(
             locations,

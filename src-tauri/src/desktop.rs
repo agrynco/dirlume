@@ -829,7 +829,7 @@ fn finish_downloaded_file(file: &fs::File, modified: Option<i64>) -> io::Result<
     file.sync_all()
 }
 
-async fn collect_response(mut response: Response, limit: usize) -> Result<Vec<u8>> {
+pub(crate) async fn collect_response(mut response: Response, limit: usize) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     while bytes.len() < limit {
         let Some(chunk) = response.chunk().await.map_err(message)? else {
@@ -5139,6 +5139,7 @@ pub fn run() {
         #[cfg(windows)]
         crate::windows_environment::attach(app.handle());
         crate::desktop_share::restore_group_on_start(app.handle());
+        crate::lan_pairing::start_discovery(app.handle());
         Ok(())
     });
     #[cfg(feature = "ui-automation")]
@@ -5302,6 +5303,13 @@ pub fn run() {
         crate::desktop_share::copy_lan_group_code,
         crate::desktop_share::list_lan_group_peers,
         crate::desktop_share::leave_lan_group,
+        crate::lan_pairing::lan_pairing_status,
+        crate::lan_pairing::list_lan_paired_peers,
+        crate::lan_pairing::begin_lan_pairing,
+        crate::lan_pairing::answer_lan_pairing,
+        crate::lan_pairing::cancel_lan_pairing,
+        crate::lan_pairing::forget_lan_pairing,
+        crate::lan_pairing::set_lan_pairing_writable,
         list_lan_group_drives,
         connect_lan_group_peer,
         change_lan_item,
