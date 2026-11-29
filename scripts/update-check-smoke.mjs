@@ -27,6 +27,7 @@ try {
         if (command === "locations") return [{ label: "Home", path: home }];
         if (command === "list_directory") return { path: args.path, parent: null, entries: [], omitted: 0 };
         if (command === "installed_release") return { showOnStartup: false };
+        if (command === "build_version") return "0.9.5+1203";
         if (command === "report_diagnostic") window.checkedDiagnostics.push(args);
         if (command === "open_web_link") window.openedLinks.push(args.href);
         if (command === "check_for_update") {
@@ -44,6 +45,14 @@ try {
   await status.waitFor();
   assert.equal(await status.getByRole("alert").count(), 0);
 
+  const help = await openMainMenu(page, "Help");
+  await help.getByRole("menuitem", { name: "About", exact: true }).click();
+  const about = page.getByRole("dialog", { name: "About", exact: true });
+  const version = "0.9.5+1203";
+  await about.getByText(version, { exact: true }).waitFor();
+  await about.getByRole("button", { name: "Close", exact: true }).click();
+  await about.waitFor({ state: "hidden" });
+
   const checkManually = async () => {
     const menu = await openMainMenu(page, "Commands");
     await menu.getByRole("menuitem", { name: "Check for updates", exact: true }).click();
@@ -53,6 +62,8 @@ try {
   await checkManually();
   const dialog = page.getByRole("dialog", { name: "Check for updates", exact: true });
   await dialog.getByText("Dirlume is up to date.").waitFor();
+  await dialog.getByText("Version", { exact: true }).waitFor();
+  await dialog.getByText(version, { exact: true }).waitFor();
   const close = dialog.getByRole("button", { name: "Close", exact: true });
   assert.ok(await close.evaluate((button) => button === document.activeElement));
   const donate = dialog.getByRole("button", { name: "Donate via monobank", exact: true });
@@ -66,7 +77,7 @@ try {
   const checks = await page.evaluate(() => ({ triggers: window.triggers, diagnostics: window.checkedDiagnostics }));
   assert.deepEqual(checks.triggers, ["automatic", "manual", "manual"]);
   assert.ok(!checks.diagnostics.some(({ operation }) => operation === "check_for_update" || operation === "desktop_action"));
-  console.log("Verified quiet startup checks, manual update status, the donation button, and native diagnostic deduplication.");
+  console.log("Verified quiet startup checks, version parity with About, manual update status, donation, and diagnostic deduplication.");
 } finally {
   await browser.close();
 }

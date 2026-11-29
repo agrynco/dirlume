@@ -252,10 +252,9 @@ export function DonationButton({ onClick }: { onClick: () => void }) {
   </Button>;
 }
 
-export function AboutDialog({ onClose, onOpenGuide }: { onClose: () => void; onOpenGuide: () => void }) {
+export function InstalledVersion() {
   const [version, setVersion] = useState("");
   const [error, setError] = useState("");
-  const [linkError, setLinkError] = useState("");
   useEffect(() => {
     let open = true;
     void api.buildVersion().then(
@@ -264,6 +263,15 @@ export function AboutDialog({ onClose, onOpenGuide }: { onClose: () => void; onO
     );
     return () => { open = false; };
   }, []);
+  return <>
+    <dt>{t("Version")}</dt>
+    <dd>{version ? <code>{version}</code> :
+      error ? <p role="alert" className="dialog-error">{errorText(error)}</p> : <p role="status">{t("Reading version…")}</p>}</dd>
+  </>;
+}
+
+export function AboutDialog({ onClose, onOpenGuide }: { onClose: () => void; onOpenGuide: () => void }) {
+  const [linkError, setLinkError] = useState("");
 
   function openLink(href: string) {
     setLinkError("");
@@ -290,9 +298,7 @@ export function AboutDialog({ onClose, onOpenGuide }: { onClose: () => void; onO
         </div>
       </div>
       <dl className="about-details">
-        <dt>{t("Version")}</dt>
-        <dd>{version ? <code>{version}</code> :
-          error ? <p role="alert" className="dialog-error">{errorText(error)}</p> : <p role="status">{t("Reading version…")}</p>}</dd>
+        <InstalledVersion />
         <dt>{t("Created by")}</dt>
         <dd>{aboutLink(creatorUrl, "Anatolii Hrynchuk")}</dd>
         <dt>{t("License")}</dt>
