@@ -200,6 +200,18 @@ async function testDirectComputerPairing(guest) {
     const options = await openOptionsWindow(guest);
     await options.getByRole("button", { name: "Computers", exact: true }).click();
     const nearby = options.getByRole("list", { name: "Nearby computers", exact: true });
+    const guestName = await guest.evaluate(() => window.__TAURI_INTERNALS__.invoke("computer_name"));
+    // A peer only accepts pairing requests from computers it has discovered.
+    const discoveryDeadline = Date.now() + 8_000;
+    for (;;) {
+      const hostSeesGuest = await host.page.evaluate(async (expected) => {
+        const status = await window.__TAURI_INTERNALS__.invoke("lan_pairing_status");
+        return status.available.some((peer) => peer.name === expected);
+      }, guestName);
+      if (hostSeesGuest) break;
+      assert.ok(Date.now() < discoveryDeadline, "The host should discover the guest before pairing.");
+      await setTimeout(250);
+    }
     await nearby.getByRole("button", { name: "Connect to " + name, exact: true }).click();
     const outgoing = options.getByRole("dialog", { name: "Pair with a computer", exact: true });
     const incoming = host.page.getByRole("dialog", { name: "Incoming LAN pairing", exact: true });
