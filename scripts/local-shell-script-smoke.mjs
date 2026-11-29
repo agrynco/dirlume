@@ -25,16 +25,21 @@ async function fixture(userAgent, open) {
     if (open) localStorage.setItem("dirlume.preferences.v1", JSON.stringify({ bindingDefaults: 12, activeShortcutScheme: "fixture",
       shortcutSchemes: [{ id: "fixture", name: "Fixture", bindings: { open } }] }));
     const files = [ordinary, script].map((name) => ({ name, directory: false, link: false, hidden: false, size: 3, modified: null }));
-    const fixture = window.scriptFixture = { checks: [], shellWrites: [], shellOpens: [], systemOpens: [] };
+    const fixture = window.scriptFixture = { checks: [], shellWrites: [], shellOpens: [], systemOpens: [], sshConnects: [], sshTerminals: [] };
     window.__TAURI_INTERNALS__ = {
       transformCallback: () => 1,
       invoke: async (command, args) => {
         if (command === "locations") return [{ label: "Home", path: folder }];
         if (command === "list_directory") return { path: args.path, parent: null, entries: files, omitted: 0 };
-        if (command === "ftp_profiles") return [];
+        if (command === "ftp_profiles") return [{ id: "ftp-fixture", label: "File host", host: "fixture", port: 21 }];
+        if (command === "connect_ftp") return { id: 7, address: "fixture", origin: "ftp://fixture",
+          segments: ["shared", "scripts"], listing: { entries: files, omitted: 0 } };
         if (command === "ssh_profiles") return [{ id: "ssh-fixture", label: "Script host", host: "fixture", port: 22 }];
-        if (command === "connect_ssh") return { kind: "connected", id: 3, address: "fixture", origin: "sftp://fixture",
-          segments: ["remote"], listing: { entries: files, omitted: 0, elevated: false } };
+        if (command === "connect_ssh") {
+          fixture.sshConnects.push(args.id);
+          return { kind: "connected", id: 3, address: "fixture", origin: "sftp://fixture",
+            segments: ["remote"], listing: { entries: files, omitted: 0, elevated: false } };
+        }
         if (command === "list_ssh") return { entries: files, omitted: 0, elevated: false };
         if (command === "read_ssh_text") return { text: "# Remote script", encoding: "utf8" };
         if (command === "file_icons") return args.items.map(() => null);
@@ -46,6 +51,7 @@ async function fixture(userAgent, open) {
         if (command === "operate" && args.operation.kind === "open") fixture.systemOpens.push(args.operation.name);
         if (command === "open_terminal") {
           fixture.shellOpens.push(args.request.directory);
+          if (args.request.ssh) fixture.sshTerminals.push(args.request.ssh);
           fixture.output = args.output;
           return false;
         }
@@ -120,16 +126,69 @@ try {
   assert.deepEqual((await snapshot(disabled)).checks, []);
   await disabled.close();
 
-  const remote = await fixture(linux);
-  await remote.getByRole("button", { name: "Locations for left pane", exact: true }).click();
-  await remote.getByRole("button", { name: "NetBox", exact: true }).click();
-  await files(remote).getByRole("option", { name: /^Script host/ }).dblclick();
-  await row(remote, script).click();
-  await files(remote).press("Enter");
-  await remote.locator(".text-window:not([hidden])").waitFor();
-  assert.deepEqual((await snapshot(remote)).checks, []);
-  assert.deepEqual((await snapshot(remote)).shellOpens, []);
-  await remote.close();
+  async function netBox(page, label) {
+    await page.getByRole("button", { name: "Locations for left pane", exact: true }).click();
+    await page.getByRole("button", { name: "NetBox", exact: true }).click();
+    await files(page).getByRole("option", { name: label }).dblclick();
+    await row(page, script).waitFor();
+  }
+
+  async function assertRemoteRun(page, path, segments) {
+    await page.waitForFunction((path) => window.scriptFixture.shellWrites.some((data) => data.startsWith(`cd -- '${path}' && (`)), path);
+    const { sshTerminals, sshConnects } = await page.evaluate(() => window.scriptFixture);
+    assert.deepEqual(sshConnects, ["ssh-fixture"]);
+    assert.deepEqual(sshTerminals, [{ connection: 3, segments }]);
+    const { checks, systemOpens, shellWrites } = await snapshot(page);
+    assert.deepEqual(checks, []);
+    assert.deepEqual(systemOpens, []);
+    const command = shellWrites.find((write) => write.startsWith(`cd -- '${path}' && (`));
+    assert.ok(command.includes(`__dirlume_script=${quote("./" + script)}`));
+    assert.ok(command.includes('[ -x "$__dirlume_script" ]'));
+    return command;
+  }
+
+  for (const agent of [linux, windows]) {
+    const remote = await fixture(agent);
+    await netBox(remote, /^Script host/);
+    await row(remote, script).click();
+    await files(remote).press("F3");
+    await remote.locator(".text-window:not([hidden])").waitFor();
+    await remote.keyboard.press("Escape");
+    await remote.locator(".text-window:not([hidden])").waitFor({ state: "hidden" });
+    await files(remote).press("F4");
+    await remote.locator(".text-window:not([hidden])").waitFor();
+    await remote.keyboard.press("Escape");
+    await remote.locator(".text-window:not([hidden])").waitFor({ state: "hidden" });
+    await files(remote).press("Enter");
+    const command = await assertRemoteRun(remote, "/remote", ["remote"]);
+    if (tmp) {
+      const run = spawnSync("sh", ["-c", command.replace("'/remote'", quote(tmp)).trimEnd()], { encoding: "utf8" });
+      assert.equal(run.status, 0, run.stderr);
+      assert.equal(run.stdout.trimEnd(), `dirlume-launch:${directory}:./${script}`);
+      const refused = spawnSync("sh", ["-c", command.trimEnd()], { cwd: tmp, encoding: "utf8" });
+      assert.notEqual(refused.status, 0);
+      assert.equal(refused.stdout, "");
+      const nonExecutable = command.replace("'/remote'", quote(tmp)).replace(quote("./" + script), quote("./" + ordinary));
+      await writeFile(join(tmp, ordinary), "#!/bin/sh\nexit 0\n");
+      const permission = spawnSync("sh", ["-c", nonExecutable.trimEnd()], { encoding: "utf8" });
+      assert.equal(permission.status, 126);
+      assert.match(permission.stderr, /exists and is executable/);
+    }
+    await remote.close();
+  }
+
+  const ftp = await fixture(windows);
+  await netBox(ftp, /^File host/);
+  await row(ftp, script).dblclick();
+  const configuration = ftp.getByRole("dialog", { name: "Configure remote terminal" });
+  await configuration.getByLabel("SSH profile").selectOption("ssh-fixture");
+  await configuration.getByLabel("File path root").fill("/share");
+  await configuration.getByLabel("SSH path root").fill("/srv/files");
+  assert.equal(await configuration.getByRole("button", { name: "Save and run" }).isDisabled(), true);
+  await configuration.getByLabel("File path root").fill("/shared");
+  await configuration.getByRole("button", { name: "Save and run" }).click();
+  await assertRemoteRun(ftp, "/srv/files/scripts", ["srv", "files", "scripts"]);
+  await ftp.close();
 
   const other = await fixture(windows);
   await row(other, script).click();
@@ -137,7 +196,7 @@ try {
   await waitForOpen(other, 1);
   assert.deepEqual((await snapshot(other)).checks, []);
   await other.close();
-  console.log("Verified executable Linux scripts open with a literal filename and correct directory, and existing open routes stay available.");
+  console.log("Verified local and remote script launches, literal paths, the saved FTP-to-SSH mapping, and Viewer access.");
 } finally {
   await browser.close();
   if (tmp) await rm(tmp, { recursive: true, force: true });

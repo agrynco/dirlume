@@ -21,3 +21,14 @@ export function shellScriptCommand(name: string) {
   if (!/\p{Cc}/u.test(path)) return shellArgument(path, false);
   return `__dirlume_script=$(printf '%b.' '${posixPathBytes(path)}') && "\${__dirlume_script%.}"`;
 }
+
+export function remoteShellScriptCommand(name: string, unavailable: string) {
+  const path = "./" + name;
+  const assign = /\p{Cc}/u.test(path)
+    ? `__dirlume_script=$(printf '%b.' '${posixPathBytes(path)}') && __dirlume_script=\${__dirlume_script%.}`
+    : `__dirlume_script=${shellArgument(path, false)}`;
+  const message = /\p{Cc}/u.test(unavailable)
+    ? `printf '%b\\n' '${posixPathBytes(unavailable)}'`
+    : `printf '%s\\n' ${shellArgument(unavailable, false)}`;
+  return `(${assign} && if [ -f "$__dirlume_script" ] && [ -x "$__dirlume_script" ]; then "$__dirlume_script"; else ${message} >&2; exit 126; fi)`;
+}
