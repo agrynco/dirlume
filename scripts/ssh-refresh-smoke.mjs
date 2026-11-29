@@ -300,7 +300,7 @@ async function verifyConnectionLoss(browser) {
     const address = await editPaneAddress(explicit, "left");
     await address.fill("/elsewhere");
     await explicit.evaluate(() => { window.sshFixture.lostPath = "/elsewhere"; });
-    await address.press("Enter");
+    await explicit.keyboard.press("Enter");
     await waitPath(explicit, "left", "NetBox");
     await waitPath(explicit, "right", "/destination");
   } finally { await explicit.close(); }
