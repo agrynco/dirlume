@@ -6,6 +6,7 @@ export type Side = "left" | "right";
 export type FilePaneView = "list" | "tree";
 import { compareFileEntries, defaultFileSort, sortMode, type FileSort, type SortMode, type SortSettings } from "./fileSort";
 import type { PanelMetadata } from "./api";
+import type { PaneFolder } from "./api";
 export type { SortColumn } from "./fileSort";
 export type ListingAction = "push" | "refresh" | number;
 
@@ -47,7 +48,7 @@ export interface PaneState {
   loading: boolean;
   loadingPath?: string;
   addressRevision?: number;
-  addressTrail?: FileLocation;
+  addressTrail?: PaneFolder;
   omitted: number;
   error: string;
   kswitcherAvailabilityError?: string;
@@ -73,7 +74,7 @@ export function folderMeasurement(pane: PaneState, entry: Entry) {
 }
 
 export function entryLabel(entry: Entry) {
-  return entry.googleDrive?.name ?? (entry.connection?.kind === "googleDrive" ? entry.connection.label : entry.name);
+  return entry.collection?.name ?? entry.googleDrive?.name ?? (entry.connection?.kind === "googleDrive" ? entry.connection.label : entry.name);
 }
 
 export function visibleEntries(pane: PaneState, hidden: boolean, settings: SortSettings,
@@ -177,7 +178,8 @@ export function closeSearchResults(pane: PaneState): PaneState {
 }
 
 export function paneItem(pane: PaneState, entry?: Entry): { place: FilePlace; entry: Entry } | null {
-  if (!entry || entry.name === ".." || !pane.place || pane.place.kind === "smbRoot" || pane.place.kind === "connections") return null;
+  if (!entry || entry.name === ".." || !pane.place || pane.place.kind === "smbRoot" ||
+      pane.place.kind === "connections" || pane.place.kind === "collection") return null;
   if (pane.search) {
     const match = pane.search.matches.get(entry.name);
     return match && match.directory.kind !== "smbRoot" ? { place: match.directory, entry: match.entry } : null;
@@ -216,9 +218,12 @@ export function childPlace(place: FileLocation, name: string): FileLocation {
   return place.kind === "local" && place.smb ? { ...child, smb: place.smb } : child;
 }
 
-export function parentPlace(place: Place | null): FileLocation | null {
+export function parentPlace(place: FileLocation | null): FileLocation | null;
+export function parentPlace(place: Place | null): PaneFolder | null;
+export function parentPlace(place: Place | null): PaneFolder | null {
   if (!place || place.kind === "connections") return null;
   if (place.kind === "googleDrive") return place.folders.length ? { ...place, folders: place.folders.slice(0, -1) } : null;
+  if (place.kind === "collection") return place.folders.length ? { ...place, folders: place.folders.slice(0, -1) } : null;
   if (place.kind === "archive") return place.segments.length
     ? { ...place, segments: place.segments.slice(0, -1) } : localPath(place.parent);
   if (place.kind === "server" || isFileServer(place)) {
@@ -244,7 +249,8 @@ export function parentPath(path: string, windows: boolean) {
   return trimmed.slice(0, root ? end + 1 : end);
 }
 
-export function placeKey(place: FileLocation) {
+export function placeKey(place: PaneFolder) {
+  if (place.kind === "collection") return JSON.stringify([place.kind, ...place.folders.map(({ id }) => id)]);
   if (place.kind === "googleDrive") return JSON.stringify([place.kind, place.id, ...place.folders.map(({ id }) => id)]);
   const source = place.kind === "local" || place.kind === "smbRoot" ? [] :
     place.kind === "kswitcher" ? [place.directory, place.peer] : [place.id];
@@ -253,7 +259,7 @@ export function placeKey(place: FileLocation) {
   return JSON.stringify([place.kind, ...source, windowsPath ? path.replaceAll("/", "\\").replace(/\\+$/, "").toLowerCase() : path]);
 }
 
-export function connectionSource(place: FileLocation | null): ConnectionSource | undefined {
+export function connectionSource(place: PaneFolder | null): ConnectionSource | undefined {
   switch (place?.kind) {
     case "googleDrive": return "googleDrive";
     case "ftp":
@@ -265,8 +271,8 @@ export function connectionSource(place: FileLocation | null): ConnectionSource |
   }
 }
 
-export function breadcrumbPlaces(place: FileLocation | null) {
-  const places: FileLocation[] = [];
+export function breadcrumbPlaces(place: PaneFolder | null) {
+  const places: PaneFolder[] = [];
   while (place) {
     places.push(place);
     let parent = parentPlace(place);
@@ -277,7 +283,7 @@ export function breadcrumbPlaces(place: FileLocation | null) {
   return places.reverse();
 }
 
-export function previousPath(place: Place | null, leaf?: FileLocation): FileLocation[] {
+export function previousPath(place: Place | null, leaf?: PaneFolder): PaneFolder[] {
   if (place?.kind === "connections") return breadcrumbPlaces(place.trail ?? null);
   if (!place || !leaf) return [];
   const trail = breadcrumbPlaces(leaf);
@@ -286,7 +292,7 @@ export function previousPath(place: Place | null, leaf?: FileLocation): FileLoca
   return index < 0 ? [] : trail.slice(index + 1);
 }
 
-export function breadcrumbTrail(from: Place | null, to: Place, leaf?: FileLocation): FileLocation | undefined {
+export function breadcrumbTrail(from: Place | null, to: Place, leaf?: PaneFolder): PaneFolder | undefined {
   if (to.kind === "connections") return to.trail;
   const current = placeKey(to);
   const trailLeaf = from?.kind === "connections" ? from.trail : leaf;
@@ -300,7 +306,8 @@ export class SmbCredentialsRequired extends Error {
 }
 
 function folderInAncestor(from: Place | null, to: Place) {
-  if (from?.kind === "googleDrive" && to.kind === "googleDrive" && from.id === to.id) {
+  if ((from?.kind === "googleDrive" && to.kind === "googleDrive" && from.id === to.id) ||
+      (from?.kind === "collection" && to.kind === "collection")) {
     return to.folders.every((folder, index) => folder.id === from.folders[index]?.id) ? from.folders[to.folders.length]?.id : undefined;
   }
   if (!from || from.kind !== to.kind) return;
@@ -320,6 +327,7 @@ type PlaceListing<Location extends Place> = { place: Location; listing: Listing;
 export function readPlace(place: FileLocation, sudoPassword?: string, reuseSudo?: boolean, signal?: AbortSignal): Promise<PlaceListing<FileLocation>>;
 export function readPlace(place: Place, sudoPassword?: string, reuseSudo?: boolean, signal?: AbortSignal): Promise<PlaceListing<Place>>;
 export async function readPlace(place: Place, sudoPassword?: string, reuseSudo?: boolean, signal?: AbortSignal): Promise<PlaceListing<Place>> {
+  if (place.kind === "collection") throw new Error("Open this folder through the Collections source.");
   if (place.kind === "googleDrive") {
     const items = await api.listGoogleDrive(place.id, place.folders.at(-1)?.id ?? "root");
     return { place, listing: { omitted: 0, entries: items.map((item) => ({
@@ -372,7 +380,8 @@ export function applyListing(pane: PaneState, place: Place, listing: Listing, ac
       search: { ...pane.search, previous: { selected: updated.selected, marked: updated.marked, filter: updated.filter } } };
   }
   pane = closeSearchResults(pane);
-  const samePlace = JSON.stringify(pane.place) === JSON.stringify(place);
+  const samePlace = pane.place?.kind === "collection" && place.kind === "collection"
+    ? placeKey(pane.place) === placeKey(place) : JSON.stringify(pane.place) === JSON.stringify(place);
   const current = new Map(listing.entries.map((entry) => [entry.name, entry]));
   const retained = (key: string) => {
     if (current.has(key)) return true;

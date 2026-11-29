@@ -14,6 +14,7 @@ import { ElevationButton, LockDialog } from "./ProcessTools";
 import { SudoDialog } from "./SudoDialog";
 import { estimateDelay, estimateInterval, TransferEstimate } from "./transferEstimate";
 import { isLocalMovePath, movePath, resolveMoveDestination, type MoveDestination } from "./moveDestination";
+import type { CollectionFolder } from "./collections";
 
 export interface Transfer {
   kind: "copy" | "move";
@@ -30,6 +31,59 @@ export interface Transfer {
   connectedPlaces?: readonly FilePlace[];
   chooseOperation?: boolean;
   collection?: { folders: string[][]; unavailable: string[]; needsLocalDestination: boolean };
+}
+
+export function CollectionTransferDialog({ moving, count, collections, destination, allowRoot, onClose, onConfirm }: {
+  moving: boolean;
+  count: number;
+  collections: CollectionFolder[];
+  destination: string[];
+  allowRoot: boolean;
+  onClose: () => void;
+  onConfirm: (path: string[], name?: string) => void;
+}) {
+  const options: { path: string; label: string }[] = allowRoot ? [{ path: "[]", label: t("Collections") }] : [];
+  function visit(folders: readonly CollectionFolder[], path: readonly string[], names: readonly string[]) {
+    for (const folder of folders) {
+      const next = [...path, folder.id];
+      const label = [...names, folder.name];
+      options.push({ path: JSON.stringify(next), label: label.join(" / ") });
+      visit(folder.children.filter((child) => child.kind === "folder"), next, label);
+    }
+  }
+  visit(collections, [], [t("Collections")]);
+  const [choice, setChoice] = useState(() => destination.length || allowRoot ? JSON.stringify(destination) : "");
+  const [name, setName] = useState("");
+  const [error, setError] = useState("");
+  const canSubmit = choice === "new" ? name.trim().length > 0 : options.some(({ path }) => path === choice);
+  const action = moving ? "Move" : "Copy";
+  return <Dialog title={t(moving ? "Rename or move" : action)} onClose={onClose} helpTopic="operations">
+    <form className="dialog-form" onSubmit={(event) => {
+      event.preventDefault();
+      if (!canSubmit) return;
+      try { onConfirm(choice === "new" ? [] : JSON.parse(choice), choice === "new" ? name : undefined); }
+      catch (failure) { setError(errorText(describeError(failure))); }
+    }}>
+      <div className="dialog-body transfer-body transfer-options">
+        <p>{t("{0} selected items", count)}</p>
+        <label className="field">{t("Destination")}
+          <select data-initial-focus value={choice} onChange={(event) => { setChoice(event.target.value); setError(""); }}>
+            <option value="" disabled>{t("Choose a collection folder")}</option>
+            {options.map(({ path, label }) => <option value={path} key={path}>{label}</option>)}
+            <option value="new">{t("New collection…")}</option>
+          </select>
+        </label>
+        {choice === "new" && <label className="field">{t("Name")}
+          <input type="text" value={name} required onChange={(event) => setName(event.target.value)} />
+        </label>}
+        {error && <p className="dialog-error" role="alert">{error}</p>}
+      </div>
+      <footer className="dialog-footer">
+        <Button type="button" onClick={onClose}>{t("Cancel")}</Button>
+        <Button type="submit" className="primary" disabled={!canSubmit}>{t(action)}</Button>
+      </footer>
+    </form>
+  </Dialog>;
 }
 
 type Decision = "overwrite" | "overwrite_all" | "skip";

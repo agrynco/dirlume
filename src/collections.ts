@@ -1,5 +1,5 @@
 import { api, connectFtpLocation, mountedSmbPath, smbLocation, windowsClient,
-  type Entry, type FilePlace, type GoogleDrivePlace, type Listing, type TextPlace } from "./api";
+  type CollectionPlace, type Entry, type FilePlace, type GoogleDrivePlace, type Listing, type TextPlace } from "./api";
 import { readPlace } from "./panes";
 import { readRemoteProfiles } from "./savedConnections";
 import type { RecentLocation } from "./recentLocations";
@@ -16,6 +16,7 @@ export type CollectionReference = {
   kind: "reference";
   id: string;
   name: string;
+  originalName?: string;
   directory: boolean;
   origin: Origin;
 };
@@ -72,6 +73,26 @@ export function collectionTrail(collections: CollectionEntry[], path: readonly s
   return trail;
 }
 
+export function collectionListing(collections: CollectionFolder[], path: readonly string[]) {
+  const trail = collectionTrail(collections, path);
+  const place: CollectionPlace = { kind: "collection", folders: trail.map(({ id, name }) => ({ id, name })) };
+  const entries = (trail.at(-1)?.children ?? collections).map((item): Entry => ({
+    name: item.id, directory: item.kind === "folder" || item.directory, link: false, hidden: false, size: null, modified: null,
+    collection: item, description: item.kind === "reference" ? collectionReferencePath(item) : undefined,
+  }));
+  return { place, listing: { entries, omitted: 0 } };
+}
+
+export function collectionPath(place: CollectionPlace) {
+  return place.folders.map(({ id }) => id);
+}
+
+export function collectionEntries(collections: CollectionFolder[], path: readonly string[]) {
+  const trail = collectionTrail(collections, path);
+  if (trail.length !== path.length) throw new Error("The collection folder is unavailable.");
+  return trail.at(-1)?.children ?? collections;
+}
+
 export function editCollectionEntries(
   collections: CollectionFolder[], path: readonly string[], edit: (entries: CollectionEntry[]) => CollectionEntry[],
 ): CollectionFolder[] {
@@ -83,7 +104,7 @@ export function editCollectionEntries(
   return visit(collections, 0).filter((entry): entry is CollectionFolder => entry.kind === "folder");
 }
 
-export function collectionReferencePath({ origin, name }: CollectionReference) {
+export function collectionReferencePath({ origin, name: label, originalName: name = label }: CollectionReference) {
   switch (origin.kind) {
     case "local":
     case "kswitcher": return origin.path.replace(/[/\\]$/, "") +
@@ -101,7 +122,7 @@ export async function resolveCollectionReference(
   archivePassword?: string,
   activePlaces: readonly (FilePlace | null)[] = [],
 ) {
-  const { origin, name } = reference;
+  const { origin, originalName: name = reference.name } = reference;
   let place: TextPlace;
   let listing: Listing;
   switch (origin.kind) {
@@ -135,13 +156,14 @@ export async function resolveCollectionReference(
       const result = await api.connectSsh(origin.profileId, undefined, origin.segments);
       if (result.kind === "verifyHost") throw new Error("Verify the host key in SSH connections before copying.");
       place = { kind: "ssh", id: result.id, profileId: origin.profileId, address: result.address,
-        origin: result.origin, segments: result.segments };
+        origin: result.origin, segments: result.segments, directories: result.directories, environment: result.environment };
       register(place);
       listing = result.listing;
       break;
     }
     case "server": {
       const active = activePlaces.find((item) => item?.kind === "server" &&
+        item.groupPeer === origin.groupPeer &&
         (origin.profileId === undefined || item.profileId === origin.profileId) &&
         (origin.share === undefined || item.share === origin.share));
       if (active?.kind === "server") {
@@ -162,15 +184,20 @@ export async function resolveCollectionReference(
       if (profile?.kind !== "server") throw new Error("Reconnect to the Dirlume server before copying.");
       const result = await api.connectSavedServer(profile.credential, origin.segments);
       place = { kind: "server", id: result.id, share: result.share, profileId: profile.id, address: profile.label,
-        origin: result.origin, segments: origin.segments, pairedComputer: profile.lan };
+        origin: result.origin, segments: origin.segments, pairedComputer: profile.lan, writable: result.writable };
       register(place);
       listing = result.listing;
       if (origin.share && result.share !== origin.share) throw new Error("The Dirlume server share has changed.");
       break;
     }
     case "kswitcher": {
-      listing = await api.listKSwitcher(bridgeDirectory, origin.peer, origin.path);
-      place = { kind: "kswitcher", directory: bridgeDirectory, peer: origin.peer, address: origin.address, path: origin.path, parent: null };
+      const [found, capabilities] = await Promise.all([
+        api.listKSwitcher(bridgeDirectory, origin.peer, origin.path),
+        api.kswitcherCapabilities(origin.peer).catch(() => undefined),
+      ]);
+      listing = found;
+      place = { kind: "kswitcher", directory: bridgeDirectory, peer: origin.peer, address: origin.address,
+        path: origin.path, parent: found.parent, capabilities };
       break;
     }
     case "archive": {
@@ -205,7 +232,8 @@ function isCollectionReference(value: unknown): value is CollectionReference {
   if (!value || typeof value !== "object") return false;
   const reference = value as Partial<CollectionReference>;
   if (reference.kind !== "reference" || typeof reference.id !== "string" ||
-    typeof reference.name !== "string" || typeof reference.directory !== "boolean") return false;
+    typeof reference.name !== "string" || typeof reference.directory !== "boolean" ||
+    reference.originalName !== undefined && typeof reference.originalName !== "string") return false;
   const origin = reference.origin;
   if (!origin || typeof origin !== "object") return false;
   switch (origin.kind) {
@@ -287,7 +315,7 @@ export function collectionReferenceFromRecent(location: RecentLocation): Collect
 }
 
 function referenceKey(reference: CollectionReference) {
-  const { origin, name } = reference;
+  const { origin, originalName: name = reference.name } = reference;
   switch (origin.kind) {
     case "local": return windowsClient
       ? JSON.stringify([origin.kind, origin.path.replace(/[\\/]+$/, "").toLowerCase(), name.toLowerCase()])

@@ -80,6 +80,7 @@ export async function executeMcp({ tool, arguments: args }: McpAction, context: 
   };
   const requirePlace = () => {
     if (!pane.place || pane.place.kind === "connections") throw new Error("Open a source in the selected pane.");
+    if (pane.place.kind === "collection") throw new Error("Open a filesystem source in the selected pane.");
     return pane.place;
   };
   const entries = async (place: Place) => (await readPlace(place)).listing.entries;
@@ -182,6 +183,7 @@ export async function executeMcp({ tool, arguments: args }: McpAction, context: 
       const source = requirePlace();
       const destination = context.panes[args.destination === "right" ? "right" : "left"].place;
       if (!destination) throw new Error("Open the destination pane.");
+      if (destination.kind === "collection") throw new Error("Open a filesystem source in the destination pane.");
       const available = await entries(source);
       try { return await transfer(source, [...new Set(names)].map((name) => lookup(available, name)), destination, args.operation === "move"); }
       finally {
