@@ -72,10 +72,12 @@ try {
     const right = page.locator("#right-pane");
     const leftFiles = page.locator("#left-files");
     const rightFiles = page.locator("#right-files");
-    await leftFiles.getByRole("option", { name: /^note ł\.txt/ }).waitFor();
+    await leftFiles.getByRole("option", { name: /^note ł\.txt/ }).click();
+    assert.equal(await button(page, "Git View").isDisabled(), true);
     const before = await leftFiles.boundingBox();
     await page.evaluate(() => window.fixture.releaseInitial());
     await left.getByText("local-main", { exact: true }).waitFor();
+    assert.equal(await button(page, "Git View").isEnabled(), true);
     const after = await leftFiles.boundingBox();
     assert.deepEqual([after.y, after.height], [before.y, before.height]);
     const note = leftFiles.getByRole("option", { name: /note ł\.txt.*Staged: Modified.*Unstaged: Modified/ });

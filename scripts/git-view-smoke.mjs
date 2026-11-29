@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { openMainMenu } from "./menu-header-smoke.mjs";
+import { openSourcePicker, pickSource } from "./pane-source-smoke-helpers.mjs";
 
 const browser = await chromium.launch({ channel: "chrome" });
 try {
@@ -13,7 +14,8 @@ try {
   });
   await page.addInitScript(() => {
     const windows = /Windows/i.test(navigator.userAgent);
-    const root = windows ? "C:\\repo ł" : "/repo ł";
+    const outside = windows ? "C:\\projects" : "/projects";
+    const root = outside + (windows ? "\\repo ł" : "/repo ł");
     const sub = root + (windows ? "\\nested" : "/nested");
     const linked = windows ? "C:\\linked repo ł" : "/linked repo ł";
     const cloned = windows ? "C:\\cloned repo ł" : "/cloned repo ł";
@@ -52,9 +54,15 @@ try {
       transformCallback: () => 1,
       invoke: async (command, args = {}) => {
         switch (command) {
-          case "locations": return [{ label: "Home", path: root }, { label: "Downloads", path: sub }];
-          case "list_directory": return { path: args.path, parent: null, entries: fileContextFixture ?
-            [file, { ...file, name: "another.txt" }, { ...file, name: "outside.txt" }] : [file], omitted: 0 };
+          case "locations": return [{ label: "Home", path: root }, { label: "Downloads", path: sub }, { label: "Desktop", path: outside }];
+          case "list_directory": return { path: args.path, parent: null, entries: args.path === outside ?
+            [{ ...file, name: "repo ł", directory: true }] : fileContextFixture ?
+              [file, { ...file, name: "another.txt" }, { ...file, name: "outside.txt" }] : [file], omitted: 0 };
+          case "git_pane_status": {
+            if (args.source.directory === outside || fileContextFixture) throw "notRepository";
+            return { root, prefix: args.source.directory === sub ? "nested/" : "", head: hash("a"),
+              headRef: "refs/heads/main", metadata: null, changes: [] };
+          }
           case "file_icons": return [null];
           case "windows_item_menu":
             window.nativeFileMenus ??= [];
@@ -896,7 +904,7 @@ try {
   await button(history, "Finish bisect").click();
   await button(page.getByRole("dialog", { name: "Finish bisect", exact: true }), "Finish bisect").click();
   await page.waitForFunction(() => window.gitBisectAction === "reset");
-  const repoPath = await page.evaluate(() => /Windows/i.test(navigator.userAgent) ? "C:\\repo ł" : "/repo ł");
+  const repoPath = await page.evaluate(() => /Windows/i.test(navigator.userAgent) ? "C:\\projects\\repo ł" : "/projects/repo ł");
   const clonePath = await page.evaluate(() => /Windows/i.test(navigator.userAgent) ? "C:\\cloned repo ł" : "/cloned repo ł");
   await button(branches, "Repository setup…").click();
   const setup = page.getByRole("dialog", { name: "Repository setup", exact: true });
@@ -1329,6 +1337,22 @@ try {
       assert.equal(await collectionList.getAttribute("aria-activedescendant"), collectionSelection);
     }
   }
+  await page.reload();
+  await right.getByRole("option", { name: /^note\.txt/ }).click();
+  await page.locator('button[aria-label="Git View"]:enabled').waitFor();
+  await pickSource(await openSourcePicker(page, "right"), "Desktop");
+  await right.getByRole("option", { name: /^repo ł/ }).click();
+  assert.equal(await git.isDisabled(), true);
+  const outsideCommands = await openMainMenu(page, "Commands");
+  assert.equal(await outsideCommands.getByRole("menuitemradio", { name: "Git View", exact: true }).isDisabled(), true);
+  await page.keyboard.press("Escape");
+  await right.press("Control+Shift+g");
+  assert.deepEqual(await page.evaluate(() => window.gitEvents), []);
+  await pickSource(await openSourcePicker(page, "right"), "Downloads");
+  await right.getByRole("option", { name: /^note\.txt/ }).click();
+  await git.click();
+  await branches.and(page.locator(".git-pane-right")).waitFor();
+  assert.match(await page.evaluate(() => window.gitEvents.at(-1)), /nested$/);
   console.log("Verified Git View, file context actions, paged history, commit details, shortcut customization, and pane restoration with collections.");
 } finally {
   await browser.close();
