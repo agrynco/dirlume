@@ -108,7 +108,10 @@ try {
             case "save_lan_text": window.savedLanText = args; return "remote-saved";
             case "verify_computer_pairing": return "Name from the remote host";
             case "save_server_invitation": return "new-fixture-credential";
-            case "list_saved_computer_drives": return pairedDrives();
+            case "list_saved_computer_drives":
+              if (window.fixturePickerError) throw "Could not connect to the file server.";
+              return [...pairedDrives(), ...Array.from({ length: window.fixturePickerDriveCount ?? 0 },
+                (_, index) => drive("Shared drive " + (index + 1), 100, 20))];
             case "connect_saved_server":
               window.dirlumeDrive = args.segments;
               return { id: 8, address: "fixture", origin: "https://fixture", share: "fixture", listing: remoteListing(args.segments) };
@@ -171,10 +174,63 @@ try {
     await page.goto("http://dirlume.test/");
     await waitForPath("left", home);
     assert.equal(await button(page.locator(".topbar"), "Connect").count(), 0);
+    async function checkSourcePicker(side) {
+      const menu = sources(side);
+      await menu.getByRole("button", { name: "Collections", exact: true }).waitFor();
+      assert.deepEqual(await menu.getByRole("group", { name: "This computer", exact: true }).getByRole("button")
+        .evaluateAll((buttons) => buttons.map((button) => button.querySelector("span").textContent)), ["Home", "Downloads", "Recent", "Collections"]);
+      const noScroll = async () => {
+        const layout = await menu.evaluate((popup) => {
+          const { top, bottom, left, right } = popup.getBoundingClientRect();
+          const { clientHeight: viewportHeight, clientWidth: viewportWidth } = document.documentElement;
+          return { top, bottom, left, right, viewportHeight, viewportWidth, scrollHeight: popup.scrollHeight,
+            scrollWidth: popup.scrollWidth, height: popup.clientHeight, width: popup.clientWidth, overflow: getComputedStyle(popup).overflow };
+        });
+        assert.ok(layout.top >= 0 && layout.bottom <= layout.viewportHeight && layout.left >= 0 && layout.right <= layout.viewportWidth &&
+          layout.scrollHeight <= layout.height + 1 && layout.scrollWidth <= layout.width + 1 && layout.overflow === "clip", JSON.stringify(layout));
+      };
+      await noScroll();
+      await page.setViewportSize({ width: 990, height: 385 });
+      const next = button(menu, "Next page");
+      await next.waitFor();
+      await page.waitForFunction((side) => {
+        const popup = document.querySelector(`#${side}-pane .pane-source-popup`);
+        return popup && popup.getBoundingClientRect().bottom <= document.documentElement.clientHeight;
+      }, side);
+      const names = new Set();
+      for (;;) {
+        await noScroll();
+        const drives = await menu.getByRole("button", { name: /^Shared drive / }).evaluateAll((buttons) =>
+          buttons.map((button) => button.querySelector("span").textContent));
+        for (const drive of drives) names.add(drive);
+        if (await next.isDisabled()) break;
+        await next.click();
+      }
+      assert.deepEqual([...names], Array.from({ length: 22 }, (_, index) => "Shared drive " + (index + 1)));
+      await page.keyboard.press("PageUp");
+      assert.ok(await menu.getByRole("button", { name: /^Shared drive / }).count());
+      await page.keyboard.press("Escape");
+      await menu.waitFor({ state: "hidden" });
+      await page.setViewportSize({ width: 1400, height: 760 });
+    }
+    await page.evaluate(() => { window.fixturePickerDriveCount = 22; });
+    for (const side of ["left", "right"]) {
+      await files(side).press(sourceKey(side));
+      await checkSourcePicker(side);
+    }
+    await page.evaluate(() => { window.fixturePickerDriveCount = 0; });
+    async function revealSource(side, control) {
+      const nextPage = button(sources(side), "Next page");
+      await Promise.race([control.waitFor(), nextPage.waitFor()]);
+      while (!await control.isVisible() && await nextPage.isEnabled()) await nextPage.click();
+      await control.waitFor();
+      return control;
+    }
     async function openPairedDrive(drive) {
       await files("left").press("Alt+F1");
       const lan = sources("left").getByRole("group", { name: "Dirlume LAN", exact: true });
-      await lan.getByRole("group", { name: "Dirlume test PC", exact: true }).getByRole("button", { name: new RegExp(`^${drive}`) }).click();
+      const target = lan.getByRole("group", { name: "Dirlume test PC", exact: true }).getByRole("button", { name: new RegExp(`^${drive}`) });
+      await (await revealSource("left", target)).click();
       await page.waitForFunction((name) => window.dirlumeDrive?.[0] === name, drive);
     }
     const control = button(pane("left"), "Analyze space");
@@ -225,19 +281,39 @@ try {
     await openPairedDrive("Older disk");
     await control.getByText("Analyze space", { exact: true }).waitFor();
     assert.equal(await control.isEnabled(), true);
-    if (windows) {
-      await page.evaluate(() => { window.kswitcherAuthorizationDenied = true; });
+    {
+      await page.evaluate(() => {
+        window.kswitcherAuthorizationDenied = true;
+        window.fixturePickerError = true;
+      });
       await files("right").press("Alt+F2");
-      const kswitcher = sources("right").getByRole("group", { name: "KSwitcher LAN", exact: true });
-      await kswitcher.getByRole("status").filter({ hasText: "To browse KSwitcher computers" }).waitFor();
       const direct = sources("right").getByRole("group", { name: "Dirlume LAN", exact: true });
-      await direct.getByRole("group", { name: "Dirlume test PC", exact: true }).getByRole("button", { name: /^Full disk/ }).waitFor();
+      const notice = direct.getByRole("img", { name: "Could not connect to the file server.", exact: true });
+      await notice.waitFor();
+      assert.equal(await notice.locator("..").getByText("Dirlume test PC", { exact: true }).count(), 1);
+      assert.equal(await direct.getByText("Could not connect to the file server.", { exact: true }).count(), 0);
       assert.equal(await direct.getByText(/Trusted clients/).count(), 0);
+      await notice.focus();
+      await tooltip.getByText("Could not connect to the file server.", { exact: true }).waitFor();
+      if (windows) {
+        const kswitcher = sources("right").getByRole("group", { name: "KSwitcher LAN", exact: true });
+        const authorization = kswitcher.getByRole("img", { name: /To browse KSwitcher computers.*Trusted clients/ });
+        await authorization.waitFor();
+        assert.equal(await authorization.locator("..").getByText("KSwitcher LAN", { exact: true }).count(), 1);
+        assert.equal(await kswitcher.getByText(/Trusted clients/).count(), 0);
+        await authorization.hover();
+        await tooltip.getByText(/To browse KSwitcher computers.*Trusted clients/).waitFor();
+      }
       await page.keyboard.press("Escape");
-      await page.evaluate(() => { window.kswitcherAuthorizationDenied = false; });
+      await page.evaluate(() => {
+        window.kswitcherAuthorizationDenied = false;
+        window.fixturePickerError = false;
+      });
+    }
+    if (windows) {
       await files("right").press("Alt+F2");
       const lan = sources("right").getByRole("group", { name: "KSwitcher LAN", exact: true });
-      await lan.getByRole("group", { name: "Offline KSwitcher PC", exact: true }).getByText("Offline", { exact: true }).waitFor();
+      await lan.getByRole("group", { name: "Offline KSwitcher PC", exact: true }).getByRole("img", { name: "Offline", exact: true }).waitFor();
       await lan.getByRole("group", { name: "KSwitcher PC", exact: true }).getByRole("button", { name: /^C:.*Fixed/ }).click();
       await page.waitForFunction(() => window.kswitcherDrive === "C:\\");
       await files("right").getByRole("option", { name: /^note\.txt/ }).waitFor();
@@ -312,7 +388,7 @@ try {
     await button(options, "Done").click();
     await files("left").press("Alt+F1");
     const groupPeer = sources("left").getByRole("group", { name: "Group test PC", exact: true });
-    await groupPeer.getByRole("button", { name: /^Files/ }).click();
+    await (await revealSource("left", groupPeer.getByRole("button", { name: /^Files/ }))).click();
     await waitForPath("left", "/Files");
     assert.deepEqual(await page.evaluate(() => window.groupTarget), { peer: "group-peer", segments: ["Files"] });
     await files("left").press("F7");
@@ -712,7 +788,8 @@ try {
       await page.evaluate(() => { window.collectionKSwitcher = true; });
       await files("left").press("Alt+F1");
       const lan = sources("left").getByRole("group", { name: "KSwitcher LAN", exact: true });
-      await lan.getByRole("group", { name: "KSwitcher PC", exact: true }).getByRole("button", { name: /^C:.*Fixed/ }).click();
+      await (await revealSource("left", lan.getByRole("group", { name: "KSwitcher PC", exact: true })
+        .getByRole("button", { name: /^C:.*Fixed/ }))).click();
       await files("left").getByRole("option", { name: /^nested/ }).click();
       await files("left").press("F5");
       await button(addCollection, "Copy").click();

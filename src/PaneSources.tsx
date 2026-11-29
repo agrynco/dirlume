@@ -1,5 +1,5 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
-import { Activity, ChevronDown, Cloud, Clock3, Folder, HardDrive, LibraryBig, Server } from "lucide-react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Activity, ChevronDown, ChevronLeft, ChevronRight, Cloud, Clock3, Folder, HardDrive, Info, LibraryBig, Server, TriangleAlert } from "lucide-react";
 import { api, describeError, windowsClient, type ComputerDrive, type ConnectionSource, type QuickLocation } from "./api";
 import { Button } from "./Button";
 import { helpIsOpen } from "./contextHelp";
@@ -15,6 +15,19 @@ type RemoteDrive = { host: LanHost; drive: string };
 type LanComputer = { host: LanHost; drives?: ComputerDrive[]; error?: string };
 export type PaneSource = QuickLocation | RemoteDrive | ConnectionSource | "processes" | "recent" | "collections";
 const driveTypes = ["", "", "Removable", "Fixed", "Network", "Optical", "RAM disk"];
+const minimumRowHeight = 28;
+const focusableSource = "button:not(:disabled), [data-source-status]";
+
+type SourceRow = { key: string; content: ReactNode };
+type SourceBlock = { key: string; label?: string; rows: SourceRow[] };
+type SourceSection = { label: string; blocks: SourceBlock[] };
+
+function SourceStatus({ message, warning }: { message: string; warning?: boolean }) {
+  return <span className={warning ? "source-status source-warning" : "source-status"}
+    data-source-status role="img" tabIndex={0} aria-label={message} data-tooltip={message} data-tooltip-on-focus="true">
+    {warning ? <TriangleAlert aria-hidden="true" /> : <Info aria-hidden="true" />}
+  </span>;
+}
 
 export function PaneSources({ side, overlay, open, locations, shortcuts, onToggle, onClose, onPick }: {
   side: Side;
@@ -30,10 +43,30 @@ export function PaneSources({ side, overlay, open, locations, shortcuts, onToggl
   const popup = useRef<HTMLDivElement>(null);
   const [computers, setComputers] = useState<LanComputer[]>([]);
   const [kswitcherError, setKSwitcherError] = useState("");
+  const [metrics, setMetrics] = useState({ above: 0, below: 0, width: 320, row: minimumRowHeight });
+  const [page, setPage] = useState(0);
+  const pageFocus = useRef<"first" | "last">("first");
   const dismiss = useEffectEvent(() => onClose(false));
   useLayoutEffect(() => {
-    if (open) popup.current?.querySelector("button")?.focus();
-  }, [open]);
+    if (!open) return;
+    setPage(0);
+    pageFocus.current = "first";
+    function measure() {
+      const rect = box.current?.getBoundingClientRect();
+      const menu = popup.current;
+      if (!rect || !menu) return;
+      const row = Math.max(minimumRowHeight, Math.ceil(parseFloat(getComputedStyle(menu).fontSize) * 1.5));
+      const view = document.documentElement.clientHeight;
+      const next = { above: rect.top - 11, below: view - rect.bottom - 11, width: Math.max(1, Math.min(350, rect.right - 6)), row };
+      setMetrics((current) => current.above === next.above && current.below === next.below && current.width === next.width &&
+        current.row === next.row ? current : next);
+    }
+    measure();
+    const observer = new ResizeObserver(measure);
+    if (box.current) observer.observe(box.current);
+    window.addEventListener("resize", measure);
+    return () => { observer.disconnect(); window.removeEventListener("resize", measure); };
+  }, [open, overlay]);
   useEffect(() => {
     if (!open) return;
     let current = true;
@@ -120,22 +153,94 @@ export function PaneSources({ side, overlay, open, locations, shortcuts, onToggl
   const firstDrive = folders.findIndex(({ value }) => driveSourceCommand(value));
   const recentIndex = downloads >= 0 ? downloads + 1 : firstDrive >= 0 ? firstDrive : folders.length;
   const collections = { label: t("Collections"), bindings: shortcuts.collectionsSources, Icon: LibraryBig, value: "collections" } as const;
-  const folderSources = [...folders.slice(0, recentIndex), recent, collections, ...folders.slice(recentIndex)];
+  const folderSources = [...folders.slice(0, recentIndex), recent, ...folders.slice(recentIndex), collections];
   const kswitcherStatus = kswitcherError === "Authorize this executable in KSwitcher → Computers → Trusted clients."
     ? t("To browse KSwitcher computers, add Dirlume.exe under KSwitcher → Computers → Trusted clients.")
     : errorText(kswitcherError);
-  function sourceButton({ label, bindings, Icon, value }: (typeof sources)[number] | (typeof folderSources)[number]) {
+  function sourceRow({ label, bindings, Icon, value }: (typeof sources)[number] | (typeof folderSources)[number]): SourceRow {
     const path = typeof value === "object" ? value.path : undefined;
-    return <Button key={path ?? label} tooltip={path} shortcut={showShortcut(bindings[0])} onClick={() => onPick(value)}>
-      <Icon /> <span>{label}</span>{bindings.length > 0 && <kbd aria-hidden="true">{showShortcut(bindings[0])}</kbd>}
-    </Button>;
+    return { key: path ?? label, content: <Button tooltip={path} shortcut={showShortcut(bindings[0])} onClick={() => onPick(value)}>
+      <Icon aria-hidden="true" /><span>{label}</span>{bindings.length > 0 && <kbd aria-hidden="true">{showShortcut(bindings[0])}</kbd>}
+    </Button> };
   }
+
+  const local = t("This computer");
+  const sections: SourceSection[] = [
+    { label: local, blocks: [{ key: "local", rows: [
+      { key: "local-heading", content: <strong className="source-row-heading">{local}</strong> },
+      ...folderSources.map(sourceRow),
+    ] }] },
+    { label: t("Sources"), blocks: [{ key: "sources", rows: sources.map(sourceRow) }] },
+  ];
+  for (const kind of ["dirlume", "kswitcher"] as const) {
+    const hosts = computers.filter(({ host }) => host.kind === kind || kind === "dirlume" && host.kind === "group");
+    const notice = kind === "kswitcher" ? kswitcherStatus : "";
+    if (!hosts.length && !notice) continue;
+    const label = t(kind === "dirlume" ? "Dirlume LAN" : "KSwitcher LAN");
+    const heading = <strong className="source-row-heading"><span>{label}</span>{notice && <SourceStatus message={notice} warning />}</strong>;
+    sections.push({ label, blocks: [
+      { key: kind, rows: [{ key: "heading", content: heading }] },
+      ...hosts.map(({ host, drives, error }): SourceBlock => {
+        const offline = "online" in host && host.online === false;
+        const status = offline ? t("Offline") : error ? errorText(error) : !drives ? t("Loading drives…") : !drives.length ? t("No drives.") : "";
+        return { key: host.kind + host.id, label: host.name, rows: [
+          { key: "computer", content: <div className="source-row-heading source-computer-name">
+            <span>{host.name}</span>{status && <SourceStatus message={status} warning={offline || !!error} />}
+          </div> },
+          ...(!status ? drives ?? [] : []).map(({ name, type, total, available }) => ({ key: name,
+            content: <Button type="button" className="source-computer-drive" onClick={() => onPick({ host, drive: name })}>
+              <HardDrive aria-hidden="true" /><span>{name}</span>
+              {type != null && driveTypes[type] && <small>{t(driveTypes[type])}</small>}
+              {total !== null && total > 0 && available !== null && <small>{t("{0} free of {1}", formatSize(available), formatSize(total))}</small>}
+            </Button>,
+          })),
+        ] };
+      }),
+    ] });
+  }
+  const rowCount = sections.reduce((count, section) => count + section.blocks.reduce((count, block) => count + block.rows.length, 0), 0);
+  const opensAbove = rowCount * metrics.row + 10 > metrics.below && metrics.above > metrics.below;
+  const visibleRows = Math.max(3, Math.floor(((opensAbove ? metrics.above : metrics.below) - 10) / metrics.row));
+  const pageSize = rowCount > visibleRows ? visibleRows - 2 : visibleRows;
+  const totalPages = Math.max(1, Math.ceil(rowCount / pageSize));
+  const currentPage = Math.min(page, totalPages - 1);
+  const start = currentPage * pageSize;
+  let seen = 0;
+  let continued = "";
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const sources = [...(popup.current?.querySelectorAll<HTMLElement>(focusableSource) ?? [])]
+      .filter((element) => !element.closest(".source-pages"));
+    ((pageFocus.current === "last" ? sources.at(-1) : sources[0]) ?? popup.current)?.focus({ preventScroll: true });
+  }, [open, currentPage, pageSize]);
+
+  function changePage(direction: number) {
+    pageFocus.current = direction < 0 ? "last" : "first";
+    setPage((currentPage + direction + totalPages) % totalPages);
+  }
+
+  const visibleSections = sections.map(({ label, blocks }) => {
+    const children = blocks.map((block) => {
+      const offset = Math.max(0, start - seen);
+      const stop = Math.min(block.rows.length, start + pageSize - seen);
+      if (currentPage > 0 && seen <= start && seen + block.rows.length > start && (offset > 0 || block.key === "sources")) {
+        continued = block.label ?? label;
+      }
+      seen += block.rows.length;
+      if (stop <= offset) return null;
+      const rows = block.rows.slice(offset, stop).map(({ key, content }) => <div className="source-picker-row" key={key}>{content}</div>);
+      return <div key={block.key} role={block.label ? "group" : undefined} aria-label={block.label}>{rows}</div>;
+    });
+    return children.some(Boolean) && <div className="source-picker-section" key={label} role="group" aria-label={label}>{children}</div>;
+  });
 
   return <div className="location-menu" data-overlay={overlay ? side : undefined} data-help-side={side} data-help-topic="paneSources" ref={box}>
     {!overlay && <Button className="icon-button location-trigger"
       aria-label={t(side === "left" ? "Locations for left pane" : "Locations for right pane")}
       aria-expanded={open} onClick={onToggle}><HardDrive /><ChevronDown /></Button>}
-    {open && <div className="location-popup" ref={popup} role="group"
+    {open && <div className="location-popup pane-source-popup" ref={popup} role="group" tabIndex={-1} data-above={opensAbove || undefined}
+      style={{ "--source-row-height": metrics.row + "px", minWidth: Math.min(180, metrics.width), maxWidth: metrics.width } as CSSProperties}
       aria-label={t(side === "left" ? "Left pane sources" : "Right pane sources")} onKeyDown={(event) => {
       if (event.defaultPrevented || event.nativeEvent.isComposing) return;
       const shortcut = eventShortcut(event);
@@ -148,44 +253,35 @@ export function PaneSources({ side, overlay, open, locations, shortcuts, onToggl
         event.preventDefault();
         event.stopPropagation();
         onClose(true);
+      } else if ((event.key === "PageUp" || event.key === "PageDown") && totalPages > 1) {
+        event.preventDefault();
+        event.stopPropagation();
+        changePage(event.key === "PageUp" ? -1 : 1);
       } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
         event.preventDefault();
         event.stopPropagation();
-        const buttons = [...event.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
-        const current = buttons.indexOf(document.activeElement as HTMLButtonElement);
+        const buttons = [...event.currentTarget.querySelectorAll<HTMLElement>(focusableSource)]
+          .filter((element) => !element.closest(".source-pages"));
+        const current = buttons.indexOf(document.activeElement as HTMLElement);
         const direction = event.key === "ArrowUp" ? -1 : 1;
-        const next = current < 0 ? (direction > 0 ? 0 : buttons.length - 1) : (current + direction + buttons.length) % buttons.length;
-        buttons[next]?.focus();
+        if (current >= 0 && !buttons[current + direction] && totalPages > 1) changePage(direction);
+        else {
+          const next = current < 0 ? (direction > 0 ? 0 : buttons.length - 1) : (current + direction + buttons.length) % buttons.length;
+          buttons[next]?.focus({ preventScroll: true });
+        }
       }
     }}>
-      <div className="lan-sources" role="group" aria-label={t("This computer")}>
-        <strong>{t("This computer")}</strong>
-        {folderSources.map(sourceButton)}
-      </div>
-      <div className="location-source-group" role="group" aria-label={t("Sources")}>{sources.map(sourceButton)}</div>
-      {(["dirlume", "kswitcher"] as const).map((kind) => {
-        const hosts = computers.filter(({ host }) => host.kind === kind || kind === "dirlume" && host.kind === "group");
-        const status = kind === "kswitcher" && kswitcherStatus;
-        if (!hosts.length && !status) return null;
-        const heading = t(kind === "dirlume" ? "Dirlume LAN" : "KSwitcher LAN");
-        return <div key={kind} className="location-source-group lan-sources" role="group" aria-label={heading}>
-          <strong>{heading}</strong>
-          {status && <p role="status">{status}</p>}
-          {hosts.map(({ host, drives, error }) =>
-            <div key={host.kind + host.id} role="group" aria-label={host.name}>
-              <span>{host.name}</span>
-              {"online" in host && host.online === false ? <p>{t("Offline")}</p> :
-                error ? <p role="status">{errorText(error)}</p> :
-                !drives ? <p role="status">{t("Loading drives…")}</p> :
-                drives.length === 0 ? <p>{t("No drives.")}</p> : drives.map(({ name, type, total, available }) =>
-                  <Button key={name} type="button" onClick={() => onPick({ host, drive: name })}>
-                    <HardDrive /> <span>{name}</span>
-                    {type != null && driveTypes[type] && <small>{t(driveTypes[type])}</small>}
-                    {total !== null && total > 0 && available !== null && <small>{t("{0} free of {1}", formatSize(available), formatSize(total))}</small>}
-                  </Button>)}
-            </div>)}
-        </div>;
-      })}
+      {continued && <div className="source-picker-row"><strong className="source-row-heading">{continued}</strong></div>}
+      {visibleSections}
+      {totalPages > 1 && <div className="source-pages">
+        <Button className="icon-button" aria-label={t("Previous page")} disabled={currentPage === 0} onClick={() => changePage(-1)}>
+          <ChevronLeft aria-hidden="true" />
+        </Button>
+        <span aria-live="polite">{t("Page {0} of {1}", currentPage + 1, totalPages)}</span>
+        <Button className="icon-button" aria-label={t("Next page")} disabled={currentPage === totalPages - 1} onClick={() => changePage(1)}>
+          <ChevronRight aria-hidden="true" />
+        </Button>
+      </div>}
     </div>}
   </div>;
 }
