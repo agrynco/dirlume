@@ -166,7 +166,7 @@ export const commands = {
   cancelText: { label: "Exit the viewer or editor", key: "Escape" },
   documentBack: { label: "Markdown back", key: "Alt+ArrowLeft" },
   documentForward: { label: "Markdown forward", key: "Alt+ArrowRight" },
-  documentSearch: { label: "Search rendered Markdown", key: `${documentModifier}+F` },
+  documentSearch: { label: "Search in document", key: `${documentModifier}+F` },
   documentCopy: { label: "Copy document selection", key: `${documentModifier}+C` },
   documentSelectAll: { label: "Select all document text", key: `${documentModifier}+A` },
   documentUndo: { label: "Undo text edit", key: `${documentModifier}+Z` },

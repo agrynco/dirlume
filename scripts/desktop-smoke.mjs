@@ -48,6 +48,7 @@ import { testStoppedTransfer } from "./transfer-retry-smoke.mjs";
 import { testNativeQuickView } from "./quick-view-smoke.mjs";
 import { testNativeOptionalStatusBar } from "./status-bar-smoke.mjs";
 import { verifyFindResultsContext } from "./find-results-context-smoke.mjs";
+import { testContinuousLargeText } from "./large-text-navigation-smoke.mjs";
 import { appendDiagnosticFixture, checkDiagnosticLog } from "./diagnostic-log-smoke.mjs";
 import { checkResizeMarker, closeToolWindow, keepSuggestedColorSchemeName, openOptionsWindow, testMarkdownOptionsDismissal } from "./tool-window-smoke.mjs";
 
@@ -2520,6 +2521,8 @@ try {
     });
   }
   await testDirectComputerPairing(page);
+  await navigate("left", src);
+  await testContinuousLargeText(page, src);
   await exitDesktop(page);
   console.log("Verified the main menu, keyboard navigation, focus restoration, Help, About, and update action.");
   console.log("Verified copy progress, multiple selection, move, file creation, editing, deletion, appearance persistence, keyboard shortcuts, the command line, and remote transfers.");
