@@ -1,12 +1,13 @@
 import { t } from "./i18n";
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import { cursorDocEnd, cursorDocStart, defaultKeymap, history, historyKeymap, redo, redoDepth, selectAll, undo, undoDepth } from "@codemirror/commands";
-import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { HighlightStyle, syntaxHighlighting, unfoldAll } from "@codemirror/language";
 import { Annotation, Compartment, EditorState, Prec, Transaction, type ChangeSet } from "@codemirror/state";
 import { drawSelection, EditorView, gutter, GutterMarker, highlightActiveLine, highlightWhitespace, keymap, lineNumbers, type Command } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import type { NamedFile } from "./api";
 import { detectLanguage, languageChoices } from "./syntaxCatalog";
+import { sourceFolding } from "./syntaxFolding";
 import { lineFingerprint, type LineBookmarkJump, type BookmarkResult } from "./fileBookmarks";
 import { bindingMatches, defaultTextTabWidth, eventShortcut, type Bindings } from "./preferences";
 
@@ -15,10 +16,10 @@ type IndentationShortcuts = Pick<Bindings, "documentInsertTab" | "documentOutden
 const palette = syntaxHighlighting(HighlightStyle.define([
   { tag: [tags.comment, tags.docComment], class: "syntax-comment" },
   { tag: [tags.keyword, tags.controlKeyword, tags.operatorKeyword, tags.definitionKeyword, tags.modifier], class: "syntax-keyword" },
-  { tag: [tags.string, tags.special(tags.string), tags.regexp, tags.escape], class: "syntax-string" },
+  { tag: [tags.string, tags.special(tags.string), tags.attributeValue, tags.regexp, tags.escape], class: "syntax-string" },
   { tag: [tags.number, tags.bool, tags.null, tags.atom], class: "syntax-number" },
   { tag: [tags.typeName, tags.className, tags.tagName, tags.heading], class: "syntax-type" },
-  { tag: [tags.propertyName, tags.attributeName, tags.function(tags.variableName)], class: "syntax-property" },
+  { tag: [tags.propertyName, tags.attributeName, tags.function(tags.variableName), tags.standard(tags.variableName)], class: "syntax-property" },
   { tag: tags.invalid, class: "syntax-invalid" },
 ]));
 const externalEdit = Annotation.define<boolean>();
@@ -79,7 +80,7 @@ function visibleBookmarkLine(view: EditorView) {
 export default function CodeSurface({ file, editing, locked, active, fontSize, readingWidth, value, onChange, indentationShortcuts,
   textTabWidth = defaultTextTabWidth, showTextWhitespace = false,
   ref, syntaxOverride = "auto", onSyntaxInfo, onSourceStatus, bookmarkLines, onBookmarkLine, bookmarkJump, onBookmarkResult,
-  firstLine = 1, onEditorView, showSearchSelection = false }: {
+  firstLine = 1, onEditorView, showSearchSelection = false, allowFolding = false, pageStart, partialEnd = false }: {
   file: NamedFile;
   editing: boolean;
   locked: boolean;
@@ -102,6 +103,9 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
   firstLine?: number;
   onEditorView?: (view: EditorView | null) => void;
   showSearchSelection?: boolean;
+  allowFolding?: boolean;
+  pageStart?: number;
+  partialEnd?: boolean;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
@@ -115,6 +119,7 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
   const searchSelectionSlot = useMemo(() => new Compartment(), []);
   const whitespaceSlot = useMemo(() => new Compartment(), []);
   const jumped = useRef<number | undefined>(undefined);
+  const previousPageStart = useRef(pageStart);
   const fileName = file.name;
   const label = t(editing ? "Edit {0}" : "View {0}", fileName);
   const [unavailable, setUnavailable] = useState(false);
@@ -222,6 +227,10 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
   useEffect(() => {
     const view = editor.current;
     if (!view) return;
+    if (pageStart !== previousPageStart.current) {
+      previousPageStart.current = pageStart;
+      unfoldAll(view);
+    }
     const current = view.state.doc.toString();
     if (current === value) return;
 
@@ -237,7 +246,7 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
       changes: { from, to: oldEnd, insert: value.slice(from, newEnd) },
       annotations: [externalEdit.of(true), Transaction.addToHistory.of(false)],
     });
-  }, [value]);
+  }, [value, pageStart]);
 
   useEffect(() => {
     editor.current?.dispatch({ effects: bookmarkSlot.reconfigure(bookmarkLines ? gutter({
@@ -293,11 +302,19 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
     setUnavailable(false);
     view.dispatch({ effects: languageSlot.reconfigure([]) });
     void language?.load().then(
-      (support) => { if (!canceled) view.dispatch({ effects: languageSlot.reconfigure(support) }); },
+      (support) => {
+        if (canceled) return;
+        const variables = language.name === "Shell" ? syntaxHighlighting(HighlightStyle.define([
+          { tag: tags.variableName, class: "syntax-property" },
+        ], { scope: support.language })) : [];
+        view.dispatch({ effects: languageSlot.reconfigure([
+          allowFolding ? sourceFolding(support, partialEnd) : support, variables,
+        ]) });
+      },
       () => { if (!canceled) setUnavailable(true); },
     );
     return () => { canceled = true; };
-  }, [editing, fileName, language, languageSlot, managed]);
+  }, [editing, fileName, language, languageSlot, managed, allowFolding, partialEnd]);
 
   return <div className="code-surface" ref={container} />;
 }

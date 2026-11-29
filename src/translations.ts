@@ -1,5 +1,7 @@
 // English message keys also serve as the default text. The translations are Ukrainian and Russian.
 export const translations: Readonly<Record<string, readonly [uk: string, ru: string]>> = {
+  "Collapse code block": ["Згорнути блок коду", "Свернуть блок кода"],
+  "Expand code block": ["Розгорнути блок коду", "Развернуть блок кода"],
   "Choose a collection folder": ["Виберіть папку колекції", "Выберите папку коллекции"],
   "New collection…": ["Нова колекція…", "Новая коллекция…"],
   "Remove {0} from Collections?": ["Видалити {0} з колекцій?", "Удалить {0} из коллекций?"],

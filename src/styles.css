@@ -2214,6 +2214,20 @@ button.color-swatch {
 .code-surface .cm-editor { height: 100%; }
 .code-surface .cm-scroller { font: inherit; }
 .code-surface .cm-gutters { background: var(--document-gutter, var(--raised)); color: var(--muted); border-color: var(--line); }
+.code-surface .cm-foldGutter .source-fold-marker {
+  display: inline-block;
+  min-width: 1.5ch;
+  text-align: center;
+  color: var(--muted);
+  cursor: pointer;
+}
+.code-surface .cm-foldGutter .source-fold-marker:hover { color: var(--accent); }
+.code-surface .cm-foldPlaceholder {
+  padding-inline: .25em;
+  background: var(--hover);
+  border-color: var(--line);
+  color: var(--text-ink);
+}
 .code-surface .cm-lineNumbers .cm-gutterElement { padding-inline-end: .6em; }
 .code-surface .cm-activeLineGutter { background: var(--panel-selection); color: var(--panel-selected-ink); }
 .code-surface .cm-content {
