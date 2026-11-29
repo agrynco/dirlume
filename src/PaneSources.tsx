@@ -232,7 +232,7 @@ export function PaneSources({ side, overlay, open, locations, shortcuts, onToggl
       const rows = block.rows.slice(offset, stop).map(({ key, content }) => <div className="source-picker-row" key={key}>{content}</div>);
       return <div key={block.key} role={block.label ? "group" : undefined} aria-label={block.label}>{rows}</div>;
     });
-    return children.some(Boolean) && <div className="source-picker-section" key={label} role="group" aria-label={label}>{children}</div>;
+    return children.some(Boolean) && <div className="location-source-group" key={label} role="group" aria-label={label}>{children}</div>;
   });
 
   return <div className="location-menu" data-overlay={overlay ? side : undefined} data-help-side={side} data-help-topic="paneSources" ref={box}>
