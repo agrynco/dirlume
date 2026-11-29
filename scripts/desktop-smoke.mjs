@@ -1967,7 +1967,9 @@ try {
   assert.equal(await panePath("right"), dst);
   await page.getByRole("listbox", { name: "left files", exact: true }).getByRole("option", { name: /^guide.md/, selected: true }).waitFor();
   await showOptions();
-  assert.equal(await optionsDialog.getByRole("button", { name: "Text tools", exact: true }).getAttribute("aria-pressed"), "true");
+  await optionsDialog.getByRole("button", { name: "Computers", exact: true, pressed: true }).waitFor();
+  const appearanceSection = optionsDialog.getByRole("button", { name: "Appearance", exact: true });
+  if (await appearanceSection.getAttribute("aria-expanded") !== "true") await appearanceSection.click();
   await optionsDialog.getByRole("button", { name: "View font sizes", exact: true }).click();
   assert.equal(await optionsDialog.getByRole("spinbutton", { name: "Markdown reading view font size" }).inputValue(), String(enlargedMarkdown));
   assert.equal(await optionsDialog.getByRole("spinbutton", { name: "Hexadecimal view font size" }).inputValue(), String(enlargedHexFont));

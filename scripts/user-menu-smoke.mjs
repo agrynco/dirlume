@@ -150,6 +150,7 @@ try {
   await name().fill("Personal command");
   await shell().fill("pwd");
   const insert = page.getByRole("combobox", { name: "Insert value" });
+  await insert.focus();
   await insert.selectOption("activeFolder");
   const commandWithToken = await shell().inputValue();
   const token = "{{activeFolder}}";
