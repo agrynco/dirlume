@@ -1,0 +1,6 @@
+{
+  "version": "0.1.53",
+  "highlights": [
+    "Reopen mounted SMB shares on macOS from either pane, including shares already open in Finder."
+  ]
+}
