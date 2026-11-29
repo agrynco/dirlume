@@ -85,14 +85,17 @@ export function Dialog({ title, children, footer, headingActions, onClose, onKey
         return;
       }
       const afterClose = document.activeElement;
+      const availableOpener = () => focused instanceof HTMLElement && focused.isConnected && focused.getClientRects().length &&
+        !focused.closest("[inert], [hidden], :disabled") ? focused : null;
+      const hadOpener = availableOpener() !== null;
       requestAnimationFrame(() => {
         if (document.querySelector("dialog[data-context-help]")) return;
-        const opener = focused instanceof HTMLElement && focused.isConnected && focused.getClientRects().length &&
-          !focused.closest("[inert], [hidden], :disabled") ? focused : null;
+        const opener = availableOpener();
         const scope = container?.isConnected ? container : null;
         const fallback = opener ? null : scope?.querySelector<HTMLElement>("[data-help-return]");
         const active = document.activeElement;
-        if (!fallback && active !== afterClose && active !== document.body && active?.isConnected) return;
+        // When the opener survived closing Help, a subsequent action can intentionally move focus.
+        if ((hadOpener || !fallback) && active !== afterClose && active !== document.body && active?.isConnected) return;
         const target = opener ?? fallback ?? scope?.querySelector<HTMLElement>("[tabindex=\"0\"], button:enabled");
         target?.focus({ preventScroll: true });
       });
