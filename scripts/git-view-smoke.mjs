@@ -1308,6 +1308,7 @@ try {
     sessionStorage.removeItem("git-file-context-fixture");
     sessionStorage.setItem("git-collection-fixture", "yes");
   });
+  const gitShortcut = await page.evaluate(() => /Macintosh/.test(navigator.userAgent) ? "Meta+Shift+g" : "Control+Shift+g");
   for (const collectionSide of ["left", "right"]) {
     await page.reload();
     const repoSide = collectionSide === "left" ? "right" : "left";
@@ -1327,7 +1328,7 @@ try {
     for (const openGit of [
       () => git.click(),
       async () => (await openMainMenu(page, "Commands")).getByRole("menuitemradio", { name: "Git View", exact: true }).click(),
-      () => repoList.press("Control+Shift+g"),
+      () => repoList.press(gitShortcut),
     ]) {
       await openGit();
       await branches.and(page.locator(`.git-pane-${repoSide}`)).waitFor();
@@ -1346,7 +1347,7 @@ try {
   const outsideCommands = await openMainMenu(page, "Commands");
   assert.equal(await outsideCommands.getByRole("menuitemradio", { name: "Git View", exact: true }).isDisabled(), true);
   await page.keyboard.press("Escape");
-  await right.press("Control+Shift+g");
+  await right.press(gitShortcut);
   assert.deepEqual(await page.evaluate(() => window.gitEvents), []);
   await pickSource(await openSourcePicker(page, "right"), "Downloads");
   await right.getByRole("option", { name: /^note\.txt/ }).click();
