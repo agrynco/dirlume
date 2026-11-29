@@ -3,6 +3,7 @@ import { api, describeError, type ComputerSharing, type LanGroupStatus, type Sav
 import { Button } from "./Button";
 import { errorText, t } from "./i18n";
 import { RemoveConnectionDialog } from "./SavedConnectionDialog";
+import { LanPairingSettings } from "./LanPairing";
 import { readRemoteProfiles, saveRemoteConnection } from "./savedConnections";
 
 export function ComputersSettings() {
@@ -122,6 +123,7 @@ export function ComputersSettings() {
 
   return <div className="dialog-body settings-general">
     {name && <div className="setting"><span>{t("This computer")}</span><strong>{name}</strong></div>}
+    <LanPairingSettings />
     <fieldset disabled={working || !group}>
       <legend>{t("Dirlume LAN group")}</legend>
       {groupActive ? <>

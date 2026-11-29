@@ -91,6 +91,8 @@ impl Identity {
 struct Share {
     roots: ShareRoots,
     authorization: String,
+    #[cfg(feature = "desktop")]
+    paired: Option<Arc<crate::lan_pairing::PairAccess>>,
     writable: Option<Arc<std::sync::atomic::AtomicBool>>,
     lan_writes: std::sync::Mutex<()>,
     lan_uploads: lan_upload::Uploads,
@@ -134,6 +136,15 @@ impl Share {
 
     fn authorize(&self, headers: &HeaderMap) -> std::result::Result<(), StatusCode> {
         match headers.get(header::AUTHORIZATION) {
+            #[cfg(feature = "desktop")]
+            Some(value)
+                if self
+                    .paired
+                    .as_ref()
+                    .is_some_and(|paired| paired.authorizes(value.as_bytes())) =>
+            {
+                Ok(())
+            }
             Some(value) if bool::from(value.as_bytes().ct_eq(self.authorization.as_bytes())) => {
                 Ok(())
             }
@@ -401,6 +412,8 @@ fn make_share(root: &Path, token: &str, allow_write: bool) -> io::Result<Arc<Sha
     Ok(Arc::new(Share {
         roots: ShareRoots::Folder(Arc::new(Dir::open_ambient_dir(root, ambient_authority())?)),
         authorization: format!("Bearer {token}"),
+        #[cfg(feature = "desktop")]
+        paired: None,
         writable: allow_write.then(|| Arc::new(std::sync::atomic::AtomicBool::new(true))),
         lan_writes: std::sync::Mutex::new(()),
         lan_uploads: lan_upload::Uploads::default(),
@@ -489,7 +502,7 @@ impl DesktopServer {
     #[cfg(test)]
     pub(crate) async fn start(root: &Path, ip: std::net::IpAddr) -> Result<Self> {
         let roots = ShareRoots::Folder(Arc::new(Dir::open_ambient_dir(root, ambient_authority())?));
-        Self::start_with_roots(roots, ip, None).await
+        Self::start_with_roots(roots, ip, None, None, Router::new()).await
     }
 
     pub(crate) async fn start_computer(
@@ -512,7 +525,23 @@ impl DesktopServer {
         if spawn_blocking(move || available_computer_locations(&initial).is_empty()).await? {
             return Err("There are no accessible local drives.".into());
         }
-        Self::start_with_roots(ShareRoots::Computer(roots), ip, group).await
+        Self::start_with_roots(ShareRoots::Computer(roots), ip, group, None, Router::new()).await
+    }
+
+    pub(crate) async fn start_pairing(
+        locations: impl Fn() -> Vec<(String, PathBuf)> + Send + Sync + 'static,
+        ip: std::net::IpAddr,
+        paired: Arc<crate::lan_pairing::PairAccess>,
+        routes: Router,
+    ) -> Result<Self> {
+        Self::start_with_roots(
+            ShareRoots::Computer(Arc::new(locations)),
+            ip,
+            None,
+            Some(paired),
+            routes,
+        )
+        .await
     }
 
     async fn start_with_roots(
@@ -522,6 +551,8 @@ impl DesktopServer {
             &crate::lan_group::GroupKey,
             Arc<std::sync::atomic::AtomicBool>,
         )>,
+        paired: Option<Arc<crate::lan_pairing::PairAccess>>,
+        routes: Router,
     ) -> Result<Self> {
         let listener = std::net::TcpListener::bind(SocketAddr::new(ip, 0))?;
         listener.set_nonblocking(true)?;
@@ -530,10 +561,14 @@ impl DesktopServer {
         if let Some((key, _)) = &group {
             identity.invitation.token = key.bearer(&identity.invitation.certificate);
         }
+        let writable = group
+            .map(|(_, writable)| writable)
+            .or_else(|| paired.as_ref().map(|access| Arc::clone(&access.writable)));
         let share = Arc::new(Share {
             roots,
             authorization: format!("Bearer {}", identity.invitation.token),
-            writable: group.map(|(_, writable)| writable),
+            paired,
+            writable,
             lan_writes: std::sync::Mutex::new(()),
             lan_uploads: lan_upload::Uploads::default(),
         });
@@ -548,7 +583,7 @@ impl DesktopServer {
             invitation,
             address: address.to_string(),
             shutdown,
-            task: tokio::spawn(server.serve(router(share).into_make_service())),
+            task: tokio::spawn(server.serve(router(share).merge(routes).into_make_service())),
         };
         match tokio::time::timeout(
             std::time::Duration::from_secs(5),

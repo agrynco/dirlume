@@ -40,6 +40,8 @@ mod image_edit;
 mod kswitcher_lan;
 #[cfg(feature = "desktop")]
 mod lan_group;
+#[cfg(feature = "desktop")]
+mod lan_pairing;
 mod local;
 #[cfg(feature = "desktop")]
 mod local_transfer;
