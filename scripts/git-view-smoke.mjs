@@ -19,6 +19,7 @@ try {
     const cloned = windows ? "C:\\cloned repo ł" : "/cloned repo ł";
     const file = { name: "note.txt", directory: false, link: false, hidden: false, size: 1, modified: null };
     const fileContextFixture = sessionStorage.getItem("git-file-context-fixture") === "yes";
+    if (sessionStorage.getItem("git-collection-fixture") === "yes") localStorage.removeItem("dirlume.workspace.v1");
     const hash = (value) => value.repeat(40);
     const commit = (value, subject) => ({
       subject, hash: hash(value), shortHash: value.repeat(7), author: "Fixture Author", date: "2026-11-21T01:00:00Z",
@@ -1290,7 +1291,45 @@ try {
     assert.deepEqual(await page.evaluate(() => window.nativeFileMenus.map(({ name }) => name)), ["note.txt", "outside.txt"]);
     assert.equal(await fileActions.count(), 0);
   } else await fileActions.waitFor();
-  console.log("Verified Git View, file context actions, paged history, commit details, shortcut customization, and pane restoration.");
+  await page.evaluate(() => {
+    localStorage.setItem("dirlume.collections.v1", JSON.stringify([
+      { kind: "folder", id: "delivery", name: "Delivery", children: [
+        { kind: "folder", id: "notes", name: "Notes", children: [] },
+      ] },
+    ]));
+    sessionStorage.removeItem("git-file-context-fixture");
+    sessionStorage.setItem("git-collection-fixture", "yes");
+  });
+  for (const collectionSide of ["left", "right"]) {
+    await page.reload();
+    const repoSide = collectionSide === "left" ? "right" : "left";
+    const collectionList = page.locator(`#${collectionSide}-files`);
+    const repoList = page.locator(`#${repoSide}-files`);
+    const sources = page.getByRole("group", { name: `${collectionSide === "left" ? "Left" : "Right"} pane sources` });
+    await collectionList.getByRole("option", { name: /^note\.txt/ }).waitFor();
+    await collectionList.press(collectionSide === "left" ? "Alt+F1" : "Alt+F2");
+    await button(sources, "Collections").click();
+    await collectionList.getByRole("option", { name: /^Delivery/ }).dblclick();
+    const folder = collectionList.getByRole("option", { name: /^Notes/ });
+    await folder.click();
+    assert.equal(await git.isDisabled(), true);
+    const collectionSelection = await collectionList.getAttribute("aria-activedescendant");
+    assert.ok(collectionSelection);
+    await repoList.getByRole("option", { name: /^note\.txt/ }).click();
+    for (const openGit of [
+      () => git.click(),
+      async () => (await openMainMenu(page, "Commands")).getByRole("menuitemradio", { name: "Git View", exact: true }).click(),
+      () => repoList.press("Control+Shift+g"),
+    ]) {
+      await openGit();
+      await branches.and(page.locator(`.git-pane-${repoSide}`)).waitFor();
+      await git.click();
+      await page.waitForFunction((side) => document.activeElement?.id === `${side}-files`, repoSide);
+      assert.equal(await folder.isVisible(), true);
+      assert.equal(await collectionList.getAttribute("aria-activedescendant"), collectionSelection);
+    }
+  }
+  console.log("Verified Git View, file context actions, paged history, commit details, shortcut customization, and pane restoration with collections.");
 } finally {
   await browser.close();
 }
