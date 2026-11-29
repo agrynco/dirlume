@@ -1287,7 +1287,9 @@ try {
   await outside.click({ button: "right" });
   await page.waitForFunction(() => window.fileContextRequest?.name === "outside.txt");
   await fileActions.waitFor();
-  assert.equal(await gitTrigger.count(), 0);
+  await gitTrigger.hover();
+  await gitActions.waitFor();
+  assert.deepEqual(await gitActions.getByRole("menuitem").allTextContents(), ["Git Changes"]);
   assert.equal(await page.evaluate(() => window.nativeFileMenus?.length ?? 0), windowsClient ? 1 : 0);
   await page.keyboard.press("Escape");
   await outside.hover();

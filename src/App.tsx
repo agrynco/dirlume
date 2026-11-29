@@ -26,6 +26,7 @@ import { googleDriveSignInRequired, retiredKSwitcherLan, smbLocation, uncParts, 
 import { isLanGroupPlace, isWritableServerPlace, supportsFileTree, type TreePlace, type WritableServerPlace } from "./api";
 import type { GitFileContext, GitFileLaunch } from "./api";
 import { GitPaneInspection, type GitPaneTarget } from "./GitPaneInspection";
+import { GitChangesPane } from "./GitChangesPane";
 import { gitPanePath, useGitPane, type GitPaneAction } from "./gitPane";
 import { canAnalyze, scanSpace, spaceRelativePath, type SpaceItemCommand, type SpaceLocalItem, type SpacePlace } from "./spaceScan";
 import { useSudoFolderScan } from "./useSudoFolderScan";
@@ -355,6 +356,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const folderScanSudo = useSudoFolderScan();
   const treeBrowseSudo = useSudoFolderScan("browse");
   const [gitView, setGitView] = useState<{ side: Side; source: Side; path: string; file?: GitFileLaunch; terminal?: { path: string; request: number } } | null>(null);
+  const [gitChanges, setGitChanges] = useState<{ source: Side; path: string } | null>(null);
+  const gitChangesSide = gitChanges ? opposite(gitChanges.source) : null;
   const [gitRefresh, setGitRefresh] = useState(0);
   const [swappedPanes, setSwappedPanes] = useState(false);
   const [environmentPanels, setEnvironmentPanels] = useState<Record<Side, EnvironmentMode | null>>({ left: null, right: null });
@@ -372,14 +375,15 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     left: panes.left.place?.kind === "collection" ? collectionPath(panes.left.place) : null,
     right: panes.right.place?.kind === "collection" ? collectionPath(panes.right.place) : null,
   };
-  const active = quickViewSource ?? focusedSide;
-  const recentActive = recentPanes[active];
+  const active = gitChanges ? focusedSide : quickViewSource ?? focusedSide;
+  const gitChangesActive = active === gitChangesSide;
+  const recentActive = !gitChangesActive && recentPanes[active];
   const collectionActive = collectionPanes[active] !== null;
-  const diskActive = diskPanes[active] !== null;
+  const diskActive = !gitChangesActive && diskPanes[active] !== null;
   const diskSide = diskPanes.left ? "left" : diskPanes.right ? "right" : null;
-  const analysis = diskActive ? null : analysisPanes[active];
+  const analysis = diskActive || gitChangesActive ? null : analysisPanes[active];
   const showingAnalysis = Boolean(analysisPanes.left || analysisPanes.right);
-  const environmentActive = !diskActive && environmentPanels[active] !== null;
+  const environmentActive = !diskActive && !gitChangesActive && environmentPanels[active] !== null;
   const showingEnvironment = environmentPanels.left !== null || environmentPanels.right !== null;
   const previewSide = quickViewSource === null ? null : opposite(quickViewSource);
   const [processPanels, setProcessPanels] = useState<Record<Side, { path?: string } | null>>({ left: null, right: null });
@@ -498,7 +502,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   };
   const catalog = pane.place?.kind === "connections" ? pane.place : null;
   const panesAvailable = !panelsHidden && activeDocument === null;
-  const canSwapPanes = panesAvailable && (gitView !== null || !panes.left.loading && !panes.right.loading && !busy);
+  const canSwapPanes = panesAvailable && !gitChanges && (gitView !== null || !panes.left.loading && !panes.right.loading && !busy);
   const showingSortMenu = modal?.kind === "sortMenu" ? modal.side : undefined;
   const leftSort = useFileSortMetadata(panes.left, preferences.sortSettings, showingSortMenu === "left");
   const rightSort = useFileSortMetadata(panes.right, preferences.sortSettings, showingSortMenu === "right");
@@ -1245,6 +1249,11 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
 
   function focus(side: Side) {
     if (workspaceMenuHasFocus()) return;
+    if (side === gitChangesSide) {
+      const list = document.getElementById(side + "-git-changes");
+      (list?.querySelector<HTMLElement>("[role=option][aria-selected=true]") ?? list)?.focus({ preventScroll: true });
+      return;
+    }
     side = quickViewSource ?? side;
     setActive(side);
     const disk = document.getElementById(side + "-disk-information");
@@ -1262,7 +1271,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
 
   function paneCovered(side: Side) {
     return !!gitView || environmentPanels[side] !== null || recentPanes[side] ||
-      side === previewSide || !!analysisPanes[side] || !!diskPanes[side];
+      side === previewSide || side === gitChangesSide || !!analysisPanes[side] || !!diskPanes[side];
   }
 
   function closeSourceMenu(restoreFocus: boolean) {
@@ -1284,6 +1293,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
 
   function revealWorkspaceSide(side: Side) {
     if (gitView) setGitView(null);
+    if (side === gitChangesSide) setGitChanges(null);
     if (environmentPanels[side]) setEnvironmentPanels((panels) => ({ ...panels, [side]: null }));
     if (analysisPanes[side]) setAnalysisPanes((current) => ({ ...current, [side]: null }));
     if (diskPanes[side]) setDiskPanes((current) => ({ ...current, [side]: null }));
@@ -1853,11 +1863,34 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     requestAnimationFrame(() => focus(source));
   }
 
+  function gitChangesPath(side: Side) {
+    const place = treeFolder(side) ?? panes[side].place;
+    return panesAvailable && !paneCovered(side) && !processPanels[side] && !panes[side].loading && !panes[side].search &&
+      place?.kind === "local" && !smbHost(place) && !place.smb ? place.path : null;
+  }
+
+  function openGitChanges(side: Side) {
+    const path = gitChangesPath(side);
+    if (!path) return;
+    setFileMenu(null);
+    setGitChanges({ source: side, path });
+    setActive(opposite(side));
+  }
+
+  function closeGitChanges() {
+    if (!gitChanges) return;
+    const { source } = gitChanges;
+    setGitChanges(null);
+    setActive(source);
+    requestAnimationFrame(() => focus(source));
+  }
+
   function openGitView(side: Side, path: string, file?: GitFileLaunch) {
     for (const side of ["left", "right"] as const) {
       if (pendingListings.current[side] && !panes[side].loading) invalidateListing(side);
     }
     setQuickViewSource(null);
+    setGitChanges(null);
     setActive(side);
     setGitView({ side, source: side, path, file });
   }
@@ -3456,7 +3489,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
 
   function canSelectPanelMode(side: Side) {
     const place = panes[side].place;
-    return !gitView && !environmentPanels[side] && side !== previewSide && !panelsHidden && activeDocument === null && !processPanels[side] &&
+    return !gitView && !environmentPanels[side] && side !== previewSide && side !== gitChangesSide && !panelsHidden && activeDocument === null && !processPanels[side] &&
       !!place && place.kind !== "connections";
   }
 
@@ -3536,8 +3569,13 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       swapPanes();
       return;
     }
+    if (command === "gitChanges") {
+      if (gitChanges) closeGitChanges();
+      else openGitChanges(active);
+      return;
+    }
     if (command === "environmentVariables") {
-      if (panesAvailable && !gitView && !showingAnalysis) showEnvironment(active, environmentPanels[active] ? null : "root");
+      if (panesAvailable && !gitView && !gitChanges && !showingAnalysis) showEnvironment(active, environmentPanels[active] ? null : "root");
       return;
     }
     const bookmark = folderGroupCommand(command);
@@ -3685,7 +3723,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     }
     switch (command) {
       case "switchPane":
-        if (panelsHidden || previewSide) break;
+        if (panelsHidden || previewSide && !gitChanges) break;
         if (document.activeElement === commandInput.current) setActive(opposite(active));
         else focus(opposite(active));
         break;
@@ -3914,6 +3952,21 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       bindingMatches(shortcuts[command], shortcut)) ?? (["hidden", "attributes", "copyFullPath"] as const).find((command) =>
       commands[command].key === physical && shortcuts[command].includes(physical));
     if (activeDocument !== null) return;
+    const inGitChanges = target.closest(".git-changes-pane");
+    if (command === "gitChanges") {
+      if ((onFiles && (gitChanges || gitChangesPath(active))) || inGitChanges) {
+        event.preventDefault();
+        if (!event.repeat) perform(command);
+      }
+      return;
+    }
+    if (inGitChanges) {
+      if (command && ["switchPane", "leftLocations", "rightLocations", "menu", "help", "close", "shrinkLeft", "growLeft"].includes(command)) {
+        event.preventDefault();
+        if (!event.repeat) perform(command);
+      }
+      return;
+    }
     if (command === "swap") {
       if (canSwapPanes) {
         event.preventDefault();
@@ -4041,24 +4094,27 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     { command: "compare", label: "Compare", Icon: FileDiff, disabled: comparison === null },
     { command: "mark", label: "Mark", Icon: CheckSquare, disabled: !current },
   ] as const);
-  const filesAvailable = panesAvailable && !analysis && !diskActive && !gitView && !environmentActive && !recentActive && !processPanels[active] && !pane.loading;
+  const filesAvailable = panesAvailable && !analysis && !diskActive && !gitView && !gitChangesActive &&
+    !environmentActive && !recentActive && !processPanels[active] && !pane.loading;
   const canOpenUserMenu = filesAvailable && !modal && !panelsHidden && !!local && !smbHost(local) && !pane.search;
   const systemFolder = currentRow?.name === ".." ? pane.place :
     currentItem?.entry.directory && currentItem.place.kind === "local" ? childPlace(currentItem.place, currentItem.entry.name) : null;
   const systemFolderPath = systemFolder?.kind === "local" && !smbHost(systemFolder) ? systemFolder.path : null;
   const canOpenInSystem = filesAvailable && (systemFolderPath !== null || !!currentItem && currentItem.place.kind !== "googleDrive" && !currentItem.entry.directory);
   const canToggleQuickView = panesAvailable && !showingEnvironment && !recentPanes.left && !recentPanes.right &&
-    !collectionPanes.left && !collectionPanes.right && !gitView && !showingAnalysis &&
+    !collectionPanes.left && !collectionPanes.right && !gitView && !gitChanges && !showingAnalysis &&
     (quickViewSource !== null || filesAvailable && !!pane.place && !catalog && pane.place.kind !== "smbRoot");
-  const canToggleGitView = panesAvailable && !showingEnvironment && !recentPanes.left && !recentPanes.right &&
+  const canToggleGitView = panesAvailable && !gitChanges && !showingEnvironment && !recentPanes.left && !recentPanes.right &&
     (!!gitView || filesAvailable && gitViewSource?.kind === "local" && !showingAnalysis && !busy && !panes[opposite(active)].loading);
-  const previewFile = previewSide && filesAvailable ? currentFile : null;
+  const previewFile = quickViewSource && (filesAvailable || gitChangesActive) ? fileFor(quickViewSource) : null;
   const previousPreview = adjacentQuickViewFile(-1);
   const nextPreview = adjacentQuickViewFile(1);
-  const previewName = currentItem?.entry.name ?? current?.name;
+  const previewItem = gitChangesActive && quickViewSource ? paneItem(panes[quickViewSource],
+    entries[quickViewSource][paneCursorIndex(panes[quickViewSource], entries[quickViewSource])]) : currentItem;
+  const previewName = previewItem?.entry.name ?? current?.name;
   const previewKey = previewFile ? JSON.stringify([
     previewFile.place.kind, "id" in previewFile.place ? previewFile.place.id : null, placePath(previewFile.place),
-    previewFile.name, currentItem?.entry.size, currentItem?.entry.modified,
+    previewFile.name, previewItem?.entry.size, previewItem?.entry.modified,
   ]) : "";
   const previewMessage = t(pane.loading ? "Loading preview…" :
     !current || processPanels[active] ? "Select a file to preview." :
@@ -4134,7 +4190,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     { label: "Commands", items: [
       { ...commandWithIcon(ScanEye, "quickView", !canToggleQuickView), checked: quickViewSource !== null },
       { ...commandWithIcon(GitBranch, "gitView", !canToggleGitView), checked: showingGit },
-      { ...commandWithIcon(Braces, "environmentVariables", !panesAvailable || !!gitView || showingAnalysis), checked: environmentActive },
+      { ...commandWithIcon(FileDiff, "gitChanges", !gitChanges && !gitChangesPath(active)), checked: !!gitChanges },
+      { ...commandWithIcon(Braces, "environmentVariables", !panesAvailable || !!gitView || !!gitChanges || showingAnalysis), checked: environmentActive },
       commandWithIcon(FolderTree, "analyzeSpace", !analysis && (!filesAvailable || showingEnvironment || !canAnalyze(pane.place))),
       commandWithIcon(Bookmark, "fileBookmarks"),
       commandWithIcon(Search, "search", !filesAvailable || !pane.place || pane.place.kind === "smbRoot"),
@@ -4162,7 +4219,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       { label: "Open error log", separatorBefore: true, run: () => void openErrorLog() }] },
   ];
 
-  const showFileActions = !showingGit && !environmentActive && !recentActive && activeDocument === null;
+  const showFileActions = !showingGit && !gitChangesActive && !environmentActive && !recentActive && activeDocument === null;
   const commandLineVisible = showFileActions && !panelsHidden;
   const resizeInDocuments = !preferences.showStatusBar && documents.length > 0;
   const resizeInFileActions = !preferences.showStatusBar && !resizeInDocuments && showFileActions;
@@ -4231,7 +4288,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         </div>
         {windowsClient && isTauri() && <WindowControls />}
       </header>
-      <main className="workspace" hidden={panelsHidden}
+      <main className="workspace" hidden={panelsHidden} data-git-changes-side={gitChangesSide ?? undefined}
         style={{ "--left-pane-width": `${split}fr`, "--right-pane-width": `${100 - split}fr` } as CSSProperties}>
         {(["left", "right"] as const).map((side) => (
           <Pane key={swappedPanes ? opposite(side) : side} side={side}
@@ -4250,7 +4307,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
                 setFolderSizesEnabled((before) => ({ ...before, [side]: !before[side] }));
               }
             }}
-            preserveScroll={showingGit || !!environmentPanels[side] || !!analysisPanes[side] || !!diskPanes[side]}
+            preserveScroll={showingGit || side === gitChangesSide || !!environmentPanels[side] || !!analysisPanes[side] || !!diskPanes[side]}
             onAnalyze={(place) => openSpaceAnalyzer(side, place)} spaceDisabled={showingEnvironment}
             modeId={preferences.selectedPanelModes[side]} mode={preferences.panelModes[preferences.selectedPanelModes[side]]}
             sortAvailable={!sorts[side].pending && sorts[side].canSort(sortMode(panes[side].sort.column))} sortPending={sorts[side].pending}
@@ -4336,7 +4393,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             } : undefined} />)}
         {(["left", "right"] as const).map((side) => {
           const mode = environmentPanels[side];
-          return mode && <Suspense key={swappedPanes ? opposite(side) : side} fallback={<section className={"pane environment-pane environment-" + side}>
+          return mode && <Suspense key={swappedPanes ? opposite(side) : side} fallback={<section className={"pane environment-pane environment-" + side} data-pane-side={side}>
             <p className="pane-empty" role="status">{t("Loading environment variables…")}</p>
           </section>}>
             <EnvironmentPane side={side} active={active === side} mode={mode} oppositeMode={environmentPanels[opposite(side)]}
@@ -4363,7 +4420,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         })}
         {(["left", "right"] as const).map((side) => {
           const analyzer = analysisPanes[side];
-          return analyzer && <Suspense key={analyzer.id} fallback={<section className={"pane space-analyzer space-analyzer-" + side}>
+          return analyzer && <Suspense key={analyzer.id} fallback={<section className={"pane space-analyzer space-analyzer-" + side} data-pane-side={side}>
             <p className="pane-empty" role="status">{t("Scanning…")}</p>
           </section>}>
             <SpaceAnalyzer ref={(view) => { analysisHandles.current[side] = view; }} side={side} place={analyzer.root}
@@ -4378,7 +4435,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
               onReveal={(place, reveal) => revealSpace(side, place, reveal)} />
           </Suspense>;
         })}
-        {panesAvailable && previewSide && <Suspense fallback={<section className={`pane quick-view quick-view-${previewSide}`}>
+        {panesAvailable && previewSide && <Suspense fallback={<section className={`pane quick-view quick-view-${previewSide}`} data-pane-side={previewSide}>
           <p className="pane-empty" role="status">{t("Loading preview…")}</p>
         </section>}>
           <QuickView side={previewSide} file={previewFile} fileKey={previewKey} name={previewName}
@@ -4388,6 +4445,10 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             onNext={nextPreview && (() => navigateQuickView(nextPreview))}
             previousShortcut={keyLabel("quickViewPrevious")} nextShortcut={keyLabel("quickViewNext")} />
         </Suspense>}
+        {panesAvailable && gitChanges && gitChangesSide && <GitChangesPane key={JSON.stringify(gitChanges)}
+          side={gitChangesSide} directory={gitChanges.path} active={active === gitChangesSide} shortcuts={shortcuts}
+          onFocus={() => setActive(gitChangesSide)} onClose={closeGitChanges}
+          onDiff={(target) => setModal({ kind: "gitPane", side: gitChangesSide, target })} />}
         {sourceMenu && paneCovered(sourceMenu.side) && paneSources(sourceMenu.side, true)}
         {terminalVisible && !panelsHidden && <div className="terminal-divider" role="separator" data-help-topic="workspace"
           aria-label={t("Resize terminal")} aria-orientation="horizontal" aria-valuenow={Math.round(terminalShare)} tabIndex={0}
@@ -4743,6 +4804,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       {fileMenu && !modal && (() => {
         const { side, x, y, entry, git, paneGit } = fileMenu;
         const state = panes[side];
+        const canReviewGit = !!gitChangesPath(side);
         const item = entry ? paneItem(state, entry) : null;
         const useMarks = !!entry && state.marked.includes(entry.name);
         const itemCount = useMarks ? state.marked.length : 1;
@@ -4896,9 +4958,12 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
               if (place?.kind === "local") setModal({ kind: "mkdir", side, place });
             }}>{t("New folder")}</Button>}
           </>}
-          {single && (git || paneGit) && <>
+          {(canReviewGit || single && (git || paneGit)) && <>
             <div role="separator" className="main-menu-separator" />
             <FileContextSubmenu label="Git" icon={<GitBranch aria-hidden="true" />}>
+              {canReviewGit && <Button role="menuitem" shortcut={keyLabel("gitChanges")} onClick={() => openGitChanges(side)}>
+                <FileDiff aria-hidden="true" />{t("Git Changes")}
+              </Button>}
               {(paneGit || git?.hasHistory) && <Button role="menuitem" onClick={() => paneGit ? inspectGitPane("history") : openGitFile("history")}><FileClock aria-hidden="true" />{t("Show history")}</Button>}
               {git?.hasBlame && <Button role="menuitem" onClick={() => openGitFile("blame")}><Search aria-hidden="true" />{t("Show blame")}</Button>}
               {paneGit && <Button role="menuitem" onClick={() => inspectGitPane("compare")}><GitCompareArrows aria-hidden="true" />{t("Compare with HEAD")}</Button>}

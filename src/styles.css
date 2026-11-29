@@ -1016,6 +1016,8 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .sunburst-items button span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; padding-inline-start: calc(11px * var(--sunburst-depth)); }
 .sunburst-items button span:last-child { justify-self: end; font-variant-numeric: tabular-nums; }
 .git-pane { overflow: hidden; }
+.workspace[data-git-changes-side="left"] > .pane[data-pane-side="left"]:not(.git-changes-pane),
+.workspace[data-git-changes-side="right"] > .pane[data-pane-side="right"]:not(.git-changes-pane) { visibility: hidden; }
 .git-pane .pane-heading { flex-wrap: wrap; gap: 4px; }
 .git-pane .pane-heading button { flex: none; min-height: 22px; padding: 2px 6px; }
 .git-pane .pane-title { flex: 1; }

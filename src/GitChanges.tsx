@@ -7,27 +7,19 @@ import { Dialog } from "./Dialog";
 import { GitActionButtons, useGitMenu, type GitAction } from "./GitActions";
 import { bookmarkFile } from "./fileBookmarks";
 import { GitStashes } from "./GitStashes";
+import { gitChangeGroups as groupLabels, gitChangeId as changeId, gitChangePath as changeLabel, gitChangeStatus } from "./gitPane";
 import { ReadOnlyFileComparison, type ComparisonShortcuts } from "./TextTools";
 import { writeError, writeErrors, writeFailure } from "./gitWriteError";
 import { imageType } from "./ImageViewport";
 import { t } from "./i18n";
 import { opposite, type Side } from "./panes";
 
-const groupLabels: Record<GitChangeGroup, string> = {
-  staged: "Staged", unstaged: "Unstaged", untracked: "Untracked",
-};
-const statusLabels: Readonly<Record<string, string>> = {
-  "?": "New", A: "Added", M: "Modified", D: "Deleted", R: "Renamed", C: "Copied", T: "Type changed", U: "Conflict",
-};
 const fallbacks: Record<NonNullable<GitWorkingDiff["fallback"]>, string> = {
   binary: "A text diff is unavailable for binary content.",
   conflict: "A text diff is unavailable for this conflict.",
   oversized: "This change is too large to preview.",
   unsupported: "A text diff is unavailable for this change.",
 };
-
-const changeId = ({ group, path }: GitWorkingChange) => JSON.stringify([group, path]);
-const changeLabel = ({ path, previousPath }: GitWorkingChange) => previousPath ? previousPath + " → " + path : path;
 
 function Preview({ root, change, actions, fileActions, unavailable, compareShortcuts }: {
   root: string;
@@ -440,7 +432,7 @@ export function GitChanges({ side, root, refresh, selected, onSelect, header, pa
                   { label: "Show change", icon: FileDiff, run: () => onSelect(id) },
                   ...changeCommands(row), ...documentCommands(row),
                 ], t(groupLabels[group]) + " · " + label)}>
-                <span title={label}>{label}</span><small>{t(statusLabels[row.status] ?? row.status)}</small>
+                <span title={label}>{label}</span><small>{gitChangeStatus(row)}</small>
               </Button>;
             })}
           </div>)}

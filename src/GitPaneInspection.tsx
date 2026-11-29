@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, type GitFileContent, type GitFileHistoryPage, type GitPaneFileDiff, type GitPaneSource, type GitTextVersions } from "./api";
+import { api, type GitChangeGroup, type GitFileContent, type GitFileHistoryPage, type GitPaneFileDiff, type GitPaneSource, type GitTextVersions } from "./api";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import { GitFileVersions } from "./GitFileVersions";
@@ -14,6 +14,7 @@ export interface GitPaneTarget {
   path: string;
   previousPath?: string;
   head: string | null;
+  group?: GitChangeGroup;
 }
 
 const titles: Record<GitPaneAction, string> = { compare: "Compare with HEAD", diff: "Show diff", history: "File history" };
@@ -40,7 +41,7 @@ function Comparison({ versions, leftLabel, rightLabel, leftPath, rightPath, shor
 export function GitPaneInspection({ target, shortcuts, onClose }: { target: GitPaneTarget; shortcuts: ComparisonShortcuts; onClose: () => void }) {
   const { source, root, path, previousPath, action, head } = target;
   const [diffs, setDiffs] = useState<GitPaneFileDiff[]>();
-  const [diffGroup, setDiffGroup] = useState<string>();
+  const [diffGroup, setDiffGroup] = useState<string | undefined>(target.group);
   const [versions, setVersions] = useState<GitTextVersions>();
   const [history, setHistory] = useState<GitFileHistoryPage>();
   const [selected, setSelected] = useState<string>();
