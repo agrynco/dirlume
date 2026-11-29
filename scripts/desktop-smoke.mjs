@@ -223,7 +223,7 @@ async function testDirectComputerPairing(guest) {
     const left = guest.getByRole("region", { name: "left pane", exact: true });
     await left.getByRole("button", { name: "Locations for left pane", exact: true }).click();
     const offline = left.getByRole("group", { name, exact: true });
-    await offline.getByRole("status").filter({ hasText: /could not|offline/i }).waitFor();
+    await offline.getByRole("img", { name: /could not|offline/i }).waitFor();
     assert.equal(await offline.getByRole("button").count(), 0);
     await left.getByRole("button", { name: "Locations for left pane", exact: true }).click();
     console.log("Verified native Dirlume-to-Dirlume pairing, drives in both panes, and revocation on a separate host process.");
