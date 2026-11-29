@@ -25,7 +25,7 @@ import { api, connectFtpLocation, describeError, folderLabel, isFileServer, isLo
 import { googleDriveSignInRequired, retiredKSwitcherLan, smbLocation, uncParts, type AdministratorWorkspace, type ConnectionSource, type FileLocation, type GoogleDrivePlace, type SavedConnection, type SshHostVerification } from "./api";
 import { isLanGroupPlace, isWritableServerPlace, supportsFileTree, type TreePlace, type WritableServerPlace } from "./api";
 import type { GitFileContext, GitFileLaunch } from "./api";
-import { GitPaneInspection, type GitPaneTarget } from "./GitPaneInspection";
+import { GitPaneInspection, gitDiffTitle, type GitPaneDiffTarget, type GitPaneTarget } from "./GitPaneInspection";
 import { GitChangesPane } from "./GitChangesPane";
 import { gitPanePath, useGitPane, type GitPaneAction } from "./gitPane";
 import { canAnalyze, scanSpace, spaceRelativePath, type SpaceItemCommand, type SpaceLocalItem, type SpacePlace } from "./spaceScan";
@@ -3932,6 +3932,12 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     });
   }
 
+  function openGitDiff(side: Side, target: GitPaneDiffTarget) {
+    if (!isTauri()) { setModal({ kind: "gitPane", side, target }); return; }
+    void api.openGitDiffWindow(gitDiffTitle(target.path), target)
+      .catch((error: unknown) => setStatus({ text: describeError(error), error: true }));
+  }
+
   function keyDown(event: KeyboardEvent) {
     const native = event.nativeEvent;
     if ((event.target as HTMLElement).closest(".inline-rename")) return;
@@ -4448,7 +4454,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         {panesAvailable && gitChanges && gitChangesSide && <GitChangesPane key={JSON.stringify(gitChanges)}
           side={gitChangesSide} directory={gitChanges.path} active={active === gitChangesSide} shortcuts={shortcuts}
           onFocus={() => setActive(gitChangesSide)} onClose={closeGitChanges}
-          onDiff={(target) => setModal({ kind: "gitPane", side: gitChangesSide, target })} />}
+          onDiff={(target) => openGitDiff(gitChangesSide, target)} />}
         {sourceMenu && paneCovered(sourceMenu.side) && paneSources(sourceMenu.side, true)}
         {terminalVisible && !panelsHidden && <div className="terminal-divider" role="separator" data-help-topic="workspace"
           aria-label={t("Resize terminal")} aria-orientation="horizontal" aria-valuenow={Math.round(terminalShare)} tabIndex={0}
@@ -4838,6 +4844,13 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           setFileMenu(null);
           setModal({ kind: "gitPane", side, target: { ...paneGit, action } });
         }
+        function showGitFileDiff() {
+          setFileMenu(null);
+          if (paneGit) openGitDiff(side, { ...paneGit, action: "diff" });
+          else if (git && isTauri()) openGitDiff(side, { source: { kind: "local", directory: git.root }, root: git.root,
+            path: git.path, head: git.head, action: "diff" });
+          else openGitFile("diff");
+        }
         return <FileContextMenu x={x} y={y} className="file-item-menu" onClose={() => setFileMenu(null)} onReturn={() => focus(side)}>
           {state.place?.kind === "collection" && <>
             {entry?.collection && <>
@@ -4968,7 +4981,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
               {git?.hasBlame && <Button role="menuitem" onClick={() => openGitFile("blame")}><Search aria-hidden="true" />{t("Show blame")}</Button>}
               {paneGit && <Button role="menuitem" onClick={() => inspectGitPane("compare")}><GitCompareArrows aria-hidden="true" />{t("Compare with HEAD")}</Button>}
               {git?.head && <Button role="menuitem" onClick={() => openGitFile("compare")}><GitCompareArrows aria-hidden="true" />{t("Compare with revision…")}</Button>}
-              {(paneGit || git?.hasDiff) && <Button role="menuitem" onClick={() => paneGit ? inspectGitPane("diff") : openGitFile("diff")}><FileDiff aria-hidden="true" />{t("Show diff")}</Button>}
+              {(paneGit || git?.hasDiff) && <Button role="menuitem" onClick={showGitFileDiff}><FileDiff aria-hidden="true" />{t("Show diff")}</Button>}
             </FileContextSubmenu>
           </>}
           {single && usesWindowsMenu && <Button role="menuitem" onClick={() => {

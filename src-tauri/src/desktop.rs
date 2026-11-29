@@ -55,24 +55,31 @@ struct DiagramWindowData {
     scale: f64,
 }
 
+#[derive(Deserialize)]
+struct ToolWindowSize {
+    width: f64,
+    height: f64,
+}
+
 #[tauri::command]
 async fn open_tool_window(
     main: WebviewWindow,
     title: String,
-    width: Option<f64>,
-    height: Option<f64>,
+    size: Option<ToolWindowSize>,
     comparison: Option<serde_json::Value>,
     initial_page: Option<String>,
     diagram: Option<DiagramWindowData>,
+    git_diff: Option<serde_json::Value>,
 ) -> Result<()> {
     if main.label() != "main" {
         return Err("Open this window from the main Dirlume window.".into());
     }
     let app = main.app_handle();
     static NEXT_WINDOW: AtomicU32 = AtomicU32::new(1);
-    let label = match (&comparison, &diagram) {
-        (Some(_), _) => format!("compare-{}", NEXT_WINDOW.fetch_add(1, Ordering::Relaxed)),
-        (_, Some(_)) => format!("diagram-{}", NEXT_WINDOW.fetch_add(1, Ordering::Relaxed)),
+    let label = match (&comparison, &diagram, &git_diff) {
+        (Some(_), _, _) => format!("compare-{}", NEXT_WINDOW.fetch_add(1, Ordering::Relaxed)),
+        (_, Some(_), _) => format!("diagram-{}", NEXT_WINDOW.fetch_add(1, Ordering::Relaxed)),
+        (_, _, Some(_)) => format!("git-diff-{}", NEXT_WINDOW.fetch_add(1, Ordering::Relaxed)),
         _ => "options".to_owned(),
     };
     if let Some(window) = app.get_webview_window(&label) {
@@ -111,11 +118,15 @@ async fn open_tool_window(
             )
         })
         .unwrap_or((1400.0, 960.0));
-    config.width = width
+    config.width = size
+        .as_ref()
+        .map(|size| size.width)
         .filter(|value| value.is_finite())
         .unwrap_or(1040.0)
         .clamp(600.0, max_width);
-    config.height = height
+    config.height = size
+        .as_ref()
+        .map(|size| size.height)
         .filter(|value| value.is_finite())
         .unwrap_or(670.0)
         .clamp(380.0, max_height);
@@ -135,6 +146,8 @@ async fn open_tool_window(
     } else if let Some(diagram) = diagram {
         let diagram = serde_json::to_string(&diagram).map_err(message)?;
         builder = builder.initialization_script(format!("window.__dirlumeDiagram = {diagram};"));
+    } else if let Some(git_diff) = git_diff {
+        builder = builder.initialization_script(format!("window.__dirlumeGitDiff = {git_diff};"));
     } else if let Some(page) = initial_page {
         let page = serde_json::to_string(&page).map_err(message)?;
         builder = builder.initialization_script(format!("window.__dirlumeOptionsPage = {page};"));
