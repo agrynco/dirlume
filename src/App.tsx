@@ -71,7 +71,7 @@ import {
   type CollectionEntry, type CollectionFolder, type CollectionReference,
 } from "./collections";
 import { persistRecentLocations, readRecentLocations, recentLocation, recentLocationKey, recentLocationLimit, type RecentLocation } from "./recentLocations";
-import { connectionEntries, readRemoteProfiles } from "./savedConnections";
+import { connectionEntries, readRemoteProfiles, retireLegacyDesktopPairings } from "./savedConnections";
 import { cacheDirectory, directoryCacheRevision, forgetDirectoryProfile, invalidateDirectories, readCachedDirectory, registerDirectorySession, rememberDirectory,
   rememberedDirectory } from "./netboxDirectories";
 import { NewFolderDialog } from "./NewFolderDialog";
@@ -555,6 +555,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const current = currentRow?.name === ".." ? undefined : currentRow;
   const currentItem = paneItem(pane, current);
   const local = pane.place?.kind === "local" ? pane.place : null;
+  const gitViewSource = gitPanes[active]?.listing?.source;
   function treeFolder(side: Side) {
     const state = panes[side];
     if (!trees[side].enabled || !state.selected) return null;
@@ -632,6 +633,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   }, [checkUpdates, portableUpdateError]);
 
   useEffect(() => {
+    void retireLegacyDesktopPairings().catch(() => {});
     if (!isTauri()) return;
     let current = true;
     void api.installedRelease().then((release) => {
@@ -1320,11 +1322,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     } else if ("drive" in source) {
       showProcesses(side, false);
       const { host, drive } = source;
-      if (host.kind === "dirlume") {
-        void openSavedConnection(side, { kind: "server", id: host.id, label: host.name, credential: host.credential, lan: true }, { segments: [drive] });
-      } else {
-        void openLanGroupDrive(side, host.id, host.name, [drive]);
-      }
+      void openLanGroupDrive(side, host.id, host.name, [drive]);
     } else {
       const other = panes[opposite(side)].place;
       const otherDrive = other?.kind === "local" && /^([a-z]:)(?:[\\/]|$)/i.exec(other.path)?.[1]?.toUpperCase();
@@ -2182,8 +2180,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         }
         case "server": {
           const { listing, ...connected } = await api.connectSavedServer(profile.credential, segments ?? []);
-          const address = profile.lan ? profile.label : connected.address;
-          complete({ kind: "server", ...connected, address, segments: segments ?? [], pairedComputer: profile.lan, profileId: profile.id }, listing);
+          complete({ kind: "server", ...connected, segments: segments ?? [], profileId: profile.id }, listing);
           break;
         }
         case "kswitcher": throw new Error(retiredKSwitcherLan);
@@ -3551,7 +3548,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (command === "gitView") {
       if (!canToggleGitView) return;
       if (gitView) closeGitView();
-      else if (local) openGitView(active, local.path);
+      else if (gitViewSource?.kind === "local") openGitView(active, gitViewSource.directory);
       return;
     }
     if (gitView) {
@@ -4054,8 +4051,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     !collectionPanes.left && !collectionPanes.right && !gitView && !showingAnalysis &&
     (quickViewSource !== null || filesAvailable && !!pane.place && !catalog && pane.place.kind !== "smbRoot");
   const canToggleGitView = panesAvailable && !showingEnvironment && !recentPanes.left && !recentPanes.right &&
-    !collectionPanes.left && !collectionPanes.right &&
-    (!!gitView || filesAvailable && !!local && !showingAnalysis && !busy && !panes[opposite(active)].loading);
+    (!!gitView || filesAvailable && gitViewSource?.kind === "local" && !showingAnalysis && !busy && !panes[opposite(active)].loading);
   const previewFile = previewSide && filesAvailable ? currentFile : null;
   const previousPreview = adjacentQuickViewFile(-1);
   const nextPreview = adjacentQuickViewFile(1);

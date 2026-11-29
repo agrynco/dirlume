@@ -73,6 +73,39 @@ async function testProfiles(browser, userAgent) {
     const leftLocation = await path("left");
 
     await open();
+    const accessKeys = options.locator(".dialog-access-keys");
+    await accessKeys.waitFor({ state: "attached" });
+    assert.equal(await accessKeys.isVisible(), false);
+    await page.keyboard.down("Alt");
+    await accessKeys.locator("[data-access-key]").first().waitFor();
+    await page.keyboard.up("Alt");
+    await accessKeys.waitFor({ state: "hidden" });
+
+    await page.keyboard.down("Alt");
+    await accessKeys.waitFor();
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await accessKeys.waitFor({ state: "hidden" });
+    await page.keyboard.up("Alt");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    assert.equal(await accessKeys.isVisible(), false);
+
+    await options.evaluate((dialog) => {
+      for (let index = 0; index < 2; index++) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = "Q";
+        button.dataset.fixtureAccessKey = "";
+        dialog.querySelector(".dialog-footer").append(button);
+      }
+    });
+    const repeatedKey = options.locator("[data-fixture-access-key]");
+    await repeatedKey.first().focus();
+    await page.keyboard.press("Alt+q");
+    await repeatedKey.last().and(page.locator(":focus")).waitFor();
+    await page.keyboard.press("Alt+q");
+    await repeatedKey.first().and(page.locator(":focus")).waitFor();
+    await repeatedKey.evaluateAll((controls) => controls.forEach((control) => control.remove()));
+
     const query = options.getByRole("searchbox", { name: "Search settings", exact: true });
     await query.fill("Far Manager");
     await query.press("Enter");

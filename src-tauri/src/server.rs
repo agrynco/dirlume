@@ -492,7 +492,6 @@ pub async fn serve(
 #[cfg(feature = "desktop")]
 pub(crate) struct DesktopServer {
     pub(crate) invitation: String,
-    pub(crate) address: String,
     shutdown: axum_server::Handle<SocketAddr>,
     task: tokio::task::JoinHandle<std::io::Result<()>>,
 }
@@ -505,6 +504,7 @@ impl DesktopServer {
         Self::start_with_roots(roots, ip, None, None, Router::new()).await
     }
 
+    #[cfg(test)]
     pub(crate) async fn start_computer(
         locations: impl Fn() -> Vec<(String, PathBuf)> + Send + Sync + 'static,
         ip: std::net::IpAddr,
@@ -581,7 +581,6 @@ impl DesktopServer {
             axum_server::from_tcp_rustls(listener, identity.tls().await?)?.handle(shutdown.clone());
         let result = Self {
             invitation,
-            address: address.to_string(),
             shutdown,
             task: tokio::spawn(server.serve(router(share).merge(routes).into_make_service())),
         };
@@ -1038,37 +1037,28 @@ fn save_lan_text(
 async fn computer_drives(
     State(share): State<Arc<Share>>,
     headers: HeaderMap,
-) -> std::result::Result<(HeaderMap, Json<Vec<ComputerDrive>>), StatusCode> {
+) -> std::result::Result<Json<Vec<ComputerDrive>>, StatusCode> {
     share.authorize(&headers)?;
     spawn_blocking(move || {
         let ShareRoots::Computer(roots) = &share.roots else {
             return Err(StatusCode::NOT_FOUND);
         };
-        let mut headers = HeaderMap::new();
-        if let Some(name) = crate::protocol::computer_name() {
-            if let Ok(name) = URL_SAFE_NO_PAD.encode(name).parse() {
-                headers.insert(crate::protocol::COMPUTER_NAME_HEADER, name);
-            }
-        }
-        Ok((
-            headers,
-            Json(
-                available_computer_locations(roots)
-                    .iter()
-                    .map(|(name, path)| {
-                        let space = crate::disk_space::query(path).ok();
-                        ComputerDrive {
-                            name: name.clone(),
-                            #[cfg(windows)]
-                            kind: local::drive_type(path),
-                            #[cfg(not(windows))]
-                            kind: None,
-                            total: space.map(|space| space.total),
-                            available: space.map(|space| space.available),
-                        }
-                    })
-                    .collect(),
-            ),
+        Ok(Json(
+            available_computer_locations(roots)
+                .iter()
+                .map(|(name, path)| {
+                    let space = crate::disk_space::query(path).ok();
+                    ComputerDrive {
+                        name: name.clone(),
+                        #[cfg(windows)]
+                        kind: local::drive_type(path),
+                        #[cfg(not(windows))]
+                        kind: None,
+                        total: space.map(|space| space.total),
+                        available: space.map(|space| space.available),
+                    }
+                })
+                .collect(),
         ))
     })
     .await

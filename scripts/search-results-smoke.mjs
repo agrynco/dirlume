@@ -183,7 +183,12 @@ try {
   await button(move, "Move").and(focused).waitFor();
   const policy = move.getByRole("combobox", { name: "Existing files" });
   await expectCompactLabel(policy);
+  const accessKeys = move.locator(".dialog-access-keys");
+  await accessKeys.waitFor({ state: "hidden" });
+  await page.keyboard.down("Alt");
   for (const key of ["e", "c", "m"]) await move.locator(`.dialog-access-keys [data-access-key="${key}"]`).waitFor();
+  await page.keyboard.up("Alt");
+  await accessKeys.waitFor({ state: "hidden" });
   await page.keyboard.press("Alt+e");
   await policy.and(focused).waitFor();
   await page.keyboard.press("Alt+c");
