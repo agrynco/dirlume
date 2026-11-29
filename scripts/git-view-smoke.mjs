@@ -79,6 +79,9 @@ try {
             });
             return value;
           }
+          case "open_tool_window":
+            window.gitDiffRequest = args;
+            return;
           case "git_working_file_content":
             assertRoot(args.root);
             if (args.path !== "note.txt") throw "unexpected working comparison path";
@@ -1245,23 +1248,13 @@ try {
   await noteRow.click({ button: "right" });
   await gitTrigger.click();
   await menuItem(gitActions, "Show diff").click();
-  const scopedChanges = page.getByRole("region", { name: "Changes", exact: true });
-  await scopedChanges.getByRole("group", { name: "Staged", exact: true }).getByRole("option", { name: /note\.txt/ }).waitFor();
-  await preview.getByText("HEAD → Index", { exact: true }).waitFor();
-  const scopedDiff = preview.getByLabel("File differences", { exact: true });
-  await scopedDiff.locator(".diff-text").filter({ hasText: "Committed change" }).waitFor();
-  await scopedChanges.getByRole("group", { name: "Unstaged", exact: true }).getByRole("option", { name: /note\.txt/ }).click();
-  await preview.getByText("Index → Working file", { exact: true }).waitFor();
-  await scopedDiff.locator(".diff-text").filter({ hasText: "Working change" }).waitFor();
-  await button(preview, "Options").click();
-  await preview.getByRole("combobox", { name: "Layout", exact: true }).selectOption("unified");
-  assert.equal(await scopedDiff.getAttribute("data-layout"), "unified");
-  await preview.getByRole("combobox", { name: "Layout", exact: true }).selectOption("side-by-side");
-  await button(preview, "Options").click();
-  assert.equal(await button(preview, "Stage").count(), 0);
-  assert.equal(await scopedChanges.getByRole("option").count(), 2);
-  await button(scopedChanges, "Close Git View").click();
-  await page.waitForFunction(() => document.activeElement?.id === "right-files");
+  await page.waitForFunction(() => !!window.gitDiffRequest);
+  const [request, directory] = await page.evaluate(() => [window.gitDiffRequest, window.fileContextRequest.directory]);
+  assert.deepEqual(request, { title: "Show diff · note.txt", gitDiff: {
+    action: "diff", root: directory, source: { kind: "local", directory }, path: "note.txt", head: "c".repeat(40),
+  } });
+  assert.equal(await page.getByRole("dialog", { name: "Show diff", exact: true }).count(), 0);
+  assert.equal(await noteRow.getAttribute("data-current"), "true");
   await page.evaluate(() => { window.holdGitFileContext = true; });
   await noteRow.click({ button: "right" });
   await page.waitForFunction(() => typeof window.finishGitFileContext === "function");

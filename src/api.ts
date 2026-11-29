@@ -889,7 +889,9 @@ export const api = {
   acknowledgeRelease: () => invoke<void>("acknowledge_release"),
   openToolWindow: (title: string, size?: { width: number; height: number }, comparison?: { left: NamedFile; right: NamedFile },
     initialPage?: import("./featureOptions").FeaturePage) =>
-    invoke<void>("open_tool_window", { title, ...size, comparison, initialPage }),
+    invoke<void>("open_tool_window", { title, size, comparison, initialPage }),
+  openGitDiffWindow: (title: string, gitDiff: import("./GitPaneInspection").GitPaneDiffTarget) =>
+    invoke<void>("open_tool_window", { title, gitDiff }),
   setAppearancePicker: (picking: boolean) => invoke<void>("set_appearance_picker", { picking }),
   pickScreenColor: () => invoke<string | null>("pick_screen_color"),
   installUpdate: (version: string, onProgress: Channel<UpdateProgress>) =>
