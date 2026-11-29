@@ -779,42 +779,6 @@ where
     .map_err(message)
 }
 
-fn download_kswitcher_tree(
-    peer: &str,
-    path: &str,
-    target: &Path,
-    session: &TransferSession,
-    progress: &mut impl FnMut(&Path, u64, Option<u64>) -> io::Result<()>,
-) -> Result<()> {
-    let listing =
-        tauri::async_runtime::block_on(session.interrupt(crate::kswitcher_lan::list(peer, path)))?;
-    if listing.omitted > 0 {
-        return Err("The server could not list every item in this folder.".to_owned());
-    }
-    fs::create_dir(target).map_err(message)?;
-    for item in listing.entries {
-        session.ensure_running().map_err(message)?;
-        if item.link {
-            return Err(format!("Cannot download a linked item ({}).", item.name));
-        }
-        let destination = target.join(local::name_component(&item.name).map_err(message)?);
-        let child = format!("{}\\{}", path.trim_end_matches(['/', '\\']), item.name);
-        if item.directory {
-            download_kswitcher_tree(peer, &child, &destination, session, progress)?;
-        } else {
-            let mut file = fs::File::create_new(destination).map_err(message)?;
-            tauri::async_runtime::block_on(session.interrupt(crate::kswitcher_lan::download(
-                peer,
-                &child,
-                &mut file,
-                |bytes, total| progress(Path::new(&item.name), bytes, total),
-            )))?;
-            finish_downloaded_file(&file, item.modified).map_err(message)?;
-        }
-    }
-    Ok(())
-}
-
 fn finish_downloaded_file(file: &fs::File, modified: Option<i64>) -> io::Result<()> {
     if let Some(modified) = modified.and_then(|seconds| {
         let duration = Duration::from_secs(seconds.unsigned_abs());
@@ -829,7 +793,7 @@ fn finish_downloaded_file(file: &fs::File, modified: Option<i64>) -> io::Result<
     file.sync_all()
 }
 
-async fn collect_response(mut response: Response, limit: usize) -> Result<Vec<u8>> {
+pub(crate) async fn collect_response(mut response: Response, limit: usize) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
     while bytes.len() < limit {
         let Some(chunk) = response.chunk().await.map_err(message)? else {
@@ -1138,14 +1102,7 @@ enum TransferSource {
         #[serde(default)]
         writable_server: bool,
     },
-    Kswitcher {
-        peer: String,
-        path: String,
-        name: String,
-        #[serde(default)]
-        folder: bool,
-        modified: Option<i64>,
-    },
+    Kswitcher,
     Ftp {
         connection: u32,
         segments: Vec<String>,
@@ -1198,6 +1155,48 @@ struct TransferRequest {
     retry: bool,
     #[serde(default)]
     copy_options: local::CopyOptions,
+}
+
+const RETIRED_KSWITCHER_LAN: &str =
+    "KSwitcher LAN file access was retired. Pair this computer through Dirlume LAN.";
+
+impl TransferRequest {
+    fn require_active_source(&self) -> Result<()> {
+        if matches!(self.source, TransferSource::Kswitcher)
+            || self.kswitcher_destination.is_some()
+            || self.kswitcher_broker
+        {
+            return Err(RETIRED_KSWITCHER_LAN.to_owned());
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn rejects_retired_kswitcher_transfers_without_using_local_paths() {
+    let base = serde_json::json!({
+        "source": {"kind":"local", "directory":"C:\\fixture", "name":"file"},
+        "destination": "D:\\fixture", "multiple": false, "moving": false,
+        "policy": "ask", "askReadOnly": false
+    });
+    let normal: TransferRequest = serde_json::from_value(base.clone()).unwrap();
+    assert!(normal.require_active_source().is_ok());
+    for (field, value) in [
+        ("kswitcherDestination", serde_json::json!("saved-peer")),
+        ("kswitcherBroker", serde_json::json!(true)),
+        (
+            "source",
+            serde_json::json!({"kind":"kswitcher","peer":"saved-peer","path":"D:\\file","name":"file"}),
+        ),
+    ] {
+        let mut data = base.clone();
+        data[field] = value;
+        let request: TransferRequest = serde_json::from_value(data).unwrap();
+        assert_eq!(
+            request.require_active_source().unwrap_err(),
+            RETIRED_KSWITCHER_LAN
+        );
+    }
 }
 
 #[derive(Serialize)]
@@ -2274,15 +2273,14 @@ async fn transfer_item(
     ssh_state: State<'_, ssh::SshState>,
     app: AppHandle,
 ) -> Result<TransferOutcome> {
+    request.require_active_source()?;
     let session = sessions.get(id)?;
     let drive_endpoint = request.google_drive_destination.as_ref();
     if drive_endpoint.is_some()
         && (request.ftp_destination.is_some()
             || request.ssh_destination.is_some()
             || request.server_destination.is_some()
-            || request.archive_destination.is_some()
-            || request.kswitcher_destination.is_some()
-            || request.kswitcher_broker)
+            || request.archive_destination.is_some())
     {
         return Err("Choose a single remote connection for the copy.".into());
     }
@@ -2514,21 +2512,6 @@ async fn transfer_item(
             ),
         };
     }
-    if request.server_destination.is_none()
-        && request.ftp_destination.is_none()
-        && request.ssh_destination.is_none()
-        && request.archive_destination.is_none()
-        && request.kswitcher_broker
-        && matches!(
-            &request.source,
-            TransferSource::Local { .. } | TransferSource::Kswitcher { .. }
-        )
-    {
-        return session
-            .interrupt(transfer_kswitcher(&request, &session, &output))
-            .await
-            .map(|(outcome, _)| outcome);
-    }
     let from_drive = matches!(&request.source, TransferSource::GoogleDrive { .. });
     let connection = match &request.source {
         TransferSource::Server { connection, .. } => Some(connections.get(*connection)?),
@@ -2573,7 +2556,6 @@ async fn transfer_item(
             || ssh_destination.is_some()
             || server_destination.is_some()
             || archive_destination.is_some()
-            || request.kswitcher_destination.is_some()
         {
             Some(if request.moving {
                 crate::google_drive::TransferDrive::writable(&app, *profile).await?
@@ -2591,7 +2573,6 @@ async fn transfer_item(
         ssh_destination.is_some(),
         server_destination.is_some(),
         archive_destination.is_some(),
-        request.kswitcher_destination.is_some(),
     ]
     .into_iter()
     .filter(|present| *present)
@@ -2608,7 +2589,7 @@ async fn transfer_item(
             | TransferSource::Ftp { segments, .. }
             | TransferSource::Ssh { segments, .. }
             | TransferSource::Archive { segments, .. } => format!("/{}", segments.join("/")),
-            TransferSource::Kswitcher { path, .. } => path.clone(),
+            TransferSource::Kswitcher => return Err(RETIRED_KSWITCHER_LAN.to_owned()),
             TransferSource::GoogleDrive { name, .. } => format!("Google Drive/{name}"),
         };
         let mut actual_destination = request.destination.clone();
@@ -2632,8 +2613,8 @@ async fn transfer_item(
                     segments.last().ok_or("Choose a remote item.")?.as_str(),
                     None,
                 ),
-                TransferSource::Kswitcher { name, .. }
-                | TransferSource::GoogleDrive { name, .. } => (name.as_str(), None),
+                TransferSource::GoogleDrive { name, .. } => (name.as_str(), None),
+                TransferSource::Kswitcher => return Err(RETIRED_KSWITCHER_LAN.to_owned()),
             };
             let mut progress = |path: &Path, bytes, total| {
                 session.ensure_running()?;
@@ -2657,9 +2638,6 @@ async fn transfer_item(
                 TransferSource::Archive { segments, .. } => archive
                     .as_deref()
                     .map(|item| (Endpoint::Archive(item), segments.as_slice())),
-                TransferSource::Kswitcher { peer, name, .. } => {
-                    Some((Endpoint::Kswitcher(peer), std::slice::from_ref(name)))
-                }
                 TransferSource::GoogleDrive { name, .. } => drive_source
                     .as_ref()
                     .map(|drive| (Endpoint::Drive(drive), std::slice::from_ref(name))),
@@ -2671,13 +2649,7 @@ async fn transfer_item(
                 .or_else(|| ssh_destination.as_ref().map(Endpoint::Ssh))
                 .or_else(|| server_destination.as_deref().map(Endpoint::Server))
                 .or_else(|| archive_destination.as_deref().map(Endpoint::Archive))
-                .or_else(|| drive_destination.as_ref().map(Endpoint::Drive))
-                .or_else(|| {
-                    request
-                        .kswitcher_destination
-                        .as_deref()
-                        .map(Endpoint::Kswitcher)
-                });
+                .or_else(|| drive_destination.as_ref().map(Endpoint::Drive));
             if let (Some((source, segments)), Some(destination)) = (relay_source, relay_destination)
             {
                 if !matches!(
@@ -2884,29 +2856,6 @@ async fn transfer_item(
                                 finish_downloaded_file(&file, *modified).map_err(message)?;
                             }
                         }
-                        TransferSource::Kswitcher {
-                            peer, path, folder, ..
-                        } => {
-                            if *folder {
-                                download_kswitcher_tree(
-                                    peer,
-                                    path,
-                                    &staged,
-                                    &session,
-                                    &mut progress,
-                                )?;
-                            } else {
-                                let mut file = fs::File::create_new(&staged).map_err(message)?;
-                                tauri::async_runtime::block_on(session.interrupt(
-                                    crate::kswitcher_lan::download(
-                                        peer,
-                                        path,
-                                        &mut file,
-                                        |bytes, total| progress(Path::new(name), bytes, total),
-                                    ),
-                                ))?;
-                            }
-                        }
                         _ => return Err("Choose a supported transfer source.".to_owned()),
                     }
                     &staged
@@ -3057,11 +3006,8 @@ async fn transfer_item(
             if let Some(local) = local.as_mut().filter(|_| !request.retry) {
                 **local = LocalTransferAttempt::default();
             }
-            let remote_folder = matches!(
-                &request.source,
-                TransferSource::Server { folder: true, .. }
-                    | TransferSource::Kswitcher { folder: true, .. }
-            );
+            let remote_folder =
+                matches!(&request.source, TransferSource::Server { folder: true, .. });
             let local_name = from_drive.then(|| drive_local_name(name));
             let target = match local.as_ref().and_then(|local| local.destination.clone()) {
                 Some(path) => path,
@@ -3315,41 +3261,6 @@ async fn transfer_item(
                     }
                     Ok(outcome)
                 }
-                TransferSource::Kswitcher {
-                    peer,
-                    path,
-                    folder,
-                    name,
-                    modified,
-                } => {
-                    if request.moving {
-                        return Err("This source is read-only.".to_owned());
-                    }
-                    copy_downloaded_item(
-                        &target,
-                        &session,
-                        &options,
-                        progress,
-                        ask,
-                        |staged, progress| {
-                            if folder {
-                                return download_kswitcher_tree(
-                                    &peer, &path, staged, &session, progress,
-                                );
-                            }
-                            let mut file = fs::File::create_new(staged).map_err(message)?;
-                            tauri::async_runtime::block_on(session.interrupt(
-                                crate::kswitcher_lan::download(
-                                    &peer,
-                                    &path,
-                                    &mut file,
-                                    |bytes, total| progress(Path::new(&name), bytes, total),
-                                ),
-                            ))?;
-                            finish_downloaded_file(&file, modified).map_err(message)
-                        },
-                    )
-                }
                 _ => Err("Choose a supported transfer source.".to_owned()),
             }
         })();
@@ -3382,132 +3293,6 @@ async fn transfer_item(
         result
     })
     .await
-}
-
-async fn transfer_kswitcher(
-    request: &TransferRequest,
-    session: &Arc<TransferSession>,
-    output: &Channel<TransferEvent>,
-) -> Result<(TransferOutcome, PathBuf)> {
-    use crate::kswitcher_lan::Endpoint;
-    use local_transfer::Policy;
-    if request.ftp_destination.is_some()
-        || request.ssh_destination.is_some()
-        || request.server_destination.is_some()
-        || request.archive_destination.is_some()
-    {
-        return Err("Choose a local or KSwitcher LAN destination.".into());
-    }
-    let (source_peer, source_path, name) = match &request.source {
-        TransferSource::Local { directory, name } => (
-            None,
-            Path::new(directory).join(local::name_component(name).map_err(message)?),
-            name.as_str(),
-        ),
-        TransferSource::Kswitcher {
-            peer, path, name, ..
-        } => (Some(peer.as_str()), PathBuf::from(path), name.as_str()),
-        _ => return Err("Choose a local or KSwitcher LAN source.".into()),
-    };
-    let target_peer = request.kswitcher_destination.as_deref();
-    let target_path = if let Some(peer) = target_peer {
-        let destination = Path::new(&request.destination);
-        if crate::kswitcher_lan::destination_is_folder(peer, destination).await? {
-            destination.join(local::name_component(name).map_err(message)?)
-        } else if request.multiple || request.destination.ends_with(std::path::is_separator) {
-            return Err("The destination folder does not exist.".into());
-        } else {
-            destination.to_path_buf()
-        }
-    } else {
-        transfer_target(
-            &request.destination,
-            name,
-            Some(&source_path),
-            request.multiple,
-            true,
-        )
-        .map_err(message)?
-    };
-    let source = Endpoint {
-        peer: source_peer,
-        path: source_path.to_str().ok_or("Choose a valid source.")?,
-    };
-    let target = Endpoint {
-        peer: target_peer,
-        path: target_path
-            .to_str()
-            .ok_or("Choose an absolute destination.")?,
-    };
-    let conflict = match request.policy {
-        Policy::Ask => {
-            let peer = source_peer
-                .or(target_peer)
-                .ok_or("Choose a KSwitcher LAN location.")?;
-            if crate::kswitcher_lan::capabilities(peer)
-                .await?
-                .conflict_prompt
-            {
-                "ask"
-            } else {
-                "fail"
-            }
-        }
-        Policy::Skip => "skip",
-        Policy::Overwrite => "replace",
-        _ => return Err("Choose a supported KSwitcher copy option.".into()),
-    };
-    let result = crate::kswitcher_lan::transfer(
-        source,
-        target,
-        request.moving,
-        conflict,
-        |path, bytes, total| {
-            session.ensure_running()?;
-            report_transfer_progress(output, Path::new(path), bytes, Some(total));
-            Ok(())
-        },
-        |collision| {
-            let session = Arc::clone(session);
-            let output = output.clone();
-            let details = |file: crate::kswitcher_lan::TransferMetadata| {
-                let modified =
-                    file.modified
-                        .checked_sub(116_444_736_000_000_000)
-                        .and_then(|ticks| {
-                            UNIX_EPOCH.checked_add(Duration::from_secs(ticks / 10_000_000))
-                        });
-                const DIRECTORY: u32 = 0x10;
-                local_transfer::EntryDetails::network(
-                    Some(file.size),
-                    modified,
-                    file.attributes & DIRECTORY != 0,
-                )
-            };
-            const READ_ONLY: u32 = 0x01;
-            let read_only = collision.existing.attributes & READ_ONLY != 0;
-            let prompt = local_transfer::Conflict::paired(
-                collision.path,
-                details(collision.incoming),
-                details(collision.existing),
-                collision.replaceable,
-                read_only,
-            );
-            blocking(move || session.ask(prompt, &output).map_err(message))
-        },
-    )
-    .await?;
-    let outcome = match result {
-        crate::kswitcher_lan::TransferResult::Finished(copied) => transfer_outcome(copied),
-        crate::kswitcher_lan::TransferResult::SourceCleanupFailed(error) => {
-            TransferOutcome::SourceRetained {
-                destination: target_path.to_string_lossy().into_owned(),
-                source: source_path.to_string_lossy().into_owned(),
-                error,
-            }
-        }
-    };
-    Ok((outcome, target_path))
 }
 
 #[derive(Default)]
@@ -3579,6 +3364,31 @@ async fn read_server_invitation(credential: uuid::Uuid) -> Result<zeroize::Zeroi
 }
 
 #[tauri::command]
+async fn server_profile_fingerprints(
+    credentials: Vec<uuid::Uuid>,
+) -> Result<std::collections::BTreeMap<uuid::Uuid, String>> {
+    blocking(move || {
+        let mut fingerprints = std::collections::BTreeMap::new();
+        for id in credentials {
+            let Ok(secret) =
+                server_invitation_entry(id).and_then(|entry| entry.get_password().map_err(message))
+            else {
+                continue;
+            };
+            let secret = zeroize::Zeroizing::new(secret);
+            let Ok(invitation) = Invitation::parse(&secret) else {
+                continue;
+            };
+            let canonical = zeroize::Zeroizing::new(invitation.encode().map_err(message)?);
+            let hash = ring::digest::digest(&ring::digest::SHA256, canonical.as_bytes());
+            fingerprints.insert(id, URL_SAFE_NO_PAD.encode(hash.as_ref()));
+        }
+        Ok(fingerprints)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn list_saved_computer_drives(
     credential: uuid::Uuid,
     sharing: State<'_, crate::desktop_share::DesktopShare>,
@@ -3615,7 +3425,11 @@ async fn connect_lan_group_peer(
     state: State<'_, Connections>,
 ) -> Result<Connected> {
     let invitation = sharing.group_invitation(&peer).await?;
-    open_server(&invitation, segments, &state).await
+    let mut connected = open_server(&invitation, segments, &state).await?;
+    if peer.starts_with(crate::lan_pairing::PAIRED_PREFIX) {
+        connected.share = peer;
+    }
+    Ok(connected)
 }
 
 #[tauri::command]
@@ -4984,64 +4798,6 @@ async fn save_text_as(path: String, encoding: Encoding, text: String) -> Result<
     .await
 }
 
-#[tauri::command]
-async fn kswitcher_peers() -> Result<serde_json::Value> {
-    crate::kswitcher_lan::peers().await
-}
-
-#[tauri::command]
-async fn list_kswitcher(peer: String, path: String) -> Result<crate::kswitcher_lan::Listing> {
-    crate::kswitcher_lan::list(&peer, &path).await
-}
-
-#[tauri::command]
-async fn kswitcher_capabilities(peer: String) -> Result<crate::kswitcher_lan::Capabilities> {
-    crate::kswitcher_lan::capabilities(&peer).await
-}
-
-#[tauri::command]
-async fn change_kswitcher(
-    peer: String,
-    path: String,
-    change: crate::kswitcher_lan::Change,
-) -> Result<()> {
-    crate::kswitcher_lan::change(&peer, &path, change).await
-}
-
-#[tauri::command]
-async fn read_kswitcher_text(peer: String, path: String) -> Result<TextDocument> {
-    crate::kswitcher_lan::read_text(&peer, &path).await
-}
-
-#[tauri::command]
-async fn read_kswitcher_preview(peer: String, path: String) -> Result<tauri::ipc::Response> {
-    let bytes = crate::kswitcher_lan::preview(&peer, &path).await?;
-    Ok(tauri::ipc::Response::new(bytes))
-}
-
-#[tauri::command]
-async fn read_kswitcher_bytes(peer: String, path: String, offset: u64) -> Result<BytePage> {
-    let bytes = crate::kswitcher_lan::preview(&peer, &path).await?;
-    let length = bytes.len() as u64;
-    let data = bytes
-        .into_iter()
-        .skip(offset.min(length) as usize)
-        .take(crate::protocol::BYTE_PAGE_SIZE as usize)
-        .collect();
-    Ok(BytePage { length, data })
-}
-
-#[tauri::command]
-async fn save_kswitcher_text(
-    peer: String,
-    path: String,
-    revision: String,
-    text: String,
-    encoding: Encoding,
-) -> Result<TextDocument> {
-    crate::kswitcher_lan::save_text(&peer, &path, &revision, text, encoding).await
-}
-
 pub fn run() {
     #[cfg(windows)]
     crate::portable::maybe_apply_update();
@@ -5139,6 +4895,7 @@ pub fn run() {
         #[cfg(windows)]
         crate::windows_environment::attach(app.handle());
         crate::desktop_share::restore_group_on_start(app.handle());
+        crate::lan_pairing::start_discovery(app.handle());
         Ok(())
     });
     #[cfg(feature = "ui-automation")]
@@ -5302,6 +5059,13 @@ pub fn run() {
         crate::desktop_share::copy_lan_group_code,
         crate::desktop_share::list_lan_group_peers,
         crate::desktop_share::leave_lan_group,
+        crate::lan_pairing::lan_pairing_status,
+        crate::lan_pairing::list_lan_paired_peers,
+        crate::lan_pairing::begin_lan_pairing,
+        crate::lan_pairing::answer_lan_pairing,
+        crate::lan_pairing::cancel_lan_pairing,
+        crate::lan_pairing::forget_lan_pairing,
+        crate::lan_pairing::set_lan_pairing_writable,
         list_lan_group_drives,
         connect_lan_group_peer,
         change_lan_item,
@@ -5314,6 +5078,7 @@ pub fn run() {
         list_connected_computer_drives,
         verify_computer_pairing,
         save_server_invitation,
+        server_profile_fingerprints,
         remove_server_invitation,
         list_server,
         disconnect_server,
@@ -5385,14 +5150,6 @@ pub fn run() {
         read_server_bytes,
         save_text,
         save_text_as,
-        kswitcher_peers,
-        list_kswitcher,
-        kswitcher_capabilities,
-        change_kswitcher,
-        read_kswitcher_text,
-        read_kswitcher_preview,
-        read_kswitcher_bytes,
-        save_kswitcher_text,
         begin_transfer,
         crate::file_history::file_operation_history,
         crate::file_history::reverse_file_operation,

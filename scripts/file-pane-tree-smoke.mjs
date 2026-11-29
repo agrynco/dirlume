@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { editPaneAddress } from "./pane-address-smoke.mjs";
+import { pickSource, sourcePicker } from "./pane-source-smoke-helpers.mjs";
 
 const markModifier = process.platform === "darwin" ? "Meta" : "Control";
 const browser = await chromium.launch({ channel: "chrome" });
@@ -143,7 +144,7 @@ try {
   assert.equal(await button(pane("left"), "List").getAttribute("aria-pressed"), "true");
   assert.equal(await button(pane("left"), "Folder sizes").getAttribute("aria-pressed"), "false");
   await button(pane("right"), "Locations for right pane").click();
-  await pane("right").getByRole("button", { name: /^Downloads/ }).click();
+  await pickSource(sourcePicker(page, "right"), "Downloads");
   await button(pane("left"), "Folder sizes").click();
   await page.waitForFunction(() => window.finishOldScan);
   await size("B").getByText("25 B", { exact: true }).waitFor();
@@ -314,7 +315,7 @@ try {
 
   await page.goto("http://dirlume.test/?batchMarks");
   await button(pane("right"), "Locations for right pane").click();
-  await pane("right").getByRole("button", { name: /^Downloads/ }).click();
+  await pickSource(sourcePicker(page, "right"), "Downloads");
   await button(pane("left"), "Tree").click();
   const markedNames = (side) => files(side).locator(".file-row.marked").evaluateAll((rows) => rows.map((row) => row.dataset.tooltip));
   const item = (side, name) => files(side).locator(`[data-tooltip=${JSON.stringify(name)}]`);

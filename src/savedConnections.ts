@@ -3,6 +3,7 @@ import { t } from "./i18n";
 
 type SmbProfile = Extract<SavedConnection, { kind: "smb" }>;
 type RemoteProfile = Extract<SavedConnection, { kind: "server" | "kswitcher" }>;
+type ServerProfile = Extract<SavedConnection, { kind: "server" }>;
 const smbKey = "dirlume.smb-locations";
 const remoteKey = "dirlume.remote-connections";
 
@@ -65,27 +66,20 @@ function unixSmbAddress(path: string) {
   } catch { return undefined; }
 }
 
-export async function saveRemoteConnection(label: string, provider: "server" | "kswitcher", value: string,
-  existing?: RemoteProfile, lan = existing?.kind === "server" && existing.lan === true) {
+export async function saveServerConnection(label: string, value: string, existing?: ServerProfile, lan = existing?.lan === true) {
   const id = existing?.id ?? connectionId();
-  const previous = existing?.kind === "server" ? existing.credential : undefined;
-  const replacement = provider === "server" && value ? await api.saveServerInvitation(value) : undefined;
+  const previous = existing?.credential;
+  const replacement = value ? await api.saveServerInvitation(value) : undefined;
   try {
-    let profile: RemoteProfile;
-    if (provider === "kswitcher") {
-      if (!value) throw new Error(t("Choose a paired machine."));
-      profile = { kind: provider, id, label, peer: value };
-    } else {
-      const credential = replacement ?? previous;
-      if (!credential) throw new Error(t("Enter a valid Dirlume server invitation."));
-      profile = { kind: provider, id, label, credential, ...(lan ? { lan } : {}) };
-    }
+    const credential = replacement ?? previous;
+    if (!credential) throw new Error(t("Enter a valid Dirlume server invitation."));
+    const profile: ServerProfile = { kind: "server", id, label, credential, ...(lan ? { lan } : {}) };
     localStorage.setItem(remoteKey, JSON.stringify([...readRemoteProfiles().filter((item) => item.id !== id), profile]));
   } catch (error) {
     if (replacement) void api.removeServerInvitation(replacement).catch(() => {});
     throw error;
   }
-  if (previous && (replacement || provider === "kswitcher")) void api.removeServerInvitation(previous).catch(() => {});
+  if (previous && replacement) void api.removeServerInvitation(previous).catch(() => {});
   return id;
 }
 
@@ -116,7 +110,7 @@ export async function connectionEntries(source: ConnectionSource): Promise<Entry
       profiles = readSmbLocations();
       break;
     case "remote":
-      profiles = readRemoteProfiles();
+      profiles = readRemoteProfiles().filter((profile) => profile.kind === "server");
       break;
   }
   // Pane selection and row identity use names. Preserve both rows when saved labels collide.

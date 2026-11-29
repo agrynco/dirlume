@@ -179,7 +179,7 @@ export function AddressBreadcrumbs({ place: shown, path, label, trail, onNavigat
     setOverflow(null);
   }}>
     {source && place && <div className="address-ancestor address-source">
-      {onOpenConnections ? <Button type="button" aria-label={t("Open {0} connection list", sourceName)} onClick={() => {
+      {onOpenConnections ? <Button type="button" aria-label={source === "remote" ? t("Open Remote computers") : t("Open {0} connection list", sourceName)} onClick={() => {
         setOverflow(null);
         onOpenConnections(source);
       }}>{sourceName}</Button> : <span>{sourceName}</span>}

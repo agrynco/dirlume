@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
+import { openSourceSubmenu, sourcePicker } from "./pane-source-smoke-helpers.mjs";
 
 async function checkTerminalMenu(page, terminal, mac, { native = false, copyKey = mac ? "Meta+c" : "Control+Shift+c" } = {}) {
   const input = terminal.locator(".xterm-helper-textarea");
@@ -140,10 +141,11 @@ export async function testTerminalPaste() {
       const list = page.getByRole("listbox", { name: "left files", exact: true });
       if (!platform.startsWith("Windows")) {
         await list.press("Alt+F1");
-        const sources = page.locator("#left-pane .location-popup");
-        const home = sources.getByRole("button", { name: "Home", exact: true });
-        assert.equal(await home.locator("kbd").count(), 0);
+        const sources = sourcePicker(page, "left");
         await sources.getByRole("button", { name: "NetBox", exact: true }).waitFor();
+        const folders = await openSourceSubmenu(sources, "User folders");
+        const home = folders.getByRole("button", { name: "Home", exact: true });
+        assert.equal(await home.locator("kbd").count(), 0);
         await home.click();
         await sources.waitFor({ state: "hidden" });
       }

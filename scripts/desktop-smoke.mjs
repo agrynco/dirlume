@@ -51,6 +51,7 @@ import { verifyFindResultsContext } from "./find-results-context-smoke.mjs";
 import { testContinuousLargeText } from "./large-text-navigation-smoke.mjs";
 import { appendDiagnosticFixture, checkDiagnosticLog } from "./diagnostic-log-smoke.mjs";
 import { checkResizeMarker, closeToolWindow, keepSuggestedColorSchemeName, openOptionsWindow, testMarkdownOptionsDismissal } from "./tool-window-smoke.mjs";
+import { openSourcePicker, openSourceSubmenu, pickSource, selectSourceRow, sourcePicker } from "./pane-source-smoke-helpers.mjs";
 
 if (process.platform !== "win32") throw new Error("This smoke test uses Windows WebView2.");
 const profile = process.env.DIRLUME_BUILD_PROFILE ?? "release";
@@ -209,8 +210,8 @@ async function testDirectComputerPairing(guest) {
 
     for (const side of ["left", "right"]) {
       const pane = guest.getByRole("region", { name: `${side} pane`, exact: true });
-      await pane.getByRole("button", { name: `Locations for ${side} pane`, exact: true }).click();
-      const computer = pane.getByRole("group", { name, exact: true });
+      const remote = await openSourceSubmenu(await openSourcePicker(guest, side), "Remote computers");
+      const computer = remote.getByRole("group", { name, exact: true });
       const drive = computer.getByRole("button", { name: new RegExp(`^${systemDrive}`) });
       await drive.getByText("Fixed", { exact: true }).waitFor();
       await drive.getByText(/free of/).waitFor();
@@ -221,12 +222,13 @@ async function testDirectComputerPairing(guest) {
     }
     await host.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("stop_desktop_share"));
     const left = guest.getByRole("region", { name: "left pane", exact: true });
-    await left.getByRole("button", { name: "Locations for left pane", exact: true }).click();
-    const offline = left.getByRole("group", { name, exact: true });
+    const picker = await openSourcePicker(guest, "left");
+    const remote = await openSourceSubmenu(picker, "Remote computers");
+    const offline = remote.getByRole("group", { name, exact: true });
     await offline.getByRole("img", { name: /could not|offline/i }).waitFor();
     assert.equal(await offline.getByRole("button").count(), 0);
-    await left.getByRole("group", { name: "Left pane sources", exact: true })
-      .getByRole("button", { name: "Home", exact: true }).click();
+    await guest.keyboard.press("Escape");
+    await pickSource(picker, "Home");
     await left.locator(".address-breadcrumbs[data-editable=true]").waitFor();
     console.log("Verified native Dirlume-to-Dirlume pairing, drives in both panes, and revocation on a separate host process.");
   } finally {
@@ -366,10 +368,12 @@ try {
   await locationsTrigger.click();
   const netboxSource = leftTools.getByRole("button", { name: "NetBox", exact: true });
   assert.equal(await netboxSource.locator("kbd").innerText(), "2");
-  const homeLocation = leftTools.getByRole("button", { name: "Home", exact: true });
+  const userFolders = await openSourceSubmenu(sourcePicker(page, "left"), "User folders");
+  const homeLocation = userFolders.getByRole("button", { name: "Home", exact: true });
   const homePath = await homeLocation.getAttribute("data-tooltip");
   assert.ok(homePath && homePath !== "Home");
   await checkTooltip(homeLocation, homePath);
+  await page.keyboard.press("Escape");
   await checkTooltip(netboxSource);
   await locationsTrigger.click();
   await testNativeAppearancePicker(page);
@@ -1801,30 +1805,28 @@ try {
   await withServer(async ({ invitation, config, bytes }) => {
     const remote = page.getByRole("listbox", { name: "left files", exact: true });
     const local = page.getByRole("listbox", { name: "right files", exact: true });
-    async function openRemoteConnections() {
-      await leftPane.getByRole("button", { name: "Locations for left pane", exact: true }).click();
-      await leftPane.getByRole("button", { name: "Remote machine", exact: true }).click();
-      await page.waitForFunction(() => document.getElementById("left-path")?.dataset.path === "Remote machine");
+    async function serverOptions() {
+      const options = await openOptionsWindow(page);
+      await options.getByRole("button", { name: "Computers", exact: true }).click();
+      return options;
     }
-    await openRemoteConnections();
-    assert.deepEqual(await remote.locator(".file-name-text").allTextContents(), []);
-    assert.equal(await leftPane.getByRole("button", { name: "Parent folder", exact: true }).isDisabled(), true);
-    await remote.press("Shift+F4");
-    const add = page.getByRole("dialog", { name: "Add remote machine", exact: true });
+    const connections = await serverOptions();
+    await connections.getByRole("button", { name: "Add Dirlume server", exact: true }).click();
+    const add = connections.getByRole("dialog", { name: "Add Dirlume server", exact: true });
     await add.getByLabel("Connection name").fill("Local test server");
     await add.getByLabel("Server invitation").fill(invitation);
     await add.getByRole("button", { name: "Save connection", exact: true }).click();
-    const savedServer = remote.getByRole("option", { name: /^Local test server/ });
-    await savedServer.click();
-    assert.doesNotMatch(await page.evaluate(() => localStorage.getItem("dirlume.remote-connections")), /dirlume-v1:/);
-    await remote.press("F4");
-    const edit = page.getByRole("dialog", { name: "Edit remote machine", exact: true });
+    await add.waitFor({ state: "hidden" });
+    assert.doesNotMatch(await connections.evaluate(() => localStorage.getItem("dirlume.remote-connections")), /dirlume-v1:/);
+    await connections.getByRole("button", { name: "Edit Local test server", exact: true }).click();
+    const edit = connections.getByRole("dialog", { name: "Edit Dirlume server", exact: true });
     assert.equal(await edit.getByLabel("Server invitation").inputValue(), "");
     await edit.getByLabel("Connection name").fill("Saved test server");
     await edit.getByRole("button", { name: "Save connection", exact: true }).click();
-    const renamedServer = remote.getByRole("option", { name: /^Saved test server/ });
-    await renamedServer.click();
-    await remote.press("Enter");
+    await edit.waitFor({ state: "hidden" });
+    await closeToolWindow(connections, () => connections.getByRole("button", { name: "Done", exact: true }).click());
+    const picker = await openSourceSubmenu(await openSourcePicker(page, "left"), "Remote computers");
+    await selectSourceRow(picker, "Saved test server");
     const remoteFolder = remote.getByRole("option", { name: /^folder/ });
     await remoteFolder.waitFor();
     await remote.press("Control+F12");
@@ -1868,15 +1870,13 @@ try {
     await page.waitForFunction(() => document.getElementById("left-path")?.dataset.path === "/");
     await back.click();
     await leftPane.getByRole("heading", { name: "from", exact: true }).waitFor({ state: "attached" });
-    await openRemoteConnections();
-    await renamedServer.click();
-    await remote.press("F8");
-    await page.getByRole("dialog", { name: "Remove connection", exact: true })
+    const manage = await serverOptions();
+    const remove = manage.getByRole("button", { name: "Remove Saved test server", exact: true });
+    await remove.click();
+    await manage.getByRole("dialog", { name: "Remove connection", exact: true })
       .getByRole("button", { name: "Remove connection", exact: true }).click();
-    await renamedServer.waitFor({ state: "detached" });
-    assert.equal(await leftPane.getByRole("button", { name: "Parent folder", exact: true }).isDisabled(), true);
-    await back.click();
-    await leftPane.getByRole("heading", { name: "from", exact: true }).waitFor({ state: "attached" });
+    await remove.waitFor({ state: "detached" });
+    await closeToolWindow(manage, () => manage.getByRole("button", { name: "Done", exact: true }).click());
   });
   await left.getByRole("option", { name: /^guide.md/ }).click({ modifiers: ["Control"] });
   await page.keyboard.press("F3");
@@ -1967,7 +1967,9 @@ try {
   assert.equal(await panePath("right"), dst);
   await page.getByRole("listbox", { name: "left files", exact: true }).getByRole("option", { name: /^guide.md/, selected: true }).waitFor();
   await showOptions();
-  assert.equal(await optionsDialog.getByRole("button", { name: "Text tools", exact: true }).getAttribute("aria-pressed"), "true");
+  await optionsDialog.getByRole("button", { name: "Computers", exact: true, pressed: true }).waitFor();
+  const appearanceSection = optionsDialog.getByRole("button", { name: "Appearance", exact: true });
+  if (await appearanceSection.getAttribute("aria-expanded") !== "true") await appearanceSection.click();
   await optionsDialog.getByRole("button", { name: "View font sizes", exact: true }).click();
   assert.equal(await optionsDialog.getByRole("spinbutton", { name: "Markdown reading view font size" }).inputValue(), String(enlargedMarkdown));
   assert.equal(await optionsDialog.getByRole("spinbutton", { name: "Hexadecimal view font size" }).inputValue(), String(enlargedHexFont));
@@ -2052,7 +2054,7 @@ try {
     });
     const sources = page.locator("#left-pane .location-menu");
     await sources.getByRole("button", { name: "Locations for left pane", exact: true }).click();
-    await sources.getByRole("button", { name: "Home", exact: true }).click();
+    await pickSource(sourcePicker(page, "left"), "Home");
     await navigate("left", src);
     await navigate("right", dst);
   }
@@ -2482,8 +2484,7 @@ try {
   page = await testFolderShortcuts({ page, startDesktop, exitDesktop, src, dst });
   const localSources = page.getByRole("region", { name: "right pane", exact: true });
   await localSources.getByRole("button", { name: "Locations for right pane", exact: true }).click();
-  await localSources.getByRole("group", { name: "Right pane sources", exact: true })
-    .getByRole("button", { name: "Home", exact: true }).click();
+  await pickSource(sourcePicker(page, "right"), "Home");
   await page.waitForFunction(() => document.querySelector("#right-path nav:not([data-connection-source])"));
   await navigate("right", dst);
   if (process.env.CI || process.env.DIRLUME_VERIFY_WINDOWS_ENVIRONMENT === "1") await testTerminalEnvironment(page);

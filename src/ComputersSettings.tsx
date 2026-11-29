@@ -1,14 +1,17 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api, describeError, type ComputerSharing, type LanGroupStatus, type SavedConnection } from "./api";
+import { api, describeError, retiredKSwitcherLan, type ComputerSharing, type LanGroupStatus, type SavedConnection } from "./api";
 import { Button } from "./Button";
 import { errorText, t } from "./i18n";
-import { RemoveConnectionDialog } from "./SavedConnectionDialog";
-import { readRemoteProfiles, saveRemoteConnection } from "./savedConnections";
+import { RemoveConnectionDialog, SavedConnectionDialog } from "./SavedConnectionDialog";
+import { LanPairingSettings } from "./LanPairing";
+import { readRemoteProfiles, saveServerConnection } from "./savedConnections";
+import type { Bindings } from "./preferences";
 
-export function ComputersSettings() {
+export function ComputersSettings({ bindings }: { bindings: Bindings }) {
   const [name, setName] = useState("");
   const [computers, setComputers] = useState(readRemoteProfiles);
   const [removing, setRemoving] = useState<SavedConnection | null>(null);
+  const [editing, setEditing] = useState<{ profile?: SavedConnection } | null>(null);
   const [activeSharing, setActiveSharing] = useState<ComputerSharing | null>(null);
   const [pairCode, setPairCode] = useState("");
   const [working, setWorking] = useState(false);
@@ -91,7 +94,7 @@ export function ComputersSettings() {
     void runPairing(async () => {
       const code = pairCode.trim();
       const remoteName = await api.verifyComputerPairing(code);
-      await saveRemoteConnection(remoteName, "server", code, undefined, true);
+      await saveServerConnection(remoteName, code, undefined, true);
       setComputers(readRemoteProfiles());
       setPairCode("");
     });
@@ -120,8 +123,11 @@ export function ComputersSettings() {
     });
   }
 
+  const servers = computers.filter((computer) => computer.kind === "server");
+  const retired = computers.filter((computer) => computer.kind === "kswitcher");
   return <div className="dialog-body settings-general">
     {name && <div className="setting"><span>{t("This computer")}</span><strong>{name}</strong></div>}
+    <LanPairingSettings />
     <fieldset disabled={working || !group}>
       <legend>{t("Dirlume LAN group")}</legend>
       {groupActive ? <>
@@ -171,17 +177,33 @@ export function ComputersSettings() {
       {group?.storageError && <p role="alert" className="dialog-error">{errorText(group.storageError)}</p>}
     </fieldset>
     <fieldset>
-      <legend>{t("Saved computers")}</legend>
-      {computers.length === 0 ? <p>{t("No saved computers.")}</p> :
+      <legend>{t("Saved servers")}</legend>
+      <div className="dialog-actions">
+        <Button onClick={() => setEditing({})}>{t("Add Dirlume server")}</Button>
+      </div>
+      {servers.length === 0 ? <p>{t("No saved servers.")}</p> :
         <ul className="computer-settings-list">
-          {computers.map((computer) => <li key={computer.id}>
+          {servers.map((computer) => <li key={computer.id}>
             <span>{computer.label}</span>
-            <Button type="button" aria-label={t("Forget {0}", computer.label)} onClick={() => setRemoving(computer)}>
-              {t("Forget computer")}
-            </Button>
+            <div className="saved-computer-actions">
+              <Button type="button" aria-label={t("Edit {0}", computer.label)}
+                onClick={() => setEditing({ profile: computer })}>{t("Edit")}</Button>
+              <Button type="button" aria-label={t(computer.lan ? "Forget {0}" : "Remove {0}", computer.label)}
+                onClick={() => setRemoving(computer)}>{t(computer.lan ? "Forget computer" : "Remove")}</Button>
+            </div>
           </li>)}
         </ul>}
     </fieldset>
+    {retired.length > 0 && <fieldset>
+      <legend>{t("KSwitcher LAN (retired)")}</legend>
+      <p>{t(retiredKSwitcherLan)}</p>
+      <ul className="computer-settings-list">
+        {retired.map((computer) => <li key={computer.id}>
+          <span>{computer.label}</span>
+          <Button type="button" aria-label={t("Remove {0}", computer.label)} onClick={() => setRemoving(computer)}>{t("Remove")}</Button>
+        </li>)}
+      </ul>
+    </fieldset>}
     <details open={Boolean(activeSharing)}>
     <summary>{t("Legacy pairing codes")}</summary>
     <fieldset disabled={working}>
@@ -217,5 +239,10 @@ export function ComputersSettings() {
       setComputers(readRemoteProfiles());
       setRemoving(null);
     }} onClose={() => setRemoving(null)} />}
+    {editing && <SavedConnectionDialog source="remote" profile={editing.profile}
+      bindings={bindings} onSaved={() => {
+        setComputers(readRemoteProfiles());
+        setEditing(null);
+      }} onClose={() => setEditing(null)} />}
   </div>;
 }

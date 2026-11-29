@@ -13,6 +13,7 @@ use zeroize::Zeroizing;
 
 use crate::{
     lan_group::{GroupIdentity, LanGroup, Peer},
+    lan_pairing::{Pairing, PAIRED_PREFIX},
     local, message,
     protocol::Invitation,
     server::DesktopServer,
@@ -23,6 +24,7 @@ pub(crate) struct DesktopShare {
     legacy: Mutex<Option<DesktopServer>>,
     group: Mutex<GroupSession>,
     group_store: Option<GroupStore>,
+    pub(crate) pairing: Pairing,
 }
 
 #[derive(Clone)]
@@ -151,15 +153,17 @@ impl DesktopShare {
                 let _ = write!(profile, "{byte:02x}");
             }
         }
+        let directory = dirs::data_local_dir()
+            .filter(|_| unattended)
+            .map(|directory| directory.join(&profile));
         Self {
             legacy: Mutex::default(),
             group: Mutex::default(),
-            group_store: dirs::data_local_dir()
-                .filter(|_| unattended)
-                .map(|directory| GroupStore {
-                    lock: directory.join(&profile).join("lan-group.lock"),
-                    profile,
-                }),
+            group_store: directory.as_ref().map(|directory| GroupStore {
+                lock: directory.join("lan-group.lock"),
+                profile: profile.clone(),
+            }),
+            pairing: Pairing::new(profile, directory),
         }
     }
 
@@ -247,6 +251,9 @@ impl DesktopShare {
     }
 
     pub(crate) async fn group_invitation(&self, id: &str) -> Result<zeroize::Zeroizing<String>> {
+        if let Some(id) = id.strip_prefix(PAIRED_PREFIX) {
+            return self.pairing.invitation(id).await;
+        }
         self.group
             .lock()
             .await
@@ -298,7 +305,7 @@ fn pairing_address() -> Result<String> {
     }
 }
 
-fn pairing_ipv4() -> Result<Ipv4Addr> {
+pub(crate) fn pairing_ipv4() -> Result<Ipv4Addr> {
     pairing_address()?
         .parse()
         .map_err(|_| "An IPv4 local network address is required.".to_owned())

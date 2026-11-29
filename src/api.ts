@@ -124,6 +124,22 @@ export interface LanGroupStatus {
   storageError: string | null;
 }
 
+export interface LanPeer {
+  id: string;
+  name: string;
+  online: boolean;
+}
+
+export interface LanPairStatus {
+  available: LanPeer[];
+  paired: LanPeer[];
+  attempt: { id: string; peer: string; incoming: boolean; number: number | null;
+    choices: number[] | null; finishing: boolean } | null;
+  notice: { id: string; peer: string; incoming: boolean; error: string | null } | null;
+  writable: boolean;
+  discovering: boolean;
+}
+
 export type GoogleDriveItem = {
   id: string; name: string; directory: boolean; size: number | null; modified: number | null;
   webViewLink: string | null; download: boolean;
@@ -148,8 +164,10 @@ export type FileLocation =
       directories?: DirectoryPreferences; environment?: EnvironmentPreferences }
   | { kind: "kswitcher"; directory: string; peer: string; address: string; path: string; parent: string | null; capabilities?: KSwitcherCapabilities };
 
-export const connectionSourceNames = { netbox: "NetBox", smb: "SMB", remote: "Remote machine", googleDrive: "Google Drive" } as const;
+export const connectionSourceNames = { netbox: "NetBox", smb: "SMB", remote: "Remote computers", googleDrive: "Google Drive" } as const;
 export type ConnectionSource = keyof typeof connectionSourceNames;
+export const retiredKSwitcherLan = "KSwitcher LAN file access was retired. Pair this computer through Dirlume LAN.";
+async function rejectRetiredKSwitcher(): Promise<never> { throw new Error(retiredKSwitcherLan); }
 export type ConnectionLocation = { kind: "connections"; source: ConnectionSource; from: FileLocation | null; trail?: FileLocation };
 export type CollectionPlace = { kind: "collection"; folders: { id: string; name: string }[] };
 export type PaneFolder = FileLocation | CollectionPlace;
@@ -1065,7 +1083,15 @@ export const api = {
   startLanGroup: (code?: string) => invoke<LanGroupStatus>("start_lan_group", { code }),
   copyLanGroupCode: () => invoke<void>("copy_lan_group_code"),
   leaveLanGroup: () => invoke<LanGroupStatus>("leave_lan_group"),
-  lanGroupPeers: () => invoke<{ id: string; name: string; online: boolean }[]>("list_lan_group_peers"),
+  lanGroupPeers: () => invoke<LanPeer[]>("list_lan_group_peers"),
+  serverProfileFingerprints: (credentials: string[]) => invoke<Record<string, string>>("server_profile_fingerprints", { credentials }),
+  lanPairingStatus: () => invoke<LanPairStatus>("lan_pairing_status"),
+  lanPairedPeers: () => invoke<LanPeer[]>("list_lan_paired_peers"),
+  beginLanPairing: (peer: string) => invoke<void>("begin_lan_pairing", { peer }),
+  answerLanPairing: (id: string, number: number) => invoke<void>("answer_lan_pairing", { id, number }),
+  cancelLanPairing: (id: string) => invoke<void>("cancel_lan_pairing", { id }),
+  forgetLanPairing: (peer: string) => invoke<void>("forget_lan_pairing", { peer }),
+  setLanPairingWritable: (writable: boolean) => invoke<void>("set_lan_pairing_writable", { writable }),
   listLanGroupDrives: (peer: string) => invoke<ComputerDrive[]>("list_lan_group_drives", { peer }),
   connectLanGroupPeer: (peer: string, segments: string[]) =>
     invoke<Connection & { share: string }>("connect_lan_group_peer", { peer, segments }),
@@ -1166,12 +1192,10 @@ export const api = {
   saveImageEdit: (id: string, target: string | null, edit: ImageTransform) =>
     invoke<void>("save_image_edit", { id, target, edit }),
   closeImageEdit: (id: string) => invoke<void>("close_image_edit", { id }),
-  kswitcherPeers: (directory: string) => invoke<KSwitcherPeer[]>("kswitcher_peers", { directory }),
-  listKSwitcher: (directory: string, peer: string, path: string) =>
-    invoke<Listing & { parent: string | null; drives?: ComputerDrive[] | null }>("list_kswitcher", { directory, peer, path }),
-  kswitcherCapabilities: (peer: string) => invoke<KSwitcherCapabilities>("kswitcher_capabilities", { peer }),
-  changeKSwitcher: (peer: string, path: string, change: KSwitcherChange) =>
-    invoke<void>("change_kswitcher", { peer, path, change }),
+  listKSwitcher: (_directory: string, _peer: string, _path: string): Promise<Listing & { parent: string | null; drives?: ComputerDrive[] | null }> =>
+    rejectRetiredKSwitcher(),
+  kswitcherCapabilities: (_peer: string): Promise<KSwitcherCapabilities> => rejectRetiredKSwitcher(),
+  changeKSwitcher: (_peer: string, _path: string, _change: KSwitcherChange) => rejectRetiredKSwitcher(),
   installedFonts: () => invoke<string[]>("installed_fonts"),
   computerName: () => invoke<string | null>("computer_name"),
   userMenuSources: (folder: string) => invoke<MenuSource[]>("user_menu_sources", { folder }),
@@ -1288,9 +1312,7 @@ export function readPlaceText(file: NamedFile, sudoPassword?: string, surface?: 
   const { place, name } = file;
   if (place.kind === "local") return api.readText(place.path, name, surface);
   if (place.kind === "googleDrive") return invoke<TextDocument>("read_google_drive_text", { id: place.id, item: file.driveItem });
-  if (place.kind === "kswitcher") return invoke<TextDocument>("read_kswitcher_text", {
-    peer: place.peer, path: kswitcherPath(place.path, name),
-  });
+  if (place.kind === "kswitcher") return rejectRetiredKSwitcher();
   const segments = [...place.segments, name];
   if (place.kind === "archive") return api.readArchiveText(place.id, segments);
   if (place.kind === "ssh") return api.readSshText(place.id, segments, sudoPassword);
@@ -1306,7 +1328,7 @@ export function readPlacePreviewText(file: NamedFile, sudoPassword?: string) {
 
 export function readPlacePreviewImage({ place, name, driveItem }: NamedFile, sudoPassword?: string) {
   if (place.kind === "googleDrive") return invoke<ArrayBuffer>("read_google_drive_image", { id: place.id, item: driveItem });
-  if (place.kind === "kswitcher") return invoke<ArrayBuffer>("read_kswitcher_preview", { peer: place.peer, path: kswitcherPath(place.path, name) });
+  if (place.kind === "kswitcher") return rejectRetiredKSwitcher();
   const source = place.kind === "local" ? { kind: place.kind, directory: place.path, name }
     : { kind: place.kind, id: place.id, segments: [...place.segments, name] };
   return invoke<ArrayBuffer>("read_preview_image", { source, sudoPassword });
@@ -1317,11 +1339,7 @@ export async function savePlaceText({ place, name, driveItem }: NamedFile, docum
     if (!document.revision) throw new Error("Reopen the Google Drive file before saving again.");
     return invoke<TextDocument>("save_google_drive_text", { id: place.id, item: driveItem, revision: document.revision, encoding: document.encoding, text });
   }
-  if (place.kind === "kswitcher") {
-    if (!document.revision) throw new Error("Reopen the KSwitcher file before saving again.");
-    return invoke<TextDocument>("save_kswitcher_text", { peer: place.peer, path: kswitcherPath(place.path, name),
-      revision: document.revision, encoding: document.encoding, text });
-  }
+  if (place.kind === "kswitcher") return rejectRetiredKSwitcher();
   if (place.kind === "archive") {
     if (!place.writable || !document.revision) throw new Error("The archive is read-only.");
     return api.saveArchiveText(place.id, [...place.segments, name], document.revision, text, document.encoding);
@@ -1347,7 +1365,7 @@ export async function savePlaceText({ place, name, driveItem }: NamedFile, docum
 export function readPlaceBytes({ place, name, driveItem }: NamedFile, offset: number, sudoPassword?: string) {
   if (place.kind === "googleDrive") return invoke<BytePage>("read_google_drive_bytes", { id: place.id, item: driveItem, offset });
   if (place.kind === "local") return api.readBytes(place.path, name, offset);
-  if (place.kind === "kswitcher") return invoke<BytePage>("read_kswitcher_bytes", { peer: place.peer, path: kswitcherPath(place.path, name), offset });
+  if (place.kind === "kswitcher") return rejectRetiredKSwitcher();
   const segments = [...place.segments, name];
   if (place.kind === "archive") return api.readArchiveBytes(place.id, segments, offset);
   if (place.kind === "ssh") return api.readSshBytes(place.id, segments, offset, sudoPassword);
@@ -1355,7 +1373,7 @@ export function readPlaceBytes({ place, name, driveItem }: NamedFile, offset: nu
 }
 
 export function writableTextPlace(place: TextPlace) {
-  if (place.kind === "kswitcher") return Boolean(place.capabilities?.write);
+  if (place.kind === "kswitcher") return false;
   return place.kind === "server" ? isWritableServerPlace(place) : place.kind !== "archive" || place.writable;
 }
 

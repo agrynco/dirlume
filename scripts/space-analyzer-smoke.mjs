@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { editPaneAddress } from "./pane-address-smoke.mjs";
+import { openSourceSubmenu, pickSource, selectSourceRow, sourcePicker } from "./pane-source-smoke-helpers.mjs";
 
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
 const row = (scope, name) => scope.locator(".space-tree-row").filter({ has: scope.page().getByText(name, { exact: true }) });
@@ -20,7 +21,7 @@ async function assertBreadcrumbs(analyzer, names) {
 }
 
 async function fixture(browser, layout, source = "local", diskBinding) {
-  const windows = ["local", "long", "unc", "kswitcher"].includes(source);
+  const windows = ["local", "long", "unc"].includes(source);
   const page = await browser.newPage({ viewport: { width: 1120, height: 760 },
     userAgent: windows ? "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" : source === "mac" ?
       "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)" : "Mozilla/5.0 (X11; Linux x86_64)" });
@@ -56,7 +57,7 @@ async function fixture(browser, layout, source = "local", diskBinding) {
       return listing([file("remote.dat", 1234, withAllocations ? 4096 : undefined)]);
     };
     if (!localStorage.getItem("dirlume.preferences.v1")) {
-      const preferences = { layout, kswitcher: "Fixture bridge" };
+      const preferences = { layout };
       if (diskBinding !== undefined) Object.assign(preferences, { bindingDefaults: 9,
         activeShortcutScheme: "fixture", shortcutSchemes: [{ id: "fixture", name: "Fixture keys",
           bindings: { diskInformation: diskBinding ? [diskBinding] : [] } }] });
@@ -64,7 +65,6 @@ async function fixture(browser, layout, source = "local", diskBinding) {
     }
     localStorage.setItem("dirlume.remote-connections", JSON.stringify([
       { kind: "server", id: "server", label: "Server fixture", credential: "fixture-invitation" },
-      { kind: "kswitcher", id: "kswitcher", label: "Bridge fixture", peer: "fixture-peer" },
     ]));
     window.spaceCalls = [];
     window.__TAURI_INTERNALS__ = {
@@ -161,12 +161,6 @@ async function fixture(browser, layout, source = "local", diskBinding) {
           case "list_server":
             window.spaceCalls.push({ command, ...args });
             return { ...logical(args.segments, command === "list_server"), elevated: false };
-          case "list_kswitcher": {
-            window.spaceCalls.push({ command, ...args });
-            const path = args.path.split("\\").filter(Boolean);
-            if (!path.length) return { ...listing([dir("D:")]), parent: "" };
-            return { ...logical(path.slice(1)), parent: path.length === 1 ? "" : path.slice(0, -1).join("\\") + "\\" };
-          }
           case "file_icons": return args.items.map(() => null);
           default: return null;
         }
@@ -181,8 +175,11 @@ async function fixture(browser, layout, source = "local", diskBinding) {
 async function openSource(page, menu, profile) {
   const left = pane(page, "left");
   await button(left, "Locations for left pane").click();
-  await button(left, menu).click();
-  await left.getByRole("option", { name: new RegExp("^" + profile) }).dblclick();
+  if (menu === "Remote computers") await selectSourceRow(await openSourceSubmenu(sourcePicker(page, "left"), menu), profile);
+  else {
+    await button(left, menu).click();
+    await left.getByRole("option", { name: new RegExp("^" + profile) }).dblclick();
+  }
 }
 
 async function checkTreemapLabels(page, analyzer) {
@@ -490,14 +487,12 @@ try {
   for (const [menu, profile, source, label] of [
     ["NetBox", "FTP fixture", "ftp", "Analyze connection root"],
     ["NetBox", "SFTP fixture", "ssh", "Analyze connection root"],
-    ["Remote machine", "Server fixture", "server", "Analyze share"],
-    ["Remote machine", "Bridge fixture", "kswitcher", "Analyze share"],
+    ["Remote computers", "Server fixture", "server", "Analyze share"],
   ]) {
     const page = await fixture(browser, "twin", source);
     const left = pane(page, "left");
     await openSource(page, menu, profile);
-    if (source === "kswitcher") await left.getByRole("option", { name: /^D:/ }).dblclick();
-    if (source === "server" || source === "kswitcher") await left.getByRole("option", { name: /^open/ }).dblclick();
+    if (source === "server") await left.getByRole("option", { name: /^open/ }).dblclick();
     await left.getByRole("option", { name: /^nested/ }).waitFor();
     await page.evaluate(() => { window.spaceCalls = []; });
     await button(left, "Analyze space").click();
@@ -529,9 +524,8 @@ try {
     await pane(page, "right").getByRole("option", { name: /^remote.dat/, selected: true }).waitFor();
     assert.equal(await remote.isVisible(), true);
     const calls = await page.evaluate(() => window.spaceCalls);
-    const listings = calls.filter((call) => !(call.command === "list_kswitcher" && call.path === ""));
-    assert.ok(listings.length > 0);
-    assert.ok(listings.every((call) => call.segments?.[0] === "open" || call.path?.startsWith("D:\\open")));
+    assert.ok(calls.length > 0);
+    assert.ok(calls.every((call) => call.segments?.[0] === "open"));
     await button(remote, "Close").click();
     await left.locator("summary[aria-label='Analysis scope']").click();
     await left.getByRole("button", { name: new RegExp("^" + label) }).click();
@@ -544,7 +538,7 @@ try {
     const left = pane(page, "left");
     const right = pane(page, "right");
     await button(right, "Locations for right pane").click();
-    await right.getByRole("button", { name: /^Downloads/ }).click();
+    await pickSource(sourcePicker(page, "right"), "Downloads");
     await button(left, "Analyze space").click();
     const analyzer = page.getByRole("region", { name: "Space Analyzer", exact: true });
     const tree = analyzer.getByRole("treegrid");

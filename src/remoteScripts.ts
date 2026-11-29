@@ -7,7 +7,6 @@ export function remoteScriptSource(place: Place | null) {
     case "ftp": return { key: "ftp:" + place.profileId, path: placePath(place), windowsPaths: false };
     case "server": return { key: "server:" + JSON.stringify([place.groupPeer ?? place.profileId ?? place.origin, place.share]),
       path: placePath(place), windowsPaths: false };
-    case "kswitcher": return { key: "kswitcher:" + place.peer, path: place.path, windowsPaths: true };
     case "local": {
       const host = smbHost(place);
       if (!host) return null;

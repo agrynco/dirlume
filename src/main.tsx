@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import App from "./App";
 import { ToolWindow } from "./ToolWindows";
 import { NativeAppearancePicker } from "./AppearancePicker";
+import { IncomingLanPairing } from "./LanPairing";
 import { api, type NamedFile, windowsClient } from "./api";
 import { installDiagnosticListeners, reportReactError } from "./diagnostics";
 import { setLanguage } from "./i18n";
@@ -42,5 +43,6 @@ void windowsStartup.then(async (startup) => {
       <App initialPreferences={preferences} portableUpdateError={settings?.updateError} windowsSettingsError={settings?.settingsError}
         administrator={startup?.administrator} administratorWorkspace={startup?.workspace} administratorWorkspaceUnavailable={startup?.workspaceUnavailable} />}
     {label !== "options" && !diagram && isTauri() && <NativeAppearancePicker />}
+    {label === "main" && !diagram && isTauri() && <IncomingLanPairing />}
   </>);
 });

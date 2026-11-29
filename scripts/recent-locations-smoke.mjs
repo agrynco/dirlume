@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
+import { openMainMenu } from "./menu-header-smoke.mjs";
+import { openSourceSubmenu, pickSource, selectSourceRow, sourcePicker } from "./pane-source-smoke-helpers.mjs";
 
 const store = "dirlume.recent-locations.v1";
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
@@ -26,11 +28,11 @@ async function openSource(page, side, source, scope = filePane(page, side)) {
   const menu = page.getByRole("group", { name: (side === "left" ? "Left" : "Right") + " pane sources", exact: true });
   if (source === "Recent") {
     const labels = await menu.getByRole("button").allTextContents();
-    const downloads = labels.findIndex((label) => label.trim() === "Downloads");
-    assert.ok(downloads >= 0);
-    assert.equal(labels[downloads + 1]?.trim(), "Recent");
+    const folders = labels.findIndex((label) => label.trim() === "User folders");
+    assert.ok(folders >= 0);
+    assert.equal(labels[folders + 1]?.trim(), "Recent");
   }
-  await button(menu, source).click();
+  await pickSource(menu, source);
 }
 
 async function chooseRecent(page, side, filter, viaMouse = false) {
@@ -41,6 +43,98 @@ async function chooseRecent(page, side, filter, viaMouse = false) {
   await row.waitFor();
   if (viaMouse) await row.dblclick();
   else await search.press("Enter");
+}
+
+async function checkRetiredLocations(page, local, downloads) {
+  const path = "D:\\old-share";
+  const label = "Old paired computer";
+  const peer = "retired-peer";
+  const retirement = "KSwitcher LAN file access was retired. Pair this computer through Dirlume LAN.";
+  const keys = {
+    recent: store, connections: "dirlume.remote-connections", shortcuts: "dirlume.folder-shortcuts.v1",
+    collections: "dirlume.collections.v1", workspace: "dirlume.workspace.v1",
+  };
+  const profile = { kind: "kswitcher", id: "old-bridge", label, peer };
+  const recent = { kind: "kswitcher", path, peer, name: "old-share", source: label };
+  const shortcut = { title: "Old bookmark", path, peer: { id: peer, name: label, online: true } };
+  const reference = { kind: "reference", id: "old-reference", name: "Old reference", directory: true,
+    origin: { kind: "kswitcher", peer, path, address: label } };
+  const collection = { kind: "folder", id: "old-collection", name: "Old collection", children: [reference] };
+  await page.setViewportSize({ width: 1180, height: 740 });
+  await page.evaluate(({ keys, profile, recent, shortcut, collection, local }) => {
+    for (const [key, value] of Object.entries({
+      connections: [profile], recent: [recent], shortcuts: [[shortcut]], collections: [collection],
+    })) localStorage.setItem(keys[key], JSON.stringify(value));
+    const old = { kind: "kswitcher", path: recent.path, peer: recent.peer };
+    const workspace = JSON.parse(localStorage.getItem(keys.workspace));
+    workspace.panels.left = { ...workspace.panels.left, place: old, position: 1,
+      history: [{ kind: "local", path: local, parent: null }, old] };
+    workspace.panels.right = { ...workspace.panels.right, place: old, position: 0, history: [old] };
+    localStorage.setItem(keys.workspace, JSON.stringify(workspace));
+  }, { keys, profile, recent, shortcut, collection, local });
+  await page.reload();
+  await waitPath(page, "left", local);
+  await waitPath(page, "right", downloads);
+  const read = (key) => page.evaluate((key) => JSON.parse(localStorage.getItem(key)), keys[key]);
+  assert.deepEqual(await read("connections"), [profile]);
+  assert.deepEqual(await read("recent"), [recent]);
+  assert.deepEqual((await read("shortcuts"))[0], [shortcut]);
+  assert.deepEqual(await read("collections"), [collection]);
+
+  const options = page.getByRole("dialog", { name: "Options", exact: true });
+  await button(page, "Options").click();
+  await button(options, "Computers").click();
+  const retired = options.getByRole("group", { name: "KSwitcher LAN (retired)", exact: true });
+  await retired.getByText(label, { exact: true }).waitFor();
+  await retired.getByText(retirement, { exact: true }).waitFor();
+  await button(retired, "Remove " + label).click();
+  const removeConnection = page.getByRole("dialog", { name: "Remove connection", exact: true });
+  await button(removeConnection, "Remove connection").click();
+  await retired.waitFor({ state: "hidden" });
+  assert.deepEqual(await read("connections"), []);
+  await options.press("Escape");
+  await options.waitFor({ state: "hidden" });
+
+  await page.locator("#left-files").focus();
+  await page.keyboard.down("ControlRight");
+  await page.keyboard.press("Digit0");
+  await page.keyboard.up("ControlRight");
+  await page.getByText(retirement, { exact: true }).waitFor();
+  const commands = await openMainMenu(page, "Commands");
+  await commands.getByRole("menuitem", { name: /^Folder shortcuts/ }).click();
+  const bookmarks = page.getByRole("dialog", { name: "Folder shortcuts", exact: true });
+  await bookmarks.getByRole("button", { name: /^Group 0/ }).click();
+  const oldBookmark = bookmarks.getByRole("option").filter({ hasText: "Old bookmark" });
+  await oldBookmark.getByText(label + " · " + path, { exact: true }).waitFor();
+  await oldBookmark.getByText("KSwitcher LAN (retired)", { exact: true }).waitFor();
+  await oldBookmark.dblclick();
+  await bookmarks.getByRole("alert").getByText(retirement).waitFor();
+  await button(bookmarks, "Remove").click();
+  await oldBookmark.waitFor({ state: "hidden" });
+  assert.deepEqual((await read("shortcuts"))[0], []);
+  if (await bookmarks.isVisible()) await bookmarks.press("Escape");
+
+  const recentView = recentPane(page, "left");
+  await openSource(page, "left", "Recent");
+  await chooseRecent(page, "left", "old-share", true);
+  await recentView.getByRole("alert").getByText(retirement).waitFor();
+  await button(recentView, "Remove from Recent").click();
+  assert.deepEqual(await read("recent"), []);
+  await button(recentView, "Back to files").click();
+
+  await openSource(page, "left", "Collections");
+  const list = page.locator("#left-files");
+  await list.getByRole("option", { name: "Old collection", exact: true }).dblclick();
+  const oldReference = list.getByRole("option", { name: /Old reference.*old-share.*retired/ });
+  await oldReference.dblclick();
+  await page.getByText(/^Could not open .*KSwitcher LAN file access was retired/).waitFor();
+  await oldReference.click();
+  await list.press("F8");
+  const remove = page.getByRole("dialog", { name: "Remove from collection", exact: true });
+  await button(remove, "Remove from collection").click();
+  await oldReference.waitFor({ state: "hidden" });
+  assert.deepEqual((await read("collections"))[0].children, []);
+  assert.deepEqual(await page.evaluate(() => window.recentFixture.retiredCalls), []);
 }
 
 const browser = await chromium.launch({ channel: "chrome" });
@@ -58,8 +152,8 @@ try {
       const path = new URL(route.request().url()).pathname;
       return route.fulfill({ path: resolve("dist", path === "/" ? "index.html" : "." + path) });
     });
-    await page.addInitScript(({ home, local, downloads, sep, smb, windows }) => {
-      const state = window.recentFixture = { calls: [], offline: false, verifySsh: false, smbCredentials: false };
+    await page.addInitScript(({ home, local, downloads, sep, smb }) => {
+      const state = window.recentFixture = { calls: [], retiredCalls: [], offline: false, verifySsh: false, smbCredentials: false };
       if (!localStorage.getItem("dirlume.remote-connections")) {
         localStorage.setItem("dirlume.remote-connections", JSON.stringify([
           { kind: "server", id: "server-profile", label: "Saved Server", credential: "SECRET-invitation" },
@@ -89,6 +183,7 @@ try {
       window.__TAURI_INTERNALS__ = {
         transformCallback: () => 1,
         invoke: async (command, args = {}) => {
+          if (command.includes("kswitcher")) state.retiredCalls.push(command);
           switch (command) {
             case "locations": return [{ label: "Home", path: home }, { label: "Downloads", path: downloads }];
             case "list_directory": return localListing(args.path);
@@ -123,11 +218,6 @@ try {
               state.calls.push([command, args.path, !!args.credentials]);
               return state.smbCredentials && !args.credentials ? { kind: "credentials_required" } :
                 { kind: "opened", listing: { ...localListing(args.path), parent: "\\\\RemoteShare\\Files" }, warning: null };
-            case "kswitcher_peers": return windows ? [{ id: "peer-1", name: "KS fixture host", online: true }] : [];
-            case "list_kswitcher":
-              if (!args.path) return { ...listing(), parent: null, drives: [{ name: "C:", type: 3, total: null, available: null }] };
-              state.calls.push([command, args.peer, args.path]);
-              return args.path === "C:\\" ? { ...listing([folder("nested")]), parent: "" } : { ...listing(), parent: "C:\\" };
             default: return null;
           }
         },
@@ -135,7 +225,7 @@ try {
       function assertCredential(credential) {
         if (credential !== "SECRET-invitation") throw Error("Expected the saved invitation to be loaded only at reconnect");
       }
-    }, { home, local, downloads, sep, smb, windows });
+    }, { home, local, downloads, sep, smb });
 
     await page.goto("http://dirlume.test/");
     await waitPath(page, "left", home);
@@ -150,10 +240,15 @@ try {
     await fileRow(page, "left", "Local folder").dblclick();
     await waitPath(page, "left", local);
     await saveShortcut(page, "left", 1);
-    const providers = [["NetBox", "Saved FTP"], ["NetBox", "Saved SFTP"], ["Remote machine", "Saved Server"]];
+    const providers = [["NetBox", "Saved FTP"], ["NetBox", "Saved SFTP"], ["Remote computers", "Saved Server"]];
     for (const [index, [name, profile]] of providers.entries()) {
-      await openSource(page, "left", name);
-      await fileRow(page, "left", profile).dblclick();
+      if (name === "Remote computers") {
+        await button(filePane(page, "left"), "Locations for left pane").click();
+        await selectSourceRow(await openSourceSubmenu(sourcePicker(page, "left"), name), profile);
+      } else {
+        await openSource(page, "left", name);
+        await fileRow(page, "left", profile).dblclick();
+      }
       await fileRow(page, "left", "nested").dblclick();
       await waitPath(page, "left", "/nested");
       await saveShortcut(page, "left", index + 2);
@@ -163,11 +258,6 @@ try {
       await fileRow(page, "left", "Saved SMB").dblclick();
       await waitPath(page, "left", smb);
       await saveShortcut(page, "left", 5);
-      await button(filePane(page, "left"), "Locations for left pane").click();
-      await page.getByRole("group", { name: "KS fixture host", exact: true }).getByRole("button", { name: /^C:.*Fixed/ }).click();
-      await fileRow(page, "left", "nested").dblclick();
-      await waitPath(page, "left", "C:\\nested");
-      await saveShortcut(page, "left", 6);
     }
     await openSource(page, "left", "Home");
     await waitPath(page, "left", home);
@@ -192,14 +282,13 @@ try {
     assert.equal(snapshot[0].path, home);
     assert.equal(snapshot.filter(({ segments }) => segments?.join("/") === "nested").length, 3);
     assert.equal(snapshot.some(({ kind }) => kind === "smb"), windows);
-    assert.equal(snapshot.some(({ kind }) => kind === "kswitcher"), windows);
     assert.doesNotMatch(JSON.stringify(snapshot), /SECRET|credential|\b(1234|5678|9012)\b/);
 
     await page.reload();
     await waitPath(page, "left", home);
     await waitPath(page, "right", downloads);
     for (const [digit, path] of [[1, local], [2, "/nested"], [3, "/nested"], [4, "/nested"],
-      ...(windows ? [[5, smb], [6, "C:\\nested"]] : []), [7, archivePath]]) {
+      ...(windows ? [[5, smb]] : []), [7, archivePath]]) {
       await page.locator("#right-files").focus();
       await page.keyboard.down("ControlRight");
       await page.keyboard.press(`Digit${digit}`);
@@ -265,10 +354,6 @@ try {
       await button(connect, "Connect").click();
       await waitPath(page, "right", smb);
       assert.deepEqual((await calls(page)).at(-1), ["connect_smb", smb, true]);
-      await openSource(page, "right", "Recent");
-      await chooseRecent(page, "right", "C:\\nested");
-      await waitPath(page, "right", "C:\\nested");
-      assert.deepEqual((await calls(page)).at(-1), ["list_kswitcher", "peer-1", "C:\\nested"]);
     }
 
     await openSource(page, "right", "Recent");
@@ -313,6 +398,7 @@ try {
     await page.reload();
     await waitPath(page, "left", local);
     assert.deepEqual(await stored(page), []);
+    if (windows) await checkRetiredLocations(page, local, downloads);
     await page.close();
     console.log("Verified shared Recent history, persistence, eviction, and provider reconnection for " + platform + ".");
   }
