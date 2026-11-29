@@ -22,7 +22,7 @@ import { getCurrentWebview, type DragDropEvent } from "@tauri-apps/api/webview";
 import { getAllWebviewWindows } from "@tauri-apps/api/webviewWindow";
 import { listen } from "@tauri-apps/api/event";
 import { api, connectFtpLocation, describeError, folderLabel, isFileServer, isLockError, isPermissionError, kswitcherPath, placePath, smbHost, watchDirectory, writableTextPlace, windowsClient, type ArchivePlace, type Entry, type FtpPlace, type KSwitcherPlace, type Listing, type NamedFile, type Operation, type Place, type QuickLocation, type RemotePlace, type SizeResult, type SshPlace } from "./api";
-import { googleDriveSignInRequired, smbLocation, uncParts, type AdministratorWorkspace, type ConnectionSource, type FileLocation, type GoogleDrivePlace, type SavedConnection, type SshHostVerification } from "./api";
+import { googleDriveSignInRequired, retiredKSwitcherLan, smbLocation, uncParts, type AdministratorWorkspace, type ConnectionSource, type FileLocation, type GoogleDrivePlace, type SavedConnection, type SshHostVerification } from "./api";
 import { isLanGroupPlace, isWritableServerPlace, supportsFileTree, type TreePlace, type WritableServerPlace } from "./api";
 import type { GitFileContext, GitFileLaunch } from "./api";
 import { GitPaneInspection, type GitPaneTarget } from "./GitPaneInspection";
@@ -794,8 +794,13 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
 
   const load = useCallback(async function loadPlace(side: Side, place: Place, action: ListingAction | "background" | "startup" = "push",
     reveal?: string, sudoPassword?: string, addressFrom?: PaneFolder): Promise<boolean> {
+    if (place.kind === "kswitcher") {
+      if (action !== "background") updatePane(side, (pane) => ({ ...pane, error: retiredKSwitcherLan }));
+      return false;
+    }
     if (place.kind === "connections" && place.source === "remote") {
-      const fallback = place.from ?? latest.current[side].history.slice(0, latest.current[side].position + 1)
+      const previous = place.from?.kind === "kswitcher" ? null : place.from;
+      const fallback = previous ?? latest.current[side].history.slice(0, latest.current[side].position + 1)
         .reverse().find((item) => item.kind === "local") ?? (await api.locations().catch(() => []))[0];
       if (!fallback) return false;
       place = "kind" in fallback ? fallback : filesystemPlace(fallback.path);
@@ -1317,11 +1322,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       const { host, drive } = source;
       if (host.kind === "dirlume") {
         void openSavedConnection(side, { kind: "server", id: host.id, label: host.name, credential: host.credential, lan: true }, { segments: [drive] });
-      } else if (host.kind === "group") {
-        void openLanGroupDrive(side, host.id, host.name, [drive]);
       } else {
-        void load(side, { kind: "kswitcher", directory: "", peer: host.id,
-          address: host.name, path: drive + "\\", parent: null });
+        void openLanGroupDrive(side, host.id, host.name, [drive]);
       }
     } else {
       const other = panes[opposite(side)].place;
@@ -1411,7 +1413,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     const ticket = invalidateListing(side);
     const temporary: Resource[] = [];
     const current = () => request.current[side] === ticket && latest.current[side].place === original;
-    const resolve = (password?: string) => resolveCollectionReference(reference, preferences.kswitcher, (place) => {
+    const resolve = (password?: string) => resolveCollectionReference(reference, (place) => {
       if ("id" in place && place.kind !== "googleDrive") temporary.push(place);
     }, password, [connected.current.left, connected.current.right, panes.left.place, panes.right.place]
       .flatMap((place) => place && place.kind !== "connections" && place.kind !== "smbRoot" && place.kind !== "collection" ? [place] : []));
@@ -1426,8 +1428,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         const link = action === "edit" ? driveEditorLink(entry) : undefined;
         const file = documentForItem({ place, entry });
         if (link) openGoogleDriveLink(link);
-        else if (file && (action === "view" ||
-            (imageType(file.name) ? place.kind !== "kswitcher" : writableTextPlace(place)))) {
+        else if (file && (action === "view" || imageType(file.name) || writableTextPlace(place))) {
           openDocument(file, action === "edit", { fromPane: side });
         } else {
           temporary.forEach(disconnect);
@@ -1463,7 +1464,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     for (const { reference, destination } of references) {
       if (stop.signal.aborted) break;
       try {
-        const resolve = (password?: string) => resolveCollectionReference(reference, preferences.kswitcher, (place) => {
+        const resolve = (password?: string) => resolveCollectionReference(reference, (place) => {
           if ("id" in place && place.kind !== "googleDrive") temporary.push(place);
         }, password, [
           connected.current.left, connected.current.right,
@@ -2185,12 +2186,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           complete({ kind: "server", ...connected, address, segments: segments ?? [], pairedComputer: profile.lan, profileId: profile.id }, listing);
           break;
         }
-        case "kswitcher": {
-          const directory = preferences.kswitcher;
-          const listing = await api.listKSwitcher(directory, profile.peer, "");
-          complete({ kind: "kswitcher", directory, peer: profile.peer, path: "", parent: listing.parent, address: profile.label }, listing);
-          break;
-        }
+        case "kswitcher": throw new Error(retiredKSwitcherLan);
       }
     } catch (failure) {
       if (request.current[side] === ticket) updatePane(side, (pane) => ({ ...pane, error: describeError(failure) }));
@@ -2210,6 +2206,10 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
 
   async function openRecent(side: Side, location: RecentLocation) {
     if (latest.current[side].loading) return;
+    if (location.kind === "kswitcher") {
+      updatePane(side, (pane) => ({ ...pane, error: retiredKSwitcherLan }));
+      return;
+    }
     if (location.kind === "smb") {
       const parts = uncParts(location.path);
       const path = parts.length ? "\\\\" + parts.join("\\") : location.path;
@@ -2217,10 +2217,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       return;
     }
     if ("path" in location) {
-      const place: FileLocation = location.kind === "kswitcher" ? {
-        kind: "kswitcher", directory: preferences.kswitcher, peer: location.peer, address: location.source,
-        path: location.path, parent: null,
-      } : filesystemPlace(location.path);
+      const place = filesystemPlace(location.path);
       if (await load(side, place)) closeRecent(side, false);
       return;
     }
@@ -2334,6 +2331,10 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   }
 
   async function openFolderShortcut(side: Side, entry: FolderShortcut) {
+    if (entry.peer) {
+      setStatus({ text: retiredKSwitcherLan, error: true });
+      return;
+    }
     if (recentPanes[side]) setRecentPanes((current) => ({ ...current, [side]: false }));
     if (paneCovered(side)) {
       revealWorkspaceSide(side);
@@ -2396,33 +2397,15 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     const savedPath = (path: string) => windowsClient ? path.replaceAll("/", "\\").replace(/\\+$/, "").toLowerCase() : path;
     if (!state.search && !state.loading && !processPanels[side] && state.place) {
       const current = state.place;
-      const matches = entry.peer ? current.kind === "kswitcher" && current.peer === entry.peer.id &&
-        current.directory === preferences.kswitcher : current.kind === "local";
+      const matches = current.kind === "local";
       if (matches && savedPath(placePath(current)) === savedPath(entry.path)) {
         focus(side);
         return;
       }
     }
-    let place: Place = localPath(entry.path);
-    if (entry.peer) {
-      const navigation = request.current[side];
-      try {
-        const peers = await api.kswitcherPeers(preferences.kswitcher);
-        if (navigation !== request.current[side]) return;
-        const peer = peers.find(({ id }) => id === entry.peer?.id);
-        if (!peer) {
-          setStatus({ text: t("Paired computer is unavailable: {0}", entry.peer.name), error: true });
-          return;
-        }
-        place = { kind: "kswitcher", directory: preferences.kswitcher, address: peer.name, peer: peer.id, path: entry.path, parent: null };
-      } catch (error) {
-        setStatus({ text: describeError(error), error: true });
-        return;
-      }
-    }
     if (processPanels[side]) showProcesses(side, false);
     else focus(side);
-    await load(side, place, "push", "..");
+    await load(side, localPath(entry.path), "push", "..");
   }
 
   async function openNetworkFolderShortcut(side: Side, remote: NonNullable<FolderShortcut["remote"]>, path: string) {
@@ -4962,7 +4945,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         }}
         onClose={() => setModal({ kind: "sortMenu", side: modal.side })} />}
       {modal?.kind === "folderShortcuts" && <FolderShortcutsDialog screen={modal.screen} shortcuts={folderShortcuts}
-        currentFolder={currentFolderShortcut(modal.side)} bridgeDirectory={preferences.kswitcher} bindings={shortcuts}
+        currentFolder={currentFolderShortcut(modal.side)} bindings={shortcuts}
         onScreen={(screen) => setModal({ ...modal, screen })}
         onSave={(next) => { persistFolderShortcuts(next); setFolderShortcuts(next); }}
         onAssigned={(group) => setStatus({ text: t("Folder shortcut saved in group {0}.", group) })}
@@ -4985,7 +4968,6 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         onClose={() => connectionDialogsClosed(modal.side)} />}
       {modal?.kind === "connectionEditor" && modal.source !== "googleDrive" && <SavedConnectionDialog source={modal.source} profile={modal.profile}
         bindings={shortcuts}
-        remoteProvider="server" bridgeDirectory={preferences.kswitcher}
         onSaved={(kind, id) => {
           if (kind === "ftp" || kind === "ssh") invalidateDirectories({ kind, id }, true);
           reloadConnectionLists(modal.side, { kind, id });

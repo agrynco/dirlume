@@ -33,6 +33,18 @@ export function readWorkspace(): Workspace | null {
     const value = JSON.parse(localStorage.getItem(storageKey) ?? "null") as Workspace | null;
     if (!value || !value.panels?.left || !value.panels.right || !Array.isArray(value.documents)) return null;
     for (const pane of Object.values(value.panels)) {
+      if (!isLocal(pane.place)) {
+        const history = Array.isArray(pane.history) ? pane.history : [];
+        const position = Number.isInteger(pane.position) && pane.position >= 0 ? pane.position : history.length - 1;
+        pane.place = history.slice(0, position + 1).reverse().find(isLocal) ?? null;
+        pane.history = history.filter(isLocal);
+        if (pane.place) {
+          pane.position = pane.history.indexOf(pane.place);
+          pane.selected = null;
+          pane.marked = [];
+          pane.filter = "";
+        }
+      }
       const ftp = pane.ftp;
       if (typeof ftp?.profileId !== "string" || !Array.isArray(ftp.segments) ||
           ftp.segments.some((segment) => typeof segment !== "string")) delete pane.ftp;
