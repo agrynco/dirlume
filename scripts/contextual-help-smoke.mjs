@@ -135,10 +135,27 @@ try {
   await openHelp(page, source, "paneSources");
   await help.locator('.help-reading a[href="#help-remote"]').click();
   await currentTopic(help, "remote").waitFor();
+  // Let the next Escape close the submenu before the help dialog's deferred focus callback runs.
+  await page.evaluate(() => {
+    const dialog = document.querySelector("dialog[data-context-help]");
+    const frame = window.requestAnimationFrame;
+    let deferred;
+    window.requestAnimationFrame = (callback) => {
+      if (dialog.open || deferred) return frame.call(window, callback);
+      deferred = callback;
+      return frame.call(window, () => {});
+    };
+    window.finishHelpFocus = () => {
+      window.requestAnimationFrame = frame;
+      if (!deferred) throw new Error("The Help focus callback was not scheduled.");
+      return new Promise((done) => frame.call(window, (time) => { deferred(time); done(); }));
+    };
+  });
   await closeHelp(page, help, source);
   assert.equal(await picker.isVisible(), true);
   await page.keyboard.press("Escape");
   await folders.waitFor({ state: "hidden" });
+  await page.evaluate(() => window.finishHelpFocus());
   await page.waitForFunction(() => document.activeElement?.getAttribute("data-source-submenu") === "folders");
   await page.keyboard.press("Escape");
   await picker.waitFor({ state: "hidden" });

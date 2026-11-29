@@ -98,6 +98,8 @@ export const commands = {
   netboxPreviousPage: { label: "Previous NetBox settings page", key: "Ctrl+PageUp" },
   netboxNextPage: { label: "Next NetBox settings page", key: "Ctrl+PageDown" },
   gitView: { label: "Git View", key: "Ctrl+Shift+G" },
+  gitChanges: { label: "Git Changes", key: "Ctrl+K" },
+  gitChangesDiff: { label: "Show diff in Git Changes", key: "Ctrl+D" },
   gitContextMenu: { label: "Open Git context menu", key: "Shift+F10" },
   environmentVariables: { label: "Environment variables", key: "" },
   analyzeSpace: { label: "Analyze space", key: "Ctrl+Shift+D" },
@@ -253,7 +255,7 @@ export function commandScope(command: Command) {
   if (command === "pasteTerminalText" || command === "copyTerminalText") return "terminal";
   if (command === "processContextMenu") return "processPane";
   if (command === "fileContextMenu") return "filePane";
-  if (command === "gitContextMenu") return "gitPane";
+  if (command === "gitContextMenu" || command === "gitChangesDiff") return "gitPane";
   if (command.endsWith("Sources")) return "sources";
   if (command === "addNetBoxProfile" || command === "editNetBoxProfile") return "netbox";
   if (command === "netboxPreviousPage" || command === "netboxNextPage") return "netboxEditor";
@@ -277,6 +279,7 @@ export function shortcutScopesOverlap(left: Command, right: Command) {
   if (leftScope === rightScope) return true;
   if (leftScope === "wheel" || rightScope === "wheel") return false;
   if (leftScope === "global" || rightScope === "global") return true;
+  if ([left, right].includes("gitChanges") && [leftScope, rightScope].includes("gitPane")) return true;
   if ([leftScope, rightScope].includes("main") &&
       [leftScope, rightScope].some((scope) => scope === "processPane" || scope === "filePane")) return true;
   const commands = [left, right];
@@ -387,6 +390,7 @@ export const defaultBindings = Object.fromEntries<readonly string[]>(commandName
   const key = mac && command !== "settings" && command !== "nextDocument" && command !== "previousDocument" && command !== "zoomFont" &&
     command !== "expandTerminal" && command !== "collapseTerminal" &&
     command !== "addFolderShortcut" && command !== "pasteTerminalText" && command !== "copyItemNames" && command !== "quickView" &&
+    command !== "gitChanges" && command !== "gitChangesDiff" &&
     !folderGroupCommand(command) && !command.startsWith("sort") && commandScope(command) !== "folderPicker" &&
     commandScope(command) !== "netboxEditor"
     ? commands[command].key.replace(/^Ctrl\+/, "Meta+") : commands[command].key;

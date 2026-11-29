@@ -1,0 +1,6 @@
+{
+  "version": "0.1.52",
+  "highlights": [
+    "Open repository-wide Git Changes alongside either local file pane and review each staged, unstaged, or untracked change in File Compare."
+  ]
+}

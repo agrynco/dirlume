@@ -23,7 +23,7 @@ const controlHelpTopics = {
   spaceMetric: { title: "Size metric", keys: [] },
   spaceActions: { title: "Scan controls and results", keys: [] },
   quickView: { title: "Quick View", keys: ["quickView"] },
-  gitView: { title: "Git View", keys: ["gitView"] },
+  gitView: { title: "Git View", keys: ["gitView", "gitChanges", "gitChangesDiff"] },
   environment: { title: "Environment variables", keys: [] },
   actionDialogs: { title: "File operation dialogs", keys: [] },
 } as const satisfies Record<string, { title: string; keys: readonly Command[] }>;

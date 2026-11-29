@@ -179,6 +179,7 @@ async function testProfiles(browser, userAgent) {
     assert.deepEqual(prefs.selectedPanelModes, { left: "full", right: "full" });
     assert.ok(prefs.profileBindings.rename.includes("Shift+F6"));
     assert.ok(prefs.profileBindings.folderShortcuts.includes("Ctrl+D"));
+    assert.ok(prefs.profileBindings.gitChangesDiff.includes("Ctrl+D"));
     assert.deepEqual(prefs.settingsProfiles.find(({ name }) => name === "Before switching").values.bindings.clearMarks, []);
 
     await openProfiles();
