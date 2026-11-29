@@ -559,6 +559,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const current = currentRow?.name === ".." ? undefined : currentRow;
   const currentItem = paneItem(pane, current);
   const local = pane.place?.kind === "local" ? pane.place : null;
+  const gitViewSource = gitPanes[active]?.listing?.source;
   function treeFolder(side: Side) {
     const state = panes[side];
     if (!trees[side].enabled || !state.selected) return null;
@@ -3585,7 +3586,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (command === "gitView") {
       if (!canToggleGitView) return;
       if (gitView) closeGitView();
-      else if (local) openGitView(active, local.path);
+      else if (gitViewSource?.kind === "local") openGitView(active, gitViewSource.directory);
       return;
     }
     if (gitView) {
@@ -4104,8 +4105,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     !collectionPanes.left && !collectionPanes.right && !gitView && !gitChanges && !showingAnalysis &&
     (quickViewSource !== null || filesAvailable && !!pane.place && !catalog && pane.place.kind !== "smbRoot");
   const canToggleGitView = panesAvailable && !gitChanges && !showingEnvironment && !recentPanes.left && !recentPanes.right &&
-    !collectionPanes.left && !collectionPanes.right &&
-    (!!gitView || filesAvailable && !!local && !showingAnalysis && !busy && !panes[opposite(active)].loading);
+    (!!gitView || filesAvailable && gitViewSource?.kind === "local" && !showingAnalysis && !busy && !panes[opposite(active)].loading);
   const previewFile = quickViewSource && (filesAvailable || gitChangesActive) ? fileFor(quickViewSource) : null;
   const previousPreview = adjacentQuickViewFile(-1);
   const nextPreview = adjacentQuickViewFile(1);

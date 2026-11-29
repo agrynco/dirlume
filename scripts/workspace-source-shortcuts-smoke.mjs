@@ -74,6 +74,7 @@ try {
               args.output.onmessage({ kind: "finished" });
               return;
             case "git_repository": return { root: home, name: "Fixture", headRef: null, head: null, branches: [] };
+            case "git_pane_status": return { root: args.source.directory, prefix: "", head: null, headRef: null, metadata: null, changes: [] };
             case "git_history": return { commits: [], nextOffset: null };
             case "ftp_profiles": return [{ id: "ftp", label: "FTP fixture", host: "fixture", port: 21 }];
             case "ssh_profiles": return [{ id: "ssh", label: "SSH creation fixture", host: "fixture", port: 22 }];
