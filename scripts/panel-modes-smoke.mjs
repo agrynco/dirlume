@@ -61,18 +61,36 @@ async function checkGroupedPages(page, side, columns, names) {
     await press(previous);
     await expectAt(offset, coordinate);
   }
+  const endpoint = capacity + offset;
+  await press("ArrowRight");
+  await cursor.click({ modifiers: ["Control"] });
+  await press("ArrowDown");
+  await cursor.click({ modifiers: ["Control"] });
+  await press("ArrowUp");
+  await press("ArrowLeft");
+  await expectAt(offset, coordinate);
+  const expectMarks = (first, last) => list.locator(".file-row").evaluateAll((rendered, { first, last, outside }) =>
+    rendered.filter((row) => {
+      const index = Number(row.getAttribute("aria-posinset")) - 1;
+      return row.classList.contains("marked") !== (index === outside || index >= first && index <= last);
+    }).map((row) => row.getAttribute("data-tooltip")), { first, last, outside: endpoint + 1 }).then((wrong) => assert.deepEqual(wrong, []));
   await press("Shift+ArrowRight");
-  await expectAt(capacity + offset, coordinate);
-  assert.equal(await cursor.evaluate((row) => row.classList.contains("marked")), false);
+  await expectAt(endpoint, coordinate);
+  await expectMarks(offset, endpoint);
+  await press("ArrowLeft");
+  await expectAt(offset, coordinate);
+  await expectMarks(offset, endpoint);
+  await press("ArrowRight");
+  await expectAt(endpoint, coordinate);
   await press("Shift+ArrowLeft");
   await expectAt(offset, coordinate);
-  assert.equal(await cursor.evaluate((row) => row.classList.contains("marked")), true);
+  await expectMarks(1, 0);
   await press("Shift+ArrowRight");
-  await expectAt(capacity + offset, coordinate);
-  assert.equal(await cursor.evaluate((row) => row.classList.contains("marked")), true);
+  await expectAt(endpoint, coordinate);
+  await expectMarks(offset, endpoint);
   await press("Shift+ArrowLeft");
   await expectAt(offset, coordinate);
-  assert.equal(await cursor.evaluate((row) => row.classList.contains("marked")), false);
+  await expectMarks(1, 0);
 
   await press("Home");
   await press("Shift+ArrowLeft");
@@ -357,9 +375,9 @@ export async function testBrowserPanelPages(userAgent) {
     await button("Change → for Next page or last item").click();
     await options.getByRole("textbox", { name: "New shortcut to replace → for Next page or last item", exact: true }).press("Alt+ArrowDown");
     await button("Remove PageDown from Next page").click();
-    await button("Change Shift+← for Toggle mark and move left").click();
-    await options.getByRole("textbox", { name: "New shortcut to replace Shift+← for Toggle mark and move left", exact: true }).press("Alt+ArrowUp");
-    await button("Remove Shift+→ from Toggle mark and move right").click();
+    await button("Change Shift+← for Mark range and move left").click();
+    await options.getByRole("textbox", { name: "New shortcut to replace Shift+← for Mark range and move left", exact: true }).press("Alt+ArrowUp");
+    await button("Remove Shift+→ from Mark range and move right").click();
     await button("Done").click();
     await right.press("Home");
     await right.press("ArrowRight");

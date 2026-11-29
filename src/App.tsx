@@ -3513,14 +3513,15 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     });
   }
 
-  function moveGroupPage(side: Side, capacity: number, direction: number) {
+  function moveGroupPage(side: Side, capacity: number, direction: number, markRange = false) {
     const items = entries[side];
     updatePane(side, (pane) => {
       const index = paneCursorIndex(pane, items);
       if (index < 0) return pane;
       const target = (Math.floor(index / capacity) + direction) * capacity;
-      if (target < 0 || target >= items.length) return pane;
-      return { ...pane, selected: items[Math.min(items.length - 1, index + direction * capacity)].name };
+      const next = target < 0 || target >= items.length ? index : Math.min(items.length - 1, index + direction * capacity);
+      if (markRange) return toggleMarkAndMoveCursor(pane, items, index, next, true);
+      return index === next ? pane : { ...pane, selected: items[next].name };
     });
   }
 
@@ -3638,42 +3639,49 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       }
       if (isRangeCommand(command) || command === "mark") return;
     }
-    if (command === "selectLeftRow" || command === "selectRightRow") {
-      const items = entries[active];
-      updatePane(active, (pane) => {
-        const index = paneCursorIndex(pane, items);
-        return index < 0 ? pane : toggleMarkAndMoveCursor(pane, items, index, index);
-      });
+    const markHorizontalRange = command === "selectLeftRow" || command === "selectRightRow";
+    if (markHorizontalRange) {
       command = command === "selectLeftRow" ? "leftRow" : "rightRow";
     }
     if (command in rowCommands) {
+      const items = entries[active];
       if (trees[active].enabled && currentRow && (command === "leftRow" || command === "rightRow")) {
+        let destination = currentRow.name;
         if (command === "rightRow" && currentRow.tree?.expanded) {
-          const next = entries[active][paneCursorIndex(pane, entries[active]) + 1];
-          if (next?.name.startsWith(currentRow.name + "/")) updatePane(active, (pane) => ({ ...pane, selected: next.name }));
+          const next = items[paneCursorIndex(pane, items) + 1];
+          if (next?.name.startsWith(currentRow.name + "/")) destination = next.name;
         } else if (command === "rightRow" || currentRow.tree?.expanded) toggleTreeBranch(active, currentRow);
         else if (currentRow.tree && currentRow.tree.segments.length > 1) {
-          const parent = currentRow.tree.segments.slice(0, -1).join("/");
-          updatePane(active, (pane) => ({ ...pane, selected: parent }));
+          destination = currentRow.tree.segments.slice(0, -1).join("/");
+        }
+        if (markHorizontalRange) {
+          const from = items.findIndex(({ name }) => name === currentRow.name);
+          const to = items.findIndex(({ name }) => name === destination);
+          if (from >= 0) updatePane(active, (state) => toggleMarkAndMoveCursor(state, items, from, to < 0 ? from : to, true));
+        } else if (destination !== currentRow.name) {
+          updatePane(active, (state) => ({ ...state, selected: destination }));
         }
         return;
       }
-      const items = entries[active];
       if (!items.length) return;
       const direction = command === "pageUp" || command === "leftRow" ? -1 :
         command === "pageDown" || command === "rightRow" ? 1 : 0;
       const capacity = groupPageSize.current[active];
       if (capacity && direction) {
-        moveGroupPage(active, capacity, direction);
+        moveGroupPage(active, capacity, direction, markHorizontalRange);
         return;
       }
       const offset = rowCommands[command as keyof typeof rowCommands];
       const groupStep = command === "leftRow" || command === "rightRow" ? direction * rowsPerGroup.current[active] : 0;
       updatePane(active, (pane) => {
         const index = paneCursorIndex(pane, items);
-        if (groupStep && (index + groupStep < 0 || index + groupStep >= items.length)) return pane;
+        if (groupStep && (index + groupStep < 0 || index + groupStep >= items.length)) {
+          return markHorizontalRange ? toggleMarkAndMoveCursor(pane, items, index, index, true) : pane;
+        }
         const next = Math.max(0, Math.min(items.length - 1, groupStep ? index + groupStep : offset === 0 ? 0 : index + offset));
-        return isRangeCommand(command) ? toggleMarkAndMoveCursor(pane, items, index, next) : { ...pane, selected: items[next].name };
+        return markHorizontalRange || isRangeCommand(command)
+          ? toggleMarkAndMoveCursor(pane, items, index, next, markHorizontalRange)
+          : { ...pane, selected: items[next].name };
       });
       return;
     }

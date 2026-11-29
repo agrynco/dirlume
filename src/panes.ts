@@ -139,13 +139,14 @@ export function selectableRange(entries: readonly Entry[], first: number, last: 
     .map(({ name }) => name).filter((name) => name !== "..");
 }
 
-export function toggleMarkAndMoveCursor(pane: PaneState, entries: readonly Entry[], from: number, to: number): PaneState {
+export function toggleMarkAndMoveCursor(pane: PaneState, entries: readonly Entry[], from: number, to: number,
+  wholeRange = false): PaneState {
   const selected = entries[to].name;
   const { name } = entries[from];
-  if (name === "..") return { ...pane, selected };
+  const affected = new Set(selectableRange(entries, from, wholeRange ? to : from));
   const marked = pane.marked.includes(name)
-    ? pane.marked.filter((item) => item !== name)
-    : [...pane.marked, name];
+    ? pane.marked.filter((item) => !affected.has(item))
+    : [...new Set([...pane.marked, ...affected])];
   return { ...pane, selected, marked };
 }
 
