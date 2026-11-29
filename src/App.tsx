@@ -59,7 +59,7 @@ import type { HelpTopic } from "./helpTopics";
 import { TerminalShortcutHint } from "./TerminalShortcutHint";
 import { FileOpenFeedback, FileOpensTerminal, useFileOpens } from "./FileOpens";
 import { topicForControl, useHelpShortcut } from "./contextHelp";
-import { AboutDialog, DonationButton, donationUrl, MainMenu, type MainMenuHandle, type MenuGroup } from "./MainMenu";
+import { AboutDialog, DonationButton, donationUrl, InstalledVersion, MainMenu, type MainMenuHandle, type MenuGroup } from "./MainMenu";
 import { McpDialog, McpRequests } from "./McpDialog";
 import { Pane } from "./Pane";
 import { PaneSources, type PaneSource } from "./PaneSources";
@@ -5329,12 +5329,13 @@ function UpToDateDialog({ onClose }: { onClose: () => void }) {
     void api.openWebLink(donationUrl).catch((error: unknown) => setLinkError(describeError(error)));
   }
 
-  return <Dialog title={t("Check for updates")} onClose={onClose} footer={<>
+  return <Dialog title={t("Check for updates")} helpTopic="workspace" onClose={onClose} footer={<>
     <DonationButton onClick={openDonationLink} />
     <Button type="button" data-initial-focus onClick={onClose}>{t("Close")}</Button>
   </>}>
     <div className="dialog-body">
       <p>{t("Dirlume is up to date.")}</p>
+      <dl className="about-details"><InstalledVersion /></dl>
       {linkError && <p role="alert" className="dialog-error">{errorText(linkError)}</p>}
     </div>
   </Dialog>;
