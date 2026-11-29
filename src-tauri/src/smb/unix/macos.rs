@@ -1,4 +1,11 @@
-use std::{ffi::CStr, io, mem, path::PathBuf, ptr, time::Duration};
+use std::{
+    ffi::{CStr, OsStr},
+    io, mem,
+    os::unix::ffi::OsStrExt,
+    path::PathBuf,
+    ptr,
+    time::Duration,
+};
 
 use core_foundation::{
     array::{CFArray, CFArrayRef},
@@ -68,18 +75,17 @@ pub(super) fn list_shares(url: &Url, credentials: Option<&Credentials>) -> io::R
 }
 
 pub(super) fn mount_share(url: &Url, credentials: Option<&Credentials>) -> io::Result<PathBuf> {
-    let url_address = url.clone();
     let address = CFString::new(url.as_str());
     // Core Foundation returns an owned URL on success and null for an invalid address.
-    let url =
+    let native_url =
         unsafe { CFURLCreateWithString(ptr::null(), address.as_concrete_TypeRef(), ptr::null()) };
-    if url.is_null() {
+    if native_url.is_null() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "Invalid SMB share address",
         ));
     }
-    let url = unsafe { CFURL::wrap_under_create_rule(url) };
+    let native_url = unsafe { CFURL::wrap_under_create_rule(native_url) };
     let username = credentials.map(|value| CFString::new(value.username.trim()));
     let password = credentials.map(|value| CFString::new(&value.password));
     let mut options = CFMutableDictionary::new();
@@ -88,7 +94,7 @@ pub(super) fn mount_share(url: &Url, credentials: Option<&Credentials>) -> io::R
     // NetFS borrows the arguments and returns a retained array of POSIX mount paths.
     let status = unsafe {
         NetFSMountURLSync(
-            url.as_concrete_TypeRef(),
+            native_url.as_concrete_TypeRef(),
             ptr::null(),
             username
                 .as_ref()
@@ -103,59 +109,77 @@ pub(super) fn mount_share(url: &Url, credentials: Option<&Credentials>) -> io::R
     };
     let mount_points = (!mount_points.is_null())
         .then(|| unsafe { CFArray::<CFString>::wrap_under_create_rule(mount_points) });
-    if status != 0 {
-        if matches!(
-            status,
-            libc::EAUTH | libc::EACCES | libc::EPERM | ACCOUNT_RESTRICTED | GUEST_NOT_SUPPORTED
-        ) || (credentials.is_none() && status == USER_CANCELLED)
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::PermissionDenied,
-                "SMB sign-in was denied.",
-            ));
+    match status {
+        0 => {
+            return supplied_mount(mount_points.as_ref()).ok_or_else(|| {
+                io::Error::other("The SMB share did not provide a mounted folder.")
+            });
         }
-        if status < 0 {
-            return Err(io::Error::other(format!(
-                "macOS SMB mount failed ({status})."
-            )));
+        // Some macOS versions omit the paths for a share that is already mounted.
+        libc::EEXIST => {
+            return supplied_mount(mount_points.as_ref())
+                .or_else(|| existing_mount(url))
+                .ok_or_else(|| io::Error::from_raw_os_error(status));
         }
-        if status == libc::EEXIST {
-            // NetFS reports EEXIST without mount points when the share is already
-            // mounted, for example by Finder, so reuse that mount.
-            if let Some(path) = existing_mount(&url_address) {
-                return Ok(path);
-            }
-        }
-        return Err(io::Error::from_raw_os_error(status));
+        _ => {}
     }
-    mount_points
-        .as_ref()
-        .and_then(|paths| {
-            paths
-                .iter()
-                .map(|path| PathBuf::from(path.to_string()))
-                .find(|path| path.is_dir())
-        })
-        .ok_or_else(|| io::Error::other("The SMB share did not provide a mounted folder."))
+    if matches!(
+        status,
+        libc::EAUTH | libc::EACCES | libc::EPERM | ACCOUNT_RESTRICTED | GUEST_NOT_SUPPORTED
+    ) || (credentials.is_none() && status == USER_CANCELLED)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "SMB sign-in was denied.",
+        ));
+    }
+    if status < 0 {
+        return Err(io::Error::other(format!(
+            "macOS SMB mount failed ({status})."
+        )));
+    }
+    Err(io::Error::from_raw_os_error(status))
+}
+
+fn supplied_mount(paths: Option<&CFArray<CFString>>) -> Option<PathBuf> {
+    paths?
+        .iter()
+        .map(|path| PathBuf::from(path.to_string()))
+        .find(|path| path.is_absolute() && path.is_dir())
 }
 
 /// Finds the folder where macOS already mounted the share at `url`.
 fn existing_mount(url: &Url) -> Option<PathBuf> {
-    let host = url.host_str()?;
+    // geteuid has no memory or other caller-side preconditions.
+    let owner = unsafe { libc::geteuid() };
+    find_existing_mount(url, owner, &mounted_file_systems()?)
+}
+
+fn find_existing_mount(url: &Url, owner: libc::uid_t, mounts: &[libc::statfs]) -> Option<PathBuf> {
     let share = url.path_segments()?.find(|segment| !segment.is_empty())?;
     let share = percent_decode_str(share).decode_utf8().ok()?;
-    mounted_file_systems()?.iter().find_map(|mount| {
+    let excluded = (libc::MNT_AUTOMOUNTED | libc::MNT_DONTBROWSE) as u32;
+    let mut matches = mounts.iter().filter_map(|mount| {
+        if mount.f_owner != owner || mount.f_flags & excluded != 0 {
+            return None;
+        }
+        // The kernel terminates these statfs names with NUL.
         let kind = unsafe { CStr::from_ptr(mount.f_fstypename.as_ptr()) };
         if kind.to_bytes() != b"smbfs" {
             return None;
         }
-        let source = unsafe { CStr::from_ptr(mount.f_mntfromname.as_ptr()) };
-        if !mounted_share_matches(&source.to_string_lossy(), host, &share) {
+        let source = unsafe { CStr::from_ptr(mount.f_mntfromname.as_ptr()) }
+            .to_str()
+            .ok()?;
+        if !mounted_share_matches(source, url, &share) {
             return None;
         }
         let path = unsafe { CStr::from_ptr(mount.f_mntonname.as_ptr()) };
-        Some(PathBuf::from(path.to_string_lossy().into_owned())).filter(|path| path.is_dir())
-    })
+        Some(PathBuf::from(OsStr::from_bytes(path.to_bytes())))
+    });
+    let path = matches.next()?;
+    // Two matching mounts can be different macOS login sessions to the same share.
+    (matches.next().is_none() && path.is_absolute() && path.is_dir()).then_some(path)
 }
 
 /// Lists mounted file systems into a buffer owned by the caller.
@@ -180,6 +204,7 @@ fn mounted_file_systems() -> Option<Vec<libc::statfs>> {
         }
         let filled = filled as usize;
         if filled < capacity {
+            // getfsstat initialized exactly the entries included in the returned count.
             unsafe { mounts.set_len(filled) };
             return Some(mounts);
         }
@@ -189,42 +214,119 @@ fn mounted_file_systems() -> Option<Vec<libc::statfs>> {
 }
 
 /// Compares an smbfs mount source such as `//user@server/share` with a host and share name.
-fn mounted_share_matches(source: &str, host: &str, share: &str) -> bool {
+fn mounted_share_matches(source: &str, target: &Url, share: &str) -> bool {
     let Some((authority, path)) = source
         .strip_prefix("//")
         .and_then(|source| source.split_once('/'))
     else {
         return false;
     };
-    let mounted_host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+    let authority = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    let Ok(mounted) = Url::parse(&format!("smb://{authority}/")) else {
+        return false;
+    };
     let Ok(mounted_share) = percent_decode_str(path.trim_end_matches('/')).decode_utf8() else {
         return false;
     };
-    mounted_host
-        .trim_end_matches('.')
-        .eq_ignore_ascii_case(host.trim_end_matches('.'))
+    mounted.port().unwrap_or(445) == target.port().unwrap_or(445)
+        && mounted
+            .host_str()
+            .zip(target.host_str())
+            .is_some_and(|(host, target)| {
+                host.trim_end_matches('.')
+                    .eq_ignore_ascii_case(target.trim_end_matches('.'))
+            })
         && mounted_share.eq_ignore_ascii_case(share)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::mounted_share_matches;
+    use super::*;
+
+    fn mount_record(path: &std::path::Path, source: &str, owner: libc::uid_t) -> libc::statfs {
+        fn write_name(field: &mut [libc::c_char], value: &[u8]) {
+            assert!(value.len() < field.len());
+            for (dest, byte) in field.iter_mut().zip(value) {
+                *dest = *byte as libc::c_char;
+            }
+        }
+
+        // statfs consists of integers and arrays that accept all-zero initialization.
+        let mut mount: libc::statfs = unsafe { mem::zeroed() };
+        mount.f_owner = owner;
+        write_name(&mut mount.f_fstypename, b"smbfs");
+        write_name(&mut mount.f_mntfromname, source.as_bytes());
+        write_name(&mut mount.f_mntonname, path.as_os_str().as_bytes());
+        mount
+    }
 
     #[test]
     fn matches_mount_sources_for_the_requested_share() {
-        assert!(mounted_share_matches(
-            "//slava@raspi-server.local/shared",
-            "raspi-server.local",
-            "shared"
-        ));
+        let target = Url::parse("smb://nas.local/Team%20Files").unwrap();
         assert!(mounted_share_matches(
             "//;WORK;anna@NAS.local./Team%20Files",
-            "nas.local",
+            &target,
             "team files"
         ));
-        assert!(mounted_share_matches("//GUEST:@nas/media", "nas", "media"));
-        assert!(!mounted_share_matches("//nas/media", "nas", "music"));
-        assert!(!mounted_share_matches("//other/media", "nas", "media"));
-        assert!(!mounted_share_matches("/dev/disk3s1", "nas", "media"));
+        let target = Url::parse("smb://nas/media").unwrap();
+        assert!(mounted_share_matches(
+            "//GUEST:@nas/media",
+            &target,
+            "media"
+        ));
+        for source in [
+            "//nas/music",
+            "//other/media",
+            "//nas:1445/media",
+            "//nas/media/subfolder",
+            "/dev/disk3s1",
+        ] {
+            assert!(!mounted_share_matches(source, &target, "media"), "{source}");
+        }
+        let target = Url::parse("smb://[2001:db8::1]:1445/media").unwrap();
+        assert!(mounted_share_matches(
+            "//[2001:0db8::1]:1445/media",
+            &target,
+            "media"
+        ));
+    }
+
+    #[test]
+    fn reuses_only_an_unambiguous_visible_mount_owned_by_this_user() {
+        let target = Url::parse("smb://nas/media").unwrap();
+        let first = tempfile::tempdir().unwrap();
+        let second = tempfile::tempdir().unwrap();
+        let owner = 501;
+        let matching = mount_record(first.path(), "//alice@nas/media", owner);
+        let other_user = mount_record(second.path(), "//bob@nas/media", owner + 1);
+        let other_share = mount_record(second.path(), "//nas/music", owner);
+        let mut auto_mount = mount_record(second.path(), "//nas/media", owner);
+        auto_mount.f_flags = libc::MNT_AUTOMOUNTED as u32;
+        let mut hidden = mount_record(second.path(), "//nas/media", owner);
+        hidden.f_flags = libc::MNT_DONTBROWSE as u32;
+        assert_eq!(
+            find_existing_mount(
+                &target,
+                owner,
+                &[matching, other_user, other_share, auto_mount, hidden]
+            )
+            .as_deref(),
+            Some(first.path())
+        );
+        let duplicate = mount_record(second.path(), "//bob@nas/media", owner);
+        assert!(find_existing_mount(&target, owner, &[matching, duplicate]).is_none());
+        assert!(find_existing_mount(&target, owner, &[other_user]).is_none());
+    }
+
+    #[test]
+    fn mount_snapshot_contains_the_root_file_system() {
+        let mounts = mounted_file_systems().expect("macOS provides mounted file systems");
+        assert!(mounts.iter().any(|mount| {
+            // getfsstat returns a NUL-terminated mount path.
+            let path = unsafe { CStr::from_ptr(mount.f_mntonname.as_ptr()) };
+            path.to_bytes() == b"/"
+        }));
     }
 }
