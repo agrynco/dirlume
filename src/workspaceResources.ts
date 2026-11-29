@@ -12,6 +12,7 @@ interface WorkspaceOwners {
   comparisons: Comparison[];
   transfer?: Transfer;
   analyzers?: readonly (Place | undefined)[];
+  attachedTerminals?: readonly (Place | undefined)[];
 }
 
 export function workspaceResources(owners: WorkspaceOwners) {
@@ -31,6 +32,7 @@ export function workspaceResources(owners: WorkspaceOwners) {
   }
   for (const pair of owners.comparisons) { retain(pair.left.place); retain(pair.right.place); }
   owners.analyzers?.forEach(retain);
+  owners.attachedTerminals?.forEach(retain);
   if (owners.transfer) {
     retain(owners.transfer.source);
     retain(owners.transfer.remoteDestination);

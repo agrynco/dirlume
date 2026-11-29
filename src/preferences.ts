@@ -5,6 +5,7 @@ import { reportFrontendError } from "./diagnostics";
 import { isTauri } from "@tauri-apps/api/core";
 import { folderGroups, type FolderGroup } from "./folderShortcuts";
 import { api, windowsClient, type QuickLocation } from "./api";
+import { readRemoteScriptRoutes, type RemoteScriptRoute } from "./remoteScripts";
 import { isPanelMode, panelModeDigits, panelModeIds, panelModeNames, readPanelModes, type PanelModeId, type PanelModes } from "./panelModes";
 
 import { isSortMode, readSortSettings, sortModeIds, sortModes, type SortMode, type SortSettings } from "./fileSort";
@@ -351,6 +352,7 @@ export interface Preferences {
   paneViews: { left: "list" | "tree"; right: "list" | "tree" };
   refreshEnvironment: boolean;
   terminalPasteOnRightClick: boolean;
+  remoteScriptRoutes: Record<string, RemoteScriptRoute>;
   provider: Provider;
   kswitcher: string;
   activeShortcutScheme: string | null;
@@ -607,6 +609,7 @@ export const preferenceDefinitions: { [K in keyof Preferences]-?: PreferenceDefi
   } },
   refreshEnvironment: { group: "terminal", portable: true, read: (value) => value !== false },
   terminalPasteOnRightClick: { group: "terminal", portable: true, read: (value) => value === true },
+  remoteScriptRoutes: { group: "terminal", portable: false, read: readRemoteScriptRoutes },
   terminalResizeRows: { group: "terminal", portable: true, read: (value) => readInteger(value, 1, maxTerminalResizeRows) ?? 1 },
   viewerContentWidth: { group: "viewer", portable: true, read: (value) => readInteger(value, minViewerContentWidth, maxViewerContentWidth) },
   textTabWidth: { group: "viewer", portable: true, read: (value) => readInteger(value, 1, maxTextTabWidth) ?? defaultTextTabWidth },

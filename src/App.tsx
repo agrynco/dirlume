@@ -44,6 +44,9 @@ import { FileHistoryDialog } from "./FileHistoryDialog";
 import { UserMenuDialog } from "./UserMenuDialog";
 import type { MenuContext, MenuRun } from "./userMenu";
 import { VerifyHostDialog } from "./SshDialog";
+import { RemoteScriptDialog } from "./RemoteScriptDialog";
+import { remoteScriptDirectory, remoteScriptSource, type RemoteScriptRoute } from "./remoteScripts";
+import type { FilePlace } from "./api";
 import { SmbDialog } from "./SmbDialog";
 import { SudoDialog } from "./SudoDialog";
 import { FileContextMenu, FileContextSubmenu } from "./FileContextMenu";
@@ -110,7 +113,7 @@ import { Message } from "./Message";
 import { readWorkspace, restorePane, saveWorkspace, type DocumentWindow, type SavedFtpLocation } from "./workspace";
 import { resizeViewFont } from "./viewFonts";
 import { useFontZoom } from "./useFontZoom";
-import { shellArgument, shellScriptCommand } from "./shell";
+import { remoteShellScriptCommand, shellArgument, shellScriptCommand } from "./shell";
 
 const TerminalPanel = lazy(() => import("./TerminalPanel"));
 const HelpDialog = lazy(() => import("./HelpDialog"));
@@ -197,6 +200,9 @@ type Modal =
   | { kind: "connectionEditor"; side: Side; source: ConnectionSource; profile?: SavedConnection }
   | { kind: "removeConnection"; side: Side; profile: SavedConnection }
   | { kind: "verifyConnection"; side: Side; profile: SavedConnectionTarget; verification: SshHostVerification; options: ConnectionOpenOptions }
+  | { kind: "remoteScript"; side: Side; place: FilePlace; name: string }
+  | { kind: "verifyRemoteScript"; side: Side; place: FilePlace; name: string; route: RemoteScriptRoute;
+      approvals: readonly SshHostVerification[]; verification: SshHostVerification }
   | { kind: "compare"; left: NamedFile; right: NamedFile }
   | { kind: "gitPane"; side: Side; target: GitPaneTarget }
   | { kind: "transfer"; side: Side; transfer: Transfer; temporary?: Resource[] }
@@ -413,6 +419,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const exitConfirmed = useRef(false);
   const busy = modal?.kind === "transfer";
   const [terminals, setTerminals] = useState<Record<string, TerminalSession>>({});
+  const [attachedTerminals, setAttachedTerminals] = useState<Partial<Record<Side, { sourceKey: string; place: SshPlace }>>>({});
   const [userMenuOutput, setUserMenuOutput] = useState(false);
   const userMenuInProgress = useRef<number | null>(null);
   const [fileOpensVisible, setFileOpensVisible] = useState(false);
@@ -469,12 +476,13 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   useEffect(() => {
     const next = workspaceResources({
       panes, connections: connected.current, documents, analyzers: [analysisPanes.left?.root, analysisPanes.right?.root],
+      attachedTerminals: Object.values(attachedTerminals).map((terminal) => terminal?.place),
       comparisons: modal?.kind === "compare" ? [...comparisons, modal] : comparisons,
       transfer: modal?.kind === "transfer" ? modal.transfer : undefined,
     });
     for (const [key, place] of retained.current) if (!next.has(key)) disconnect(place);
     retained.current = next;
-  }, [panes, documents, comparisons, modal, analysisPanes]);
+  }, [panes, documents, comparisons, modal, analysisPanes, attachedTerminals]);
   const pane = panes[active];
   const markedNames = {
     left: useMemo(() => new Set(panes.left.marked), [panes.left.marked]),
@@ -567,7 +575,9 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   }
   const terminalLocation = gitView?.terminal ? localPath(gitView.terminal.path) :
     analysis?.location.place ?? treeFolder(active) ?? pane.place;
-  const terminalPlace = terminalLocation?.kind === "local" || terminalLocation?.kind === "ssh" ? terminalLocation : null;
+  const attachedTerminal = attachedTerminals[active];
+  const attachedPlace = attachedTerminal?.sourceKey === remoteScriptSource(terminalLocation)?.key ? attachedTerminal?.place : undefined;
+  const terminalPlace = attachedPlace ?? (terminalLocation?.kind === "local" || terminalLocation?.kind === "ssh" ? terminalLocation : null);
   const terminalKey = terminalPlace ? terminalPlace.kind === "ssh" ? "ssh:" + terminalPlace.id : "local" : null;
   const terminal = terminalKey ? terminals[terminalKey] : undefined;
   const terminalViewKey = userMenuOutput && terminals.userMenu ? "userMenu" : terminalKey;
@@ -1841,7 +1851,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     await revealSpace(side, localPath(path.slice(0, split + 1)), path.slice(split + 1));
   }
 
-  function open(side: Side, entry: Entry, selectParent = false) {
+  function open(side: Side, entry: Entry, selectParent = false, runRemote = true) {
     if (entry.name === "..") { parentAction(side)?.(); return; }
     const pane = panes[side];
     if (pane.loading) return;
@@ -1856,6 +1866,10 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     const item = paneItem(pane, entry);
     if (!item) return;
     const { place, entry: file } = item;
+    if (runRemote && !file.directory && /\.sh$/i.test(file.name) && (place.kind === "ssh" || remoteScriptSource(place))) {
+      void openRemoteScript(side, place, file.name);
+      return;
+    }
     if (place.kind === "googleDrive") {
       const item = file.googleDrive;
       if (!item) return;
@@ -1902,7 +1916,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (scriptOpenRequest.current !== ticket || current.active !== side || current.modal || current.gitView ||
         current.panes[side].place !== place || current.panes[side].selected !== selected || current.panes[side].loading) return;
     if (!executable) {
-      open(side, row, true);
+      open(side, row, true, false);
       return;
     }
     const session = openTerminal(true, directory);
@@ -1912,6 +1926,68 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (!terminalVisible) setTerminalShare(terminalHeight);
     queueTerminalCommand(session, shellScriptCommand(name), directory.path);
     focusTerminalInput();
+  }
+
+  function runRemoteScript(place: SshPlace, name: string) {
+    const session = openTerminal(true, place);
+    if (!session) return;
+    setFileOpensVisible(false);
+    setUserMenuOutput(false);
+    if (!terminalVisible) setTerminalShare(terminalHeight);
+    queueTerminalCommand(session, remoteShellScriptCommand(name,
+      t("Cannot run {0}. Check that it exists and is executable on the SSH host.", name)), placePath(place));
+    focusTerminalInput();
+  }
+
+  async function openRemoteScript(side: Side, place: FilePlace, name: string, configured?: RemoteScriptRoute,
+    approvals: readonly SshHostVerification[] = []) {
+    if (place.kind === "ssh") {
+      runRemoteScript(place, name);
+      return;
+    }
+    const source = remoteScriptSource(place);
+    if (!source) return;
+    const route = configured ?? preferences.remoteScriptRoutes[source.key];
+    const segments = route && remoteScriptDirectory(source, route);
+    const configure = { kind: "remoteScript", side, place, name } as const;
+    if (!route || !segments) {
+      setModal(configure);
+      return;
+    }
+    const attached = attachedTerminals[side];
+    if (attached?.sourceKey === source.key && attached.place.profileId === route.profileId) {
+      const directory = { ...attached.place, segments };
+      if (configured) setPreferences((current) => ({ ...current,
+        remoteScriptRoutes: { ...current.remoteScriptRoutes, [source.key]: route } }));
+      setAttachedTerminals((current) => ({ ...current, [side]: { sourceKey: source.key, place: directory } }));
+      runRemoteScript(directory, name);
+      return;
+    }
+    const ticket = ++scriptOpenRequest.current;
+    const root = latest.current[side].place;
+    const stillCurrent = () => scriptOpenRequest.current === ticket && workspaceState.current.active === side &&
+      latest.current[side].place === root && !workspaceState.current.modal && !workspaceState.current.gitView;
+    try {
+      const result = await api.connectSsh(route.profileId, approvals);
+      if (!stillCurrent()) {
+        if (result.kind === "connected") disconnect({ kind: "ssh", id: result.id });
+        return;
+      }
+      if (result.kind === "verifyHost") {
+        setModal({ kind: "verifyRemoteScript", side, place, name, route, approvals, verification: result.verification });
+        return;
+      }
+      const directory: SshPlace = { kind: "ssh", profileId: route.profileId, id: result.id,
+        address: result.address, origin: result.origin, segments, environment: result.environment };
+      setPreferences((current) => ({ ...current, remoteScriptRoutes: { ...current.remoteScriptRoutes, [source.key]: route } }));
+      if (attached) dropTerminal("ssh:" + attached.place.id);
+      setAttachedTerminals((current) => ({ ...current, [side]: { sourceKey: source.key, place: directory } }));
+      runRemoteScript(directory, name);
+    } catch (error) {
+      if (!stillCurrent()) return;
+      setStatus({ text: t("Could not connect to the remote terminal. {0}", errorText(describeError(error))), error: true });
+      setModal(configure);
+    }
   }
 
   function openGoogleDriveLink(link: string) {
@@ -2965,7 +3041,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
 
   function followShellDirectory(session: TerminalSession, path: string) {
     if (session.id !== terminal?.id || !terminalVisible || fileOpensVisible || activeDocument !== null || processPanels[active] ||
-        diskActive || gitView?.terminal) return;
+        diskActive || gitView?.terminal || attachedPlace) return;
     const place = terminalPlace;
     if (!place || (session.kind === "local" ? place.kind !== "local" :
       place.kind !== "ssh" || place.id !== session.connection)) return;
@@ -3050,7 +3126,15 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (terminalSessions.current[key]?.id !== session.id) return;
     const targets = sshPaneTargets(session.connection);
     const target = targets[0];
-    if (!target) return;
+    if (!target) {
+      const side = (["left", "right"] as const).find((side) => attachedTerminals[side]?.place.id === session.connection);
+      if (side) {
+        dropTerminal(key);
+        setAttachedTerminals((current) => current[side]?.place.id === session.connection
+          ? { ...current, [side]: undefined } : current);
+      }
+      return;
+    }
     try {
       await api.listSsh(session.connection, target.place.segments);
     } catch (error) {
@@ -3328,6 +3412,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     const movedFocus = focused instanceof HTMLElement && focused.closest(".workspace .pane") ? focused : null;
     setSwappedPanes((swapped) => !swapped);
     setPanes(swapSides);
+    setAttachedTerminals((current) => ({ left: current.right, right: current.left }));
     setProcessPanels(swapSides);
     setEnvironmentPanels(swapSides);
     setRecentPanes(swapSides);
@@ -3531,7 +3616,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         if (systemFolderPath !== null) {
           void api.operate(systemFolderPath, { kind: "open_directory" }).catch((error: unknown) =>
             setStatus({ text: describeError(error), error: true }));
-        } else open(active, currentRow, true);
+        } else open(active, currentRow, true, false);
         break;
       case "attributes":
         if (currentItem && !pane.loading && !busy) setModal({ kind: "attributes", item: currentItem });
@@ -3812,10 +3897,12 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (panelsHidden && (fileNavigation || (["mark", "copy", "move", "recycle", "recycleAlternate", "delete"].includes(command)))) return;
     event.preventDefault();
     if (command === "open" && onFiles?.id === active + "-files" && !inField && /Linux/i.test(navigator.userAgent) && currentRow &&
-        currentItem?.place.kind === "local" && !currentItem.entry.directory && /\.sh$/i.test(currentItem.entry.name)) {
+        currentItem?.place.kind === "local" && !smbHost(currentItem.place) && !currentItem.entry.directory && /\.sh$/i.test(currentItem.entry.name)) {
       if (!event.repeat) void openScript(active, currentRow, currentItem.place, currentItem.entry.name);
       return;
     }
+    if (command === "open" && event.repeat && currentItem && !currentItem.entry.directory &&
+        /\.sh$/i.test(currentItem.entry.name) && (currentItem.place.kind === "ssh" || remoteScriptSource(currentItem.place))) return;
     if (command === "refresh" && (onFiles?.id === "left-files" || onFiles?.id === "right-files")) {
       refresh(onFiles.id === "left-files" ? "left" : "right", true);
       return;
@@ -4577,6 +4664,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         const itemCount = useMarks ? state.marked.length : 1;
         const single = itemCount === 1;
         const document = single ? fileFor(side, entry) : null;
+        const scriptFile = item && !item.entry.directory && /\.sh$/i.test(item.entry.name);
+        const scriptSource = scriptFile ? remoteScriptSource(item.place) : null;
         const driveEditor = single ? driveEditorLink(item?.entry) : null;
         const driveLink = driveEditor ?? (single ? item?.entry.googleDrive?.webViewLink : undefined);
         const target = panes[opposite(side)];
@@ -4628,10 +4717,14 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             revealResult(side, item.place, item.entry.name);
           }}>{t("Open original location")}</Button>}
           {item && entry && <>
-            {single && item.entry.directory && <Button role="menuitem" onClick={() => {
+            {single && (item.entry.directory || scriptSource || scriptFile && item.place.kind === "ssh") && <Button role="menuitem" onClick={() => {
               setFileMenu(null);
               open(side, entry);
             }}>{t("Open")}</Button>}
+            {single && scriptSource && <Button role="menuitem" onClick={() => {
+              setFileMenu(null);
+              setModal({ kind: "remoteScript", side, place: item.place, name: item.entry.name });
+            }}>{t("Configure remote terminal")}</Button>}
             {driveLink && <Button role="menuitem" onClick={() => {
               setFileMenu(null);
               openGoogleDriveLink(driveLink);
@@ -4793,6 +4886,19 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           connectionDialogsClosed(modal.side);
           void openSavedConnection(modal.side, modal.profile, { ...modal.options,
             approvals: [...(modal.options.approvals ?? []), modal.verification] });
+        }} />}
+      {modal?.kind === "remoteScript" && (() => {
+        const source = remoteScriptSource(modal.place);
+        return source && <RemoteScriptDialog source={source} route={preferences.remoteScriptRoutes[source.key]}
+          onClose={() => setModal(null)} onRun={(route) => {
+            setModal(null);
+            void openRemoteScript(modal.side, modal.place, modal.name, route);
+          }} />;
+      })()}
+      {modal?.kind === "verifyRemoteScript" && <VerifyHostDialog verification={modal.verification}
+        onCancel={() => setModal(null)} onApprove={() => {
+          setModal(null);
+          void openRemoteScript(modal.side, modal.place, modal.name, modal.route, [...modal.approvals, modal.verification]);
         }} />}
       {modal?.kind === "compare" && <CompareDialog left={modal.left} right={modal.right}
         previousShortcut={shortcuts.previousChange} nextShortcut={shortcuts.nextChange} swapShortcut={shortcuts.swap} onClose={() => setModal(null)} />}

@@ -1,5 +1,19 @@
 // English message keys also serve as the default text. The translations are Ukrainian and Russian.
 export const translations: Readonly<Record<string, readonly [uk: string, ru: string]>> = {
+  "Configure remote terminal": ["Налаштувати віддалений термінал", "Настроить удалённый терминал"],
+  "Choose an SSH profile for the computer that hosts these files. Enter the SSH path to the same folder shown under File path root.": [
+    "Виберіть профіль SSH комп’ютера, на якому зберігаються ці файли. Введіть шлях SSH до тієї самої папки, яку вказано в полі «Корінь файлового шляху».",
+    "Выберите профиль SSH компьютера, на котором хранятся эти файлы. Введите путь SSH к той же папке, которая указана в поле «Корень файлового пути».",
+  ],
+  "Save an SSH profile in NetBox, then open this script again.": ["Збережіть профіль SSH у NetBox і знову відкрийте цей скрипт.", "Сохраните профиль SSH в NetBox и снова откройте этот скрипт."],
+  "SSH profile": ["Профіль SSH", "Профиль SSH"],
+  "Choose an SSH profile": ["Виберіть профіль SSH", "Выберите профиль SSH"],
+  "File path root": ["Корінь файлового шляху", "Корень файлового пути"],
+  "SSH path root": ["Корінь шляху SSH", "Корень пути SSH"],
+  "Enter absolute paths. The file path root must contain this script.": ["Введіть абсолютні шляхи. Скрипт має міститися в корені файлового шляху або його підпапці.", "Введите абсолютные пути. Скрипт должен находиться в корне файлового пути или его подпапке."],
+  "Save and run": ["Зберегти й запустити", "Сохранить и запустить"],
+  "Cannot run {0}. Check that it exists and is executable on the SSH host.": ["Не вдалося запустити {0}. Перевірте, чи існує файл і чи є право на його виконання на сервері SSH.", "Не удалось запустить {0}. Проверьте, существует ли файл и есть ли право на его выполнение на сервере SSH."],
+  "Could not connect to the remote terminal. {0}": ["Не вдалося підключитися до віддаленого термінала. {0}", "Не удалось подключиться к удалённому терминалу. {0}"],
   "Select Google Drive in the sources menu": ["Вибрати Google Drive у меню джерел", "Выбрать Google Drive в меню источников"],
   "Add Google Drive connection": ["Додати підключення Google Drive", "Добавить подключение Google Drive"],
   "Edit Google Drive connection": ["Редагувати підключення Google Drive", "Изменить подключение Google Drive"],
