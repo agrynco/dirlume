@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { clickBreadcrumbAncestor as clickCrumb } from "./pane-address-smoke.mjs";
+import { openSourcePicker, openSourceSubmenu, pickSource, selectSourceRow, sourcePicker } from "./pane-source-smoke-helpers.mjs";
 
 const platforms = ["Windows NT 10.0; Win64; x64", "X11; Linux x86_64", "Macintosh; Intel Mac OS X 10_15_7"];
 const folders = ["one-long-folder", "two-long-folder", "three-long-folder", "four-long-folder", "leaf-folder"];
@@ -189,15 +190,32 @@ async function fixture(browser, platform, nestedLocal = false) {
 }
 
 async function enterFromCatalog(page, side, name, saved) {
-  await button(pane(page, side), `Locations for ${side} pane`).click();
-  await button(pane(page, side), name).click();
-  await row(page, side, saved).dblclick();
+  const picker = await openSourcePicker(page, side);
+  if (name === "Remote computers") await selectSourceRow(await openSourceSubmenu(picker, name), saved);
+  else {
+    await selectSourceRow(picker, name);
+    await row(page, side, saved).dblclick();
+  }
+}
+
+async function checkRemotePicker(page, side, path, parentPath) {
+  await waitPath(page, side, path);
+  await checkParentNavigation(page, side, path, parentPath);
+  await button(crumbs(page, side), "Open Remote computers").click();
+  await sourcePicker(page, side).getByRole("group", { name: "Remote computers", exact: true }).waitFor();
+  await waitPath(page, side, path);
+  await page.keyboard.press("Escape");
+  const branch = button(sourcePicker(page, side), "Remote computers");
+  await branch.waitFor();
+  await page.waitForFunction(() => document.activeElement?.getAttribute("data-source-submenu") === "remote");
+  await page.keyboard.press("Escape");
+  await sourcePicker(page, side).waitFor({ state: "hidden" });
 }
 
 async function checkKSwitcherOperations(page) {
   await page.evaluate(() => { window.connectionFixture.operations = true; });
   for (const [side, drive] of [["left", "C:"], ["right", "D:"]]) {
-    await enterFromCatalog(page, side, "Remote machine", "Saved KSwitcher");
+    await enterFromCatalog(page, side, "Remote computers", "Saved KSwitcher");
     await row(page, side, drive).dblclick();
     await waitPath(page, side, drive + "\\");
   }
@@ -467,7 +485,7 @@ async function checkCatalog(page, side, path, name, home, { key = "Enter", root,
   await checkSourceRoot(page, side, name);
   await clickCrumb(address, folders.at(-1));
   await waitPath(page, side, path);
-  const unrelated = name === "Remote machine" ? "NetBox" : "Remote machine";
+  const unrelated = name === "SMB" ? "NetBox" : "SMB";
   await button(pane(page, side), `Locations for ${side} pane`).click();
   await button(pane(page, side), unrelated).click();
   await waitPath(page, side, unrelated);
@@ -475,7 +493,7 @@ async function checkCatalog(page, side, path, name, home, { key = "Enter", root,
   assert.equal(await address.locator(".address-forward, .address-overflow").count(), 0);
   const homeButton = button(pane(page, side), `Locations for ${side} pane`);
   await homeButton.click();
-  await button(pane(page, side), "Home").click();
+  await pickSource(sourcePicker(page, side), "Home");
   await waitPath(page, side, home);
 }
 
@@ -574,14 +592,14 @@ async function checkTreeSources(page) {
     await directRow(folders.slice(0, 2).join("/")).waitFor();
   };
 
-  await enterFromCatalog(page, side, "Remote machine", "Saved Dirlume Server");
+  await enterFromCatalog(page, side, "Remote computers", "Saved Dirlume Server");
   await openFirstBranch();
   await directRow(folders.slice(0, 2).join("/")).click();
   await list(page, side).press("F7");
   assert.equal(await page.getByRole("dialog", { name: "New folder", exact: true }).count(), 0);
   await listButton.click();
   await button(target, `Locations for ${side} pane`).click();
-  await button(target, "Home").click();
+  await pickSource(sourcePicker(page, side), "Home");
 
   await row(page, side, "fixture.zip").dblclick();
   await openFirstBranch();
@@ -714,7 +732,7 @@ async function checkWritableServer(page) {
     window.connectionFixture.localArchiveInput = true;
   });
   await button(pane(page, "right"), "Refresh folder").click();
-  await enterFromCatalog(page, side, "Remote machine", "Saved Dirlume Server");
+  await enterFromCatalog(page, side, "Remote computers", "Saved Dirlume Server");
   await waitPath(page, side, "/");
   await list(page, side).press("F7");
   const folderDialog = page.getByRole("dialog", { name: "New folder", exact: true });
@@ -779,8 +797,8 @@ async function checkWritableServer(page) {
 }
 
 async function checkLan(page, side) {
-  await button(pane(page, side), `Locations for ${side} pane`).click();
-  const host = page.getByRole("group", { name: "Paired fixture", exact: true });
+  const submenu = await openSourceSubmenu(await openSourcePicker(page, side), "Remote computers");
+  const host = submenu.getByRole("group", { name: "Paired fixture", exact: true });
   await host.getByRole("button", { name: /^Files/ }).click();
   await waitPath(page, side, "/Files");
   for (const name of folders) await row(page, side, name).dblclick();
@@ -789,8 +807,11 @@ async function checkLan(page, side) {
   const address = crumbs(page, side);
   await clickCrumb(address, "Files");
   await waitPath(page, side, "/Files");
-  await button(address, "Open Remote machine connection list").click();
-  await waitPath(page, side, "Remote machine");
+  await button(address, "Open Remote computers").click();
+  await sourcePicker(page, side).getByRole("group", { name: "Remote computers", exact: true }).waitFor();
+  await waitPath(page, side, "/Files");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
   await clickCrumb(address, folders.at(-1));
   await waitPath(page, side, "/Files" + deep);
 }
@@ -812,12 +833,12 @@ try {
     }
     await enterFromCatalog(page, other, "NetBox", "Saved SFTP");
     await checkCatalog(page, other, deep, "NetBox", home, { root: "/", connectionName: "SFTP fixture" });
-    await enterFromCatalog(page, other, "Remote machine", "Saved Dirlume Server");
+    await enterFromCatalog(page, other, "Remote computers", "Saved Dirlume Server");
     for (const name of folders) await row(page, other, name).dblclick();
-    await checkCatalog(page, other, deep, "Remote machine", home, { root: "/", connectionName: "Server fixture" });
+    await checkRemotePicker(page, other, deep, deep.slice(0, deep.lastIndexOf("/")));
     await checkLan(page, other);
     await button(pane(page, other), `Locations for ${other} pane`).click();
-    await button(pane(page, other), "Home").click();
+    await pickSource(sourcePicker(page, other), "Home");
     await waitPath(page, other, home);
     if (index === 0) {
       const breadcrumbs = crumbs(page, side);
@@ -827,9 +848,9 @@ try {
       await address.fill(smbDeep);
       await address.press("Enter");
       await checkCatalog(page, side, smbDeep, "SMB", home, { root: smbRoot, connectionName: "fixture" });
-      await enterFromCatalog(page, other, "Remote machine", "Saved KSwitcher");
+      await enterFromCatalog(page, other, "Remote computers", "Saved KSwitcher");
       for (const name of ["C:", ...folders]) await row(page, other, name).dblclick();
-      await checkCatalog(page, other, bridgeDeep, "Remote machine", home, { root: "", connectionName: "Saved KSwitcher" });
+      await checkRemotePicker(page, other, bridgeDeep, bridgeDeep.slice(0, bridgeDeep.lastIndexOf("\\")));
     }
     await enterFromCatalog(page, side, "NetBox", "Saved FTP");
     await waitPath(page, side, deep);

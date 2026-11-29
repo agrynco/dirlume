@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
+import { pickSource, sourcePicker } from "./pane-source-smoke-helpers.mjs";
 
 const browser = await chromium.launch({ channel: "chrome" });
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
@@ -134,7 +135,7 @@ try {
     await page.waitForFunction(() => !!window.fixture.release);
     const openLocation = async (label, pathKey) => {
       await button(left, "Locations for left pane").click();
-      await button(left, label).click();
+      await pickSource(sourcePicker(page, "left"), label);
       const expected = await page.evaluate((key) => window.fixture[key], pathKey);
       await page.waitForFunction((path) => document.querySelector("#left-path")?.dataset.path === path &&
         document.querySelector("#left-files")?.getAttribute("aria-busy") === "false", expected);

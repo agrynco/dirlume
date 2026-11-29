@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { hideComparisonOptions, showComparisonOptions } from "./tool-window-smoke.mjs";
+import { openSourceSubmenu } from "./pane-source-smoke-helpers.mjs";
 
 async function openFixture(browser, language = "en", userAgent) {
   const page = await browser.newPage({ viewport: { width: 1100, height: 760 }, userAgent });
@@ -128,13 +129,15 @@ try {
   const drive = page.getByRole("button", { name: "Locations for left pane", exact: true });
   await drive.click();
   const picker = page.getByRole("group", { name: "Left pane sources", exact: true });
-  const source = picker.getByRole("button", { name: /^Downloads/ });
-  await page.keyboard.press("ArrowDown");
+  const folders = await openSourceSubmenu(picker, "User folders");
+  const source = folders.getByRole("button", { name: /^Downloads/ });
+  await source.focus();
   await openHelp(page, source, "paneSources");
   await help.locator('.help-reading a[href="#help-remote"]').click();
   await currentTopic(help, "remote").waitFor();
   await closeHelp(page, help, source);
   assert.equal(await picker.isVisible(), true);
+  await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   await picker.waitFor({ state: "hidden" });
 

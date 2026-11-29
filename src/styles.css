@@ -646,8 +646,17 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 }
 .location-popup { z-index: 1; position: absolute; inset: calc(100% + 5px) 0 auto auto; }
 .pane-source-popup { width: max-content; max-height: none; overflow: clip; }
-.pane-source-popup[data-above] { inset-block: auto calc(100% + 5px); }
-.location-source-group + .location-source-group { box-shadow: inset 0 1px var(--line); }
+.pane-source-surface { z-index: 1; position: absolute; inset: calc(100% + 5px) 0 auto auto; width: max-content; }
+.pane-source-surface[data-above] { inset-block: auto calc(100% + 5px); }
+.pane-source-surface > .pane-source-popup:not(.pane-source-submenu) { position: static; }
+.location-source-group + .location-source-group {
+  border-top: 1px solid color-mix(in srgb, var(--line) 65%, var(--muted));
+  margin-top: 4px;
+  padding-top: 4px;
+}
+.location-popup.pane-source-submenu { position: fixed; inset: auto; z-index: 2; }
+.source-submenu-trigger > svg:last-child { margin-inline-start: auto; }
+.source-submenu-trigger[aria-expanded="true"] { background: var(--active-row); }
 .source-picker-row, .source-pages { height: var(--source-row-height); }
 .source-picker-row > button, .source-row-heading {
   display: flex;
@@ -658,7 +667,7 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
   white-space: nowrap;
 }
 .source-row-heading { gap: 6px; padding-inline: 8px; }
-.source-picker-row button > :is(span, small), .source-row-heading > span:first-child {
+.source-picker-row button > :is(span, small), .source-row-heading > span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2966,6 +2975,7 @@ button.color-swatch {
 .preview-file-current-marked svg { color: var(--panel-marked); }
 .computer-settings-list { list-style: none; padding: 0; margin: 0; }
 .computer-settings-list > li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-block: 4px; }
+.saved-computer-actions { display: flex; flex-wrap: wrap; gap: 4px; }
 .lan-pairing-list > li + li { border-top: 1px solid var(--line); }
 .lan-pairing-peer { display: flex; align-items: center; gap: .6em; min-width: 0; overflow-wrap: anywhere; }
 .lan-pairing-peer svg { flex: none; width: 1.1em; height: 1.1em; }

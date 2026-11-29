@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { openMainMenu } from "./menu-header-smoke.mjs";
 import { verifyFindResultsContext } from "./find-results-context-smoke.mjs";
+import { pickSource, sourcePicker } from "./pane-source-smoke-helpers.mjs";
 
 const markModifier = process.platform === "darwin" ? "Meta" : "Control";
 const browser = await chromium.launch({ channel: "chrome" });
@@ -141,7 +142,7 @@ try {
 
   await page.goto("http://dirlume.test/");
   await button(right, "Locations for right pane").click();
-  await right.getByRole("button", { name: /^Downloads/ }).click();
+  await pickSource(sourcePicker(page, "right"), "Downloads");
   await search("left", true);
   await row(one).click();
   await list().press("Shift+F10");
@@ -275,7 +276,7 @@ try {
   for (const mode of ["custom", "disabled"]) {
     await page.goto(`http://dirlume.test/?shortcuts=${mode}`);
     await button(right, "Locations for right pane").click();
-    await right.getByRole("button", { name: /^Home/ }).click();
+    await pickSource(sourcePicker(page, "right"), "Home");
     await search("right");
     await search();
     await row(one).click();

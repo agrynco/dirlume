@@ -332,7 +332,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const [rowRename, setRowRename] = useState<RowRename | null>(null);
   const transferArchiveRename = useArchiveChange();
   const [locations, setLocations] = useState<QuickLocation[]>([]);
-  const [sourceMenu, setSourceMenu] = useState<{ side: Side; returnFocus: HTMLElement | null } | null>(null);
+  const [sourceMenu, setSourceMenu] = useState<{ side: Side; returnFocus: HTMLElement | null; remote?: boolean } | null>(null);
   const [focusedSide, setActive] = useState<Side>(administratorWorkspace?.side ?? (startup?.active === "right" ? "right" : "left"));
   const [quickViewSource, setQuickViewSource] = useState<Side | null>(null);
   const [quickViewSourceText, setQuickViewSourceText] = useState(false);
@@ -794,6 +794,12 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
 
   const load = useCallback(async function loadPlace(side: Side, place: Place, action: ListingAction | "background" | "startup" = "push",
     reveal?: string, sudoPassword?: string, addressFrom?: PaneFolder): Promise<boolean> {
+    if (place.kind === "connections" && place.source === "remote") {
+      const fallback = place.from ?? latest.current[side].history.slice(0, latest.current[side].position + 1)
+        .reverse().find((item) => item.kind === "local") ?? (await api.locations().catch(() => []))[0];
+      if (!fallback) return false;
+      place = "kind" in fallback ? fallback : filesystemPlace(fallback.path);
+    }
     const background = action === "background";
     const elevated = sudoPassword !== undefined;
     const dialog = activeModal.current;
@@ -1303,7 +1309,10 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     }
     if (source === "processes") showProcesses(side, true);
     else if (typeof source === "string") openConnections(side, source);
-    else if ("drive" in source) {
+    else if ("profile" in source) {
+      showProcesses(side, false);
+      void openSavedConnection(side, source.profile);
+    } else if ("drive" in source) {
       showProcesses(side, false);
       const { host, drive } = source;
       if (host.kind === "dirlume") {
@@ -1345,7 +1354,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
 
   function paneSources(side: Side, overlay = false) {
     return <PaneSources side={side} overlay={overlay} open={sourceMenu?.side === side && (overlay || !paneCovered(side))}
-      locations={locations} shortcuts={shortcuts}
+      locations={locations} shortcuts={shortcuts} initialRemote={sourceMenu?.side === side && sourceMenu.remote}
       onToggle={() => toggleSourceMenu(side)} onClose={closeSourceMenu}
       onPick={(source) => openPaneSource(side, source)} />;
   }
@@ -2063,6 +2072,14 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   }
 
   function openConnections(side: Side, source: ConnectionSource) {
+    if (source === "remote") {
+      const previous = document.activeElement;
+      revealWorkspaceSide(side);
+      setPanelsHidden(false);
+      setActive(side);
+      setSourceMenu({ side, returnFocus: previous instanceof HTMLElement ? previous : null, remote: true });
+      return;
+    }
     const { place, addressTrail } = panes[side];
     const from = place?.kind === "collection" ? null : place?.kind === "connections" ? place.from : place;
     showProcesses(side, false);
@@ -2264,6 +2281,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (panes[side].search) return () => closeResults(side);
     const place = panes[side].place;
     const target = parentPlace(place);
+    if ((place?.kind === "server" || place?.kind === "kswitcher") && !target) return () => openConnections(side, "remote");
     if (place?.kind === "googleDrive" && !target) return () => openConnections(side, "googleDrive");
     if (!place || !target) return undefined;
     return () => {

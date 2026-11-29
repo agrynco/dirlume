@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
+import { openSourceSubmenu, pickSource, selectSourceRow, sourcePicker } from "./pane-source-smoke-helpers.mjs";
 
 const store = "dirlume.recent-locations.v1";
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
@@ -26,11 +27,11 @@ async function openSource(page, side, source, scope = filePane(page, side)) {
   const menu = page.getByRole("group", { name: (side === "left" ? "Left" : "Right") + " pane sources", exact: true });
   if (source === "Recent") {
     const labels = await menu.getByRole("button").allTextContents();
-    const downloads = labels.findIndex((label) => label.trim() === "Downloads");
-    assert.ok(downloads >= 0);
-    assert.equal(labels[downloads + 1]?.trim(), "Recent");
+    const folders = labels.findIndex((label) => label.trim() === "User folders");
+    assert.ok(folders >= 0);
+    assert.equal(labels[folders + 1]?.trim(), "Recent");
   }
-  await button(menu, source).click();
+  await pickSource(menu, source);
 }
 
 async function chooseRecent(page, side, filter, viaMouse = false) {
@@ -150,10 +151,15 @@ try {
     await fileRow(page, "left", "Local folder").dblclick();
     await waitPath(page, "left", local);
     await saveShortcut(page, "left", 1);
-    const providers = [["NetBox", "Saved FTP"], ["NetBox", "Saved SFTP"], ["Remote machine", "Saved Server"]];
+    const providers = [["NetBox", "Saved FTP"], ["NetBox", "Saved SFTP"], ["Remote computers", "Saved Server"]];
     for (const [index, [name, profile]] of providers.entries()) {
-      await openSource(page, "left", name);
-      await fileRow(page, "left", profile).dblclick();
+      if (name === "Remote computers") {
+        await button(filePane(page, "left"), "Locations for left pane").click();
+        await selectSourceRow(await openSourceSubmenu(sourcePicker(page, "left"), name), profile);
+      } else {
+        await openSource(page, "left", name);
+        await fileRow(page, "left", profile).dblclick();
+      }
       await fileRow(page, "left", "nested").dblclick();
       await waitPath(page, "left", "/nested");
       await saveShortcut(page, "left", index + 2);
@@ -164,6 +170,7 @@ try {
       await waitPath(page, "left", smb);
       await saveShortcut(page, "left", 5);
       await button(filePane(page, "left"), "Locations for left pane").click();
+      await openSourceSubmenu(sourcePicker(page, "left"), "Remote computers");
       await page.getByRole("group", { name: "KS fixture host", exact: true }).getByRole("button", { name: /^C:.*Fixed/ }).click();
       await fileRow(page, "left", "nested").dblclick();
       await waitPath(page, "left", "C:\\nested");

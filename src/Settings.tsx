@@ -528,7 +528,7 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
           <div className="settings-page-body" ref={pageBody}>
       {selection ? <AppearanceSettings key={selection.id} section="fonts" selection={selection}
         views={selection.view ? [selection.view] : undefined} preferences={preferences} onChange={onChange} /> : page === "computers" ? (
-        <ComputersSettings />
+        <ComputersSettings bindings={shortcuts} bridgeDirectory={preferences.kswitcher} />
       ) : page === "profiles" ? (
         <ProfileSettings preferences={preferences} saved={saved} onChange={onChange} />
       ) : page === "general" ? (
