@@ -201,9 +201,11 @@ try {
     await list("right").press("F6");
     assert.equal(await target.inputValue(), "a@example.test:/My Drive");
     await button(renameOrMove, "Move").and(page.locator(":focus")).waitFor();
+    await page.keyboard.down("Alt");
     for (const key of ["r", "e", "c", "m"]) {
       await renameOrMove.locator(`.dialog-access-keys [data-access-key="${key}"]`).waitFor();
     }
+    await page.keyboard.up("Alt");
     const policy = renameOrMove.getByRole("combobox", { name: "Existing files" });
     const spacing = await policy.evaluate((select) => select.getBoundingClientRect().left -
       select.closest("label").querySelector("span").getBoundingClientRect().right);

@@ -1435,7 +1435,8 @@ kbd { background: var(--raised); border-radius: 3px; color: var(--muted); paddin
   overflow: hidden;
 }
 .dialog[open] { display: flex; flex-direction: column; }
-.dialog-access-keys { position: absolute; inset: 0; pointer-events: none; }
+.dialog-access-keys { display: none; position: absolute; inset: 0; pointer-events: none; }
+.dialog[data-access-keys-visible] > .dialog-access-keys { display: block; }
 .dialog-access-keys > span {
   position: fixed;
   z-index: 12;
