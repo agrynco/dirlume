@@ -348,9 +348,7 @@ try {
     await item(side, "c.txt").waitFor();
     await files(side).press("Control+Shift+m");
     assert.deepEqual(await markedNames(side), []);
-    const back = await editPaneAddress(page, side);
-    await back.fill(side === "left" ? "/fixture" : "/target");
-    await back.press("Enter");
+    await button(pane(side), "Back").click();
     await item(side, "current.txt").waitFor();
     await files(side).press("Space");
     await files(other).press("Space");

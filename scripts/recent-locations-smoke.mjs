@@ -177,16 +177,15 @@ try {
     await waitPath(page, "left", archivePath);
     await saveShortcut(page, "left", 7);
     await openSource(page, "left", "Collections");
-    const collection = page.locator("#left-collections");
+    const collection = page.locator("#left-files");
     await collection.getByRole("option", { name: "Fixture collection", exact: true }).dblclick();
     await collection.getByRole("option", { name: "Nested collection", exact: true }).dblclick();
     await collection.dispatchEvent("keydown", { key: "8", code: "Digit8", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true });
     const collectionShortcut = page.getByRole("dialog", { name: "Folder shortcuts", exact: true });
     await button(collectionShortcut, "Save").click();
     await collectionShortcut.waitFor({ state: "hidden" });
-    for (const name of ["Parent folder", "Parent folder", "Back to files"]) {
-      await button(page.getByRole("region", { name: "Collections", exact: true }), name).click();
-    }
+    await button(filePane(page, "left"), "Parent folder").click();
+    await waitPath(page, "left", "Collections/Fixture collection");
     await openSource(page, "left", "Home");
     await waitPath(page, "left", home);
     let snapshot = await stored(page);
@@ -212,12 +211,7 @@ try {
     await page.keyboard.down("ControlRight");
     await page.keyboard.press("Digit8");
     await page.keyboard.up("ControlRight");
-    const restoredCollection = page.locator("#right-collections");
-    await restoredCollection.waitFor({ state: "attached" });
-    assert.match((await restoredCollection.getAttribute("aria-label")) ?? "", /Nested collection/);
-    for (const name of ["Parent folder", "Parent folder", "Back to files"]) {
-      await button(page.getByRole("region", { name: "Collections", exact: true }), name).click();
-    }
+    await waitPath(page, "right", "Collections/Fixture collection/Nested collection");
     const shortcuts = await page.evaluate(() => JSON.parse(localStorage.getItem("dirlume.folder-shortcuts.v1")));
     assert.doesNotMatch(JSON.stringify(shortcuts), /SECRET|credential|\b(1234|5678|9012|4001)\b/);
     await openSource(page, "right", "Downloads");

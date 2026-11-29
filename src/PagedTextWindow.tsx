@@ -1,6 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Copy, X } from "lucide-react";
-import { api, describeError, documentPath, isPermissionError, textEncodingLabels, writableTextPlace, type NamedFile, type TextPage, type TextPages } from "./api";
+import { cursorCharLeft, cursorCharRight, cursorLineDown, cursorLineUp, cursorPageDown, cursorPageUp,
+  selectCharLeft, selectCharRight, selectLineDown, selectLineUp, selectPageDown, selectPageUp } from "@codemirror/commands";
+import { EditorView, type Command as EditorCommand } from "@codemirror/view";
+import { ArrowDown, Copy, Search, X } from "lucide-react";
+import { api, describeError, documentPath, isPermissionError, textEncodingLabels, writableTextPlace, type NamedFile, type TextPages, type TextPoint } from "./api";
 import { Button } from "./Button";
 import CodeSurface from "./CodeSurface";
 import { Dialog } from "./Dialog";
@@ -10,8 +13,23 @@ import { Message } from "./Message";
 import { SudoDialog } from "./SudoDialog";
 import { bindingMatches, eventShortcut, showShortcut, type Bindings } from "./preferences";
 import { normalized, preferredLineEnding, restoreLineEndings } from "./textFormat";
+import { applyTextChanges, compareTextPoints, containsTextPoint, makeTextBuffer, textOffsetAt, textPointAt, type TextWindowBuffer } from "./textWindow";
 import { viewFontStyle } from "./viewFonts";
 import { MainMenu } from "./MainMenu";
+import SyntaxPicker from "./SyntaxPicker";
+
+const bufferPages = 8;
+const overlap = bufferPages / 2;
+const documentStart: TextPoint = { page: 0, offset: 0 };
+const movement = {
+  ArrowUp: [-1, cursorLineUp, selectLineUp], ArrowDown: [1, cursorLineDown, selectLineDown],
+  ArrowLeft: [-1, cursorCharLeft, selectCharLeft], ArrowRight: [1, cursorCharRight, selectCharRight],
+  PageUp: [-1, cursorPageUp, selectPageUp], PageDown: [1, cursorPageDown, selectPageDown],
+} as const;
+
+type DocumentSelection = { anchor: TextPoint; head: TextPoint };
+type VisiblePosition = { point: TextPoint; inset: number };
+type ViewPosition = DocumentSelection & { top?: VisiblePosition; replay?: EditorCommand; focus?: boolean };
 
 export function PagedTextWindow({ initial, file, active, editing, shortcuts, fontSize,
   textTabWidth, showTextWhitespace, onToggleTextWhitespace,
@@ -33,20 +51,28 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
   onClose: () => void;
 }) {
   const [info, setInfo] = useState(initial);
-  const [index, setIndex] = useState(0);
-  const [jump, setJump] = useState("1");
-  const [page, setPage] = useState<TextPage>();
-  const [text, setText] = useState("");
+  const [buffer, setBuffer] = useState<TextWindowBuffer>();
   const [dirtyPages, setDirtyPages] = useState(false);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState(false);
   const [hex, setHex] = useState(false);
   const [sudo, setSudo] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [syntax, setSyntax] = useState("auto");
+  const [syntaxOpen, setSyntaxOpen] = useState(false);
+  const [syntaxInfo, setSyntaxInfo] = useState<{ detected: string | undefined; unavailable: boolean }>();
+  const [query, setQuery] = useState("");
+  const [missing, setMissing] = useState(false);
   const section = useRef<HTMLElement>(null);
+  const searchField = useRef<HTMLInputElement>(null);
+  const editor = useRef<EditorView | null>(null);
+  const viewport = useRef<ViewPosition | null>(null);
+  const extendedAnchor = useRef<TextPoint | null>(null);
+  const scrollBefore = useRef(0);
   const processing = useRef(false);
   const path = documentPath(file);
-  const dirtyPage = page !== undefined && normalized(page.text) !== text;
+  const dirtyPage = buffer?.parts.some(({ raw, text }) => normalized(raw) !== text) ?? false;
   const dirty = dirtyPages || dirtyPage;
   const writable = writableTextPlace(file.place);
   const fontView = hex ? "hex" : editing ? "editor" : "viewer";
@@ -59,12 +85,34 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
     if (active) section.current?.focus({ preventScroll: true });
   }, [active]);
 
+  useEffect(() => { if (active && searchOpen) searchField.current?.focus(); }, [active, searchOpen]);
+
+  useEffect(() => {
+    const view = editor.current;
+    const position = viewport.current;
+    if (!view || !position || !buffer) return;
+    viewport.current = null;
+    const anchor = textOffsetAt(buffer, position.anchor);
+    const head = textOffsetAt(buffer, position.head);
+    const top = position.top;
+    extendedAnchor.current = compareTextPoints(position.anchor, position.head) && !containsTextPoint(buffer, position.anchor)
+      ? position.anchor : null;
+    const reveal = top ? textOffsetAt(buffer, top.point) : head;
+    view.dispatch({ selection: { anchor, head }, effects: EditorView.scrollIntoView(reveal, { y: top ? "start" : "nearest", yMargin: 0 }) });
+    if (top?.inset) {
+      view.requestMeasure({ read: () => view.scrollDOM.scrollTop, write: (offset) => {
+        view.scrollDOM.scrollTop = offset + top.inset;
+      } });
+    }
+    position.replay?.(view);
+    if (position.focus) (editing ? view.contentDOM : view.scrollDOM).focus({ preventScroll: true });
+  }, [buffer, editing]);
+
   useEffect(() => {
     let stopped = false;
-    void api.readTextPage(initial.id, 0).then((opened) => {
+    void api.readTextWindow(initial.id, 0, bufferPages).then((opened) => {
       if (stopped) return;
-      setPage(opened);
-      setText(normalized(opened.text));
+      setBuffer(makeTextBuffer(0, opened));
     }).catch((failure: unknown) => {
       if (!stopped) setError(describeError(failure));
     }).finally(() => {
@@ -74,17 +122,34 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
   }, [initial.id]);
 
   async function rememberCurrentEdit() {
-    if (!editing || !page || !dirtyPage) return;
-    const updated = restoreLineEndings(page.text, text, preferredLineEnding(file));
-    setDirtyPages(await api.editTextPage(info.id, index, updated));
+    if (!editing || !buffer || !dirtyPage) return;
+    for (const [index, { raw, text }] of buffer.parts.entries()) {
+      if (normalized(raw) === text) continue;
+      const updated = restoreLineEndings(raw, text, preferredLineEnding(file));
+      setDirtyPages(await api.editTextPage(info.id, buffer.start + index, updated));
+    }
   }
 
-  async function showPage(destination: number) {
-    const next = await api.readTextPage(info.id, destination);
-    setPage(next);
-    setText(normalized(next.text));
-    setIndex(destination);
-    setJump(String(destination + 1));
+  async function showWindow(start: number, position: ViewPosition, document = info) {
+    const pages = await api.readTextWindow(document.id, start, bufferPages);
+    viewport.current = position;
+    setBuffer(makeTextBuffer(start, pages));
+  }
+
+  function windowStart(page: number, document = info) {
+    return Math.max(0, Math.min(page - overlap, document.pageCount - bufferPages));
+  }
+
+  function selection(): DocumentSelection {
+    const current = editor.current?.state.selection.main;
+    if (!current || !buffer) return { anchor: documentStart, head: documentStart };
+    return { anchor: extendedAnchor.current ?? textPointAt(buffer, current.anchor), head: textPointAt(buffer, current.head) };
+  }
+
+  function visiblePosition(view: EditorView, current: TextWindowBuffer): VisiblePosition {
+    const relative = view.scrollDOM.getBoundingClientRect().top - view.documentTop;
+    const line = view.lineBlockAtHeight(relative);
+    return { point: textPointAt(current, line.from), inset: Math.max(0, relative - line.top) };
   }
 
   async function perform(operation: () => Promise<void>, reportInDialog = false) {
@@ -103,25 +168,85 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
     }
   }
 
-  function goTo(destination: number) {
-    if (!Number.isInteger(destination) || destination < 0 || destination > last) return;
+  function goTo(destination: TextPoint, extend: boolean) {
+    const anchor = extend ? selection().anchor : destination;
     void perform(async () => {
       await rememberCurrentEdit();
-      await showPage(destination);
+      await showWindow(windowStart(destination.page), { anchor, head: destination, focus: true });
     });
+  }
+
+  function shiftWindow(direction: number, replay?: EditorCommand) {
+    const view = editor.current;
+    if (!buffer || !view || !active || busy || processing.current || hex || viewport.current) return false;
+    const start = Math.max(0, Math.min(buffer.start + direction * overlap, info.pageCount - bufferPages));
+    if (start === buffer.start) return false;
+    const caret = selection();
+    const top = replay ? undefined : visiblePosition(view, buffer);
+    const focus = view.hasFocus || document.activeElement === view.scrollDOM;
+    if (top && !compareTextPoints(caret.anchor, caret.head) &&
+        (caret.head.page < start || caret.head.page >= start + bufferPages)) {
+      caret.anchor = top.point;
+      caret.head = top.point;
+    }
+    void perform(async () => {
+      await rememberCurrentEdit();
+      await showWindow(start, { ...caret, top, replay, focus });
+    });
+    return true;
+  }
+
+  function checkScroll(direction: number) {
+    const scroll = editor.current?.scrollDOM;
+    if (!scroll || direction === 0 || viewport.current || searchOpen && document.activeElement === searchField.current) return;
+    const gap = direction < 0 ? scroll.scrollTop : scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop;
+    if (gap <= scroll.clientHeight && scroll.clientHeight > 0) shiftWindow(direction);
+  }
+
+  function replaceExtended(text: string) {
+    if (!editing || !writable || !buffer || busy || processing.current || !extendedAnchor.current) return false;
+    const range = selection();
+    const [from, to] = compareTextPoints(range.anchor, range.head) <= 0 ? [range.anchor, range.head] : [range.head, range.anchor];
+    if (!compareTextPoints(from, to)) return false;
+    const caret = { ...from, offset: from.offset + text.length };
+    void perform(async () => {
+      await rememberCurrentEdit();
+      const raw = buffer.parts[0].raw;
+      setDirtyPages(await api.replaceTextRange(info.id, from, to, restoreLineEndings(raw, text, preferredLineEnding(file))));
+      await showWindow(windowStart(caret.page), { anchor: caret, head: caret, focus: true });
+    });
+    return true;
+  }
+
+  function nextMatch() {
+    if (!query) return;
+    const from = selection().head;
+    void perform(async () => {
+      await rememberCurrentEdit();
+      const match = await api.findTextInPages(info.id, query, from) ??
+        (compareTextPoints(from, documentStart) ? await api.findTextInPages(info.id, query, documentStart) : null);
+      setMissing(!match);
+      if (match) await showWindow(windowStart(match.from.page), { anchor: match.from, head: match.to });
+    });
+  }
+
+  function closeSearch() {
+    setSearchOpen(false);
+    const view = editor.current;
+    if (view) (editing ? view.contentDOM : view.scrollDOM).focus({ preventScroll: true });
   }
 
   async function save(sudoPassword?: string) {
     if (!editing || !writable || !dirty) return;
     await perform(async () => {
+      const { head } = selection();
       await rememberCurrentEdit();
       const saved = await api.saveTextPages(info.id, sudoPassword);
       setInfo(saved);
       setDirtyPages(false);
-      setPage(undefined);
-      setText("");
       onSaved();
-      await showPage(Math.min(index, saved.pageCount - 1));
+      const caret = { ...head, page: Math.min(head.page, saved.pageCount - 1) };
+      await showWindow(windowStart(caret.page, saved), { anchor: caret, head: caret, focus: true }, saved);
     }, sudoPassword !== undefined);
   }
 
@@ -138,24 +263,76 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
   return <section ref={section} hidden={!active} style={viewFontStyle(fontSize)}
     className="text-window" aria-label={file.name} tabIndex={-1}
     data-editing={editing} data-text-surface={fontView} data-font-zoom={fontView} data-help-topic={editing ? "editor" : "viewer"}
+    onScrollCapture={(event) => {
+      const scroll = editor.current?.scrollDOM;
+      if (!scroll || event.target !== scroll) return;
+      const direction = Math.sign(scroll.scrollTop - scrollBefore.current);
+      scrollBefore.current = scroll.scrollTop;
+      checkScroll(direction);
+    }}
+    onWheelCapture={(event) => {
+      if (!editor.current?.dom.contains(event.target as Node)) return;
+      const direction = Math.sign(event.deltaY);
+      requestAnimationFrame(() => checkScroll(direction));
+    }}
+    onPointerDownCapture={(event) => {
+      if (editor.current?.contentDOM.contains(event.target as Node)) extendedAnchor.current = null;
+    }}
+    onPasteCapture={(event) => {
+      if (editor.current?.dom.contains(event.target as Node) && replaceExtended(event.clipboardData.getData("text/plain"))) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }}
     onKeyDownCapture={(event) => {
-      if (confirm || sudo) return;
+      if (confirm || sudo || syntaxOpen || event.nativeEvent.isComposing) return;
       const shortcut = eventShortcut(event);
       if (!shortcut) return;
+      const base = shortcut.replace(/\bShift\+/, "");
       const handler = bindingMatches(shortcuts.saveText, shortcut) ? () => void save() :
-        bindingMatches(shortcuts.cancelText, shortcut) || bindingMatches(shortcuts.closeText, shortcut) ? close :
+        bindingMatches(shortcuts.cancelText, shortcut) || bindingMatches(shortcuts.closeText, shortcut) ? searchOpen ? closeSearch : close :
         bindingMatches(shortcuts.switchDocumentMode, shortcut) ? switchMode :
-        !hex && bindingMatches(shortcuts.documentStart, shortcut) ? () => goTo(0) :
-        !hex && bindingMatches(shortcuts.documentEnd, shortcut) ? () => goTo(last) : undefined;
-      if (!handler) return;
-      event.preventDefault();
-      event.stopPropagation();
-      handler();
+        !hex && bindingMatches(shortcuts.documentSearch, shortcut) ? () => { setSearchOpen(true); searchField.current?.focus(); } :
+        !hex && event.target !== searchField.current && (bindingMatches(shortcuts.documentStart, shortcut) || bindingMatches(shortcuts.documentStart, base)) ?
+          () => goTo(documentStart, event.shiftKey) :
+        !hex && event.target !== searchField.current && (bindingMatches(shortcuts.documentEnd, shortcut) || bindingMatches(shortcuts.documentEnd, base)) ?
+          () => goTo({ page: last, offset: Number.POSITIVE_INFINITY }, event.shiftKey) : undefined;
+      if (handler) {
+        event.preventDefault();
+        event.stopPropagation();
+        handler();
+        return;
+      }
+      const view = editor.current;
+      if (!view?.dom.contains(event.target as Node) || event.ctrlKey || event.metaKey || event.altKey) return;
+      const inserted = event.key === "Backspace" || event.key === "Delete" ? "" : event.key === "Enter" ? "\n" :
+        event.key.length === 1 ? event.key : undefined;
+      if (inserted !== undefined && replaceExtended(inserted)) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      if (!event.shiftKey) extendedAnchor.current = null;
+      const motion = movement[event.key as keyof typeof movement];
+      if (!motion || !editing) return;
+      const [direction, move, extend] = motion;
+      const { doc, selection: cursor } = view.state;
+      const horizontal = event.key === "ArrowLeft" || event.key === "ArrowRight";
+      const position = horizontal ? cursor.main.head : doc.lineAt(cursor.main.head).number;
+      const boundary = direction < 0 ? Number(!horizontal) : horizontal ? doc.length : doc.lines;
+      if (position === boundary && shiftWindow(direction, event.shiftKey ? extend : move)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
     }}>
     <header className="document-heading text-document-heading">
       <div className="document-menu">
         {!hex && <MainMenu label="Document menu" groups={[{ label: "Display", items: [
           { label: "Show whitespace", checked: showTextWhitespace, checkbox: true, run: onToggleTextWhitespace },
+        ] }, { label: "Syntax", items: [
+          { label: "Automatic", run: () => setSyntax("auto") },
+          { label: "Plain text", run: () => setSyntax("plain") },
+          { label: "Choose syntax…", run: () => setSyntaxOpen(true) },
         ] }]} />}
         <Button type="button" onClick={onOptions}>{t("Options")}</Button>
       </div>
@@ -180,34 +357,44 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
       </Button>
       {editing ? <Button type="button" shortcut={showShortcut(shortcuts.saveText[0])} onClick={() => void save()} disabled={busy || !writable || !dirty}>{t("Save")}</Button> :
         <Button type="button" aria-pressed={hex} onClick={() => setHex(!hex)}>{t("Hex")}</Button>}
-      {!hex && <form className="text-page-controls" onSubmit={(event) => { event.preventDefault(); goTo(Number(jump) - 1); }}>
-        <Button type="button" className="icon-button" aria-label={t("Go to start")} onClick={() => goTo(0)} disabled={busy || index === 0}>
-          <ChevronsLeft aria-hidden="true" />
-        </Button>
-        <Button type="button" className="icon-button" aria-label={t("Previous page")} onClick={() => goTo(index - 1)} disabled={busy || index === 0}>
-          <ChevronLeft aria-hidden="true" />
-        </Button>
-        <input type="number" aria-label={t("Page")} min={1} max={info.pageCount} required value={jump} disabled={busy}
-          onChange={(event) => setJump(event.target.value)} />
-        <span>{t("{0} of {1}", index + 1, info.pageCount)}</span>
-        <Button type="button" className="icon-button" aria-label={t("Next page")} onClick={() => goTo(index + 1)} disabled={busy || index === last}>
-          <ChevronRight aria-hidden="true" />
-        </Button>
-        <Button type="button" className="icon-button" aria-label={t("Go to end")} onClick={() => goTo(last)} disabled={busy || index === last}>
-          <ChevronsRight aria-hidden="true" />
-        </Button>
-      </form>}
+      {!hex && <Button type="button" shortcut={showShortcut(shortcuts.documentSearch[0])} aria-expanded={searchOpen}
+        onClick={() => { setSearchOpen(true); searchField.current?.focus(); }}>
+        <Search aria-hidden="true" />{t("Search")}
+      </Button>}
+      {!hex && <Button type="button" aria-label={t("Syntax")} onClick={() => setSyntaxOpen(true)}>
+        {syntax === "auto" ? t("Automatic ({0})", syntaxInfo?.detected ?? t("Plain text")) :
+          t(syntax === "plain" ? "Plain text" : syntax)}
+      </Button>}
     </div>
+    {!hex && searchOpen && <form className="markdown-search" onSubmit={(event) => { event.preventDefault(); nextMatch(); }}>
+      <input ref={searchField} type="search" aria-label={t("Search text")} value={query} maxLength={1024}
+        onChange={(event) => { setQuery(event.target.value); setMissing(false); }} />
+      <Button type="submit" className="icon-button" aria-label={t("Find next")} tooltip={t("Find next")} disabled={busy || !query}>
+        <ArrowDown aria-hidden="true" />
+      </Button>
+      {missing && <span role="status">{t("No match")}</span>}
+      <Button type="button" className="icon-button" aria-label={t("Close search")} onClick={closeSearch}>
+        <X aria-hidden="true" />
+      </Button>
+    </form>}
     {error && <div className="pane-error"><span role="alert">{errorText(error)}</span>
       {file.place.kind === "ssh" && editing && dirty && isPermissionError(error) &&
         <Button type="button" onClick={() => setSudo(true)}>{t("Save with sudo…")}</Button>}
     </div>}
     {hex ? <HexViewer file={file} revision={0} /> :
-      page && <div className="source-surface">
-        <CodeSurface key={index} file={file} editing={editing} locked={busy || editing && !writable} active={active}
-          fontSize={fontSize} value={text} onChange={setText} indentationShortcuts={shortcuts}
+      buffer && <div className="source-surface">
+        <CodeSurface file={file} editing={editing} locked={busy || editing && !writable} active={active} firstLine={buffer.firstLine}
+          allowFolding pageStart={buffer.start} partialEnd={buffer.start + buffer.parts.length < info.pageCount}
+          syntaxOverride={syntax} onSyntaxInfo={setSyntaxInfo}
+          showSearchSelection={searchOpen}
+          fontSize={fontSize} value={buffer.parts.map(({ text }) => text).join("")} onChange={(_, changes) =>
+            setBuffer((current) => current && applyTextChanges(current, changes))} indentationShortcuts={shortcuts}
+          onEditorView={(view) => { editor.current = view; }}
           textTabWidth={textTabWidth} showTextWhitespace={showTextWhitespace} />
       </div>}
+    {syntaxOpen && <SyntaxPicker syntax={syntax} editing={editing}
+      onSelect={(choice) => { setSyntax(choice); setSyntaxOpen(false); }}
+      onClose={() => setSyntaxOpen(false)} />}
     {confirm && <Dialog title={t("Unsaved changes")} tone="warning" onClose={() => setConfirm(false)}>
       <div className="dialog-body"><p><Message text="Discard the unsaved changes to {0}?"><strong>{file.name}</strong></Message></p></div>
       <footer className="dialog-footer">

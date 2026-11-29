@@ -92,6 +92,7 @@ interface PaneProps {
   onOpenConnections: (source: ConnectionSource) => void;
   onAddConnection: (source: ConnectionSource) => void;
   onReconnectGoogleDrive: () => void;
+  onCreateCollection: () => void;
   onCopyPath: (path: string) => void;
   onHistory: (offset: number) => void;
   onParent?: () => void;
@@ -165,7 +166,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
   onHistory, onParent, onRefresh, onFilter, onSort, sourceMenu, fontSize, onCloseResults, onRevealResult,
   onStartDrag, dropTarget, processView, onProcesses, processContextMenuShortcut, fileContextMenuShortcut, onShowExecutable, onProcessFeedback,
   onContext, onCancelFolderOperation, cancelFolderShortcut,
-  onPathAncestor, onOpenConnections, onAddConnection, onReconnectGoogleDrive, onCopyPath, onDismissError, onRetryWithSudo, onAnalyze, spaceDisabled,
+  onPathAncestor, onOpenConnections, onAddConnection, onReconnectGoogleDrive, onCreateCollection, onCopyPath, onDismissError, onRetryWithSudo, onAnalyze, spaceDisabled,
   gitListing, gitUnavailable }: PaneProps) {
   const section = useRef<HTMLElement>(null);
   const path = pane.place ? placeAddress(pane.place) : "";
@@ -360,7 +361,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
   const loadingLabel = t(search ? "Searching…" : "Opening folder…");
   const measuringLabel = t("Calculating folder sizes…");
   const host = smbHost(pane.place);
-  const isRemote = host || (pane.place && pane.place.kind !== "local");
+  const isRemote = host || (pane.place && pane.place.kind !== "local" && pane.place.kind !== "collection");
   const folderItems = entries.filter(({ name }) => name !== "..");
   const folders = folderItems.reduce((count, entry) => count + Number(entry.directory), 0);
   const marked = entries.filter(({ name }) => markedSet.has(name));
@@ -409,7 +410,8 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
       default: {
         const original = matches?.get(entry.name)?.entry.name ?? entry.tree?.segments.at(-1) ?? entryLabel(entry);
         const display = displayPanelName(original, entry.directory, definition);
-        const prefix = listing && !entry.googleDrive && entry.connection?.kind !== "googleDrive" && !entry.tree && original !== entry.name ? entry.name.slice(0, -original.length) : "";
+        const prefix = listing && !entry.collection && !entry.googleDrive && entry.connection?.kind !== "googleDrive" &&
+          !entry.tree && original !== entry.name ? entry.name.slice(0, -original.length) : "";
         return prefix.normalize("NFC") + display;
       }
     }
@@ -495,7 +497,8 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
         <div className="pane-title">
           {processView ? <Activity /> : search ? <Search /> : isRemote ? <Server /> : <Folder />}
           <h2 data-tooltip={pane.search?.query.mask ?? title}>{title}</h2>
-          {!processView && pane.place && pane.place.kind !== "connections" && pane.place.kind !== "local" && pane.place.kind !== "smbRoot" && <span className="remote-name"
+          {!processView && pane.place && pane.place.kind !== "connections" && pane.place.kind !== "local" &&
+            pane.place.kind !== "smbRoot" && pane.place.kind !== "collection" && <span className="remote-name"
             data-tooltip={pane.place.kind === "archive" ? t(pane.place.address) : pane.place.address}>
             {pane.place.kind === "googleDrive" ? pane.place.address : pane.place.kind === "archive" ? t(pane.place.address) : t("Remote")}</span>}
           {!processView && host && <span className="remote-name" data-tooltip={path}>SMB · {host}</span>}
@@ -639,7 +642,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
             const gitFolder = !!(entry.directory && gitPath !== undefined && gitListing?.folders.has(gitPath));
             const gitLabel = gitFolder ? t("Changes in this folder") : gitChanges?.map(gitChangeLabel).join(" · ");
             const marked = markedSet.has(entry.name);
-            const appearance = fileAppearance(entry.googleDrive ? { ...entry, name: entry.googleDrive.name } : entry, fileTypes);
+            const appearance = fileAppearance(entry.googleDrive || entry.collection ? { ...entry, name: entryLabel(entry) } : entry, fileTypes);
             const branchError = entry.tree?.error && (entry.tree.stale
               ? t("Folder contents may be out of date. {0}", errorText(entry.tree.error)) : errorText(entry.tree.error));
             return <Fragment key={entry.name}>
@@ -649,13 +652,16 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
                 aria-posinset={virtual && !tree ? index + 1 : undefined}
                 aria-level={entry.tree?.segments.length}
                 aria-expanded={entry.tree && entry.directory && !entry.link ? entry.tree.expanded : undefined}
-                aria-label={drive ? [drive.label, drive.email, signIn].join(" ") : profile ? [entry.name, protocol, profile.host].join(" ") :
+                aria-label={entry.collection ? [entry.collection.name, entry.description].filter(Boolean).join(" ") :
+                  drive ? [drive.label, drive.email, signIn].join(" ") : profile ? [entry.name, protocol, profile.host].join(" ") :
                   group.map(({ field }) => field === "git" ? gitLabel ?? "" : itemValue(entry, field, true)).filter(Boolean).join(" ")}
                 aria-description={branchError}
                 data-file-color={appearance.tone}
                 style={appearance.color || appearance.family ? { "--entry-color": appearance.color,
                   "--entry-font": appearance.family && `${CSS.escape(appearance.family)}, var(--panel-font)` } as CSSProperties : undefined}
-                aria-selected={markedSet.size ? marked : index === selected} data-current={index === selected} data-tooltip={entryLabel(entry)} data-entry-index={index}
+                aria-selected={markedSet.size ? marked : index === selected} data-current={index === selected}
+                data-tooltip={entry.collection && entry.description ? entryLabel(entry) + " · " + entry.description : entryLabel(entry)}
+                data-entry-index={index}
                 data-help-topic={catalog || search ? undefined : "paneSelection"}
                 onClick={(event) => { onRow(entry, event.shiftKey, event.ctrlKey || event.metaKey); list.current?.focus({ preventScroll: true }); }}
                 onContextMenu={(event) => {
@@ -696,6 +702,10 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
                       icon ? <img className="native-file-icon" alt="" src={`data:image/png;base64,${icon}`} /> : <File />}
                     {renderName(entry, field, true)}
                     {entry.link && <Link2 className="link-icon" aria-label={t("Link")} />}
+                    {entry.collection?.kind === "reference" && <>
+                      <Link2 className="link-icon" aria-hidden="true" />
+                      <small className="collection-origin" dir="auto">{entry.description}</small>
+                    </>}
                   </span> : field === "git" ? <span key={slot} className="file-git-status">
                     {gitFolder ? <span data-tooltip={gitLabel} aria-label={gitLabel}>Δ</span> : gitChanges && <Button type="button"
                       tabIndex={-1} aria-label={gitLabel} tooltip={gitLabel} onPointerDown={(event) => event.stopPropagation()}
@@ -718,11 +728,15 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
             <div className="file-row-spacer" aria-hidden="true" style={{ height: (last - (indices.at(-1) ?? first - 1) - 1) * viewport.rowHeight }} />}
           </div>)}
         </div>}
-        {(!entries.length || pane.place?.kind === "googleDrive" && entries.length === 1 && entries[0].name === "..") && (
+        {(!entries.length || (pane.place?.kind === "googleDrive" || pane.place?.kind === "collection") &&
+            entries.length === 1 && entries[0].name === "..") && (
           <div className="pane-empty">
             {(netbox || driveCatalog) && !pane.loading && !pane.error && !pane.filter ? <>
               <p>{t("No saved connections.")}</p>
               <Button type="button" onClick={() => onAddConnection(driveCatalog ? "googleDrive" : "netbox")}>{t("Add connection")}</Button>
+            </> : pane.place?.kind === "collection" && !pane.place.folders.length && !pane.loading && !pane.error && !pane.filter ? <>
+              <p>{t("No collections yet.")}</p>
+              <Button type="button" onClick={onCreateCollection}>{t("New collection")}</Button>
             </> : pane.loading ? t("Loading…") : pane.error ? (netbox || driveCatalog || pane.place?.kind === "googleDrive" ? null : t("Open another location to continue.")) :
               pane.filter ? t("No items match the filter.") : search ? t("No visible matches.") : pane.place ? t("This folder is empty.") : t("Choose a location.")}
           </div>

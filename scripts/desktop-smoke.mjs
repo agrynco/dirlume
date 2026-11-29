@@ -48,6 +48,7 @@ import { testStoppedTransfer } from "./transfer-retry-smoke.mjs";
 import { testNativeQuickView } from "./quick-view-smoke.mjs";
 import { testNativeOptionalStatusBar } from "./status-bar-smoke.mjs";
 import { verifyFindResultsContext } from "./find-results-context-smoke.mjs";
+import { testContinuousLargeText } from "./large-text-navigation-smoke.mjs";
 import { appendDiagnosticFixture, checkDiagnosticLog } from "./diagnostic-log-smoke.mjs";
 import { checkResizeMarker, closeToolWindow, keepSuggestedColorSchemeName, openOptionsWindow, testMarkdownOptionsDismissal } from "./tool-window-smoke.mjs";
 
@@ -222,9 +223,11 @@ async function testDirectComputerPairing(guest) {
     const left = guest.getByRole("region", { name: "left pane", exact: true });
     await left.getByRole("button", { name: "Locations for left pane", exact: true }).click();
     const offline = left.getByRole("group", { name, exact: true });
-    await offline.getByRole("status").filter({ hasText: /could not|offline/i }).waitFor();
+    await offline.getByRole("img", { name: /could not|offline/i }).waitFor();
     assert.equal(await offline.getByRole("button").count(), 0);
-    await left.getByRole("button", { name: "Locations for left pane", exact: true }).click();
+    await left.getByRole("group", { name: "Left pane sources", exact: true })
+      .getByRole("button", { name: "Home", exact: true }).click();
+    await left.locator(".address-breadcrumbs[data-editable=true]").waitFor();
     console.log("Verified native Dirlume-to-Dirlume pairing, drives in both panes, and revocation on a separate host process.");
   } finally {
     try {
@@ -2520,6 +2523,8 @@ try {
     });
   }
   await testDirectComputerPairing(page);
+  await navigate("left", src);
+  await testContinuousLargeText(page, src);
   await exitDesktop(page);
   console.log("Verified the main menu, keyboard navigation, focus restoration, Help, About, and update action.");
   console.log("Verified copy progress, multiple selection, move, file creation, editing, deletion, appearance persistence, keyboard shortcuts, the command line, and remote transfers.");

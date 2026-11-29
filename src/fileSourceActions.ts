@@ -8,6 +8,7 @@ export function fileSourceActions(place: Place | null) {
     case "ftp":
     case "ssh":
     case "googleDrive": return { copy: true, create: true, rename: true, remove: true, renameLink: true };
+    case "collection": return { copy: true, create: false, rename: true, remove: true, renameLink: false };
     case "archive": return { copy: true, create: place.canAdd, rename: place.canAdd, remove: place.writable, renameLink: false };
     case "server": {
       const writable = isWritableServerPlace(place);

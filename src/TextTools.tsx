@@ -139,6 +139,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   const [hexSize, setHexSize] = useState<number>();
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [missingText, setMissingText] = useState(false);
   const [readError, setReadError] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -234,8 +235,8 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   }, [active, markdownViewer, markdownContent, markdownSource, htmlFormatting, bookmarkJump]);
 
   useLayoutEffect(() => {
-    if (active && markdownViewer && searchOpen) searchField.current?.focus();
-  }, [active, markdownViewer, searchOpen]);
+    if (active && (markdownViewer || sourceVisible) && searchOpen) searchField.current?.focus();
+  }, [active, markdownViewer, sourceVisible, searchOpen]);
 
   const reportDirty = useRef(onDirtyChange);
   reportDirty.current = onDirtyChange;
@@ -399,7 +400,8 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
 
   function closeSearch() {
     setSearchOpen(false);
-    markdownScroll.current?.focus({ preventScroll: true });
+    if (sourceVisible) sourceActions.current?.focus();
+    else markdownScroll.current?.focus({ preventScroll: true });
   }
 
   function copySelection() {
@@ -461,6 +463,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
     action("Select all", "documentSelectAll", selectAllText),
   ];
   const navigationActions = [...(markdownViewer ? [back, forward, searchAction] : sourceVisible ? [
+    searchAction,
     action("Go to start", "documentStart", () => sourceActions.current?.goToStart()),
     action("Go to end", "documentEnd", () => sourceActions.current?.goToEnd()),
   ] : []), ...(localBookmarkPath && document ? [
@@ -520,7 +523,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
       if (!cancel && !action) return;
       event.preventDefault();
       event.stopPropagation();
-      if (cancel) (searchOpen && markdownViewer ? closeSearch : close)();
+      if (cancel) (searchOpen && (markdownViewer || sourceVisible) ? closeSearch : close)();
       else if (action && !action.disabled && !(action === switchMode && event.repeat)) action.run();
     }}>
       <header className="document-heading text-document-heading">
@@ -562,10 +565,10 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
           <Button type="button" shortcut={forward.shortcut} disabled={forward.disabled} onClick={forward.run}>
             <ArrowRight aria-hidden="true" /> {t(forward.label)}
           </Button>
-          <Button type="button" shortcut={searchAction.shortcut} aria-expanded={searchOpen} onClick={searchAction.run}>
-            <Search aria-hidden="true" /> {t(searchAction.label)}
-          </Button>
         </>}
+        {(markdownViewer || sourceVisible) && <Button type="button" shortcut={searchAction.shortcut} aria-expanded={searchOpen} onClick={searchAction.run}>
+          <Search aria-hidden="true" /> {t(searchAction.label)}
+        </Button>}
         {isMarkdown && document && !hex && <Button onClick={() => setPreview(!preview)}>{preview ? t("Source") : t("Preview")}</Button>}
         {diagnosticLog && document && !hex && <div className="diagnostic-view-controls" role="group" aria-label={t("Error log view")}>
           <Button type="button" aria-pressed={!diagnosticSource} onClick={() => setDiagnosticSource(false)}>{t("Entries")}</Button>
@@ -591,6 +594,18 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
         <Button type="button" className="icon-button" aria-label={t("Previous match")} disabled={!search.count}
           onClick={() => search.move(-1)}><ArrowUp aria-hidden="true" /></Button>
         <Button type="submit" className="icon-button" aria-label={t("Next match")} disabled={!search.count}><ArrowDown aria-hidden="true" /></Button>
+        <Button type="button" className="icon-button" aria-label={t("Close search")} onClick={closeSearch}><X aria-hidden="true" /></Button>
+      </form>}
+      {sourceVisible && searchOpen && <form className="markdown-search" onSubmit={(event) => {
+        event.preventDefault();
+        if (searchQuery) setMissingText(!sourceActions.current?.find(searchQuery));
+      }}>
+        <input ref={searchField} type="search" aria-label={t("Search text")} value={searchQuery} maxLength={1024}
+          onChange={(event) => { setSearchQuery(event.target.value); setMissingText(false); }} />
+        {missingText && <span role="status">{t("No match")}</span>}
+        <Button type="submit" className="icon-button" aria-label={t("Find next")} tooltip={t("Find next")} disabled={!searchQuery}>
+          <ArrowDown aria-hidden="true" />
+        </Button>
         <Button type="button" className="icon-button" aria-label={t("Close search")} onClick={closeSearch}><X aria-hidden="true" /></Button>
       </form>}
       {(error || (readError && !hex)) && <div className="pane-error">
@@ -621,10 +636,11 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
         {diagnosticVisible && <DiagnosticLog source={document.text} />}
         <div className="source-surface" hidden={!sourceVisible}>
           <Suspense fallback={<p className="text-view" role="status">{t("Loading text tools…")}</p>}>
-            <CodeSurface key={sourceRevision} file={file} editing={editing} locked={saving || !writable} active={active && sourceVisible}
+            <CodeSurface key={sourceRevision} file={file} editing={editing} locked={saving || !writable} active={active && sourceVisible} allowFolding
               fontSize={fontSize} readingWidth={editing ? undefined : viewerContentWidth} value={text} onChange={setText}
               indentationShortcuts={shortcuts}
               textTabWidth={textTabWidth} showTextWhitespace={showTextWhitespace}
+              showSearchSelection={sourceVisible && searchOpen}
               bookmarkLines={bookmarkLines} bookmarkJump={bookmarkJump && "line" in bookmarkJump ? bookmarkJump : undefined} onBookmarkResult={setBookmarkResult}
               onBookmarkLine={localBookmarkPath ? (line, lineText) =>
                 onBookmark({ path: localBookmarkPath, line, fingerprint: lineFingerprint(lineText) }) : undefined}
