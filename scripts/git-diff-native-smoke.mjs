@@ -113,9 +113,12 @@ export async function testNativeGitDiffWindow(main, root, processId, navigate) {
   assert.equal(await main.locator("#left-path").getAttribute("data-path"), join(repository, folder));
 
   const menu = main.getByRole("menu", { name: "File actions", exact: true });
-  await row.click({ button: "right" });
-  await menu.getByRole("menuitem", { name: "Git", exact: true }).hover();
-  const fileTool = await open(() => menu.getByRole("menuitem", { name: "Show diff", exact: true }).click());
+  await main.bringToFront();
+  await row.click();
+  await left.press("Shift+F10");
+  await menu.getByRole("menuitem", { name: "Git", exact: true }).press("ArrowRight");
+  const action = menu.getByRole("menu", { name: "Git", exact: true }).getByRole("menuitem", { name: "Show diff", exact: true });
+  const fileTool = await open(() => action.press("Enter"));
   await containsLine(fileTool, "Staged line");
   await closeToolWindow(fileTool, () => windowAction("close"));
   console.log("Verified native Git diff windows from both entry points, compact controls, keyboard paths, resizing, and independent pane selection.");
