@@ -177,6 +177,7 @@ try {
     async function checkSourcePicker(side) {
       const menu = sources(side);
       await menu.getByRole("button", { name: "Collections", exact: true }).waitFor();
+      await menu.locator('.location-source-group button[data-tooltip-action="NetBox"][data-tooltip-shortcut="2"]').waitFor();
       assert.deepEqual(await menu.getByRole("group", { name: "This computer", exact: true }).getByRole("button")
         .evaluateAll((buttons) => buttons.map((button) => button.querySelector("span").textContent)), ["Home", "Downloads", "Recent", "Collections"]);
       const noScroll = async () => {
