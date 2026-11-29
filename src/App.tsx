@@ -518,8 +518,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const rightTree = useFilePaneTree(rightRoot, rightTreeOn, rightRevision, treeBrowseSudo.authorize);
   const trees = { left: leftTree, right: rightTree };
   const folderSizes = {
-    left: usePaneFolderSizes(panes.left, folderSizesEnabled.left, leftTreeOn),
-    right: usePaneFolderSizes(panes.right, folderSizesEnabled.right, rightTreeOn),
+    left: usePaneFolderSizes(panes.left, folderSizesEnabled.left, leftTreeOn, disconnect),
+    right: usePaneFolderSizes(panes.right, folderSizesEnabled.right, rightTreeOn, disconnect),
   };
   const leftRootSizes = useMemo(() => folderSizes.left.measures(panes.left.entries), [folderSizes.left.measures, panes.left.entries]);
   const rightRootSizes = useMemo(() => folderSizes.right.measures(panes.right.entries), [folderSizes.right.measures, panes.right.entries]);

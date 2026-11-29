@@ -257,6 +257,9 @@ jobs:
       - name: Verify workspace source and folder bookmark shortcuts
         if: github.event.action != 'closed'
         run: node scripts/workspace-source-shortcuts-smoke.mjs
+      - name: Verify file and folder sizes in Collections
+        if: github.event.action != 'closed'
+        run: node scripts/collection-sizes-smoke.mjs
       - name: Verify recent folder history and provider reconnection
         if: github.event.action != 'closed'
         run: node scripts/recent-locations-smoke.mjs
