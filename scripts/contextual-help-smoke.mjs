@@ -138,6 +138,8 @@ try {
   await closeHelp(page, help, source);
   assert.equal(await picker.isVisible(), true);
   await page.keyboard.press("Escape");
+  await folders.waitFor({ state: "hidden" });
+  await page.waitForFunction(() => document.activeElement?.getAttribute("data-source-submenu") === "folders");
   await page.keyboard.press("Escape");
   await picker.waitFor({ state: "hidden" });
 
