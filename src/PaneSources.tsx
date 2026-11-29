@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Activity, ChevronDown, ChevronLeft, ChevronRight, Cloud, Clock3, Folder, HardDrive, Info, LibraryBig, Monitor, Network, Server, TriangleAlert } from "lucide-react";
-import { api, describeError, windowsClient, type ComputerDrive, type ConnectionSource, type QuickLocation, type SavedConnection } from "./api";
+import { api, describeError, type ComputerDrive, type ConnectionSource, type QuickLocation, type SavedConnection } from "./api";
 import { Button } from "./Button";
 import { helpIsOpen } from "./contextHelp";
 import { errorText, t } from "./i18n";
@@ -9,8 +9,7 @@ import { bindingMatches, driveSourceCommand, eventShortcut, showShortcut, type B
 import { readRemoteProfiles } from "./savedConnections";
 
 type LanHost = { kind: "dirlume"; id: string; name: string; credential: string } |
-  { kind: "group"; id: string; name: string; online: boolean } |
-  { kind: "kswitcher"; id: string; name: string; online?: boolean };
+  { kind: "group"; id: string; name: string; online: boolean };
 type RemoteDrive = { host: LanHost; drive: string };
 type LanComputer = { host: LanHost; drives?: ComputerDrive[]; error?: string };
 export type PaneSource = QuickLocation | RemoteDrive | { profile: SavedConnection } | ConnectionSource | "processes" | "recent" | "collections";
@@ -45,7 +44,6 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
   const popup = useRef<HTMLDivElement>(null);
   const subpopup = useRef<HTMLDivElement>(null);
   const [computers, setComputers] = useState<LanComputer[]>([]);
-  const [kswitcherError, setKSwitcherError] = useState("");
   const [saved, setSaved] = useState<ReturnType<typeof readRemoteProfiles>>([]);
   const [fingerprints, setFingerprints] = useState<Record<string, string>>({});
   const [metrics, setMetrics] = useState({ above: 0, below: 0, width: 320, row: minimumRowHeight, height: 0 });
@@ -96,13 +94,10 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
       return [{ kind: "dirlume", id: profile.id, name: profile.label, credential: profile.credential }];
     });
     setComputers(hosts.map((host) => ({ host })));
-    setKSwitcherError("");
     async function load(host: LanHost) {
       let update: Pick<LanComputer, "drives" | "error">;
       try {
-        const drives = host.kind === "dirlume" ? await api.listSavedComputerDrives(host.credential) :
-          host.kind === "group" ? await api.listLanGroupDrives(host.id) :
-            (await api.listKSwitcher("", host.id, "")).drives ?? [];
+        const drives = host.kind === "dirlume" ? await api.listSavedComputerDrives(host.credential) : await api.listLanGroupDrives(host.id);
         update = { drives };
       } catch (error) {
         update = { error: describeError(error) };
@@ -140,17 +135,6 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
       }
     }
     void loadGroup();
-    if (windowsClient) void api.kswitcherPeers("").then(async (peers) => {
-      if (!current) return;
-      const paired = (peers ?? []).map((peer): LanHost => ({ kind: "kswitcher", ...peer }));
-      setComputers((computers) => [...computers, ...paired.map((host) => ({ host }))]);
-      for (const host of paired) {
-        if (!current) break;
-        if (host.kind === "kswitcher" && host.online !== false) await load(host);
-      }
-    }, (error: unknown) => {
-      if (current) setKSwitcherError(describeError(error));
-    });
     return () => { current = false; clearTimeout(timer); };
   }, [open, submenu]);
   useEffect(() => {
@@ -225,34 +209,17 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
 
   const remote: SourceSection[] = [];
   const legacyRoutes = new Set<string>();
-  const listedPeers = new Set(computers.filter(({ host }) => host.kind === "kswitcher").map(({ host }) => host.id));
-  const kswitcherProfiles = new Set<string>();
-  const kswitcherStatus = kswitcherError === "Authorize this executable in KSwitcher → Computers → Trusted clients."
-    ? t("To browse KSwitcher computers, add Dirlume.exe under KSwitcher → Computers → Trusted clients.")
-    : errorText(kswitcherError);
-  for (const kind of ["dirlume", "kswitcher"] as const) {
-    const hosts = computers.filter(({ host }) => {
-      if (host.kind === "group") return kind === "dirlume";
-      if (host.kind !== kind) return false;
-      if (host.kind !== "dirlume") return true;
-      const route = fingerprints[host.credential] ?? host.credential;
-      if (legacyRoutes.has(route)) return false;
-      legacyRoutes.add(route);
-      return true;
-    });
-    const notice = kind === "kswitcher" ? kswitcherStatus : "";
-    const profiles = kind === "kswitcher" ? saved.flatMap((profile): SourceRow[] => {
-      if (profile.kind !== "kswitcher" || listedPeers.has(profile.peer) || kswitcherProfiles.has(profile.peer)) return [];
-      kswitcherProfiles.add(profile.peer);
-      return [{ key: profile.id, content: <Button onClick={() => onPick({ profile })}>
-        <Monitor aria-hidden="true" /><span>{profile.label}</span>
-      </Button> }];
-    }) : [];
-    if (!hosts.length && !notice && !profiles.length) continue;
-    const label = t(kind === "dirlume" ? "Dirlume LAN" : "KSwitcher LAN");
-    const heading = <strong className="source-row-heading"><span>{label}</span>{notice && <SourceStatus message={notice} warning />}</strong>;
+  const hosts = computers.filter(({ host }) => {
+    if (host.kind === "group") return true;
+    const route = fingerprints[host.credential] ?? host.credential;
+    if (legacyRoutes.has(route)) return false;
+    legacyRoutes.add(route);
+    return true;
+  });
+  if (hosts.length) {
+    const label = t("Dirlume LAN");
     remote.push({ label, blocks: [
-      { key: kind, rows: [{ key: "heading", content: heading }] },
+      { key: "dirlume", rows: [{ key: "heading", content: <strong className="source-row-heading">{label}</strong> }] },
       ...hosts.map(({ host, drives, error }): SourceBlock => {
         const offline = "online" in host && host.online === false;
         const status = offline ? t("Offline") : error ? errorText(error) : !drives ? t("Loading drives…") : !drives.length ? t("No drives.") : "";
@@ -270,7 +237,6 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
           })),
         ] };
       }),
-      ...(profiles.length ? [{ key: "kswitcher-profiles", rows: profiles }] : []),
     ] });
   }
 

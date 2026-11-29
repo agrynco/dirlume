@@ -1,7 +1,8 @@
-import { api, connectFtpLocation, mountedSmbPath, smbLocation, windowsClient,
+import { api, connectFtpLocation, mountedSmbPath, retiredKSwitcherLan, smbLocation, windowsClient,
   type CollectionPlace, type Entry, type FilePlace, type GoogleDrivePlace, type Listing, type TextPlace } from "./api";
 import { readPlace } from "./panes";
 import { readRemoteProfiles } from "./savedConnections";
+import { t } from "./i18n";
 import type { RecentLocation } from "./recentLocations";
 
 type Origin =
@@ -78,7 +79,8 @@ export function collectionListing(collections: CollectionFolder[], path: readonl
   const place: CollectionPlace = { kind: "collection", folders: trail.map(({ id, name }) => ({ id, name })) };
   const entries = (trail.at(-1)?.children ?? collections).map((item): Entry => ({
     name: item.id, directory: item.kind === "folder" || item.directory, link: false, hidden: false, size: null, modified: null,
-    collection: item, description: item.kind === "reference" ? collectionReferencePath(item) : undefined,
+    collection: item, description: item.kind === "reference" ? collectionReferencePath(item) +
+      (item.origin.kind === "kswitcher" ? " · " + t("KSwitcher LAN (retired)") : "") : undefined,
   }));
   return { place, listing: { entries, omitted: 0 } };
 }
@@ -117,7 +119,6 @@ export function collectionReferencePath({ origin, name: label, originalName: nam
 
 export async function resolveCollectionReference(
   reference: CollectionReference,
-  bridgeDirectory: string,
   register: (place: TextPlace) => void,
   archivePassword?: string,
   activePlaces: readonly (FilePlace | null)[] = [],
@@ -190,16 +191,7 @@ export async function resolveCollectionReference(
       if (origin.share && result.share !== origin.share) throw new Error("The Dirlume server share has changed.");
       break;
     }
-    case "kswitcher": {
-      const [found, capabilities] = await Promise.all([
-        api.listKSwitcher(bridgeDirectory, origin.peer, origin.path),
-        api.kswitcherCapabilities(origin.peer).catch(() => undefined),
-      ]);
-      listing = found;
-      place = { kind: "kswitcher", directory: bridgeDirectory, peer: origin.peer, address: origin.address,
-        path: origin.path, parent: found.parent, capabilities };
-      break;
-    }
+    case "kswitcher": throw new Error(retiredKSwitcherLan);
     case "archive": {
       const active = activePlaces.find((item) => item?.kind === "archive" && item.path === origin.path);
       if (active?.kind === "archive") {

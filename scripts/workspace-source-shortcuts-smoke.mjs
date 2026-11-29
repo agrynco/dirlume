@@ -22,7 +22,7 @@ try {
     const home = windows ? "C:\\fixture" : "/fixture";
     const bookmark = home + (windows ? "\\bookmarked" : "/bookmarked");
     const downloads = home + (windows ? "\\downloads" : "/downloads");
-    await page.addInitScript(({ home, bookmark, downloads, windows }) => {
+    await page.addInitScript(({ home, bookmark, downloads }) => {
       localStorage.removeItem("dirlume.workspace.v1");
       const groups = Array.from({ length: 10 }, () => []);
       groups[8] = [{ title: "Bookmark", path: bookmark }];
@@ -131,31 +131,12 @@ try {
                 return new Promise((resolve) => { window.finishCapacity = () => resolve([drive("Files", 800, 700)]); });
               }
               return pairedDrives();
-            case "kswitcher_peers":
-              if (window.kswitcherAuthorizationDenied) {
-                throw "Authorize this executable in KSwitcher → Computers → Trusted clients.";
-              }
-              return windows ? [
-                { id: "online", name: "KSwitcher PC", online: true },
-                { id: "offline", name: "Offline KSwitcher PC", online: false },
-              ] : [];
-            case "list_kswitcher":
-              if (args.peer === "offline") throw new Error("An offline peer must not be queried.");
-              if (args.path === "") return { ...listing, entries: [], parent: null,
-                drives: [{ name: "C:", type: 3, total: 1024 ** 3, available: 256 * 1024 ** 2 }] };
-              window.kswitcherDrive = args.path;
-              window.kswitcherListings = (window.kswitcherListings ?? 0) + 1;
-              if (window.kswitcherFailure) throw window.kswitcherFailure;
-              return { ...(window.collectionKSwitcher ? remoteListing(["drive"]) : listing), parent: "" };
-            case "report_diagnostic":
-              if (args.operation === "list_kswitcher") (window.kswitcherDiagnostics ??= []).push(args);
-              return null;
             case "file_icons": return args.items.map(() => null);
             default: return null;
           }
         },
       };
-    }, { home, bookmark, downloads, windows });
+    }, { home, bookmark, downloads });
 
     const button = (scope, name) => scope.getByRole("button", { name, exact: true });
     const files = (side) => page.locator(`#${side}-files`);
@@ -318,7 +299,6 @@ try {
     assert.equal(await control.isEnabled(), true);
     {
       await page.evaluate(() => {
-        window.kswitcherAuthorizationDenied = true;
         window.fixturePickerError = true;
       });
       await files("right").press("Alt+F2");
@@ -331,77 +311,12 @@ try {
       assert.equal(await direct.getByText(/Trusted clients/).count(), 0);
       await notice.focus();
       await tooltip.getByText("Could not connect to the file server.", { exact: true }).waitFor();
-      if (windows) {
-        const kswitcher = sources("right").getByRole("group", { name: "KSwitcher LAN", exact: true });
-        const authorization = kswitcher.getByRole("img", { name: /To browse KSwitcher computers.*Trusted clients/ });
-        await authorization.waitFor();
-        assert.equal(await authorization.locator("..").getByText("KSwitcher LAN", { exact: true }).count(), 1);
-        assert.equal(await kswitcher.getByText(/Trusted clients/).count(), 0);
-        await authorization.hover();
-        await tooltip.getByText(/To browse KSwitcher computers.*Trusted clients/).waitFor();
-      }
+      assert.equal(await remote.getByRole("group", { name: "KSwitcher LAN", exact: true }).count(), 0);
       await page.keyboard.press("Escape");
       await page.keyboard.press("Escape");
       await page.evaluate(() => {
-        window.kswitcherAuthorizationDenied = false;
         window.fixturePickerError = false;
       });
-    }
-    if (windows) {
-      await files("right").press("Alt+F2");
-      const remote = await openSourceSubmenu(sources("right"), "Remote computers");
-      const lan = remote.getByRole("group", { name: "KSwitcher LAN", exact: true });
-      await lan.getByRole("group", { name: "Offline KSwitcher PC", exact: true }).getByRole("img", { name: "Offline", exact: true }).waitFor();
-      await lan.getByRole("group", { name: "KSwitcher PC", exact: true }).getByRole("button", { name: /^C:.*Fixed/ }).click();
-      await page.waitForFunction(() => window.kswitcherDrive === "C:\\");
-      await files("right").getByRole("option", { name: /^note\.txt/ }).waitFor();
-      await button(pane("right"), "Analyze space").getByText("256 MiB free of 1 GiB", { exact: true }).waitFor();
-      const rightPane = pane("right");
-      const alert = rightPane.getByRole("alert");
-      const refreshRight = button(rightPane, "Refresh folder");
-      const peerUnavailable = "The paired computer is offline or file browsing is unavailable.";
-      const serviceStopped = "Start KSwitcher with support for trusted LAN clients.";
-      const setFailure = (message) => page.evaluate((message) => {
-        window.isTauri = true;
-        window.kswitcherFailure = message;
-        return window.kswitcherListings;
-      }, message);
-      const diagnostics = () => page.evaluate(() => window.kswitcherDiagnostics ?? []);
-
-      for (const message of [peerUnavailable, serviceStopped]) {
-        const before = await setFailure(message);
-        await page.clock.runFor(16000);
-        const refreshed = await page.evaluate(() => window.kswitcherListings);
-        assert.ok(refreshed >= before + 3, `Expected three background refreshes, received ${refreshed - before}.`);
-        assert.ok((await alert.textContent({ timeout: 1200 }).catch(() => ""))?.startsWith(message),
-          `Expected the background refresh to show: ${message}\n${await page.locator("body").innerText()}`);
-        assert.equal((await diagnostics()).length, 0);
-        await refreshRight.click();
-        await alert.filter({ hasText: message }).waitFor();
-        assert.equal((await diagnostics()).length, 0);
-        await setFailure(null);
-        await page.clock.runFor(5200);
-        await alert.waitFor({ state: "hidden", timeout: 7000 });
-        await files("right").getByRole("option", { name: /^note\.txt/ }).waitFor();
-      }
-
-      for (const [message, code] of [
-        ["Authorize this executable in KSwitcher → Computers → Trusted clients.", "permission_denied"],
-        ["Invalid KSwitcher drive listing.", "native_error"],
-      ]) {
-        await setFailure(message);
-        await refreshRight.click();
-        await alert.filter({ hasText: message }).waitFor();
-        const reports = await diagnostics();
-        assert.equal(reports.at(-1)?.code, code);
-        assert.equal(reports.at(-1)?.detail, undefined);
-        assert.equal(reports.at(-1)?.peer, undefined);
-        assert.equal(reports.at(-1)?.path, undefined);
-      }
-      await setFailure(null);
-      await refreshRight.click();
-      await alert.waitFor({ state: "hidden" });
-      await page.evaluate(() => { window.isTauri = false; });
     }
     await page.setViewportSize({ width: 1100, height: 760 });
     await button(page, "Options").click();
@@ -823,30 +738,6 @@ try {
     assert.deepEqual(await page.evaluate(() => window.lastTransfer.source), {
       kind: "server", connection: 8, segments: ["Files", "nested"], folder: true,
     });
-    if (windows) {
-      await page.evaluate(() => { window.collectionKSwitcher = true; });
-      await files("left").press("Alt+F1");
-      const remote = await openSourceSubmenu(sources("left"), "Remote computers");
-      const lan = remote.getByRole("group", { name: "KSwitcher LAN", exact: true });
-      await (await revealSource("left", lan.getByRole("group", { name: "KSwitcher PC", exact: true })
-        .getByRole("button", { name: /^C:.*Fixed/ }))).click();
-      await files("left").getByRole("option", { name: /^nested/ }).click();
-      await files("left").press("F5");
-      await button(addCollection, "Copy").click();
-      const kswitcherFolder = reopened.getByRole("option", { name: /^nested.*C:/ });
-      await kswitcherFolder.waitFor();
-      await files("left").press("Alt+F1");
-      await pickSource(sources("left"), "Home");
-      await waitForPath("left", home);
-      await kswitcherFolder.click();
-      await reopened.press("F5");
-      await button(exportDialog, "Copy").click();
-      await exportDialog.waitFor({ state: "hidden" });
-      assert.deepEqual(await page.evaluate(() => {
-        const { kind, peer, path, folder } = window.lastTransfer.source;
-        return { kind, peer, path, folder };
-      }), { kind: "kswitcher", peer: "online", path: "C:\\nested", folder: true });
-    }
     const localized = {
       Windows: { language: "en", title: "Folder shortcuts", up: "Move up", down: "Move down" },
       Ubuntu: { language: "uk", title: "Закладки папок", up: "Перемістити вгору", down: "Перемістити вниз" },

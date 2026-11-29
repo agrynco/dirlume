@@ -1,0 +1,8 @@
+{
+  "version": "0.1.49",
+  "highlights": [
+    "Pair nearby Dirlume computers by matching a number, then browse each other's drives from either pane.",
+    "Open user folders, paired computers, and saved Dirlume servers from submenus in both source pickers.",
+    "KSwitcher LAN file access has been retired. Previous connections, bookmarks, recent locations, and collection references remain available for removal."
+  ]
+}

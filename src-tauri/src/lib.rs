@@ -37,8 +37,6 @@ mod google_drive;
 #[cfg(feature = "desktop")]
 mod image_edit;
 #[cfg(feature = "desktop")]
-mod kswitcher_lan;
-#[cfg(feature = "desktop")]
 mod lan_group;
 #[cfg(feature = "desktop")]
 mod lan_pairing;
