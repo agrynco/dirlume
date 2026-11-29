@@ -1,0 +1,11 @@
+{
+  "version": "0.1.48",
+  "highlights": [
+    "Scroll through large text files, jump to a line, search the entire file, and save changes in Viewer and Editor.",
+    "Open remote shell scripts in the embedded SSH terminal from their containing folder, with explicit folder mappings for file-only connections.",
+    "Use Collections in the standard file pane to open and edit originals, copy current contents, and organize saved references.",
+    "Use Shift+Left and Shift+Right to mark or clear the entire range through the destination while keeping marks outside it.",
+    "Both source pickers use pages when short on space, and LAN status icons show connection details on hover or focus.",
+    "Viewer and Editor distinguish more syntax tokens and fold JavaScript blocks, HTML elements, and multiline SQL statements."
+  ]
+}
