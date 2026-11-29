@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 
-export async function testSyntaxMenu() {
+export async function testSyntaxMenu(userAgent) {
   const browser = await chromium.launch({ channel: "chrome" });
   try {
-    const page = await browser.newPage({ viewport: { width: 880, height: 550 } });
+    const page = await browser.newPage({ viewport: { width: 880, height: 550 }, userAgent });
     page.setDefaultTimeout(8000);
     await page.route("http://dirlume.test/**", (route) => {
       const path = new URL(route.request().url()).pathname;
@@ -22,13 +22,44 @@ export async function testSyntaxMenu() {
         '  add_header X-Site "site: ${host}#1";',
         "}",
       ].join("\n");
+      const samples = {
+        "test.sh": ['#!/usr/bin/env bash', '# Print the value', 'value="example"', 'if [[ -n "$value" ]]; then',
+          '  printf \'%s\\n\' "$value"', 'fi'].join("\n"),
+        "test.sql": "SELECT name, 'record' AS kind\nFROM entries\nWHERE count > 42;\nSELECT 0;",
+        "test.js": 'function display() {\n  if (true) {\n    return { owner: "inside_js" };\n  }\n}',
+        "test.html": '<section class="outer">\n  <div id="content">\n    inside_html\n  </div>\n</section>',
+        "empty.js": "",
+        "unfinished.html": "<section>\n  <p>Incomplete source",
+        "paged.sql": "",
+      };
+      const pages = [
+        "SELECT name, 'in_buffer' AS value\nFROM example;\n",
+        ...Array.from({ length: 6 }, (_, index) => `-- Buffer page ${index + 2}\n`),
+        "SELECT\n  field\nFROM example",
+        "\nWHERE name = 'outside_buffer';\n",
+      ];
+      const pageInfo = { id: 55, encoding: "utf8", length: 10 * 1024 * 1024, pageCount: pages.length };
       window.__TAURI_INTERNALS__ = {
         transformCallback: () => 1,
         invoke: async (command, args) => {
           if (command === "locations") return [{ label: "Home", path }];
-          if (command === "list_directory") return { path, parent: null, entries: [entry, site, { ...site, name: "vhost.conf" }], omitted: 0 };
+          if (command === "list_directory") return { path, parent: null, entries: [entry, site, { ...site, name: "vhost.conf" },
+            ...Object.entries(samples).map(([name, text]) => ({ ...entry, name, size: name === "paged.sql" ? pageInfo.length : text.length }))],
+            omitted: 0 };
           if (command === "file_icons") return args.items.map(() => null);
-          if (command === "read_text") return { text: args.name === entry.name ? "fn main() { let ready = true; }" : siteText, encoding: "utf8" };
+          if (command === "read_text") return { text: samples[args.name] ??
+            (args.name === entry.name ? "fn main() { let ready = true; }" : siteText), encoding: "utf8" };
+          if (command === "open_local_text_pages") return args.name === "paged.sql" ? pageInfo : null;
+          if (command === "read_text_window") return pages.slice(args.start, args.start + args.count).map((text, offset) => ({
+            text, firstLine: pages.slice(0, args.start + offset).join("").split("\n").length,
+          }));
+          if (command === "find_text_in_pages") {
+            const offset = pages.at(-1).indexOf(args.query);
+            return offset < 0 ? null : { from: { page: pages.length - 1, offset },
+              to: { page: pages.length - 1, offset: offset + args.query.length } };
+          }
+          if (command === "save_text") { window.savedSyntax = { name: args.name, text: args.text }; return null; }
+          if (command === "copy_path") { window.copiedSyntax = args.path; return null; }
           if (command === "ftp_profiles") return [];
           if (command === "ssh_profiles") return [{ id: "ssh", label: "SSH fixture", host: "fixture", port: 22 }];
           if (command === "connect_ssh") return { kind: "connected", id: 1, address: "fixture", origin: "sftp://fixture",
@@ -39,6 +70,7 @@ export async function testSyntaxMenu() {
       };
     });
     await page.goto("http://dirlume.test/");
+    const primary = await page.evaluate(() => /Macintosh/i.test(navigator.userAgent) ? "Meta" : "Control");
     const list = page.getByRole("listbox", { name: "left files", exact: true });
     const file = list.getByRole("option", { name: /^source.txt/ });
     const document = page.getByRole("region", { name: "source.txt", exact: true });
@@ -141,11 +173,104 @@ export async function testSyntaxMenu() {
       assert.deepEqual(await site.locator(".syntax-string").allTextContents(), ['"site: ', '#1"']);
     }
     await site.getByRole("button", { name: "Close document", exact: true }).click();
+
+    await page.getByRole("button", { name: "Locations for left pane", exact: true }).click();
+    await page.getByRole("button", { name: "Home", exact: true }).click();
+    const closeSource = (source) => source.getByRole("button", { name: "Close document", exact: true }).click();
+    async function openSource(name, action) {
+      await list.getByRole("option", { name: new RegExp("^" + name.replace(".", "\\.")) }).click();
+      await list.press(action);
+      return page.getByRole("region", { name, exact: true });
+    }
+    const samples = [
+      ["test.sh", "Shell", [["property", /^\$value$/], ["string", /^"example"$/], ["keyword", /^if$/]], 0],
+      ["test.sql", "SQL", [["keyword", /^SELECT$/], ["string", /^'record'$/], ["number", /^42$/]], 1],
+      ["test.js", "JavaScript", [["property", /^owner$/], ["keyword", /^return$/], ["string", /^"inside_js"$/]], 2],
+      ["test.html", "HTML", [["type", /^section$/], ["property", /^class$/], ["string", /^"outer"$/]], 2],
+    ];
+    for (const colorScheme of ["light", "dark"]) {
+      await page.emulateMedia({ colorScheme });
+      await page.waitForFunction((theme) => document.documentElement.dataset.theme === theme, colorScheme);
+      for (const action of ["F3", "F4"]) {
+        for (const [name, mode, expected, blockCount] of samples) {
+          const source = await openSource(name, action);
+          await source.getByText(`Automatic (${mode})`, { exact: true }).waitFor();
+          const colors = [];
+          for (const [style, label] of expected) {
+            const token = source.locator(".syntax-" + style).filter({ hasText: label }).first();
+            await token.waitFor();
+            colors.push(await token.evaluate((element) => getComputedStyle(element).color));
+          }
+          assert.equal(new Set(colors).size, colors.length);
+          const fold = source.locator('[data-tooltip="Collapse code block"]:visible');
+          const unfold = source.locator('[data-tooltip="Expand code block"]:visible');
+          if (blockCount) {
+            await fold.nth(blockCount - 1).waitFor();
+            await fold.last().click();
+            await source.locator(".cm-foldPlaceholder").waitFor();
+            await unfold.click();
+            await source.locator(".cm-foldPlaceholder").waitFor({ state: "hidden" });
+            await fold.first().click();
+            const lines = await source.locator(".cm-lineNumbers .cm-gutterElement:visible").allTextContents();
+            assert.equal(lines.includes("2"), false);
+            const member = name === "test.js" ? "inside_js" : name === "test.html" ? "inside_html" : "WHERE";
+            await source.locator(".cm-content").press(primary + "+f");
+            const query = source.getByRole("searchbox", { name: "Search text", exact: true });
+            await query.fill(member);
+            await query.press("Enter");
+            await source.locator(".cm-foldPlaceholder").waitFor({ state: "hidden" });
+          } else assert.equal(await fold.count(), 0);
+          await closeSource(source);
+        }
+      }
+    }
+
+    const edited = await openSource("test.js", "F4");
+    await edited.locator('[data-tooltip="Collapse code block"]:visible').first().click();
+    const editableSource = edited.locator(".cm-content");
+    await editableSource.press(primary + "+a");
+    await page.evaluate(() => { window.isTauri = true; });
+    await editableSource.press(primary + "+c");
+    await page.waitForFunction(() => window.copiedSyntax?.includes('owner: "inside_js"'));
+    await page.evaluate(() => { window.isTauri = false; });
+    await editableSource.press(primary + "+End");
+    await page.keyboard.insertText("\n// retained");
+    await editableSource.press(primary + "+s");
+    await page.waitForFunction(() => window.savedSyntax?.name === "test.js");
+    const saved = await page.evaluate(() => window.savedSyntax.text);
+    assert.match(saved, /owner: "inside_js"/);
+    assert.match(saved, /\n\/\/ retained$/);
+    await closeSource(edited);
+
+    for (const name of ["empty.js", "unfinished.html"]) {
+      const source = await openSource(name, "F3");
+      await source.locator(".cm-editor").waitFor();
+      assert.equal(await source.locator('[data-tooltip="Collapse code block"]:visible').count(), 0);
+      await closeSource(source);
+    }
+    const paged = await openSource("paged.sql", "F3");
+    await paged.getByText("Automatic (SQL)", { exact: true }).waitFor();
+    const knownFold = paged.locator('[data-tooltip="Collapse code block"]:visible');
+    await knownFold.first().waitFor();
+    assert.equal(await knownFold.count(), 1);
+    await knownFold.click();
+    await paged.getByRole("button", { name: "Search", exact: true }).click();
+    const largeQuery = paged.getByRole("searchbox", { name: "Search text", exact: true });
+    await largeQuery.fill("outside_buffer");
+    await largeQuery.press("Enter");
+    await paged.locator(".cm-content").getByText(/outside_buffer/).waitFor();
+    await paged.getByRole("button", { name: "Syntax", exact: true }).click();
+    await picker.getByRole("option", { name: "Plain text", exact: true }).click();
+    await paged.locator(".cm-foldGutter").waitFor({ state: "hidden" });
+    await closeSource(paged);
+
     console.log("Verified automatic Nginx highlighting in the SFTP viewer and editor.");
-    console.log("Verified searchable syntax selection, ranked aliases and extensions, focus restoration, and preserved editor drafts.");
+    console.log("Verified syntax selection, visible token colors, nested folds, original line numbers, and whole-file search.");
   } finally {
     await browser.close();
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) await testSyntaxMenu();
+if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) {
+  for (const agent of ["Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Mozilla/5.0 (X11; Linux x86_64)"]) await testSyntaxMenu(agent);
+}

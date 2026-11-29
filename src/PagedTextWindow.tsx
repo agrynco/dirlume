@@ -16,6 +16,7 @@ import { normalized, preferredLineEnding, restoreLineEndings } from "./textForma
 import { applyTextChanges, compareTextPoints, containsTextPoint, makeTextBuffer, textOffsetAt, textPointAt, type TextWindowBuffer } from "./textWindow";
 import { viewFontStyle } from "./viewFonts";
 import { MainMenu } from "./MainMenu";
+import SyntaxPicker from "./SyntaxPicker";
 
 const bufferPages = 8;
 const overlap = bufferPages / 2;
@@ -58,6 +59,9 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
   const [hex, setHex] = useState(false);
   const [sudo, setSudo] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [syntax, setSyntax] = useState("auto");
+  const [syntaxOpen, setSyntaxOpen] = useState(false);
+  const [syntaxInfo, setSyntaxInfo] = useState<{ detected: string | undefined; unavailable: boolean }>();
   const [query, setQuery] = useState("");
   const [missing, setMissing] = useState(false);
   const section = useRef<HTMLElement>(null);
@@ -281,7 +285,7 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
       }
     }}
     onKeyDownCapture={(event) => {
-      if (confirm || sudo || event.nativeEvent.isComposing) return;
+      if (confirm || sudo || syntaxOpen || event.nativeEvent.isComposing) return;
       const shortcut = eventShortcut(event);
       if (!shortcut) return;
       const base = shortcut.replace(/\bShift\+/, "");
@@ -325,6 +329,10 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
       <div className="document-menu">
         {!hex && <MainMenu label="Document menu" groups={[{ label: "Display", items: [
           { label: "Show whitespace", checked: showTextWhitespace, checkbox: true, run: onToggleTextWhitespace },
+        ] }, { label: "Syntax", items: [
+          { label: "Automatic", run: () => setSyntax("auto") },
+          { label: "Plain text", run: () => setSyntax("plain") },
+          { label: "Choose syntax…", run: () => setSyntaxOpen(true) },
         ] }]} />}
         <Button type="button" onClick={onOptions}>{t("Options")}</Button>
       </div>
@@ -353,6 +361,10 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
         onClick={() => { setSearchOpen(true); searchField.current?.focus(); }}>
         <Search aria-hidden="true" />{t("Search")}
       </Button>}
+      {!hex && <Button type="button" aria-label={t("Syntax")} onClick={() => setSyntaxOpen(true)}>
+        {syntax === "auto" ? t("Automatic ({0})", syntaxInfo?.detected ?? t("Plain text")) :
+          t(syntax === "plain" ? "Plain text" : syntax)}
+      </Button>}
     </div>
     {!hex && searchOpen && <form className="markdown-search" onSubmit={(event) => { event.preventDefault(); nextMatch(); }}>
       <input ref={searchField} type="search" aria-label={t("Search text")} value={query} maxLength={1024}
@@ -372,12 +384,17 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
     {hex ? <HexViewer file={file} revision={0} /> :
       buffer && <div className="source-surface">
         <CodeSurface file={file} editing={editing} locked={busy || editing && !writable} active={active} firstLine={buffer.firstLine}
+          allowFolding pageStart={buffer.start} partialEnd={buffer.start + buffer.parts.length < info.pageCount}
+          syntaxOverride={syntax} onSyntaxInfo={setSyntaxInfo}
           showSearchSelection={searchOpen}
           fontSize={fontSize} value={buffer.parts.map(({ text }) => text).join("")} onChange={(_, changes) =>
             setBuffer((current) => current && applyTextChanges(current, changes))} indentationShortcuts={shortcuts}
           onEditorView={(view) => { editor.current = view; }}
           textTabWidth={textTabWidth} showTextWhitespace={showTextWhitespace} />
       </div>}
+    {syntaxOpen && <SyntaxPicker syntax={syntax} editing={editing}
+      onSelect={(choice) => { setSyntax(choice); setSyntaxOpen(false); }}
+      onClose={() => setSyntaxOpen(false)} />}
     {confirm && <Dialog title={t("Unsaved changes")} tone="warning" onClose={() => setConfirm(false)}>
       <div className="dialog-body"><p><Message text="Discard the unsaved changes to {0}?"><strong>{file.name}</strong></Message></p></div>
       <footer className="dialog-footer">
