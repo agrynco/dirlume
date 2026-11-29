@@ -786,6 +786,7 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
   overflow-wrap: anywhere;
 }
 .file-name-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--entry-font, inherit); }
+.collection-origin { min-width: 0; max-width: 48%; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
 .file-name svg { color: var(--muted); }
 .file-name img { width: 15px; height: 15px; object-fit: contain; flex: none; }
 .pane .file-name .folder-icon { color: var(--folder); }

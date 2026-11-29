@@ -1,5 +1,12 @@
 // English message keys also serve as the default text. The translations are Ukrainian and Russian.
 export const translations: Readonly<Record<string, readonly [uk: string, ru: string]>> = {
+  "Choose a collection folder": ["Виберіть папку колекції", "Выберите папку коллекции"],
+  "New collection…": ["Нова колекція…", "Новая коллекция…"],
+  "Remove {0} from Collections?": ["Видалити {0} з колекцій?", "Удалить {0} из коллекций?"],
+  "Original files and folders stay in place.": ["Оригінальні файли й папки залишаться на місці.", "Исходные файлы и папки останутся на месте."],
+  "The collection folder is unavailable.": ["Папка колекції недоступна.", "Папка коллекции недоступна."],
+  "The collection entry is unavailable.": ["Запис колекції недоступний.", "Запись коллекции недоступна."],
+  "This source does not allow editing this file.": ["Це джерело не дозволяє редагувати цей файл.", "Этот источник не позволяет редактировать этот файл."],
   "Configure remote terminal": ["Налаштувати віддалений термінал", "Настроить удалённый терминал"],
   "Choose an SSH profile for the computer that hosts these files. Enter the SSH path to the same folder shown under File path root.": [
     "Виберіть профіль SSH комп’ютера, на якому зберігаються ці файли. Введіть шлях SSH до тієї самої папки, яку вказано в полі «Корінь файлового шляху».",

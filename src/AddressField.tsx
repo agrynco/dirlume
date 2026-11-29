@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { ChevronRight, Copy, Pencil, Server } from "lucide-react";
-import { connectionSourceNames, folderLabel, isFileServer, placeAddress, windowsClient, type ConnectionSource, type FileLocation, type Place } from "./api";
+import { connectionSourceNames, folderLabel, isFileServer, placeAddress, windowsClient, type ConnectionSource, type PaneFolder, type Place } from "./api";
 import { Button } from "./Button";
 import { helpIsOpen } from "./contextHelp";
 import { t } from "./i18n";
@@ -66,11 +66,11 @@ function useBreadcrumbClip(location: string) {
 function BreadcrumbTrack({ clip, track, ancestors, current, goTo, hidden, descendants, hiddenForward, catalog }: {
   clip: Ref<HTMLDivElement>;
   track: Ref<HTMLDivElement>;
-  ancestors: readonly FileLocation[];
+  ancestors: readonly PaneFolder[];
   current: string;
-  goTo: (place: FileLocation) => void;
+  goTo: (place: PaneFolder) => void;
   hidden: number;
-  descendants: readonly FileLocation[];
+  descendants: readonly PaneFolder[];
   hiddenForward: number;
   catalog: boolean;
 }) {
@@ -99,8 +99,8 @@ export function AddressBreadcrumbs({ place: shown, path, label, trail, onNavigat
   place: Place | null;
   path: string;
   label: string;
-  trail?: FileLocation;
-  onNavigate: (place: FileLocation) => void;
+  trail?: PaneFolder;
+  onNavigate: (place: PaneFolder) => void;
   onOpenConnections?: (source: ConnectionSource) => void;
   onEdit?: () => void;
   onCopy?: () => void;
@@ -135,12 +135,12 @@ export function AddressBreadcrumbs({ place: shown, path, label, trail, onNavigat
     trigger.current?.focus({ preventScroll: true });
   }, [overflow]);
 
-  function goTo(folder: FileLocation) {
+  function goTo(folder: PaneFolder) {
     setOverflow(null);
     onNavigate(folder);
   }
 
-  function overflowMenu(kind: "parents" | "previous", folders: FileLocation[]) {
+  function overflowMenu(kind: "parents" | "previous", folders: PaneFolder[]) {
     if (!folders.length) return null;
     const leading = kind === "parents";
     const open = overflow === kind;
@@ -204,10 +204,10 @@ export function AddressBreadcrumbs({ place: shown, path, label, trail, onNavigat
 export function AddressField({ side, place: shown, trail, showHidden, onNavigate, onNavigateAncestor, onOpenConnections, onCopy, focusFiles }: {
   side: Side;
   place: Place | null;
-  trail?: FileLocation;
+  trail?: PaneFolder;
   showHidden: boolean;
   onNavigate: (path: string) => void;
-  onNavigateAncestor: (place: FileLocation) => void;
+  onNavigateAncestor: (place: PaneFolder) => void;
   onOpenConnections: (source: ConnectionSource) => void;
   onCopy: (path: string) => void;
   focusFiles: () => void;

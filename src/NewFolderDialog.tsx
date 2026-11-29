@@ -25,12 +25,13 @@ function folderHistory(): HistoryEntry[] {
   }
 }
 
-export function NewFolderDialog({ directory, archive, kswitcher, remote, googleDrive, showHidden, historyShortcut, onCreated, onClose }: {
+export function NewFolderDialog({ directory, archive, kswitcher, remote, googleDrive, virtual, showHidden, historyShortcut, onCreated, onClose }: {
   directory: string;
   archive?: ArchivePlace;
   kswitcher?: KSwitcherPlace;
   remote?: FileServerPlace | WritableServerPlace;
   googleDrive?: GoogleDrivePlace;
+  virtual?: "collection" | "folder";
   showHidden: boolean;
   historyShortcut: readonly string[];
   onCreated: (name: string, itemId?: string) => Promise<void>;
@@ -85,6 +86,11 @@ export function NewFolderDialog({ directory, archive, kswitcher, remote, googleD
     setError("");
     setFailedName("");
     try {
+      if (virtual) {
+        await onCreated(name);
+        complete(name);
+        return;
+      }
       if (googleDrive) {
         const itemId = await api.changeGoogleDrive(googleDrive.id, {
           kind: "createFolder", parent: googleDrive.folders.at(-1)?.id ?? "root", name,
@@ -123,7 +129,7 @@ export function NewFolderDialog({ directory, archive, kswitcher, remote, googleD
     else if (archive) archiveChange.cancel();
   }
 
-  return <><Dialog title={t("New folder")} onClose={close} onKeyDown={(event) => {
+  return <><Dialog title={t(virtual === "collection" ? "New collection" : "New folder")} onClose={close} onKeyDown={(event) => {
     if (historyOpen && event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
@@ -166,7 +172,8 @@ export function NewFolderDialog({ directory, archive, kswitcher, remote, googleD
         </div>
         {archive && <p>{placePath(archive)}</p>}
         {(kswitcher || remote) && <p>{(kswitcher ?? remote)?.address} · {directory}</p>}
-        {!archive && !kswitcher && !remote && !googleDrive && <>
+        {virtual && <p>{directory}</p>}
+        {!archive && !kswitcher && !remote && !googleDrive && !virtual && <>
         <label className="field">{t("Link type")}
           <select value={linkType} aria-label={t("Link type")} disabled={waiting} onChange={(event) => setLinkType(event.target.value as FolderLinkType)}>
             <option value="none">{t("None")}</option>
@@ -186,7 +193,8 @@ export function NewFolderDialog({ directory, archive, kswitcher, remote, googleD
         </>}
         {error && <p className="dialog-error" role="alert">{failedName ? t("Could not create {0}. {1}", failedName, errorText(error)) : errorText(error)}</p>}
         {archive && waiting && <progress aria-label={t("Archive update progress")} max={100} value={archiveChange.progress} />}
-        {!archive && !kswitcher && !remote && !googleDrive && windowsClient && isPermissionError(error) && <ElevationButton directory={directory} />}
+        {!archive && !kswitcher && !remote && !googleDrive && !virtual && windowsClient && isPermissionError(error) &&
+          <ElevationButton directory={directory} />}
       </div>
       <div className="dialog-footer">
         <Button type="button" disabled={waiting && (!archive || archiveChange.canceling)} onClick={close}>

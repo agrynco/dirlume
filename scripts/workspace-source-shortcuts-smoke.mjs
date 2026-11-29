@@ -47,7 +47,11 @@ try {
             case "list_directory": return { path: args.path, parent: null, ...listing };
             case "disk_space": return { total: 10 * gib, available: 4 * gib };
             case "list_processes": return [];
-            case "read_text": return { text: "Test", encoding: "utf8" };
+            case "read_text": return { text: window.collectionEdit?.text ?? "Test", encoding: "utf8" };
+            case "save_text": window.collectionEdit = args; return null;
+            case "operate":
+              if (args.operation.kind === "open") window.collectionOpen = { directory: args.directory, name: args.operation.name };
+              return null;
             case "scan_local_space":
               args.output.onmessage({ kind: "start", strategy: "walk" });
               args.output.onmessage({ kind: "batch", changes: [
@@ -570,8 +574,8 @@ try {
     await waitForPath("right", downloads);
     await files("left").press("Alt+F1");
     await sources("left").press("Digit6");
-    const collectionPane = page.locator('[data-pane-side="left"][aria-label="Collections"]');
-    const collectionList = page.locator("#left-collections");
+    const collectionPane = page.locator("#left-pane");
+    const collectionList = files("left");
     async function nameCollectionItem(title, name) {
       const dialog = page.getByRole("dialog", { name: title, exact: true });
       await dialog.getByRole("textbox", { name: "Name", exact: true }).fill(name);
@@ -585,9 +589,10 @@ try {
     for (const confirm of [false, true, true]) {
       await files("right").getByRole("option", { name: /^note\.txt/ }).click();
       await files("right").press("F5");
-      const dialog = page.getByRole("dialog", { name: "Add to collection", exact: true });
-      await dialog.getByText("Delivery / Notes", { exact: true }).waitFor();
-      await button(dialog, confirm ? "Add to collection" : "Cancel").click();
+      const dialog = page.getByRole("dialog", { name: "Copy", exact: true });
+      const selectedDestination = dialog.getByRole("option", { name: "Collections / Delivery / Notes", exact: true });
+      assert.equal(await selectedDestination.evaluate((option) => option.selected), true);
+      await button(dialog, confirm ? "Copy" : "Cancel").click();
       await dialog.waitFor({ state: "hidden" });
       assert.equal(await collectionList.getByRole("option", { name: /^note\.txt/ }).count(), confirm ? 1 : 0);
     }
@@ -595,7 +600,7 @@ try {
     await waitForPath("right", downloads);
     await files("right").press("Alt+F2");
     await button(sources("right"), "Collections").click();
-    const reopened = page.locator("#right-collections");
+    const reopened = files("right");
     await reopened.getByRole("option", { name: "Delivery", exact: true }).click();
     await reopened.press("F5");
     const exportDialog = page.getByRole("dialog", { name: "Copy", exact: true });
@@ -609,10 +614,63 @@ try {
     await reopened.getByRole("option", { name: "Notes", exact: true }).dblclick();
     const reference = reopened.getByRole("option", { name: /^note\.txt/ });
     await reference.waitFor();
+    await waitForPath("right", "Collections/Delivery/Notes");
+    await button(pane("right"), "Back").click();
+    await waitForPath("right", "Collections/Delivery");
+    await button(pane("right"), "Forward").click();
+    await waitForPath("right", "Collections/Delivery/Notes");
+    await reference.click();
+    await reopened.press("Enter");
+    await page.waitForFunction(() => window.collectionOpen != null);
+    assert.deepEqual(await page.evaluate(() => window.collectionOpen), { directory: downloads, name: "note.txt" });
+    await waitForPath("right", "Collections/Delivery/Notes");
+    const document = page.locator(".text-window:not([hidden])");
+    await reopened.press("F3");
+    await document.getByText("Test", { exact: true }).waitFor();
+    await button(document, "Close document").click();
+    await reopened.press("F4");
+    const editor = document.locator(".cm-content");
+    await editor.click();
+    await editor.press("End");
+    await editor.pressSequentially(" edited");
+    await editor.press(client === "macOS" ? "Meta+s" : "Control+s");
+    await page.waitForFunction(() => window.collectionEdit?.text === "Test edited");
+    const saved = await page.evaluate(() => window.collectionEdit);
+    assert.equal(saved.directory, downloads);
+    assert.equal(saved.name, "note.txt");
+    await button(document, "Close document").click();
+    await reference.click({ button: "right" });
+    await page.getByRole("menuitem", { name: "Rename", exact: true }).click();
+    const rename = page.getByRole("dialog", { name: "Rename", exact: true });
+    await rename.getByRole("textbox", { name: "Name", exact: true }).fill("Reference label.txt");
+    await button(rename, "Rename").click();
+    const aliased = reopened.getByRole("option", { name: /^Reference label\.txt.*note\.txt/ });
+    await aliased.waitFor();
+    await files("left").press("Alt+F1");
+    await button(sources("left"), "Collections").click();
+    await waitForPath("left", "Collections");
+    await aliased.click();
+    await reopened.press("F6");
+    const move = page.getByRole("dialog", { name: "Rename or move", exact: true });
+    await move.getByRole("combobox", { name: "Destination", exact: true }).selectOption("new");
+    await move.getByRole("textbox", { name: "Name", exact: true }).fill("Moved");
+    await button(move, "Move").click();
+    await aliased.waitFor({ state: "hidden" });
+    await files("left").getByRole("option", { name: "Moved", exact: true }).dblclick();
+    await waitForPath("left", "Collections/Moved");
+    const movingBack = files("left").getByRole("option", { name: /^Reference label\.txt.*note\.txt/ });
+    await movingBack.click();
+    await files("left").press("F6");
+    await button(move, "Move").click();
+    await aliased.waitFor();
+    await files("left").press("Alt+F1");
+    await button(sources("left"), "Home").click();
+    await waitForPath("left", home);
+    await aliased.click();
     await reopened.press("Delete");
     const remove = page.getByRole("dialog", { name: "Remove from collection", exact: true });
-    await button(remove, "Remove").click();
-    await reference.waitFor({ state: "hidden" });
+    await button(remove, "Remove from collection").click();
+    await aliased.waitFor({ state: "hidden" });
     assert.equal(await files("left").getByRole("option", { name: /^note\.txt/ }).count(), 1);
 
     await files("left").press("Alt+F1");
@@ -621,7 +679,7 @@ try {
     await waitForPath("left", "/nested");
     await files("left").getByRole("option", { name: /^note\.txt/ }).click();
     await files("left").press("F5");
-    await button(page.getByRole("dialog", { name: "Add to collection", exact: true }), "Add to collection").click();
+    await button(page.getByRole("dialog", { name: "Copy", exact: true }), "Copy").click();
     await reference.waitFor();
     await files("left").press("Alt+F1");
     await button(sources("left"), "Home").click();
@@ -636,8 +694,8 @@ try {
     await openPairedDrive("Files");
     await files("left").getByRole("option", { name: /^nested/ }).click();
     await files("left").press("F5");
-    const addCollection = page.getByRole("dialog", { name: "Add to collection", exact: true });
-    await button(addCollection, "Add to collection").click();
+    const addCollection = page.getByRole("dialog", { name: "Copy", exact: true });
+    await button(addCollection, "Copy").click();
     const directFolder = reopened.getByRole("option", { name: /^nested.*Dirlume test PC/ });
     await directFolder.waitFor();
     await files("left").press("Alt+F1");
@@ -657,7 +715,7 @@ try {
       await lan.getByRole("group", { name: "KSwitcher PC", exact: true }).getByRole("button", { name: /^C:.*Fixed/ }).click();
       await files("left").getByRole("option", { name: /^nested/ }).click();
       await files("left").press("F5");
-      await button(addCollection, "Add to collection").click();
+      await button(addCollection, "Copy").click();
       const kswitcherFolder = reopened.getByRole("option", { name: /^nested.*C:/ });
       await kswitcherFolder.waitFor();
       await files("left").press("Alt+F1");

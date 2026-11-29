@@ -2,6 +2,7 @@ import { Channel, isTauri } from "@tauri-apps/api/core";
 import { invokeWithDiagnostics as invoke, reportFrontendError } from "./diagnostics";
 import { t } from "./i18n";
 import type { ImageTransform, Size } from "./imageCrop";
+import type { CollectionEntry } from "./collections";
 
 export interface Entry extends Partial<PanelMetadata> {
   name: string;
@@ -12,6 +13,7 @@ export interface Entry extends Partial<PanelMetadata> {
   size: number | null;
   modified: number | null;
   connection?: SavedConnection;
+  collection?: CollectionEntry;
   googleDrive?: GoogleDriveItem;
   description?: string | null;
   allocationId?: string;
@@ -149,7 +151,9 @@ export type FileLocation =
 export const connectionSourceNames = { netbox: "NetBox", smb: "SMB", remote: "Remote machine", googleDrive: "Google Drive" } as const;
 export type ConnectionSource = keyof typeof connectionSourceNames;
 export type ConnectionLocation = { kind: "connections"; source: ConnectionSource; from: FileLocation | null; trail?: FileLocation };
-export type Place = FileLocation | ConnectionLocation;
+export type CollectionPlace = { kind: "collection"; folders: { id: string; name: string }[] };
+export type PaneFolder = FileLocation | CollectionPlace;
+export type Place = PaneFolder | ConnectionLocation;
 export type SavedConnection =
   | GoogleDriveProfile
   | ({ kind: "ftp" } & FtpProfile)
@@ -1221,6 +1225,7 @@ export const api = {
 };
 
 export function placePath(place: Place) {
+  if (place.kind === "collection") return [t("Collections"), ...place.folders.map(({ name }) => name)].join("/");
   if (place.kind === "googleDrive") return [t("My Drive"), ...place.folders.map(({ name }) => name)].join("/");
   if (place.kind === "server" || isFileServer(place)) return "/" + place.segments.join("/");
   if (place.kind === "archive") return place.path + "!/" + place.segments.join("/");
@@ -1379,6 +1384,7 @@ export function isLockError(error: string) {
 }
 
 export function folderLabel(place: Place) {
+  if (place.kind === "collection") return place.folders.at(-1)?.name ?? t("Collections");
   if (place.kind === "googleDrive") return place.folders.at(-1)?.name ?? t("My Drive");
   if (place.kind === "connections") return connectionSourceNames[place.source];
   if (place.kind === "server" || isFileServer(place)) return place.segments.at(-1) ?? place.address;
