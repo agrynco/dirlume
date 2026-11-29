@@ -60,12 +60,16 @@ export function gitPanePath(listing: GitPaneListing, entry: Entry) {
   return listing.status.prefix + (entry.tree?.segments.join("/") ?? entry.name);
 }
 
-const groupNames = { staged: "Staged", unstaged: "Unstaged", untracked: "Untracked" } as const;
-const changeNames: Readonly<Record<string, string>> = { A: "Added", M: "Modified", R: "Renamed", D: "Deleted", C: "Copied", T: "Type changed", U: "Conflict" };
+export const gitChangeGroups = { staged: "Staged", unstaged: "Unstaged", untracked: "Untracked" } as const;
+const changeNames: Readonly<Record<string, string>> = { "?": "New", A: "Added", M: "Modified", R: "Renamed", D: "Deleted", C: "Copied", T: "Type changed", U: "Conflict" };
+
+export const gitChangeId = ({ group, path }: GitWorkingChange) => JSON.stringify([group, path]);
+export const gitChangePath = ({ path, previousPath }: GitWorkingChange) => previousPath ? previousPath + " → " + path : path;
+export const gitChangeStatus = ({ status }: GitWorkingChange) => t(changeNames[status] ?? status);
 
 export function gitChangeLabel({ group, status }: GitWorkingChange) {
-  const state = changeNames[status];
-  return state ? t("{0}: {1}", t(groupNames[group]), t(state)) : t(groupNames[group]);
+  const state = status === "?" ? undefined : changeNames[status];
+  return state ? t("{0}: {1}", t(gitChangeGroups[group]), t(state)) : t(gitChangeGroups[group]);
 }
 
 export type GitPaneAction = "diff" | "compare" | "history";
