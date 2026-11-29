@@ -130,8 +130,7 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
   const matches = (...labels: string[]) => matchesSettings(terms, labels);
   const showGeneral = matches("General", "Language", ...Object.values(languages), "Main menu position", ...menuAlignmentTerms, "Version");
   const showComputers = matches("Computers", "Paired computers", "Forget computer", "This computer",
-    "Remote connection", "Dirlume LAN", "Dirlume server",
-    "Pairing code", "Pair computer");
+    "Remote connection", "Dirlume LAN", "Dirlume server", "Pair nearby computers", "Group code");
   const showProfiles = matches("Profiles", "Current profile", "Save current setup as profile", "Duplicate profile",
     ...[...builtInProfiles, ...preferences.settingsProfiles].map(({ name }) => name));
   const featureMatches = featurePages.filter((feature) => {

@@ -50,7 +50,6 @@ async function fixture(browser, platform, nestedLocal = false) {
     }));
     localStorage.setItem("dirlume.remote-connections", JSON.stringify([
       { id: "server", kind: "server", label: "Saved Dirlume Server", credential: "fixture-invitation" },
-      { id: "paired", kind: "server", label: "Paired fixture", credential: "fixture-pair", lan: true },
     ]));
     const remote = (result) => {
       state.attempts++;
@@ -75,8 +74,11 @@ async function fixture(browser, platform, nestedLocal = false) {
         }
         if (command === "connect_ssh") return remote({ kind: "connected", id: 5, address: "SFTP fixture", origin: "sftp://fixture",
           segments: state.relayRoots ? [] : folders, listing: listing(state.relayRoots ? 0 : folders.length) });
-        if (command === "list_saved_computer_drives") return [{ name: "Files", type: 3, total: null, available: null }];
-        if (command === "connect_saved_server") return remote({ id: args.credential === "fixture-pair" ? 8 : 6,
+        if (command === "list_lan_paired_peers") return [{ id: "paired:fixture", name: "Paired fixture", online: true }];
+        if (command === "list_lan_group_drives") return [{ name: "Files", type: 3, total: null, available: null }];
+        if (command === "connect_lan_group_peer") return remote({ id: 8, share: args.peer,
+          address: "Paired fixture", origin: "https://fixture", listing: listing(0) });
+        if (command === "connect_saved_server") return remote({ id: 6,
           share: "share", address: "Server fixture", origin: "https://fixture", writable: !!state.writableShare, listing: listing(0) });
         if (command === "open_archive") return { id: 7, path: args.path, parent: home,
           writable: !!state.archiveWritable, canAdd: !!state.archiveWritable, listing: listing(0) };

@@ -1,10 +1,10 @@
-import { useEffect, useState, type FormEvent } from "react";
-import { api, describeError, retiredKSwitcherLan, type ComputerSharing, type LanGroupStatus, type SavedConnection } from "./api";
+import { useEffect, useState } from "react";
+import { api, describeError, retiredKSwitcherLan, type LanGroupStatus, type SavedConnection } from "./api";
 import { Button } from "./Button";
 import { errorText, t } from "./i18n";
 import { RemoveConnectionDialog, SavedConnectionDialog } from "./SavedConnectionDialog";
 import { LanPairingSettings } from "./LanPairing";
-import { readRemoteProfiles, saveServerConnection } from "./savedConnections";
+import { readRemoteProfiles } from "./savedConnections";
 import type { Bindings } from "./preferences";
 
 export function ComputersSettings({ bindings }: { bindings: Bindings }) {
@@ -12,11 +12,7 @@ export function ComputersSettings({ bindings }: { bindings: Bindings }) {
   const [computers, setComputers] = useState(readRemoteProfiles);
   const [removing, setRemoving] = useState<SavedConnection | null>(null);
   const [editing, setEditing] = useState<{ profile?: SavedConnection } | null>(null);
-  const [activeSharing, setActiveSharing] = useState<ComputerSharing | null>(null);
-  const [pairCode, setPairCode] = useState("");
   const [working, setWorking] = useState(false);
-  const [error, setError] = useState("");
-  const [copied, setCopied] = useState(false);
   const [group, setGroup] = useState<LanGroupStatus | null>(null);
   const [groupCode, setGroupCode] = useState("");
   const [groupCopied, setGroupCopied] = useState(false);
@@ -33,8 +29,6 @@ export function ComputersSettings({ bindings }: { bindings: Bindings }) {
           setGroup({ active: false, remembered: false, writable: false, storageError: null });
         }
       });
-    void api.activeComputerSharing().then((sharing) => { if (current) setActiveSharing(sharing); })
-      .catch((error: unknown) => { if (current) setError(describeError(error)); });
     const refresh = () => setComputers(readRemoteProfiles());
     window.addEventListener("storage", refresh);
     return () => {
@@ -76,29 +70,6 @@ export function ComputersSettings({ bindings }: { bindings: Bindings }) {
     void refresh().catch(() => {});
     return () => { current = false; clearTimeout(timer); };
   }, [groupActive]);
-
-  async function runPairing(action: () => Promise<void>) {
-    setWorking(true);
-    setError("");
-    try {
-      await action();
-    } catch (error) {
-      setError(describeError(error));
-    } finally {
-      setWorking(false);
-    }
-  }
-
-  function addComputer(event: FormEvent) {
-    event.preventDefault();
-    void runPairing(async () => {
-      const code = pairCode.trim();
-      const remoteName = await api.verifyComputerPairing(code);
-      await saveServerConnection(remoteName, code, undefined, true);
-      setComputers(readRemoteProfiles());
-      setPairCode("");
-    });
-  }
 
   async function runGroup(action: () => Promise<void>) {
     setWorking(true);
@@ -188,8 +159,8 @@ export function ComputersSettings({ bindings }: { bindings: Bindings }) {
             <div className="saved-computer-actions">
               <Button type="button" aria-label={t("Edit {0}", computer.label)}
                 onClick={() => setEditing({ profile: computer })}>{t("Edit")}</Button>
-              <Button type="button" aria-label={t(computer.lan ? "Forget {0}" : "Remove {0}", computer.label)}
-                onClick={() => setRemoving(computer)}>{t(computer.lan ? "Forget computer" : "Remove")}</Button>
+              <Button type="button" aria-label={t("Remove {0}", computer.label)}
+                onClick={() => setRemoving(computer)}>{t("Remove")}</Button>
             </div>
           </li>)}
         </ul>}
@@ -204,37 +175,6 @@ export function ComputersSettings({ bindings }: { bindings: Bindings }) {
         </li>)}
       </ul>
     </fieldset>}
-    <details open={Boolean(activeSharing)}>
-    <summary>{t("Legacy pairing codes")}</summary>
-    <fieldset disabled={working}>
-      <legend>{t("Direct connection")}</legend>
-      <p>{t("Pairing lets another computer browse and download files from your local drives while Dirlume is running.")}</p>
-      <div className="dialog-actions">
-        {activeSharing ? <>
-          <Button type="button" onClick={() => { void runPairing(async () => {
-            await api.copyText(activeSharing.invitation);
-            setCopied(true);
-          }); }}>{t("Copy pairing code")}</Button>
-          <Button type="button" onClick={() => { void runPairing(async () => {
-            await api.stopComputerSharing();
-            setActiveSharing(null);
-            setCopied(false);
-          }); }}>{t("Stop access to this computer")}</Button>
-        </> : <Button type="button" onClick={() => { void runPairing(async () => {
-          setActiveSharing(await api.startComputerSharing());
-        }); }}>{t("Generate pairing code")}</Button>}
-      </div>
-      {copied && <p role="status">{t("Pairing code copied.")}</p>}
-      <form onSubmit={addComputer}>
-        <label className="field">{t("Pairing code")}
-          <input type="password" autoComplete="off" spellCheck={false} value={pairCode}
-            onChange={(event) => setPairCode(event.target.value)} required />
-        </label>
-        <Button type="submit" disabled={!pairCode.trim()}>{t("Pair computer")}</Button>
-      </form>
-      {error && <p role="alert" className="dialog-error">{errorText(error)}</p>}
-    </fieldset>
-    </details>
     {removing && <RemoveConnectionDialog profile={removing} onRemoved={() => {
       setComputers(readRemoteProfiles());
       setRemoving(null);

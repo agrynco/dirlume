@@ -129,6 +129,7 @@ async function launchDesktop(program, storage) {
       COMPOSE_FILE: "",
       DIRLUME_TEST_PROCESS_ONLY: "launcher-value",
       DIRLUME_TEST_SKIP_UPDATE_CHECK: "1",
+      DIRLUME_TEST_PAIRING_IP: "127.0.0.1",
       ...(process.env.DIRLUME_INTERNAL_CDP === "1"
         ? { DIRLUME_CDP_PORT: String(debuggingPort) }
         : { WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${debuggingPort}` }),
@@ -189,23 +190,29 @@ async function testDirectComputerPairing(guest) {
   await copyFile(executable, hostProgram);
   const host = await launchDesktop(hostProgram, hostStorage);
   const systemDrive = process.env.SystemDrive ?? "C:";
-  let name;
+  let pairedId;
   try {
     assert.notEqual(host.process.pid, child.pid);
-    name = await host.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("computer_name")) ?? "127.0.0.1";
-    const share = await host.page.evaluate(() =>
-      window.__TAURI_INTERNALS__.invoke("start_desktop_computer_share", { address: "127.0.0.1" }));
+    const name = await host.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("computer_name"));
+    assert.ok(name);
+    await assert.rejects(host.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("start_desktop_computer_share")));
     await guest.bringToFront();
     const options = await openOptionsWindow(guest);
     await options.getByRole("button", { name: "Computers", exact: true }).click();
-    await options.getByText("Legacy pairing codes", { exact: true }).click();
-    assert.equal(await options.getByLabel("Computer name", { exact: true }).count(), 0);
-    await options.getByLabel("Pairing code", { exact: true }).evaluate((input, invitation) => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, invitation);
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    }, share.invitation);
-    await options.getByRole("button", { name: "Pair computer", exact: true }).click();
-    await options.getByRole("button", { name: `Forget ${name}`, exact: true }).waitFor();
+    const nearby = options.getByRole("list", { name: "Nearby computers", exact: true });
+    await nearby.getByRole("button", { name: "Connect to " + name, exact: true }).click();
+    const outgoing = options.getByRole("dialog", { name: "Pair with a computer", exact: true });
+    const incoming = host.page.getByRole("dialog", { name: "Incoming LAN pairing", exact: true });
+    await incoming.waitFor();
+    const number = await outgoing.locator("output").textContent();
+    assert.match(number, /^\d{2}$/);
+    await incoming.getByRole("button", { name: number, exact: true }).press("Enter");
+    const confirmation = host.page.getByRole("dialog", { name: "Computers paired", exact: true });
+    await confirmation.getByRole("button", { name: "Close", exact: true }).click();
+    await options.getByRole("list", { name: "Paired computers", exact: true }).getByText("Online", { exact: true }).waitFor();
+    const status = await guest.evaluate(() => window.__TAURI_INTERNALS__.invoke("lan_pairing_status"));
+    pairedId = status.paired.find((peer) => peer.name === name)?.id;
+    assert.ok(pairedId);
     await closeToolWindow(options, () => options.getByRole("button", { name: "Done", exact: true }).click());
 
     for (const side of ["left", "right"]) {
@@ -220,28 +227,18 @@ async function testDirectComputerPairing(guest) {
         document.querySelector(`#${side}-path`)?.dataset.path === `/${drive}`, { side, drive: systemDrive });
       await pane.getByRole("option", { name: /^Windows(?:\s|$)/i }).waitFor();
     }
-    await host.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("stop_desktop_share"));
+    await guest.evaluate((peer) => window.__TAURI_INTERNALS__.invoke("forget_lan_pairing", { peer }), pairedId);
+    pairedId = undefined;
+    await host.page.waitForFunction(async () =>
+      (await window.__TAURI_INTERNALS__.invoke("lan_pairing_status")).paired.length === 0);
     const left = guest.getByRole("region", { name: "left pane", exact: true });
-    const picker = await openSourcePicker(guest, "left");
-    const remote = await openSourceSubmenu(picker, "Remote computers");
-    const offline = remote.getByRole("group", { name, exact: true });
-    await offline.getByRole("img", { name: /could not|offline/i }).waitFor();
-    assert.equal(await offline.getByRole("button").count(), 0);
-    await guest.keyboard.press("Escape");
-    await pickSource(picker, "Home");
+    await pickSource(await openSourcePicker(guest, "left"), "Home");
     await left.locator(".address-breadcrumbs[data-editable=true]").waitFor();
-    console.log("Verified native Dirlume-to-Dirlume pairing, drives in both panes, and revocation on a separate host process.");
+    console.log("Verified native number matching, drives in both panes, revocation, and removal of legacy pairing commands.");
   } finally {
     try {
-      if (name && !guest.isClosed()) await guest.evaluate(async (label) => {
-        const key = "dirlume.remote-connections";
-        const profiles = JSON.parse(localStorage.getItem(key) ?? "[]");
-        const paired = profiles.find((profile) => profile.label === label && profile.lan === true);
-        if (paired) {
-          await window.__TAURI_INTERNALS__.invoke("remove_server_invitation", { credential: paired.credential });
-          localStorage.setItem(key, JSON.stringify(profiles.filter((profile) => profile.id !== paired.id)));
-        }
-      }, name);
+      if (pairedId && !guest.isClosed()) await guest.evaluate((peer) =>
+        window.__TAURI_INTERNALS__.invoke("forget_lan_pairing", { peer }), pairedId);
     } finally {
       await host.connection.close().catch(() => {});
       await close(host.process);

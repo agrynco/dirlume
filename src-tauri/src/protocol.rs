@@ -4,8 +4,6 @@ use url::Url;
 
 pub const INVITATION_PREFIX: &str = "dirlume-v1:";
 pub const MAX_INVITATION_LENGTH: usize = 8192;
-#[cfg(feature = "desktop")]
-pub(crate) const COMPUTER_NAME_HEADER: &str = "x-dirlume-computer-name";
 
 #[cfg(any(feature = "desktop", feature = "server"))]
 pub(crate) const SHARE_WRITABLE_HEADER: &str = "x-dirlume-share-writable";
