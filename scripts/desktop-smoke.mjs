@@ -2329,6 +2329,8 @@ try {
   await updateAction.click();
   const updateStatus = page.getByRole("dialog", { name: "Check for updates", exact: true });
   await updateStatus.getByText("Dirlume is up to date.", { exact: true }).waitFor();
+  const runningVersion = await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("build_version"));
+  await updateStatus.getByText(runningVersion, { exact: true }).waitFor();
   await updateStatus.getByRole("button", { name: "Close", exact: true }).click();
   async function openAppearance() {
     await showOptions();
