@@ -42,8 +42,18 @@ try {
         if (command === "list_directory") return { path, parent: null, entries, omitted: 0 };
         if (command === "file_icons") return args.items.map(() => null);
         if (command === "open_local_text_pages") return args.name === "large.txt" ? info : null;
-        if (command === "read_text_page") return { text: edits.get(args.index) ?? pages[args.index],
-          original: { start: args.index * 131072, end: (args.index + 1) * 131072 } };
+        if (command === "read_text_window") return pages.slice(args.start, args.start + args.count).map((text, offset) => {
+          const index = args.start + offset;
+          return { text: edits.get(index) ?? text, firstLine: index + 1,
+            original: { start: index * 131072, end: (index + 1) * 131072 } };
+        });
+        if (command === "find_text_in_pages") {
+          for (let index = args.from.page; index < pages.length; index++) {
+            const offset = pages[index].toLowerCase().indexOf(args.query.toLowerCase(), index === args.from.page ? args.from.offset : 0);
+            if (offset >= 0) return { from: { page: index, offset }, to: { page: index, offset: offset + args.query.length } };
+          }
+          return null;
+        }
         if (command === "edit_text_page") {
           edits.set(args.index, args.text);
           return true;
@@ -102,20 +112,26 @@ try {
 
   await showDocument("large.txt", "F3");
   const largeSurface = documentWindow.locator(".cm-content");
-  const pageNumber = documentWindow.getByRole("spinbutton", { name: "Page" });
   await largeSurface.getByText("Beginning", { exact: true }).waitFor();
-  await pageNumber.fill("2");
-  await pageNumber.press("Enter");
   await largeSurface.getByText("Middle", { exact: true }).waitFor();
-  await exactButton(documentWindow, "Go to end").click();
+  const mount = documentWindow.locator(".cm-scroller");
+  const key = await page.evaluate(() => navigator.userAgent.includes("Macintosh")) ? "Meta" : "Control";
+  await mount.press(`${key}+f`);
+  const query = documentWindow.getByRole("searchbox", { name: "Search text" });
+  await query.fill("middle");
+  await query.press("Enter");
+  await documentWindow.locator(".cm-selectionBackground").first().waitFor();
+  await exactButton(documentWindow, "Close search").click();
+  await mount.press(key === "Control" ? "Control+End" : "Meta+ArrowDown");
   await largeSurface.getByText("End", { exact: true }).waitFor();
   await closeDocument();
   await showDocument("large.txt", "F4");
   await largeSurface.getByText("Beginning", { exact: true }).waitFor();
   await largeSurface.press("Home");
   await page.keyboard.insertText("Edited ");
-  await exactButton(documentWindow, "Go to end").click();
+  await largeSurface.press(key === "Control" ? "Control+End" : "Meta+ArrowDown");
   await largeSurface.getByText("End", { exact: true }).waitFor();
+  await largeSurface.getByText("End", { exact: true }).click();
   await largeSurface.press("Home");
   await page.keyboard.insertText("Edited ");
   await exactButton(documentWindow, "Save").click();
@@ -125,10 +141,9 @@ try {
   await closeDocument();
   await showDocument("large.txt", "F3");
   await largeSurface.getByText("Edited Beginning", { exact: true }).waitFor();
-  await exactButton(documentWindow, "Go to end").click();
   await largeSurface.getByText("Edited End", { exact: true }).waitFor();
   await closeDocument();
-  console.log("Verified Viewer and Editor paging, cross-page edits, and reopening a large document.");
+  console.log("Verified continuous Viewer and Editor text, search, edits in both ends of a large document, and reopening.");
 
   await showDocument("guide.md", "F3");
   const markdown = documentWindow.locator(".markdown");

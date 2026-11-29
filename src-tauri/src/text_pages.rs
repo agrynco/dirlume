@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashMap},
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom, Write},
@@ -153,19 +154,35 @@ pub(crate) async fn open_ssh_text_pages(
 }
 
 #[tauri::command]
-pub(crate) async fn read_text_page(
+pub(crate) async fn read_text_window(
     id: u32,
-    index: u64,
+    start: u64,
+    count: u64,
     state: State<'_, Documents>,
-) -> AppResult<TextPage> {
+) -> AppResult<Vec<TextPage>> {
     let session = state.get(id)?;
-    desktop::blocking_for("read_text_page", move || {
-        session
-            .lock()
-            .map_err(message)?
-            .pages
-            .page(index)
-            .map_err(message)
+    desktop::blocking_for("read_text_window", move || {
+        let mut document = session.lock().map_err(message)?;
+        let pages = &mut document.pages;
+        let end = start.saturating_add(count.min(24)).min(pages.page_count());
+        (start..end)
+            .map(|index| pages.page(index).map_err(message))
+            .collect()
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn find_text_in_pages(
+    id: u32,
+    query: String,
+    from: TextPoint,
+    state: State<'_, Documents>,
+) -> AppResult<Option<TextMatch>> {
+    let session = state.get(id)?;
+    desktop::blocking_for("find_text_in_pages", move || {
+        let mut document = session.lock().map_err(message)?;
+        document.pages.find(&query, from).map_err(message)
     })
     .await
 }
@@ -184,6 +201,28 @@ pub(crate) async fn edit_text_page(
             return Err("The text document is read-only.".into());
         }
         document.pages.replace(index, &text).map_err(message)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn replace_text_range(
+    id: u32,
+    from: TextPoint,
+    to: TextPoint,
+    text: String,
+    state: State<'_, Documents>,
+) -> AppResult<bool> {
+    let session = state.get(id)?;
+    desktop::blocking_for("replace_text_range", move || {
+        let mut document = session.lock().map_err(message)?;
+        if document.baseline.is_none() {
+            return Err("The text document is read-only.".into());
+        }
+        document
+            .pages
+            .replace_range(from, to, &text)
+            .map_err(message)
     })
     .await
 }
@@ -439,9 +478,30 @@ fn copy_and_hash(mut source: impl Read, destination: impl Write) -> io::Result<D
 }
 
 #[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct TextPage {
     pub(crate) text: String,
-    pub(crate) original: Range<u64>,
+    first_line: u64,
+}
+
+#[derive(
+    Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize, serde::Serialize,
+)]
+pub(crate) struct TextPoint {
+    page: u64,
+    offset: usize,
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct TextMatch {
+    from: TextPoint,
+    to: TextPoint,
+}
+
+#[derive(Clone)]
+struct TextEdit {
+    bytes: Range<u64>,
+    line_delta: i64,
 }
 
 pub(crate) struct TextPages {
@@ -450,7 +510,8 @@ pub(crate) struct TextPages {
     bytes: u64,
     bom_bytes: u64,
     edited: Option<File>,
-    edits: BTreeMap<u64, Range<u64>>,
+    edits: BTreeMap<u64, TextEdit>,
+    original_lines: Vec<u64>,
 }
 
 impl TextPages {
@@ -472,6 +533,7 @@ impl TextPages {
             bom_bytes,
             edited: None,
             edits: BTreeMap::new(),
+            original_lines: vec![0],
         })
     }
 
@@ -490,13 +552,46 @@ impl TextPages {
 
     pub(crate) fn page(&mut self, index: u64) -> io::Result<TextPage> {
         let original = self.bounds(index)?;
-        let data = if let Some(range) = self.edits.get(&index) {
-            read_range(self.edited.as_mut().expect("edit file"), range.clone())?
+        let text = self.page_text(index, original)?;
+        let first_line = self.first_line(index)?;
+        Ok(TextPage { text, first_line })
+    }
+
+    fn page_text(&mut self, index: u64, original: Range<u64>) -> io::Result<String> {
+        let data = if let Some(edit) = self.edits.get(&index) {
+            read_range(self.edited.as_mut().expect("edit file"), edit.bytes.clone())?
         } else {
-            read_range(&mut self.original, original.clone())?
+            read_range(&mut self.original, original)?
         };
-        let text = self.decode(data)?;
-        Ok(TextPage { text, original })
+        self.decode(data)
+    }
+
+    fn first_line(&mut self, index: u64) -> io::Result<u64> {
+        while (self.original_lines.len() as u64) <= index {
+            let page = self.original_lines.len() as u64 - 1;
+            let bounds = self.bounds(page)?;
+            let bytes = read_range(&mut self.original, bounds)?;
+            let breaks = match self.encoding {
+                Encoding::Utf8 | Encoding::Utf8Bom => {
+                    count_breaks(bytes.into_iter().map(u16::from))
+                }
+                Encoding::Utf16Le | Encoding::Utf16Be => {
+                    let (words, tail) = bytes.as_chunks::<2>();
+                    if !tail.is_empty() {
+                        return Err(invalid_text());
+                    }
+                    count_breaks(words.iter().map(|&word| read_word(self.encoding, word)))
+                }
+            };
+            let before = *self.original_lines.last().expect("first page line offset");
+            self.original_lines.push(before + breaks);
+        }
+        let delta: i64 = self
+            .edits
+            .range(..index)
+            .map(|(_, edit)| edit.line_delta)
+            .sum();
+        Ok((self.original_lines[index as usize] + 1).saturating_add_signed(delta))
     }
 
     pub(crate) fn replace(&mut self, index: u64, text: &str) -> io::Result<bool> {
@@ -527,12 +622,126 @@ impl TextPages {
                     writer.flush()?;
                 }
             }
-            self.edits.insert(index, offset..file.stream_position()?);
-        }
-        if self.edits.is_empty() {
-            self.edited = None;
+            self.edits.insert(
+                index,
+                TextEdit {
+                    bytes: offset..file.stream_position()?,
+                    line_delta: count_breaks(text.encode_utf16()) as i64
+                        - count_breaks(original.encode_utf16()) as i64,
+                },
+            );
         }
         Ok(!self.edits.is_empty())
+    }
+
+    fn replace_range(&mut self, from: TextPoint, to: TextPoint, text: &str) -> io::Result<bool> {
+        if from > to || text.contains('\0') {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "The text selection is invalid.",
+            ));
+        }
+        let start = self.bounds(from.page)?;
+        let head = self.page_text(from.page, start)?;
+        let start_byte = original_offset(&head, from.offset)?;
+        if from.page == to.page {
+            let end_byte = original_offset(&head, to.offset)?;
+            return self.replace(
+                from.page,
+                &format!("{}{text}{}", &head[..start_byte], &head[end_byte..]),
+            );
+        }
+        let end = self.bounds(to.page)?;
+        let tail = self.page_text(to.page, end)?;
+        let end_byte = original_offset(&tail, to.offset)?;
+        let before = self.edits.clone();
+        let length = self
+            .edited
+            .as_ref()
+            .map(|file| file.metadata().map(|data| data.len()))
+            .transpose()?;
+        let result = (|| {
+            self.replace(from.page, &format!("{}{text}", &head[..start_byte]))?;
+            for index in from.page + 1..to.page {
+                self.replace(index, "")?;
+            }
+            self.replace(to.page, &tail[end_byte..])
+        })();
+        if result.is_err() {
+            self.edits = before;
+            match length {
+                Some(length) => {
+                    let _ = self
+                        .edited
+                        .as_ref()
+                        .expect("existing edit file")
+                        .set_len(length);
+                }
+                None => self.edited = None,
+            }
+        }
+        result
+    }
+
+    fn find(&mut self, query: &str, from: TextPoint) -> io::Result<Option<TextMatch>> {
+        let pattern: Vec<_> = query.chars().map(search_character).collect();
+        if pattern.is_empty() || pattern.len() > 1024 {
+            return Ok(None);
+        }
+        let mut prefixes = vec![0; pattern.len()];
+        for index in 1..pattern.len() {
+            let mut prefix = prefixes[index - 1];
+            while prefix > 0 && pattern[index] != pattern[prefix] {
+                prefix = prefixes[prefix - 1];
+            }
+            if pattern[index] == pattern[prefix] {
+                prefix += 1;
+            }
+            prefixes[index] = prefix;
+        }
+        let mut starts = vec![TextPoint::default(); pattern.len()];
+        let mut position = 0;
+        let mut matched = 0;
+        for page in from.page..self.page_count() {
+            let bounds = self.bounds(page)?;
+            let raw = self.page_text(page, bounds)?;
+            let text = normalize_text(&raw);
+            if matched == 0 && pattern[0].is_ascii() && text.is_ascii() {
+                let first = pattern[0] as u8;
+                if !text.as_bytes().contains(&first)
+                    && !text.as_bytes().contains(&first.to_ascii_uppercase())
+                {
+                    continue;
+                }
+            }
+            let mut offset = 0;
+            for character in text.chars() {
+                let start = offset;
+                offset += character.len_utf16();
+                if page == from.page && start < from.offset {
+                    continue;
+                }
+                let character = search_character(character);
+                while matched > 0 && character != pattern[matched] {
+                    matched = prefixes[matched - 1];
+                }
+                if character == pattern[matched] {
+                    starts[position] = TextPoint {
+                        page,
+                        offset: start,
+                    };
+                    matched += 1;
+                }
+                position = (position + 1) % pattern.len();
+                if matched == pattern.len() {
+                    return Ok(Some(TextMatch {
+                        from: starts[position],
+                        to: TextPoint { page, offset },
+                    }));
+                }
+            }
+        }
+        Ok(None)
     }
 
     pub(crate) fn write_to(&mut self, mut destination: impl Write) -> io::Result<()> {
@@ -540,7 +749,7 @@ impl TextPages {
         let changes: Vec<_> = self
             .edits
             .iter()
-            .map(|(&index, bytes)| (index, bytes.clone()))
+            .map(|(&index, edit)| (index, edit.bytes.clone()))
             .collect();
         for (index, replacement) in changes {
             let bounds = self.bounds(index)?;
@@ -629,6 +838,65 @@ impl TextPages {
             return Err(invalid_text());
         }
         Ok(text)
+    }
+}
+
+fn count_breaks(words: impl Iterator<Item = u16>) -> u64 {
+    let mut breaks = 0;
+    let mut previous = 0;
+    for word in words {
+        if word == 13 || word == 10 && previous != 13 {
+            breaks += 1;
+        }
+        previous = word;
+    }
+    breaks
+}
+
+fn normalize_text(text: &str) -> Cow<'_, str> {
+    if text.contains('\r') {
+        Cow::Owned(text.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        Cow::Borrowed(text)
+    }
+}
+
+fn original_offset(text: &str, offset: usize) -> io::Result<usize> {
+    let mut characters = text.char_indices().peekable();
+    let mut position = 0;
+    while let Some((index, character)) = characters.next() {
+        if position == offset {
+            return Ok(index);
+        }
+        position += character.len_utf16();
+        if character == '\r' && characters.peek().is_some_and(|(_, next)| *next == '\n') {
+            characters.next();
+        }
+        if position > offset {
+            break;
+        }
+    }
+    if position == offset {
+        Ok(text.len())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "The text selection is invalid.",
+        ))
+    }
+}
+
+fn search_character(character: char) -> char {
+    if character.is_ascii() {
+        character.to_ascii_lowercase()
+    } else {
+        let mut lowercase = character.to_lowercase();
+        let first = lowercase.next().expect("lowercase character");
+        if lowercase.next().is_none() {
+            first
+        } else {
+            character
+        }
     }
 }
 
@@ -769,6 +1037,35 @@ mod tests {
     }
 
     #[test]
+    fn finds_and_replaces_a_match_across_the_buffer_boundary() {
+        let mut file = tempfile::tempfile().unwrap();
+        let prefix = "header\r\n".to_owned() + &"a".repeat(PAGE_BYTES as usize - 13);
+        file.write_all((prefix.clone() + "CrOsSBoundary\r\nfinal 😀\r\n").as_bytes())
+            .unwrap();
+        let mut pages = TextPages::open(file).unwrap();
+        assert_eq!(pages.page(1).unwrap().first_line, 2);
+        let matched = pages
+            .find("crossboundary", TextPoint::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!((matched.from.page, matched.to.page), (0, 1));
+        assert!(pages
+            .replace_range(matched.from, matched.to, "replacement\r\nsecond line")
+            .unwrap());
+        assert_eq!(pages.page(1).unwrap().first_line, 3);
+        assert!(pages
+            .find("SECOND LINE\nfinal 😀", TextPoint::default())
+            .unwrap()
+            .is_some());
+        let mut output = Vec::new();
+        pages.write_to(&mut output).unwrap();
+        assert_eq!(
+            output,
+            (prefix + "replacement\r\nsecond line\r\nfinal 😀\r\n").as_bytes()
+        );
+    }
+
+    #[test]
     #[ignore = "writes a 2 GiB temporary file"]
     fn reads_the_beginning_middle_and_end_of_a_multi_gigabyte_text_file() {
         let directory = tempfile::tempdir().unwrap();
@@ -793,6 +1090,9 @@ mod tests {
                 .text
                 .starts_with("middle\r\n"));
             assert_eq!(pages.page(pages.page_count() - 1).unwrap().text, "end\r\n");
+            let matching = pages.find("end", TextPoint::default()).unwrap().unwrap();
+            assert_eq!(matching.from.page, pages.page_count() - 1);
+            assert_eq!(pages.page(matching.from.page).unwrap().first_line, 3);
         }
     }
 

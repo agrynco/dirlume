@@ -36,8 +36,9 @@ try {
         if (command === "open_local_text_pages" && args.name === "large.txt") {
           return { id: 71, encoding: "utf8", length: 9 * 1024 * 1024, pageCount: pages.length };
         }
-        if (command === "read_text_page") return { text: pages[args.index],
-          original: { start: args.index * 131072, end: (args.index + 1) * 131072 } };
+        if (command === "read_text_window") return pages.slice(args.start, args.start + args.count).map((text, index) => ({
+          text, firstLine: args.start + index + 1, original: { start: index * 131072, end: (index + 1) * 131072 },
+        }));
         if (command === "read_bytes") return { length: 10, data: Array(10).fill(65) };
         if (command === "installed_fonts") return [];
         if (command === "copy_path") window.copiedText = args.path;
@@ -168,7 +169,6 @@ try {
   await openFile("large.txt");
   await checkTabStop(8);
   await waitMarkers();
-  await button(document, "Next page").click();
   await content.getByText("page two", { exact: false }).first().waitFor();
   await checkTabStop(8);
   await waitMarkers();

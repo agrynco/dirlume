@@ -2,8 +2,8 @@ import { t } from "./i18n";
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import { cursorDocEnd, cursorDocStart, defaultKeymap, history, historyKeymap, redo, redoDepth, selectAll, undo, undoDepth } from "@codemirror/commands";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
-import { Annotation, Compartment, EditorState, Prec, Transaction } from "@codemirror/state";
-import { EditorView, gutter, GutterMarker, highlightActiveLine, highlightWhitespace, keymap, lineNumbers, type Command } from "@codemirror/view";
+import { Annotation, Compartment, EditorState, Prec, Transaction, type ChangeSet } from "@codemirror/state";
+import { drawSelection, EditorView, gutter, GutterMarker, highlightActiveLine, highlightWhitespace, keymap, lineNumbers, type Command } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import type { NamedFile } from "./api";
 import { detectLanguage, languageChoices } from "./syntaxCatalog";
@@ -30,6 +30,8 @@ export type SourceActions = {
   redo: () => void;
   goToStart: () => void;
   goToEnd: () => void;
+  find: (query: string) => boolean;
+  focus: () => void;
   bookmarkLine: () => { line: number; text: string } | undefined;
 };
 const managedCommands: Command[] = [selectAll, cursorDocStart, cursorDocEnd];
@@ -76,7 +78,8 @@ function visibleBookmarkLine(view: EditorView) {
 
 export default function CodeSurface({ file, editing, locked, active, fontSize, readingWidth, value, onChange, indentationShortcuts,
   textTabWidth = defaultTextTabWidth, showTextWhitespace = false,
-  ref, syntaxOverride = "auto", onSyntaxInfo, onSourceStatus, bookmarkLines, onBookmarkLine, bookmarkJump, onBookmarkResult }: {
+  ref, syntaxOverride = "auto", onSyntaxInfo, onSourceStatus, bookmarkLines, onBookmarkLine, bookmarkJump, onBookmarkResult,
+  firstLine = 1, onEditorView, showSearchSelection = false }: {
   file: NamedFile;
   editing: boolean;
   locked: boolean;
@@ -86,7 +89,7 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
   textTabWidth?: number;
   showTextWhitespace?: boolean;
   value: string;
-  onChange: (text: string) => void;
+  onChange: (text: string, changes: ChangeSet) => void;
   indentationShortcuts?: IndentationShortcuts;
   ref?: Ref<SourceActions>;
   syntaxOverride?: string;
@@ -96,15 +99,20 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
   onBookmarkLine?: (line: number, text: string) => void;
   bookmarkJump?: LineBookmarkJump;
   onBookmarkResult?: (result: BookmarkResult) => void;
+  firstLine?: number;
+  onEditorView?: (view: EditorView | null) => void;
+  showSearchSelection?: boolean;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
-  const latest = useRef({ value, onChange, onSourceStatus, onBookmarkLine, onBookmarkResult, indentationShortcuts });
-  latest.current = { value, onChange, onSourceStatus, onBookmarkLine, onBookmarkResult, indentationShortcuts };
+  const latest = useRef({ value, onChange, onSourceStatus, onBookmarkLine, onBookmarkResult, indentationShortcuts, firstLine, onEditorView });
+  latest.current = { value, onChange, onSourceStatus, onBookmarkLine, onBookmarkResult, indentationShortcuts, firstLine, onEditorView };
   const languageSlot = useMemo(() => new Compartment(), []);
   const editSlot = useMemo(() => new Compartment(), []);
   const labelSlot = useMemo(() => new Compartment(), []);
   const bookmarkSlot = useMemo(() => new Compartment(), []);
+  const lineNumberSlot = useMemo(() => new Compartment(), []);
+  const searchSelectionSlot = useMemo(() => new Compartment(), []);
   const whitespaceSlot = useMemo(() => new Compartment(), []);
   const jumped = useRef<number | undefined>(undefined);
   const fileName = file.name;
@@ -122,6 +130,23 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
     redo: () => { if (editor.current) { redo(editor.current); editor.current.focus(); } },
     goToStart: () => { if (editor.current) { cursorDocStart(editor.current); editor.current.focus(); } },
     goToEnd: () => { if (editor.current) { cursorDocEnd(editor.current); editor.current.focus(); } },
+    find: (query) => {
+      const view = editor.current;
+      if (!view || !query) return false;
+      const text = view.state.doc.toString();
+      const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const expression = new RegExp(escaped, "igu");
+      expression.lastIndex = view.state.selection.main.to;
+      const match = expression.exec(text) ?? expression.exec(text);
+      if (!match) return false;
+      const head = match.index + match[0].length;
+      view.dispatch({ selection: { anchor: match.index, head }, effects: EditorView.scrollIntoView(head, { y: "center" }) });
+      return true;
+    },
+    focus: () => {
+      const view = editor.current;
+      if (view) (view.state.readOnly && !view.contentDOM.isContentEditable ? view.scrollDOM : view.contentDOM).focus({ preventScroll: true });
+    },
     bookmarkLine: () => {
       if (!editor.current) return undefined;
       const { number: line, text } = visibleBookmarkLine(editor.current);
@@ -137,7 +162,9 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
       state: EditorState.create({
         doc: latest.current.value,
         extensions: [
-          palette, languageSlot.of([]), editSlot.of([]), labelSlot.of([]), bookmarkSlot.of([]), lineNumbers(),
+          palette, languageSlot.of([]), editSlot.of([]), labelSlot.of([]), bookmarkSlot.of([]),
+          lineNumberSlot.of(lineNumbers({ formatNumber: (line) => String(line + latest.current.firstLine - 1) })),
+          searchSelectionSlot.of([]),
           whitespaceSlot.of([]), EditorView.lineWrapping,
           ...(editing ? [history(), highlightActiveLine(), keymap.of(managed ? defaultKeymap.filter(({ run }) => !run || !managedCommands.includes(run)) :
             [...defaultKeymap, ...historyKeymap]), Prec.highest(EditorView.domEventHandlers({ keydown(event, view) {
@@ -154,7 +181,7 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
           EditorView.updateListener.of((update) => {
             if (editing && update.docChanged && update.transactions.some((transaction) =>
               transaction.docChanged && !transaction.annotation(externalEdit))) {
-              latest.current.onChange(update.state.doc.toString());
+              latest.current.onChange(update.state.doc.toString(), update.changes);
             }
             if (update.selectionSet || update.docChanged) {
               const { doc, selection } = update.state;
@@ -171,8 +198,17 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
     if (!editing) view.scrollDOM.tabIndex = 0;
     jumped.current = undefined;
     editor.current = view;
-    return () => { editor.current = null; view.destroy(); };
-  }, [editing, fileName, languageSlot, editSlot, labelSlot, bookmarkSlot, whitespaceSlot, managed]);
+    latest.current.onEditorView?.(view);
+    return () => { latest.current.onEditorView?.(null); editor.current = null; view.destroy(); };
+  }, [editing, fileName, languageSlot, editSlot, labelSlot, bookmarkSlot, lineNumberSlot, searchSelectionSlot, whitespaceSlot, managed]);
+
+  useEffect(() => {
+    editor.current?.dispatch({ effects: lineNumberSlot.reconfigure(lineNumbers({ formatNumber: (line) => String(line + firstLine - 1) })) });
+  }, [firstLine, lineNumberSlot]);
+
+  useEffect(() => {
+    editor.current?.dispatch({ effects: searchSelectionSlot.reconfigure(showSearchSelection ? drawSelection() : []) });
+  }, [editing, fileName, managed, searchSelectionSlot, showSearchSelection]);
 
   useEffect(() => {
     const view = editor.current;
