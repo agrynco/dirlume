@@ -1,10 +1,11 @@
-import { readRetainedFonts, readSchemes, readSystemScheme, readTheme, type RetainedFonts, type Scheme, type Theme } from "./appearance";
+import { isRetiredTheme, readRetainedFonts, readSchemes, readSystemScheme, readTheme, type RetainedFonts, type Scheme, type Theme } from "./appearance";
 import { migrateSharedViewerZoom, validViewFontSize, viewFontKeys, type ViewFontSizes } from "./viewFonts";
 import { readLanguage, t, type Language } from "./i18n";
 import { reportFrontendError } from "./diagnostics";
 import { isTauri } from "@tauri-apps/api/core";
 import { folderGroups, type FolderGroup } from "./folderShortcuts";
 import { api, windowsClient, type QuickLocation } from "./api";
+import { readRemoteScriptRoutes, type RemoteScriptRoute } from "./remoteScripts";
 import { isPanelMode, panelModeDigits, panelModeIds, panelModeNames, readPanelModes, type PanelModeId, type PanelModes } from "./panelModes";
 
 import { isSortMode, readSortSettings, sortModeIds, sortModes, type SortMode, type SortSettings } from "./fileSort";
@@ -64,6 +65,8 @@ export const commands = {
   downRow: { label: "Next item", key: "ArrowDown" },
   selectUpRow: { label: "Extend selection up", key: "Shift+ArrowUp" },
   selectDownRow: { label: "Extend selection down", key: "Shift+ArrowDown" },
+  selectLeftRow: { label: "Mark range and move left", key: "Shift+ArrowLeft" },
+  selectRightRow: { label: "Mark range and move right", key: "Shift+ArrowRight" },
   firstRow: { label: "First item", key: "Home" },
   lastRow: { label: "Last item", key: "End" },
   leftRow: { label: "Previous page or first item", key: "ArrowLeft" },
@@ -72,6 +75,7 @@ export const commands = {
   pageDown: { label: "Next page", key: "PageDown" },
   mark: { label: "Mark or unmark item", key: "Insert" },
   clearMarks: { label: "Clear marks", key: "Space" },
+  restoreOperationMarks: { label: "Restore operation marks", key: "Ctrl+Shift+M" },
   open: { label: "Open", key: "Enter" },
   openInSystem: { label: "Open in system", key: "Shift+Enter" },
   parent: { label: "Parent folder", key: "" },
@@ -83,9 +87,10 @@ export const commands = {
   attributes: { label: "File attributes", key: "Ctrl+A" },
   quickSearch: { label: "Quick search by name", key: "Alt+Letter" },
   hidden: { label: "Show or hide hidden files", key: "Ctrl+H" },
-  rename: { label: "Rename", key: "F2" },
+  rename: { label: "Rename", key: "" },
   lockingProcesses: { label: "Find locking processes", key: "" },
   processContextMenu: { label: "Open process context menu", key: "Shift+F10" },
+  fileContextMenu: { label: "Open file context menu", key: "Shift+F10" },
   view: { label: "View text or measure folder", key: "F3" },
   quickView: { label: "Quick View", key: "Ctrl+Q" },
   quickViewPrevious: { label: "Quick View: Previous File", key: "Alt+PageUp" },
@@ -93,6 +98,8 @@ export const commands = {
   netboxPreviousPage: { label: "Previous NetBox settings page", key: "Ctrl+PageUp" },
   netboxNextPage: { label: "Next NetBox settings page", key: "Ctrl+PageDown" },
   gitView: { label: "Git View", key: "Ctrl+Shift+G" },
+  gitChanges: { label: "Git Changes", key: "Ctrl+K" },
+  gitChangesDiff: { label: "Show diff in Git Changes", key: "Ctrl+D" },
   gitContextMenu: { label: "Open Git context menu", key: "Shift+F10" },
   environmentVariables: { label: "Environment variables", key: "" },
   analyzeSpace: { label: "Analyze space", key: "Ctrl+Shift+D" },
@@ -104,7 +111,7 @@ export const commands = {
   copy: { label: "Copy", key: "F5" },
   move: { label: "Move", key: "F6" },
   fileOperationHistory: { label: "File operation history", key: "" },
-  userMenu: { label: "Open User Menu", key: "" },
+  userMenu: { label: "Open User Menu", key: "F2" },
   undoFileOperation: { label: "Undo file operation", key: "" },
   redoFileOperation: { label: "Redo file operation", key: "" },
   mkdir: { label: "New folder", key: "F7" },
@@ -162,11 +169,13 @@ export const commands = {
   cancelText: { label: "Exit the viewer or editor", key: "Escape" },
   documentBack: { label: "Markdown back", key: "Alt+ArrowLeft" },
   documentForward: { label: "Markdown forward", key: "Alt+ArrowRight" },
-  documentSearch: { label: "Search rendered Markdown", key: `${documentModifier}+F` },
+  documentSearch: { label: "Search in document", key: `${documentModifier}+F` },
   documentCopy: { label: "Copy document selection", key: `${documentModifier}+C` },
   documentSelectAll: { label: "Select all document text", key: `${documentModifier}+A` },
   documentUndo: { label: "Undo text edit", key: `${documentModifier}+Z` },
   documentRedo: { label: "Redo text edit", key: macDocumentKeys ? "Meta+Shift+Z" : "Ctrl+Y" },
+  documentInsertTab: { label: "Insert tab in Editor", key: "Tab" },
+  documentOutdent: { label: "Outdent lines in Editor", key: "Shift+Tab" },
   documentStart: { label: "Go to start of document", key: macDocumentKeys ? "Meta+ArrowUp" : "Ctrl+Home" },
   documentEnd: { label: "Go to end of document", key: macDocumentKeys ? "Meta+ArrowDown" : "Ctrl+End" },
   bookmarkLine: { label: "Bookmark line", key: `${documentModifier}+Alt+B` },
@@ -178,7 +187,7 @@ export const commands = {
   netboxSources: { label: "Select NetBox in the sources menu", key: "2" },
   smbSources: { label: "Select SMB in the sources menu", key: "3" },
   googleDriveSources: { label: "Select Google Drive in the sources menu", key: "5" },
-  remoteSources: { label: "Select Remote machine in the sources menu", key: "4" },
+  remoteSources: { label: "Open Remote computers in the sources menu", key: "4" },
   collectionsSources: { label: "Select Collections in the sources menu", key: "6" },
   ...driveSourceCommands,
   addNetBoxProfile: { label: "Add NetBox connection", key: "Shift+F4" },
@@ -245,7 +254,8 @@ export function commandScope(command: Command) {
   if (command === "zoomFont") return "wheel";
   if (command === "pasteTerminalText" || command === "copyTerminalText") return "terminal";
   if (command === "processContextMenu") return "processPane";
-  if (command === "gitContextMenu") return "gitPane";
+  if (command === "fileContextMenu") return "filePane";
+  if (command === "gitContextMenu" || command === "gitChangesDiff") return "gitPane";
   if (command.endsWith("Sources")) return "sources";
   if (command === "addNetBoxProfile" || command === "editNetBoxProfile") return "netbox";
   if (command === "netboxPreviousPage" || command === "netboxNextPage") return "netboxEditor";
@@ -269,7 +279,9 @@ export function shortcutScopesOverlap(left: Command, right: Command) {
   if (leftScope === rightScope) return true;
   if (leftScope === "wheel" || rightScope === "wheel") return false;
   if (leftScope === "global" || rightScope === "global") return true;
-  if ([leftScope, rightScope].includes("processPane") && [leftScope, rightScope].includes("main")) return true;
+  if ([left, right].includes("gitChanges") && [leftScope, rightScope].includes("gitPane")) return true;
+  if ([leftScope, rightScope].includes("main") &&
+      [leftScope, rightScope].some((scope) => scope === "processPane" || scope === "filePane")) return true;
   const commands = [left, right];
   if (commands.includes("fileBookmarks") && [leftScope, rightScope].some((scope) => scope === "text" || scope === "viewer")) return true;
   if (commands.includes("open") && [leftScope, rightScope].some((scope) => ["netbox", "smb", "remote", "googleDrive"].includes(scope))) return true;
@@ -343,6 +355,7 @@ export interface Preferences {
   paneViews: { left: "list" | "tree"; right: "list" | "tree" };
   refreshEnvironment: boolean;
   terminalPasteOnRightClick: boolean;
+  remoteScriptRoutes: Record<string, RemoteScriptRoute>;
   provider: Provider;
   kswitcher: string;
   activeShortcutScheme: string | null;
@@ -368,7 +381,7 @@ export const maxMermaidScale = 400;
 export const maxTerminalResizeRows = 50;
 
 export const preferenceKey = "dirlume.preferences.v1";
-export const preferenceBindingVersion = 11;
+export const preferenceBindingVersion = 12;
 const mac = /Mac/i.test(navigator.userAgent);
 const metaKeyLabel = windowsClient ? "Win" : /Linux/i.test(navigator.userAgent) ? "Super" : "Meta";
 export const commandNames = Object.keys(commands) as Command[];
@@ -377,6 +390,7 @@ export const defaultBindings = Object.fromEntries<readonly string[]>(commandName
   const key = mac && command !== "settings" && command !== "nextDocument" && command !== "previousDocument" && command !== "zoomFont" &&
     command !== "expandTerminal" && command !== "collapseTerminal" &&
     command !== "addFolderShortcut" && command !== "pasteTerminalText" && command !== "copyItemNames" && command !== "quickView" &&
+    command !== "gitChanges" && command !== "gitChangesDiff" &&
     !folderGroupCommand(command) && !command.startsWith("sort") && commandScope(command) !== "folderPicker" &&
     commandScope(command) !== "netboxEditor"
     ? commands[command].key.replace(/^Ctrl\+/, "Meta+") : commands[command].key;
@@ -429,6 +443,12 @@ function readBindings(saved: Record<string, unknown> | undefined, version: numbe
   };
   const candidates = commandNames.flatMap((command) => {
     const value = saved?.[command];
+    const isOldRenameDefault = value === "F2" || Array.isArray(value) && value.length === 1 && value[0] === "F2";
+    const isOldMenuDefault = value === "" || Array.isArray(value) && value.length === 0;
+    // Older schemes stored every effective binding, including defaults.
+    if (version < 12 && (command === "rename" && isOldRenameDefault || command === "userMenu" && isOldMenuDefault)) {
+      return defaultBindings[command].map((key) => ({ command, key, configured: false }));
+    }
     if (command === "analyzeSpace" && version < 9 && (value === defaultBindings.analyzeSpace[0] ||
         Array.isArray(value) && value.length === 1 && value[0] === defaultBindings.analyzeSpace[0])) {
       return defaultBindings.analyzeSpace.map((key) => ({ command, key, configured: false }));
@@ -593,6 +613,7 @@ export const preferenceDefinitions: { [K in keyof Preferences]-?: PreferenceDefi
   } },
   refreshEnvironment: { group: "terminal", portable: true, read: (value) => value !== false },
   terminalPasteOnRightClick: { group: "terminal", portable: true, read: (value) => value === true },
+  remoteScriptRoutes: { group: "terminal", portable: false, read: readRemoteScriptRoutes },
   terminalResizeRows: { group: "terminal", portable: true, read: (value) => readInteger(value, 1, maxTerminalResizeRows) ?? 1 },
   viewerContentWidth: { group: "viewer", portable: true, read: (value) => readInteger(value, minViewerContentWidth, maxViewerContentWidth) },
   textTabWidth: { group: "viewer", portable: true, read: (value) => readInteger(value, 1, maxTextTabWidth) ?? defaultTextTabWidth },
@@ -610,6 +631,8 @@ function preferenceValues(value: unknown): PreferenceValues {
 
 export function migratePreferenceValues(value: unknown): PreferenceValues {
   const saved = { ...preferenceValues(value) };
+  if (isRetiredTheme(saved.theme)) saved.theme = "system";
+  if (isRetiredTheme(saved.systemDarkScheme)) saved.systemDarkScheme = "dark";
   const legacyAlignment = readMenuAlignment(saved.menuPosition);
   if (legacyAlignment && !readMenuAlignment(saved.mainMenuAlignment)) saved.mainMenuAlignment = legacyAlignment;
 

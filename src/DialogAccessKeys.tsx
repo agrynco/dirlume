@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 
 import { locale } from "./i18n";
 
 const controls = "input, select, textarea, button, [role='button'], [role='checkbox'], [role='combobox'], [role='radio'], [role='slider'], [role='switch'], [role='tab'], [role='textbox']";
-const unavailable = ":disabled, [aria-disabled='true'], [aria-hidden='true'], [hidden], [inert]";
+const unavailable = ":disabled, [aria-disabled='true'], [aria-hidden='true'], [hidden], [inert], details:not([open]) > :not(summary)";
 
 function labelNodes(node: Node): Text[] {
   if (node instanceof Text) return [node];
@@ -75,6 +75,14 @@ export function useDialogAccessKeys(ref: RefObject<HTMLDialogElement | null>, su
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog || suspended) return;
+    const hideHints = () => { delete dialog.dataset.accessKeysVisible; };
+    const onKeyUp = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Alt" || !event.altKey) hideHints();
+    };
+    const onFocusIn = (event: FocusEvent) => {
+      if (event.target instanceof Element && event.target.closest("dialog") !== dialog) hideHints();
+    };
+    const onVisibility = () => { if (document.hidden) hideHints(); };
     let frame = 0;
     const update = () => {
       frame = 0;
@@ -100,13 +108,22 @@ export function useDialogAccessKeys(ref: RefObject<HTMLDialogElement | null>, su
     update();
     dialog.addEventListener("scroll", schedule, true);
     window.addEventListener("resize", schedule);
+    window.addEventListener("keyup", onKeyUp, true);
+    window.addEventListener("blur", hideHints);
+    document.addEventListener("focusin", onFocusIn);
+    document.addEventListener("visibilitychange", onVisibility);
     document.fonts.addEventListener("loadingdone", schedule);
     return () => {
+      hideHints();
       cancelAnimationFrame(frame);
       resize.disconnect();
       mutations.disconnect();
       dialog.removeEventListener("scroll", schedule, true);
       window.removeEventListener("resize", schedule);
+      window.removeEventListener("keyup", onKeyUp, true);
+      window.removeEventListener("blur", hideHints);
+      document.removeEventListener("focusin", onFocusIn);
+      document.removeEventListener("visibilitychange", onVisibility);
       document.fonts.removeEventListener("loadingdone", schedule);
     };
   }, [ref, suspended]);
@@ -114,7 +131,11 @@ export function useDialogAccessKeys(ref: RefObject<HTMLDialogElement | null>, su
   function handleAccessKey(event: KeyboardEvent<HTMLDialogElement>) {
     if (event.defaultPrevented || event.nativeEvent.isComposing || event.getModifierState("AltGraph") ||
         !event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    if (event.key === "Alt") { event.preventDefault(); return; }
+    if (event.key === "Alt") {
+      event.currentTarget.dataset.accessKeysVisible = "";
+      event.preventDefault();
+      return;
+    }
     const key = event.key.toLocaleLowerCase(locale());
     const physical = /^Key[A-Z]$/.test(event.code) ? event.code.slice(3).toLowerCase() : "";
     const entries = accessKeys(event.currentTarget);

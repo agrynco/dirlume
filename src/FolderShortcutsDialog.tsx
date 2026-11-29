@@ -1,11 +1,12 @@
 import { useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { ArrowDown, ArrowUp, Pencil, Plus, Trash2 } from "lucide-react";
 import { Button } from "./Button";
+import { retiredKSwitcherLan } from "./api";
 import { Dialog } from "./Dialog";
 import { DialogIconButton } from "./DialogActions";
 import { PathField } from "./PathField";
 import { HistoryField } from "./HistoryField";
-import { folderGroups, normalizeFolderPath, sameFolderShortcut, type FolderGroup, type FolderShortcut, type FolderShortcuts } from "./folderShortcuts";
+import { folderGroups, folderShortcutKey, normalizeFolderPath, sameFolderShortcut, type FolderGroup, type FolderShortcut, type FolderShortcuts } from "./folderShortcuts";
 import { countText, t } from "./i18n";
 import { bindingMatches, eventShortcut, showShortcut, type Bindings } from "./preferences";
 
@@ -20,7 +21,6 @@ interface Props {
   screen: FolderShortcutScreen;
   shortcuts: FolderShortcuts;
   currentFolder?: FolderShortcut;
-  bridgeDirectory: string;
   bindings: Bindings;
   onScreen: (screen: FolderShortcutScreen) => void;
   onSave: (shortcuts: FolderShortcuts) => void;
@@ -32,22 +32,21 @@ interface Props {
 export function FolderShortcutsDialog(props: Props) {
   const { screen, shortcuts, onScreen, onSave, onAssigned, onClose } = props;
   if (screen.kind === "groups") {
-    const occupied = folderGroups.filter((group) => shortcuts[group].length > 0);
     return <Dialog title={t("Folder shortcuts")} onClose={onClose} dismissOnOutside>
       <div className="dialog-body command-menu">
-        {occupied.length ? occupied.map((group, index) =>
+        {shortcuts.every((group) => !group.length) && <p>{t("No folder shortcuts saved.")}</p>}
+        {folderGroups.map((group, index) =>
           <Button key={group} type="button" data-initial-focus={index === 0 ? true : undefined}
             onClick={() => onScreen({ kind: "picker", group, selection: 0 })}>
             <span>{t("Group {0}", group)}</span><span>{countText(shortcuts[group].length, "folder")}</span>
-          </Button>
-        ) : <p>{t("No folder shortcuts saved.")}</p>}
+          </Button>)}
       </div>
       <footer className="dialog-footer"><Button type="button" onClick={onClose}>{t("Close")}</Button></footer>
     </Dialog>;
   }
   if (screen.kind === "edit") {
     const cancel = () => screen.returnTo ? onScreen(screen.returnTo) : onClose();
-    return <FolderShortcutEditor group={screen.group} entry={screen.entry} bridgeDirectory={props.bridgeDirectory}
+    return <FolderShortcutEditor group={screen.group} entry={screen.entry}
       onClose={cancel} onSubmit={(entry) => {
         const group = shortcuts[screen.group];
         if (group.some((existing, index) => index !== screen.index && sameFolderShortcut(existing, entry))) {
@@ -69,10 +68,9 @@ export function FolderShortcutsDialog(props: Props) {
   return <FolderShortcutPicker {...props} screen={screen} />;
 }
 
-function FolderShortcutEditor({ group, entry, bridgeDirectory, onSubmit, onClose }: {
+function FolderShortcutEditor({ group, entry, onSubmit, onClose }: {
   group: FolderGroup;
   entry: FolderShortcut;
-  bridgeDirectory: string;
   onSubmit: (entry: FolderShortcut) => string | void;
   onClose: () => void;
 }) {
@@ -85,7 +83,7 @@ function FolderShortcutEditor({ group, entry, bridgeDirectory, onSubmit, onClose
 
   function save(event: FormEvent) {
     event.preventDefault();
-    const normalized = normalizeFolderPath(path, !!entry.peer, !!entry.remote);
+    const normalized = entry.location ? entry.path : normalizeFolderPath(path, !!entry.peer, !!entry.remote);
     if (!normalized) {
       setError(t("Enter an absolute folder path on the original computer."));
       return;
@@ -102,11 +100,10 @@ function FolderShortcutEditor({ group, entry, bridgeDirectory, onSubmit, onClose
             maxLength={255} value={title} onValueChange={setTitle} />
         </label>
         <label className="field" htmlFor={id}>{pathLabel}</label>
-        {entry.remote ? <HistoryField id={id} historyKey={"folder-shortcut-path." + entry.remote.id}
+        {entry.location ? <input id={id} value={path} readOnly /> : entry.remote ? <HistoryField id={id} historyKey={"folder-shortcut-path." + entry.remote.id}
           spellCheck={false} value={path} onValueChange={setPath} required /> :
           <PathField id={id} historyKey="folder-shortcut-path" label={pathLabel}
-            value={path} onChange={setPath} browse={entry.peer ? undefined : "folder"}
-            kswitcher={entry.peer ? { directory: bridgeDirectory, peer: entry.peer.id } : undefined} required />}
+            value={path} onChange={setPath} browse="folder" required />}
         {error && <p className="dialog-error" role="alert">{error}</p>}
       </div>
       <footer className="dialog-footer">
@@ -124,7 +121,12 @@ function FolderShortcutPicker({ screen, shortcuts, currentFolder, bindings, onSc
   const list = useRef<HTMLDivElement>(null);
   const id = useId();
   const [error, setError] = useState("");
-  const select = (index: number) => onScreen({ ...screen, selection: index });
+  const select = (index: number) => { setError(""); onScreen({ ...screen, selection: index }); };
+
+  function open(entry: FolderShortcut) {
+    if (entry.peer) setError(t(retiredKSwitcherLan));
+    else onOpen(entry);
+  }
 
   useLayoutEffect(() => {
     document.getElementById(`${id}-${selection}`)?.scrollIntoView({ block: "nearest" });
@@ -156,7 +158,7 @@ function FolderShortcutPicker({ screen, shortcuts, currentFolder, bindings, onSc
     { command: "pickerAddFolder", label: "Add", icon: Plus, disabled: !currentFolder, run: () => {
       if (currentFolder) onScreen({ kind: "edit", group, entry: currentFolder, returnTo: screen });
     } },
-    { command: "pickerEditFolder", label: "Edit", icon: Pencil, disabled: !entries[selection], run: () => {
+    { command: "pickerEditFolder", label: "Edit", icon: Pencil, disabled: !entries[selection] || !!entries[selection].peer, run: () => {
       onScreen({ kind: "edit", group, entry: entries[selection], index: selection, returnTo: screen });
     } },
     { command: "pickerRemoveFolder", label: "Remove", icon: Trash2, disabled: !entries[selection], run: () => {
@@ -176,7 +178,7 @@ function FolderShortcutPicker({ screen, shortcuts, currentFolder, bindings, onSc
     } else if (event.target !== list.current) return;
     else if (shortcut === "Enter") {
       event.preventDefault();
-      if (entries[selection]) onOpen(entries[selection]);
+      if (entries[selection]) open(entries[selection]);
     } else if (["ArrowUp", "ArrowDown", "Home", "End"].includes(shortcut)) {
       event.preventDefault();
       if (shortcut === "Home") select(0);
@@ -193,13 +195,14 @@ function FolderShortcutPicker({ screen, shortcuts, currentFolder, bindings, onSc
         {entries.map((entry, index) => {
           const host = entry.remote?.name ?? entry.peer?.name;
           const path = host ? host + " · " + entry.path : entry.path;
-          const key = [entry.remote?.kind, entry.remote?.id ?? entry.peer?.id, entry.path].join(":");
+          const key = folderShortcutKey(entry);
           return <div key={key} id={`${id}-${index}`} role="option"
             className="folder-shortcut-row" aria-selected={index === selection} data-tooltip={path}
             onClick={() => { select(index); list.current?.focus({ preventScroll: true }); }}
-            onDoubleClick={() => onOpen(entry)}>
+            onDoubleClick={() => open(entry)}>
             <span>{entry.title || path}</span>
             {entry.title && <small>{path}</small>}
+            {entry.peer && <small>{t("KSwitcher LAN (retired)")}</small>}
           </div>;
         })}
       </div>

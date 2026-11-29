@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { openMainMenu } from "./menu-header-smoke.mjs";
+import { verifyFindResultsContext } from "./find-results-context-smoke.mjs";
+import { pickSource, sourcePicker } from "./pane-source-smoke-helpers.mjs";
 
 const markModifier = process.platform === "darwin" ? "Meta" : "Control";
 const browser = await chromium.launch({ channel: "chrome" });
@@ -73,6 +75,7 @@ try {
             counts.completed++;
             args.onProgress.onmessage({ phase: "removing", progress: { path: first.join("/"),
               currentTotal: 1, currentProcessed: 1, counts }, selection });
+            args.onProgress.onmessage({ phase: "removed", segments: first });
             await new Promise((done) => { fixture.cancel = done; });
             counts.unprocessed = paths.length - 1;
             cancelled = true;
@@ -103,7 +106,7 @@ try {
   const button = (scope, name) => scope.getByRole("button", { name, exact: true });
   const dialog = (name) => page.getByRole("dialog", { name, exact: true });
   const calls = (command) => page.evaluate((name) => window.searchFixture.calls.filter(([command]) => command === name), command);
-  const search = async (side = "left") => {
+  const findResults = async (side) => {
     const pane = side === "left" ? left : right;
     await list(side).locator('[data-tooltip="one"]').click();
     await pane.and(page.locator(".active")).waitFor();
@@ -111,7 +114,14 @@ try {
     const find = dialog("Find files");
     await find.getByRole("textbox", { name: "File mask" }).fill("*.mp4");
     await button(find, "Search").click();
+    await button(find, "Show in panel").waitFor();
+    return find;
+  };
+  const search = async (side = "left", checkContext = false) => {
+    const find = await findResults(side);
+    if (checkContext) await verifyFindResultsContext(find);
     await button(find, "Show in panel").click();
+    const pane = side === "left" ? left : right;
     await pane.getByRole("heading", { name: "Search results", exact: true }).waitFor();
   };
   const one = "one/demo.mp4";
@@ -132,8 +142,14 @@ try {
 
   await page.goto("http://dirlume.test/");
   await button(right, "Locations for right pane").click();
-  await right.getByRole("button", { name: /^Downloads/ }).click();
-  await search();
+  await pickSource(sourcePicker(page, "right"), "Downloads");
+  await search("left", true);
+  await row(one).click();
+  await list().press("Shift+F10");
+  const itemMenu = page.getByRole("menu").filter({ has: page.getByRole("menuitem", { name: "View", exact: true }) });
+  await itemMenu.waitFor();
+  await page.keyboard.press("Escape");
+  await itemMenu.waitFor({ state: "hidden" });
   await mark(one);
   await mark(two);
   await list().press("F5");
@@ -142,12 +158,19 @@ try {
   await expectCompactLabel(copy.getByRole("combobox", { name: "Access rights" }));
   await expectCompactLabel(copy.getByRole("combobox", { name: "Existing files" }));
   await button(copy, "Copy").click();
-  await button(dialog("File already exists"), "Skip").click();
+  const skip = button(dialog("File already exists"), "Skip");
+  await skip.waitFor();
+  await row(one).and(list().locator(":not(.marked)")).waitFor();
+  assert.equal(await row(two).evaluate((element) => element.classList.contains("marked")), true);
+  await skip.click();
   await button(dialog("Transfer complete"), "Done").click();
   assert.deepEqual((await calls("transfer_item")).map(([, dir, name]) => [dir, name]),
     [["/fixture/one", "demo.mp4"], ["/fixture/two", "demo.mp4"]]);
   await row(one).waitFor();
   await row(two).waitFor();
+  await list().press("Control+Shift+m");
+  await row(one).and(list().locator(".marked")).waitFor();
+  await row(two).and(list().locator(".marked")).waitFor();
 
   await page.evaluate(() => {
     window.searchFixture.files["/destination"] = [];
@@ -160,7 +183,12 @@ try {
   await button(move, "Move").and(focused).waitFor();
   const policy = move.getByRole("combobox", { name: "Existing files" });
   await expectCompactLabel(policy);
+  const accessKeys = move.locator(".dialog-access-keys");
+  await accessKeys.waitFor({ state: "hidden" });
+  await page.keyboard.down("Alt");
   for (const key of ["e", "c", "m"]) await move.locator(`.dialog-access-keys [data-access-key="${key}"]`).waitFor();
+  await page.keyboard.up("Alt");
+  await accessKeys.waitFor({ state: "hidden" });
   await page.keyboard.press("Alt+e");
   await policy.and(focused).waitFor();
   await page.keyboard.press("Alt+c");
@@ -174,6 +202,8 @@ try {
   await row(two).waitFor();
   await row(keep).waitFor();
   await button(stopped, "Cancel").click();
+  await list().press("Control+Shift+m");
+  assert.deepEqual(await list().locator(".marked").evaluateAll((rows) => rows.map((row) => row.dataset.tooltip)), [two]);
   await row(two).click();
   await list().press("F8");
   const trash = dialog("Move to Trash");
@@ -213,10 +243,15 @@ try {
   await row("one/new.mp4").waitFor();
   await list().press("Shift+Delete");
   await button(permanent, "Delete permanently").click();
+  await row("one/new.mp4").and(list().locator(":not(.marked)")).waitFor();
+  await row(two).and(list().locator(".marked")).waitFor();
   await button(dialog("Deletion progress"), "Cancel deletion").click();
   await button(dialog("Deletion cancelled"), "Done").click();
   await removeRow("one/new.mp4");
   await row(two).waitFor();
+  await list().press("Space");
+  await list().press("Control+Shift+m");
+  await row(two).and(list().locator(".marked")).waitFor();
   assert.deepEqual(await calls("delete_selection"), [
     ["delete_selection", "/fixture", [["two", "demo.mp4"]], false],
     ["delete_selection", "/fixture", [["one", "new.mp4"], ["two", "demo.mp4"]], true],
@@ -246,7 +281,7 @@ try {
   for (const mode of ["custom", "disabled"]) {
     await page.goto(`http://dirlume.test/?shortcuts=${mode}`);
     await button(right, "Locations for right pane").click();
-    await right.getByRole("button", { name: /^Home/ }).click();
+    await pickSource(sourcePicker(page, "right"), "Home");
     await search("right");
     await search();
     await row(one).click();
@@ -266,7 +301,23 @@ try {
         count, before);
     } else assert.equal((await calls("list_directory")).length, before);
   }
-  console.log("Verified Search results copy, partial move, Trash failure, permanent deletion cancellation, and configurable refresh.");
+  for (const open of ["Enter", "double-click", "Go to file"]) {
+    await page.goto("http://dirlume.test/");
+    const find = await findResults("left");
+    const results = find.getByRole("listbox", { name: "Search results", exact: true });
+    await results.selectOption(two);
+    if (open === "Enter") await results.press("Enter");
+    else if (open === "double-click") {
+      const box = await results.getByRole("option", { name: two, exact: true }).boundingBox();
+      assert.ok(box);
+      await page.mouse.dblclick(box.x + 10, box.y + box.height / 2);
+    } else await button(find, open).click();
+    await find.waitFor({ state: "hidden" });
+    await row("demo.mp4").and(list().locator("[data-current=true]")).waitFor();
+    assert.equal(await page.locator("#left-path").getAttribute("data-path"), "/fixture/two");
+  }
+  console.log("Verified Find files result context-menu suppression and preserved dialog and file-pane navigation.");
+  console.log("Verified Search results copy, partial move, Trash failure, cancellation, operation marks, and configurable refresh.");
 } finally {
   await browser.close();
 }

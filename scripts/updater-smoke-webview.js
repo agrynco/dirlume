@@ -156,9 +156,12 @@ async ({ upgraded, reject, portable, replacementFailure, checkClipboard, checkSc
       key, bubbles: true, cancelable: true, ...modifiers,
     }));
     const pane = await waitFor("the left file pane", () => document.querySelector('#left-files[aria-busy="false"]'));
-    const breadcrumbs = await waitFor("the left path breadcrumbs", () => document.querySelector('#left-path .address-breadcrumbs[data-editable="true"]'));
-    breadcrumbs.click();
-    const address = await waitFor("the editable left path", () => document.querySelector("input#left-address"));
+    const address = await waitFor("the editable left path", () => {
+      const field = document.querySelector("input#left-address");
+      if (field) return field;
+      document.querySelector('#left-path .address-breadcrumbs[data-editable="true"]')?.click();
+      return null;
+    });
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(address, fixtureDirectory);
     address.dispatchEvent(new Event("input", { bubbles: true }));
     await new Promise(requestAnimationFrame);
@@ -316,8 +319,18 @@ async ({ upgraded, reject, portable, replacementFailure, checkClipboard, checkSc
       await checkTooltip(refresh, "Refresh folder");
       const locations = document.querySelector("#left-pane .location-trigger");
       locations.click();
-      const netbox = await waitFor("the NetBox location shortcut", () => [...document.querySelectorAll("#left-pane .location-source-group button")]
-        .find((button) => button.dataset.tooltipShortcut === "2" && button.dataset.tooltipAction === "NetBox"));
+      let previousPage;
+      const netbox = await waitFor("the NetBox location shortcut", () => {
+        const picker = document.querySelector("#left-pane .location-popup");
+        const shortcut = picker?.querySelector('button[data-tooltip-shortcut="2"][data-tooltip-action="NetBox"]');
+        if (shortcut) return shortcut;
+        const page = picker?.querySelector(".source-pages [aria-live]")?.textContent;
+        const next = picker?.querySelector('.source-pages button[aria-label="Next page"]:enabled');
+        if (next && page && page !== previousPage) {
+          previousPage = page;
+          next.click();
+        }
+      });
       await checkTooltip(netbox);
       locations.click();
       await checkHeaderMenus();

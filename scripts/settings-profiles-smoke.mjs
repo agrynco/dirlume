@@ -73,6 +73,39 @@ async function testProfiles(browser, userAgent) {
     const leftLocation = await path("left");
 
     await open();
+    const accessKeys = options.locator(".dialog-access-keys");
+    await accessKeys.waitFor({ state: "attached" });
+    assert.equal(await accessKeys.isVisible(), false);
+    await page.keyboard.down("Alt");
+    await accessKeys.locator("[data-access-key]").first().waitFor();
+    await page.keyboard.up("Alt");
+    await accessKeys.waitFor({ state: "hidden" });
+
+    await page.keyboard.down("Alt");
+    await accessKeys.waitFor();
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await accessKeys.waitFor({ state: "hidden" });
+    await page.keyboard.up("Alt");
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    assert.equal(await accessKeys.isVisible(), false);
+
+    await options.evaluate((dialog) => {
+      for (let index = 0; index < 2; index++) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = "Q";
+        button.dataset.fixtureAccessKey = "";
+        dialog.querySelector(".dialog-footer").append(button);
+      }
+    });
+    const repeatedKey = options.locator("[data-fixture-access-key]");
+    await repeatedKey.first().focus();
+    await page.keyboard.press("Alt+q");
+    await repeatedKey.last().and(page.locator(":focus")).waitFor();
+    await page.keyboard.press("Alt+q");
+    await repeatedKey.first().and(page.locator(":focus")).waitFor();
+    await repeatedKey.evaluateAll((controls) => controls.forEach((control) => control.remove()));
+
     const query = options.getByRole("searchbox", { name: "Search settings", exact: true });
     await query.fill("Far Manager");
     await query.press("Enter");
@@ -146,6 +179,7 @@ async function testProfiles(browser, userAgent) {
     assert.deepEqual(prefs.selectedPanelModes, { left: "full", right: "full" });
     assert.ok(prefs.profileBindings.rename.includes("Shift+F6"));
     assert.ok(prefs.profileBindings.folderShortcuts.includes("Ctrl+D"));
+    assert.ok(prefs.profileBindings.gitChangesDiff.includes("Ctrl+D"));
     assert.deepEqual(prefs.settingsProfiles.find(({ name }) => name === "Before switching").values.bindings.clearMarks, []);
 
     await openProfiles();
@@ -162,7 +196,7 @@ async function testProfiles(browser, userAgent) {
     await page.evaluate((key) => {
       const prefs = JSON.parse(localStorage.getItem(key));
       prefs.activeSettingsProfile = "missing";
-      prefs.settingsProfiles[0].values.theme = "slate";
+      prefs.settingsProfiles[0].values.theme = "midnight";
       prefs.settingsProfiles[0].values.colorSchemeId = "missing-color";
       localStorage.setItem(key, JSON.stringify(prefs));
     }, storageKey);
@@ -172,9 +206,9 @@ async function testProfiles(browser, userAgent) {
     await openProfiles();
     await choose("Before switching");
     await button(switchDialog, "Discard and switch").click();
-    await options.getByText("The saved color scheme is missing. The profile uses Slate.", { exact: true }).waitFor();
+    await options.getByText("The saved color scheme is missing. The profile uses Midnight blue.", { exact: true }).waitFor();
     await done();
-    await waitTheme("slate");
+    await waitTheme("midnight");
     assert.deepEqual((await preferences()).profileBindings.clearMarks, []);
   } finally {
     await page.close();

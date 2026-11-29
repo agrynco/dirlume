@@ -1,0 +1,9 @@
+{
+  "version": "0.1.47",
+  "highlights": [
+    "Press Shift+Left or Shift+Right to toggle the current file or folder's mark and move like the corresponding arrow. Both shortcuts are configurable.",
+    "Copy, Move, Trash, and Delete clear each item's mark when it finishes. Press Ctrl+Shift+M in the source view to restore the original marks on items still present.",
+    "Find files keeps its result list free of the web view's context menu. Use Show in panel for file actions.",
+    "Aurora, Graphite, and Slate are retired. Saved selections switch to System, and custom schemes keep their overrides on the Dark base."
+  ]
+}

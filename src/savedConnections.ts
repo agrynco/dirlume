@@ -3,6 +3,8 @@ import { t } from "./i18n";
 
 type SmbProfile = Extract<SavedConnection, { kind: "smb" }>;
 type RemoteProfile = Extract<SavedConnection, { kind: "server" | "kswitcher" }>;
+type ServerProfile = Extract<SavedConnection, { kind: "server" }>;
+type LegacyDesktopPairing = ServerProfile & { lan: true };
 const smbKey = "dirlume.smb-locations";
 const remoteKey = "dirlume.remote-connections";
 
@@ -30,8 +32,36 @@ export function readRemoteProfiles(): RemoteProfile[] {
   return readItems(remoteKey).filter((value): value is RemoteProfile => {
     const item = value as Partial<RemoteProfile> | null;
     return typeof item?.id === "string" && typeof item.label === "string" &&
-      (item.kind === "server" ? typeof item.credential === "string" : item.kind === "kswitcher" && typeof item.peer === "string");
+      (item.kind === "server" ? typeof item.credential === "string" && !isLegacyDesktopPairing(item) :
+        item.kind === "kswitcher" && typeof item.peer === "string");
   });
+}
+
+function isLegacyDesktopPairing(value: unknown): value is LegacyDesktopPairing {
+  const profile = value as Partial<LegacyDesktopPairing> | null;
+  return profile?.kind === "server" && profile.lan === true && typeof profile.credential === "string";
+}
+
+function writeRemoteProfiles(profiles: RemoteProfile[]) {
+  const pending = readItems(remoteKey).filter(isLegacyDesktopPairing);
+  localStorage.setItem(remoteKey, JSON.stringify([...profiles, ...pending]));
+}
+
+export async function retireLegacyDesktopPairings() {
+  const credentials = new Set(readItems(remoteKey).filter(isLegacyDesktopPairing).map(({ credential }) => credential));
+  if (!credentials.size) return;
+  const active = new Set(readRemoteProfiles().flatMap((profile) => profile.kind === "server" ? [profile.credential] : []));
+  const removed = new Set<string>();
+  await Promise.all([...credentials].map(async (credential) => {
+    try {
+      if (!active.has(credential)) await api.removeServerInvitation(credential);
+      removed.add(credential);
+    } catch { /* Keep a failed deletion hidden and retry the next time Dirlume starts. */ }
+  }));
+  if (removed.size) {
+    const profiles = readItems(remoteKey).filter((profile) => !isLegacyDesktopPairing(profile) || !removed.has(profile.credential));
+    localStorage.setItem(remoteKey, JSON.stringify(profiles));
+  }
 }
 
 export function saveSmbLocation(label: string, path: string, existing?: SmbProfile) {
@@ -65,27 +95,20 @@ function unixSmbAddress(path: string) {
   } catch { return undefined; }
 }
 
-export async function saveRemoteConnection(label: string, provider: "server" | "kswitcher", value: string,
-  existing?: RemoteProfile, lan = existing?.kind === "server" && existing.lan === true) {
+export async function saveServerConnection(label: string, value: string, existing?: ServerProfile) {
   const id = existing?.id ?? connectionId();
-  const previous = existing?.kind === "server" ? existing.credential : undefined;
-  const replacement = provider === "server" && value ? await api.saveServerInvitation(value) : undefined;
+  const previous = existing?.credential;
+  const replacement = value ? await api.saveServerInvitation(value) : undefined;
   try {
-    let profile: RemoteProfile;
-    if (provider === "kswitcher") {
-      if (!value) throw new Error(t("Choose a paired machine."));
-      profile = { kind: provider, id, label, peer: value };
-    } else {
-      const credential = replacement ?? previous;
-      if (!credential) throw new Error(t("Enter a valid Dirlume server invitation."));
-      profile = { kind: provider, id, label, credential, ...(lan ? { lan } : {}) };
-    }
-    localStorage.setItem(remoteKey, JSON.stringify([...readRemoteProfiles().filter((item) => item.id !== id), profile]));
+    const credential = replacement ?? previous;
+    if (!credential) throw new Error(t("Enter a valid Dirlume server invitation."));
+    const profile: ServerProfile = { kind: "server", id, label, credential };
+    writeRemoteProfiles([...readRemoteProfiles().filter((item) => item.id !== id), profile]);
   } catch (error) {
     if (replacement) void api.removeServerInvitation(replacement).catch(() => {});
     throw error;
   }
-  if (previous && (replacement || provider === "kswitcher")) void api.removeServerInvitation(previous).catch(() => {});
+  if (previous && replacement) void api.removeServerInvitation(previous).catch(() => {});
   return id;
 }
 
@@ -96,7 +119,7 @@ export async function removeSavedConnection(profile: SavedConnection) {
   else if (profile.kind === "smb") {
     localStorage.setItem(smbKey, JSON.stringify(readSmbLocations().filter(({ id }) => id !== profile.id)));
   } else {
-    localStorage.setItem(remoteKey, JSON.stringify(readRemoteProfiles().filter(({ id }) => id !== profile.id)));
+    writeRemoteProfiles(readRemoteProfiles().filter(({ id }) => id !== profile.id));
     if (profile.kind === "server") void api.removeServerInvitation(profile.credential).catch(() => {});
   }
 }
@@ -116,7 +139,7 @@ export async function connectionEntries(source: ConnectionSource): Promise<Entry
       profiles = readSmbLocations();
       break;
     case "remote":
-      profiles = readRemoteProfiles();
+      profiles = readRemoteProfiles().filter((profile) => profile.kind === "server");
       break;
   }
   // Pane selection and row identity use names. Preserve both rows when saved labels collide.

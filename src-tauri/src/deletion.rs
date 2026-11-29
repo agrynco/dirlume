@@ -159,6 +159,9 @@ pub(crate) enum Event {
         selection: Selection,
         progress: Progress,
     },
+    Removed {
+        segments: Vec<String>,
+    },
     Locked {
         token: u64,
         path: String,
@@ -571,12 +574,17 @@ fn run(
             checked_metadata(base, &root).is_err_and(|error| error.kind() == ErrorKind::NotFound)
         });
         if let Some(relative) = removed {
-            removed_paths.push(
-                relative
-                    .iter()
-                    .map(|segment| segment.to_string_lossy().into_owned())
-                    .collect(),
+            let segments: Vec<String> = relative
+                .iter()
+                .map(|segment| segment.to_string_lossy().into_owned())
+                .collect();
+            batch.reporter.send(
+                Event::Removed {
+                    segments: segments.clone(),
+                },
+                true,
             );
+            removed_paths.push(segments);
         }
     }
     batch.counts.unprocessed = total.saturating_sub(batch.counts.processed());
@@ -716,20 +724,25 @@ mod tests {
             fs::write(item, []).unwrap();
         }
         let job = Job::default();
+        let mut reported = Vec::new();
         let result = run(
             &base,
             vec![first.clone(), second.clone()],
             true,
             &job,
             |event| {
-                if matches!(event, Event::Removing { progress, .. } if progress.counts.completed == 1)
-                {
-                    job.cancel();
+                match event {
+                    Event::Removing { progress, .. } if progress.counts.completed == 1 => {
+                        job.cancel();
+                    }
+                    Event::Removed { segments } => reported.push(segments),
+                    _ => {}
                 }
                 true
             },
         );
         assert_eq!(result.removed_paths, vec![vec!["one", "demo.mp4"]]);
+        assert_eq!(reported, result.removed_paths);
         assert_eq!(result.counts.unprocessed, 1);
         assert!(result.cancelled && !first.exists() && second.exists());
     }

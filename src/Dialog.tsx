@@ -46,11 +46,12 @@ export function saveDialogSize(key: string, size: Dimensions) {
   try { localStorage.setItem(sizePrefix + key, JSON.stringify(size)); } catch { /* The current size still applies. */ }
 }
 
-export function Dialog({ title, children, footer, onClose, onKeyDown, onKeyDownCapture,
+export function Dialog({ title, children, footer, headingActions, onClose, onKeyDown, onKeyDownCapture,
   wide = false, resizeKey, dismissOnOutside = false, standalone = false, modeless = false, suspended = false, tone, font, fontZoom, helpTopic, contextHelp = false }: {
   title: string;
   children: ReactNode;
   footer?: ReactNode;
+  headingActions?: ReactNode;
   onClose?: () => void;
   onKeyDown?: KeyboardEventHandler<HTMLDialogElement>;
   onKeyDownCapture?: KeyboardEventHandler<HTMLDialogElement>;
@@ -84,14 +85,17 @@ export function Dialog({ title, children, footer, onClose, onKeyDown, onKeyDownC
         return;
       }
       const afterClose = document.activeElement;
+      const availableOpener = () => focused instanceof HTMLElement && focused.isConnected && focused.getClientRects().length &&
+        !focused.closest("[inert], [hidden], :disabled") ? focused : null;
+      const hadOpener = availableOpener() !== null;
       requestAnimationFrame(() => {
         if (document.querySelector("dialog[data-context-help]")) return;
-        const opener = focused instanceof HTMLElement && focused.isConnected && focused.getClientRects().length &&
-          !focused.closest("[inert], [hidden], :disabled") ? focused : null;
+        const opener = availableOpener();
         const scope = container?.isConnected ? container : null;
         const fallback = opener ? null : scope?.querySelector<HTMLElement>("[data-help-return]");
         const active = document.activeElement;
-        if (!fallback && active !== afterClose && active !== document.body && active?.isConnected) return;
+        // When the opener survived closing Help, a subsequent action can intentionally move focus.
+        if ((hadOpener || !fallback) && active !== afterClose && active !== document.body && active?.isConnected) return;
         const target = opener ?? fallback ?? scope?.querySelector<HTMLElement>("[tabindex=\"0\"], button:enabled");
         target?.focus({ preventScroll: true });
       });
@@ -210,6 +214,7 @@ export function Dialog({ title, children, footer, onClose, onKeyDown, onKeyDownC
       onCancel={(event) => { event.preventDefault(); event.stopPropagation(); onClose?.(); }}>
       <header className="dialog-heading">
         <h2 id={heading}>{title}</h2>
+        {headingActions && <div className="dialog-heading-actions">{headingActions}</div>}
         {onClose && !standalone && <Button type="button" className="icon-button" aria-label={t("Close dialog")} onClick={onClose}><X /></Button>}
       </header>
       {children}

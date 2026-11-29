@@ -89,7 +89,8 @@ jobs:
     if: needs.version.outputs.product-version != ''
     needs: version
     runs-on: ${{ fromJSON('{"windows-x64":"windows-2025","linux-x64":"ubuntu-22.04","macos-arm64":"macos-15","macos-x64":"macos-15-intel"}')[matrix.platform] }}
-    timeout-minutes: ${{ matrix.platform == 'macos-x64' && 60 || 45 }}
+    # Intel macOS can exceed an hour when Rust compiles all three profiles from scratch.
+    timeout-minutes: ${{ matrix.platform == 'linux-x64' && 45 || matrix.platform == 'macos-x64' && 90 || 60 }}
     env:
       DIRLUME_PRODUCT_VERSION: ${{ needs.version.outputs.product-version }}
       DIRLUME_BUILD_NUMBER: ${{ needs.version.outputs.build-number }}
@@ -147,6 +148,9 @@ jobs:
       - name: Verify settings profiles
         if: github.event.action != 'closed'
         run: node scripts/settings-profiles-smoke.mjs
+      - name: Verify LAN number matching dialogs
+        if: github.event.action != 'closed'
+        run: node scripts/lan-pairing-smoke.mjs
       - name: Verify the optional status bar
         if: github.event.action != 'closed'
         run: node scripts/status-bar-smoke.mjs
@@ -186,6 +190,12 @@ jobs:
       - name: Verify main menu visibility and shortcuts
         if: github.event.action != 'closed'
         run: node scripts/menu-header-smoke.mjs
+      - name: Verify opening, editing, and running commands from User Menu
+        if: github.event.action != 'closed' && runner.os != 'macOS'
+        run: node scripts/user-menu-smoke.mjs
+      - name: Verify searchable, editable multiline command history
+        if: github.event.action != 'closed' && runner.os != 'macOS'
+        run: node scripts/command-history-smoke.mjs
       - name: Verify the About and title-bar donation buttons
         if: github.event.action != 'closed'
         run: node scripts/about-donation-smoke.mjs
@@ -198,6 +208,9 @@ jobs:
       - name: Verify command line paths from parent and file rows
         if: github.event.action != 'closed'
         run: node scripts/command-parent-path-smoke.mjs
+      - name: Verify opening executable Linux scripts in the embedded terminal
+        if: github.event.action != 'closed' && runner.os == 'Linux'
+        run: node scripts/local-shell-script-smoke.mjs
       - name: Verify SSH pane refresh after uploads and with shortcuts
         if: github.event.action != 'closed'
         shell: bash
@@ -232,6 +245,9 @@ jobs:
       - name: Verify Git View
         if: github.event.action != 'closed'
         run: node scripts/git-view-smoke.mjs
+      - name: Verify Git status and comparisons in file panes
+        if: github.event.action != 'closed'
+        run: node scripts/git-pane-status-smoke.mjs
       - name: Verify environment variable panes and copy review
         if: github.event.action != 'closed'
         run: node scripts/environment-panes-smoke.mjs
@@ -326,11 +342,14 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ runner.os == 'Windows' && needs.version.outputs.publish == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ runner.os == 'Windows' && needs.version.outputs.publish == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
         run: node scripts/package.mjs collect "${{ matrix.platform }}"
-      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      - name: Upload packages for publication
+        if: needs.version.outputs.publish == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: dirlume-${{ needs.version.outputs.product-version }}-build.${{ needs.version.outputs.build-number }}-${{ matrix.platform }}
           path: release/*
           if-no-files-found: error
+          retention-days: 1
           overwrite: true
 
   release:

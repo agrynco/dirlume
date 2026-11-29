@@ -10,12 +10,12 @@ import { bindingMatches, eventShortcut } from "./preferences";
 function recentSource(location: RecentLocation) {
   if (location.kind === "local") return t("Local file system");
   const type = location.kind === "server" ? t("Dirlume server") :
-    location.kind === "kswitcher" ? "KSwitcher LAN" : location.kind.toUpperCase();
+    location.kind === "kswitcher" ? t("KSwitcher LAN (retired)") : location.kind.toUpperCase();
   return location.source ? type + " · " + location.source : type;
 }
 
 export function RecentLocationsPane({ side, active, locations, sourceMenu, error, loading, onFocus,
-  onClose, onOpen, onRemove, onClear, onEdit, copyBindings, onCollect }: {
+  onClose, onOpen, onRemove, onClear, onEdit, copyBindings, onCollect, onSelection }: {
   side: Side;
   active: boolean;
   locations: readonly RecentLocation[];
@@ -30,6 +30,7 @@ export function RecentLocationsPane({ side, active, locations, sourceMenu, error
   onEdit: (location: RecentLocation) => void;
   copyBindings: readonly string[];
   onCollect?: (location: RecentLocation) => void;
+  onSelection: (location: RecentLocation | undefined) => void;
 }) {
   const [filter, setFilter] = useState("");
   const [selectedKey, setSelectedKey] = useState("");
@@ -44,12 +45,13 @@ export function RecentLocationsPane({ side, active, locations, sourceMenu, error
   });
   const selected = Math.max(0, visible.findIndex((location) => recentLocationKey(location) === selectedKey));
   const current = visible[selected];
+  useLayoutEffect(() => { onSelection(current); }, [current, onSelection]);
   const rowId = (index: number) => side + "-recent-location-" + index;
   function openCurrent() {
     if (current && !loading) onOpen(current);
   }
   function navigate(event: KeyboardEvent, inFilter = false) {
-    if (!inFilter && current && !loading && onCollect && !event.nativeEvent.isComposing &&
+    if (!inFilter && current && current.kind !== "kswitcher" && !loading && onCollect && !event.nativeEvent.isComposing &&
         bindingMatches(copyBindings, eventShortcut(event))) {
       event.preventDefault();
       if (!event.repeat) onCollect(current);
@@ -108,7 +110,8 @@ export function RecentLocationsPane({ side, active, locations, sourceMenu, error
     {error && <div className="pane-error"><span role="alert">{errorText(error)}</span></div>}
     <footer className="recent-actions">
       <Button disabled={!current || loading} onClick={openCurrent}>{t("Open folder")}</Button>
-      {onCollect && <Button disabled={!current || loading} onClick={() => { if (current) onCollect(current); }}>{t("Add to collection")}</Button>}
+      {onCollect && <Button disabled={!current || current.kind === "kswitcher" || loading}
+        onClick={() => { if (current) onCollect(current); }}>{t("Add to collection")}</Button>}
       <Button disabled={!current || loading} onClick={() => {
         if (current) onRemove(current);
         list.current?.focus({ preventScroll: true });

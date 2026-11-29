@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api, describeError, type ConnectionSource, type KSwitcherPeer, type SavedConnection } from "./api";
+import { api, describeError, type ConnectionSource, type SavedConnection } from "./api";
 import { Button } from "./Button";
 import type { ConnectionDraft } from "./ConnectionProtocol";
 import { Dialog } from "./Dialog";
@@ -7,8 +7,8 @@ import { FtpProfileDialog } from "./FtpDialog";
 import { HistoryField } from "./HistoryField";
 import { errorText, t } from "./i18n";
 import { Message } from "./Message";
-import type { Bindings, Provider } from "./preferences";
-import { removeSavedConnection, saveRemoteConnection, saveSmbLocation } from "./savedConnections";
+import type { Bindings } from "./preferences";
+import { removeSavedConnection, saveServerConnection, saveSmbLocation } from "./savedConnections";
 import { SshProfileDialog } from "./SshDialog";
 
 export const connectionCommands = {
@@ -18,11 +18,9 @@ export const connectionCommands = {
   googleDrive: ["addGoogleDriveProfile", "editGoogleDriveProfile"],
 } as const;
 
-export function SavedConnectionDialog({ source, profile, remoteProvider, bridgeDirectory, bindings, onSaved, onClose }: {
+export function SavedConnectionDialog({ source, profile, bindings, onSaved, onClose }: {
   source: ConnectionSource;
   profile?: SavedConnection;
-  remoteProvider: Provider;
-  bridgeDirectory: string;
   bindings: Bindings;
   onSaved: (kind: SavedConnection["kind"], id: string) => void;
   onClose: () => void;
@@ -52,38 +50,21 @@ export function SavedConnectionDialog({ source, profile, remoteProvider, bridgeD
     );
   }
   if (source === "googleDrive") return null;
-  return <LocationConnectionDialog source={source} profile={profile} remoteProvider={remoteProvider}
-    bridgeDirectory={bridgeDirectory} onSaved={onSaved} onClose={onClose} />;
+  return <LocationConnectionDialog source={source} profile={profile} onSaved={onSaved} onClose={onClose} />;
 }
 
-function LocationConnectionDialog({ source, profile, remoteProvider, bridgeDirectory, onSaved, onClose }: {
+function LocationConnectionDialog({ source, profile, onSaved, onClose }: {
   source: "smb" | "remote";
   profile?: SavedConnection;
-  remoteProvider: Provider;
-  bridgeDirectory: string;
   onSaved: (kind: SavedConnection["kind"], id: string) => void;
   onClose: () => void;
 }) {
   const smb = profile?.kind === "smb" ? profile : undefined;
-  const remote = profile?.kind === "server" || profile?.kind === "kswitcher" ? profile : undefined;
-  const provider = remote?.kind ?? remoteProvider;
-  const paired = source === "remote" && provider === "kswitcher";
+  const remote = profile?.kind === "server" ? profile : undefined;
   const [label, setLabel] = useState(profile?.label ?? "");
-  const [value, setValue] = useState(smb?.path ?? (remote?.kind === "kswitcher" ? remote.peer : ""));
-  const [peers, setPeers] = useState<KSwitcherPeer[]>([]);
+  const [value, setValue] = useState(smb?.path ?? "");
   const [working, setWorking] = useState(false);
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    if (!paired || !bridgeDirectory) return;
-    let current = true;
-    void api.kswitcherPeers(bridgeDirectory).then((result) => {
-      if (!current) return;
-      setPeers(result);
-      setValue((previous) => previous || result[0]?.id || "");
-    }).catch((failure: unknown) => { if (current) setError(describeError(failure)); });
-    return () => { current = false; };
-  }, [paired, bridgeDirectory]);
 
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -93,7 +74,7 @@ function LocationConnectionDialog({ source, profile, remoteProvider, bridgeDirec
     setWorking(true);
     try {
       if (source === "smb") onSaved("smb", saveSmbLocation(name, value, smb));
-      else onSaved(provider, await saveRemoteConnection(name, provider, value.trim(), remote));
+      else onSaved("server", await saveServerConnection(name, value.trim(), remote));
     } catch (failure) {
       setError(describeError(failure));
     } finally {
@@ -102,7 +83,7 @@ function LocationConnectionDialog({ source, profile, remoteProvider, bridgeDirec
   }
 
   const title = source === "smb" ? (profile ? "Edit SMB connection" : "Add SMB connection") :
-    (profile ? "Edit remote machine" : "Add remote machine");
+    profile ? "Edit Dirlume server" : "Add Dirlume server";
   return <Dialog title={t(title)} onClose={() => { if (!working) onClose(); }}>
     <form className="dialog-form" onSubmit={(event) => { void save(event); }} autoComplete="off">
       <div className="dialog-body ftp-fields" inert={working}>
@@ -111,11 +92,6 @@ function LocationConnectionDialog({ source, profile, remoteProvider, bridgeDirec
         </label>
         {source === "smb" ? <label className="field">{t("SMB server or share")}
           <HistoryField historyKey="smb-share" required value={value} onValueChange={setValue} />
-        </label> : paired ? <label className="field">{t("Paired machine")}
-          <select value={value} onChange={(event) => setValue(event.target.value)} required>
-            {!peers.some(({ id }) => id === value) && <option value={value}>{value}</option>}
-            {peers.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-          </select>
         </label> : <label className="field">{t("Server invitation")}
           <input type="password" autoComplete="off" spellCheck={false} value={value} required={!remote}
             placeholder={t(remote ? "Keep saved invitation" : "Paste the invitation from the remote machine")}
@@ -125,7 +101,7 @@ function LocationConnectionDialog({ source, profile, remoteProvider, bridgeDirec
       </div>
       <footer className="dialog-footer">
         <Button type="button" disabled={working} onClick={onClose}>{t("Cancel")}</Button>
-        <Button type="submit" className="primary" disabled={working || !label.trim() || (paired && !value)}>
+        <Button type="submit" className="primary" disabled={working || !label.trim()}>
           {t(working ? "Saving…" : "Save connection")}</Button>
       </footer>
     </form>

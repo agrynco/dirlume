@@ -1,7 +1,7 @@
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
     io,
-    net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
+    net::{IpAddr, Ipv4Addr, UdpSocket},
     path::PathBuf,
     time::Duration,
 };
@@ -13,16 +13,14 @@ use zeroize::Zeroizing;
 
 use crate::{
     lan_group::{GroupIdentity, LanGroup, Peer},
-    local, message,
-    protocol::Invitation,
-    server::DesktopServer,
-    Result,
+    lan_pairing::{Pairing, PAIRED_PREFIX},
+    local, message, Result,
 };
 
 pub(crate) struct DesktopShare {
-    legacy: Mutex<Option<DesktopServer>>,
     group: Mutex<GroupSession>,
     group_store: Option<GroupStore>,
+    pub(crate) pairing: Pairing,
 }
 
 #[derive(Clone)]
@@ -151,15 +149,16 @@ impl DesktopShare {
                 let _ = write!(profile, "{byte:02x}");
             }
         }
+        let directory = dirs::data_local_dir()
+            .filter(|_| unattended)
+            .map(|directory| directory.join(&profile));
         Self {
-            legacy: Mutex::default(),
             group: Mutex::default(),
-            group_store: dirs::data_local_dir()
-                .filter(|_| unattended)
-                .map(|directory| GroupStore {
-                    lock: directory.join(&profile).join("lan-group.lock"),
-                    profile,
-                }),
+            group_store: directory.as_ref().map(|directory| GroupStore {
+                lock: directory.join("lan-group.lock"),
+                profile: profile.clone(),
+            }),
+            pairing: Pairing::new(profile, directory),
         }
     }
 
@@ -214,39 +213,10 @@ impl DesktopShare {
             .await
     }
 
-    pub(crate) async fn check_pairing_target(&self, target: &Invitation) -> Result<()> {
-        let same_share = self
-            .legacy
-            .lock()
-            .await
-            .as_ref()
-            .and_then(|server| Invitation::parse(&server.invitation).ok())
-            .is_some_and(|own| own.certificate == target.certificate);
-        let local_ip = match target.address.host() {
-            Some(url::Host::Ipv4(ip)) => Some(IpAddr::V4(ip)),
-            Some(url::Host::Ipv6(ip)) => Some(IpAddr::V6(ip)),
-            _ => None,
-        };
-        let fixture = cfg!(feature = "ui-automation")
-            && local_ip.is_some_and(|ip| ip.is_loopback())
-            && std::env::var_os("DIRLUME_CDP_PORT").is_some();
-        if same_share
-            || !fixture
-                && local_ip.is_some_and(|ip| {
-                    ip.is_loopback()
-                        || ip.is_unspecified()
-                        || UdpSocket::bind(SocketAddr::new(ip, 0)).is_ok()
-                })
-        {
-            return Err(
-                "This pairing code belongs to this computer. Use a code from the other computer."
-                    .to_owned(),
-            );
-        }
-        Ok(())
-    }
-
     pub(crate) async fn group_invitation(&self, id: &str) -> Result<zeroize::Zeroizing<String>> {
+        if let Some(id) = id.strip_prefix(PAIRED_PREFIX) {
+            return self.pairing.invitation(id).await;
+        }
         self.group
             .lock()
             .await
@@ -264,19 +234,6 @@ pub(crate) fn restore_group_on_start(app: &AppHandle) {
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
     });
-}
-
-#[derive(Serialize)]
-pub(crate) struct ShareDetails {
-    address: String,
-    invitation: String,
-}
-
-fn details(server: &DesktopServer) -> ShareDetails {
-    ShareDetails {
-        address: server.address.clone(),
-        invitation: server.invitation.clone(),
-    }
 }
 
 fn local_address(ip: IpAddr) -> bool {
@@ -298,55 +255,10 @@ fn pairing_address() -> Result<String> {
     }
 }
 
-fn pairing_ipv4() -> Result<Ipv4Addr> {
+pub(crate) fn pairing_ipv4() -> Result<Ipv4Addr> {
     pairing_address()?
         .parse()
         .map_err(|_| "An IPv4 local network address is required.".to_owned())
-}
-
-#[tauri::command]
-pub(crate) async fn active_desktop_share(
-    state: State<'_, DesktopShare>,
-) -> Result<Option<ShareDetails>> {
-    let sharing = state.legacy.lock().await;
-    Ok(sharing
-        .as_ref()
-        .filter(|server| server.is_running())
-        .map(details))
-}
-
-#[tauri::command]
-pub(crate) async fn start_desktop_computer_share(
-    address: Option<String>,
-    state: State<'_, DesktopShare>,
-) -> Result<ShareDetails> {
-    let address = address.map_or_else(pairing_address, Ok)?;
-    let ip = address
-        .trim()
-        .parse::<IpAddr>()
-        .map_err(|_| "Enter a local network IP address.".to_owned())?;
-    if !local_address(ip) {
-        return Err("Enter a local network IP address.".to_owned());
-    }
-    let mut sharing = state.legacy.lock().await;
-    if sharing.as_ref().is_some_and(DesktopServer::is_running) {
-        return Err("Stop the current share before starting another.".to_owned());
-    }
-    let server = DesktopServer::start_computer(local::local_share_locations, ip)
-        .await
-        .map_err(message)?;
-    let result = details(&server);
-    *sharing = Some(server);
-    Ok(result)
-}
-
-#[tauri::command]
-pub(crate) async fn stop_desktop_share(state: State<'_, DesktopShare>) -> Result<()> {
-    let mut sharing = state.legacy.lock().await;
-    if let Some(mut server) = sharing.take() {
-        server.stop().await.map_err(message)?;
-    }
-    Ok(())
 }
 
 #[tauri::command]

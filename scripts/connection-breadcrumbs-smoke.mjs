@@ -1,14 +1,15 @@
+import { openMainMenu } from "./menu-header-smoke.mjs";
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { clickBreadcrumbAncestor as clickCrumb } from "./pane-address-smoke.mjs";
+import { openSourcePicker, openSourceSubmenu, pickSource, selectSourceRow, sourcePicker } from "./pane-source-smoke-helpers.mjs";
 
 const platforms = ["Windows NT 10.0; Win64; x64", "X11; Linux x86_64", "Macintosh; Intel Mac OS X 10_15_7"];
 const folders = ["one-long-folder", "two-long-folder", "three-long-folder", "four-long-folder", "leaf-folder"];
 const deep = "/" + folders.join("/");
 const smbRoot = "\\\\fixture";
 const smbDeep = [smbRoot, "share", ...folders].join("\\");
-const bridgeDeep = ["C:", ...folders].join("\\");
 const pane = (page, side) => page.getByRole("region", { name: `${side} pane`, exact: true });
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
 const list = (page, side) => page.locator(`#${side}-files`);
@@ -34,7 +35,7 @@ async function fixture(browser, platform, nestedLocal = false) {
     const entries = (depth) => depth < folders.length ? [folder(folders[depth])] : [];
     const listing = (depth) => ({ entries: entries(depth), omitted: 0, elevated: false });
     const state = window.connectionFixture = { attempts: 0, offline: false, failProfiles: false, emptySsh: false,
-      operations: false, allowWrite: true, conflictPrompt: true, transfers: [], mutations: [], edits: [],
+      transfers: [], mutations: [], edits: [],
       directorySettings: JSON.parse(localStorage.getItem("fixture.directory-settings") ?? "null") ?? undefined };
     if (nestedLocal) {
       const place = { kind: "local", path, parent: path.slice(0, path.lastIndexOf(separator)) };
@@ -49,8 +50,6 @@ async function fixture(browser, platform, nestedLocal = false) {
     }));
     localStorage.setItem("dirlume.remote-connections", JSON.stringify([
       { id: "server", kind: "server", label: "Saved Dirlume Server", credential: "fixture-invitation" },
-      { id: "paired", kind: "server", label: "Paired fixture", credential: "fixture-pair", lan: true },
-      ...(windows ? [{ id: "bridge", kind: "kswitcher", label: "Saved KSwitcher", peer: "fixture-peer" }] : []),
     ]));
     const remote = (result) => {
       state.attempts++;
@@ -75,8 +74,11 @@ async function fixture(browser, platform, nestedLocal = false) {
         }
         if (command === "connect_ssh") return remote({ kind: "connected", id: 5, address: "SFTP fixture", origin: "sftp://fixture",
           segments: state.relayRoots ? [] : folders, listing: listing(state.relayRoots ? 0 : folders.length) });
-        if (command === "list_saved_computer_drives") return [{ name: "Files", type: 3, total: null, available: null }];
-        if (command === "connect_saved_server") return remote({ id: args.credential === "fixture-pair" ? 8 : 6,
+        if (command === "list_lan_paired_peers") return [{ id: "paired:fixture", name: "Paired fixture", online: true }];
+        if (command === "list_lan_group_drives") return [{ name: "Files", type: 3, total: null, available: null }];
+        if (command === "connect_lan_group_peer") return remote({ id: 8, share: args.peer,
+          address: "Paired fixture", origin: "https://fixture", listing: listing(0) });
+        if (command === "connect_saved_server") return remote({ id: 6,
           share: "share", address: "Server fixture", origin: "https://fixture", writable: !!state.writableShare, listing: listing(0) });
         if (command === "open_archive") return { id: 7, path: args.path, parent: home,
           writable: !!state.archiveWritable, canAdd: !!state.archiveWritable, listing: listing(0) };
@@ -130,25 +132,6 @@ async function fixture(browser, platform, nestedLocal = false) {
           state.edits.push(args);
           return "new-revision";
         }
-        if (command === "list_kswitcher") {
-          const parts = args.path.split("\\").filter(Boolean);
-          const parent = parts.length === 0 ? null : parts.length === 1 ? "" : parts.length === 2 ? parts[0] + "\\" : parts.slice(0, -1).join("\\");
-          if (state.operations) {
-            if (!parts.length) return { parent, omitted: 0, entries: [folder("C:"), folder("D:")] };
-            if (parts.length > 1 && state.delaySizes) {
-              await new Promise((done) => { state.releaseSize = done; });
-              return { parent, omitted: 0, entries: [{ ...folder("late.bin"), directory: false, size: 8192 }] };
-            }
-            return { parent, omitted: 0, entries: parts.length === 1
-              ? [folder("subfolder"), { ...folder("notes.txt"), directory: false, size: 13 }]
-              : [{ ...folder("contents.bin"), directory: false, size: 2048 }] };
-          }
-          return remote({ parent, omitted: 0, entries: parts.length ? entries(parts.length - 1) : [folder("C:")] });
-        }
-        if (command === "kswitcher_capabilities" && state.operations) return {
-          write: state.allowWrite, delete: state.allowWrite, revisionRead: true,
-          onHostTransfer: true, localEndpoint: true, conflictPrompt: state.conflictPrompt,
-        };
         if (command === "transfer_item") {
           state.transfers.push(args.request);
           if (args.request.source.kind === "archive" && args.request.moving) delete state.archivedFolder;
@@ -157,15 +140,6 @@ async function fixture(browser, platform, nestedLocal = false) {
             state.localArchiveInput = false;
           }
           return { kind: "completed" };
-        }
-        if (command === "change_kswitcher") {
-          state.mutations.push({ peer: args.peer, path: args.path, change: args.change });
-          return null;
-        }
-        if (command === "read_kswitcher_text") return { text: "Remote notes\n", encoding: "utf8", revision: "123" };
-        if (command === "save_kswitcher_text") {
-          state.edits.push(args);
-          return { text: args.text, encoding: args.encoding, revision: "124" };
         }
         if (command === "connect_smb") return remote({ kind: "shares", server: smbRoot, names: ["share"], warning: null });
         if (command === "list_directory") {
@@ -188,117 +162,26 @@ async function fixture(browser, platform, nestedLocal = false) {
 }
 
 async function enterFromCatalog(page, side, name, saved) {
-  await button(pane(page, side), `Locations for ${side} pane`).click();
-  await button(pane(page, side), name).click();
-  await row(page, side, saved).dblclick();
+  const picker = await openSourcePicker(page, side);
+  if (name === "Remote computers") await selectSourceRow(await openSourceSubmenu(picker, name), saved);
+  else {
+    await selectSourceRow(picker, name);
+    await row(page, side, saved).dblclick();
+  }
 }
 
-async function checkKSwitcherOperations(page) {
-  await page.evaluate(() => { window.connectionFixture.operations = true; });
-  for (const [side, drive] of [["left", "C:"], ["right", "D:"]]) {
-    await enterFromCatalog(page, side, "Remote machine", "Saved KSwitcher");
-    await row(page, side, drive).dblclick();
-    await waitPath(page, side, drive + "\\");
-  }
-
-  const parent = row(page, "left", "..");
-  await parent.click();
-  await list(page, "left").press("F3");
-  await row(page, "left", "subfolder").getByText("2 KiB", { exact: true }).waitFor();
-  assert.equal(await parent.getAttribute("data-current"), "true");
-  await page.evaluate(() => { window.connectionFixture.delaySizes = true; });
-  await list(page, "left").press("F3");
-  await page.waitForFunction(() => typeof window.connectionFixture.releaseSize === "function");
-  await list(page, "left").press("Escape");
-  await page.evaluate(() => {
-    window.connectionFixture.delaySizes = false;
-    window.connectionFixture.releaseSize();
-  });
-  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-  await row(page, "left", "subfolder").getByText("2 KiB", { exact: true }).waitFor();
-
-  await row(page, "left", "subfolder").click();
-  await list(page, "left").press("F5");
-  const copy = page.getByRole("dialog", { name: "Copy", exact: true });
-  assert.equal(await copy.getByRole("combobox", { name: "Destination", exact: true }).inputValue(), "D:\\");
-  await copy.getByRole("option", { name: "Ask", exact: true }).waitFor({ state: "attached" });
-  await button(copy, "Copy").click();
-  await copy.waitFor({ state: "hidden" });
-  await list(page, "left").press("F6");
-  const move = page.getByRole("dialog", { name: "Rename or move", exact: true });
-  await button(move, "Move").click();
-  await move.waitFor({ state: "hidden" });
-  const transfers = await page.evaluate(() => window.connectionFixture.transfers);
-  assert.equal(transfers.length, 2);
-  for (const [index, request] of transfers.entries()) {
-    assert.equal(request.source.kind, "kswitcher");
-    assert.equal(request.source.path, "C:\\subfolder");
-    assert.equal(request.destination, "D:\\");
-    assert.equal(request.source.peer, request.kswitcherDestination);
-    assert.equal(request.moving, index === 1);
-  }
-
-  await row(page, "left", "notes.txt").click();
-  await list(page, "left").press("F3");
-  const viewer = page.getByRole("region", { name: "notes.txt", exact: true });
-  await viewer.getByText("Remote notes", { exact: true }).waitFor();
-  await button(viewer, "Close document").click();
-  await list(page, "left").waitFor();
-  await row(page, "left", "notes.txt").click();
-  await list(page, "left").press("F2");
-  const rename = page.getByRole("dialog", { name: "Rename", exact: true });
-  await rename.getByRole("textbox", { name: "Name", exact: true }).fill("renamed.txt");
-  await button(rename, "Rename").click();
-  await rename.waitFor({ state: "hidden" });
-
-  await list(page, "left").press("F7");
-  const mkdir = page.getByRole("dialog", { name: "New folder", exact: true });
-  await mkdir.getByRole("textbox", { name: "Name", exact: true }).fill("Created remotely");
-  await button(mkdir, "Create").click();
-  await mkdir.waitFor({ state: "hidden" });
-
-  await row(page, "left", "notes.txt").click();
-  await list(page, "left").press("F8");
-  const recycle = page.getByRole("dialog", { name: "Move to remote recycle bin", exact: true });
-  await button(recycle, "Move to remote recycle bin").click();
-  await recycle.waitFor({ state: "hidden" });
-  assert.deepEqual(await page.evaluate(() => window.connectionFixture.mutations), [
-    { peer: "fixture-peer", path: "C:\\notes.txt", change: { kind: "rename", name: "renamed.txt" } },
-    { peer: "fixture-peer", path: "C:\\Created remotely", change: { kind: "create_folder" } },
-    { peer: "fixture-peer", path: "C:\\notes.txt", change: { kind: "recycle" } },
-  ]);
-
-  await row(page, "right", "notes.txt").click();
-  await list(page, "right").press("F4");
-  const editor = page.getByRole("region", { name: "notes.txt", exact: true });
-  const text = editor.locator(".cm-content");
-  await text.press("Control+End");
-  await page.keyboard.insertText("Updated remotely");
-  await text.press("Control+s");
-  await page.waitForFunction(() => window.connectionFixture.edits.length === 1);
-  assert.deepEqual(await page.evaluate(() => window.connectionFixture.edits[0]), {
-    peer: "fixture-peer", path: "D:\\notes.txt", text: "Remote notes\nUpdated remotely",
-    encoding: "utf8", revision: "123",
-  });
-  await button(editor, "Close document").click();
-  await page.evaluate(() => { window.connectionFixture.directorySettings = { startingFolder: "" }; });
-  await enterFromCatalog(page, "right", "NetBox", "Saved FTP");
-  await row(page, "right", folders[0]).click();
-  await list(page, "right").press("F5");
-  await button(copy, "Copy").click();
-  await copy.waitFor({ state: "hidden" });
-  await row(page, "left", "subfolder").click();
-  await list(page, "left").press("F6");
-  await button(move, "Move").click();
-  await move.waitFor({ state: "hidden" });
-  const [toPaired, toFtp] = await page.evaluate(() => window.connectionFixture.transfers.slice(2));
-  assert.equal(toPaired.source.kind, "ftp");
-  assert.equal(toPaired.kswitcherDestination, "fixture-peer");
-  assert.equal(toPaired.kswitcherBroker, false);
-  assert.equal(toFtp.source.kind, "kswitcher");
-  assert.equal(toFtp.source.path, "C:\\subfolder");
-  assert.equal(toFtp.ftpDestination, 4);
-  assert.equal(toFtp.moving, true);
+async function checkRemotePicker(page, side, path, parentPath) {
+  await waitPath(page, side, path);
+  await checkParentNavigation(page, side, path, parentPath);
+  await button(crumbs(page, side), "Open Remote computers").click();
+  await sourcePicker(page, side).getByRole("group", { name: "Remote computers", exact: true }).waitFor();
+  await waitPath(page, side, path);
+  await page.keyboard.press("Escape");
+  const branch = button(sourcePicker(page, side), "Remote computers");
+  await branch.waitFor();
+  await page.waitForFunction(() => document.activeElement?.getAttribute("data-source-submenu") === "remote");
+  await page.keyboard.press("Escape");
+  await sourcePicker(page, side).waitFor({ state: "hidden" });
 }
 
 async function checkDirectoryCache(page) {
@@ -466,7 +349,7 @@ async function checkCatalog(page, side, path, name, home, { key = "Enter", root,
   await checkSourceRoot(page, side, name);
   await clickCrumb(address, folders.at(-1));
   await waitPath(page, side, path);
-  const unrelated = name === "Remote machine" ? "NetBox" : "Remote machine";
+  const unrelated = name === "SMB" ? "NetBox" : "SMB";
   await button(pane(page, side), `Locations for ${side} pane`).click();
   await button(pane(page, side), unrelated).click();
   await waitPath(page, side, unrelated);
@@ -474,7 +357,7 @@ async function checkCatalog(page, side, path, name, home, { key = "Enter", root,
   assert.equal(await address.locator(".address-forward, .address-overflow").count(), 0);
   const homeButton = button(pane(page, side), `Locations for ${side} pane`);
   await homeButton.click();
-  await button(pane(page, side), "Home").click();
+  await pickSource(sourcePicker(page, side), "Home");
   await waitPath(page, side, home);
 }
 
@@ -573,14 +456,14 @@ async function checkTreeSources(page) {
     await directRow(folders.slice(0, 2).join("/")).waitFor();
   };
 
-  await enterFromCatalog(page, side, "Remote machine", "Saved Dirlume Server");
+  await enterFromCatalog(page, side, "Remote computers", "Saved Dirlume Server");
   await openFirstBranch();
   await directRow(folders.slice(0, 2).join("/")).click();
   await list(page, side).press("F7");
   assert.equal(await page.getByRole("dialog", { name: "New folder", exact: true }).count(), 0);
   await listButton.click();
   await button(target, `Locations for ${side} pane`).click();
-  await button(target, "Home").click();
+  await pickSource(sourcePicker(page, side), "Home");
 
   await row(page, side, "fixture.zip").dblclick();
   await openFirstBranch();
@@ -600,7 +483,7 @@ async function checkTreeSources(page) {
   await button(create, "Create").click();
   await create.waitFor({ state: "hidden" });
   await directRow(folders[0] + "/new-directory").click();
-  await list(page, side).press("F2");
+  await (await openMainMenu(page, "Files")).getByRole("menuitem", { name: "Rename", exact: true }).click();
   const rename = page.getByRole("dialog", { name: "Rename", exact: true });
   await rename.getByLabel("Name", { exact: true }).fill("renamed-directory");
   await button(rename, "Rename").click();
@@ -713,7 +596,7 @@ async function checkWritableServer(page) {
     window.connectionFixture.localArchiveInput = true;
   });
   await button(pane(page, "right"), "Refresh folder").click();
-  await enterFromCatalog(page, side, "Remote machine", "Saved Dirlume Server");
+  await enterFromCatalog(page, side, "Remote computers", "Saved Dirlume Server");
   await waitPath(page, side, "/");
   await list(page, side).press("F7");
   const folderDialog = page.getByRole("dialog", { name: "New folder", exact: true });
@@ -733,7 +616,7 @@ async function checkWritableServer(page) {
   await page.waitForFunction(() => window.connectionFixture.edits.length === 1);
   await button(editor, "Close document").click();
   await row(page, side, folders[0] + "/new.txt").click();
-  await list(page, side).press("F2");
+  await (await openMainMenu(page, "Files")).getByRole("menuitem", { name: "Rename", exact: true }).click();
   const rename = page.getByRole("dialog", { name: "Rename", exact: true });
   await rename.getByLabel("Name", { exact: true }).fill("renamed.txt");
   await button(rename, "Rename").click();
@@ -778,8 +661,8 @@ async function checkWritableServer(page) {
 }
 
 async function checkLan(page, side) {
-  await button(pane(page, side), `Locations for ${side} pane`).click();
-  const host = page.getByRole("group", { name: "Paired fixture", exact: true });
+  const submenu = await openSourceSubmenu(await openSourcePicker(page, side), "Remote computers");
+  const host = submenu.getByRole("group", { name: "Paired fixture", exact: true });
   await host.getByRole("button", { name: /^Files/ }).click();
   await waitPath(page, side, "/Files");
   for (const name of folders) await row(page, side, name).dblclick();
@@ -788,8 +671,11 @@ async function checkLan(page, side) {
   const address = crumbs(page, side);
   await clickCrumb(address, "Files");
   await waitPath(page, side, "/Files");
-  await button(address, "Open Remote machine connection list").click();
-  await waitPath(page, side, "Remote machine");
+  await button(address, "Open Remote computers").click();
+  await sourcePicker(page, side).getByRole("group", { name: "Remote computers", exact: true }).waitFor();
+  await waitPath(page, side, "/Files");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
   await clickCrumb(address, folders.at(-1));
   await waitPath(page, side, "/Files" + deep);
 }
@@ -811,12 +697,12 @@ try {
     }
     await enterFromCatalog(page, other, "NetBox", "Saved SFTP");
     await checkCatalog(page, other, deep, "NetBox", home, { root: "/", connectionName: "SFTP fixture" });
-    await enterFromCatalog(page, other, "Remote machine", "Saved Dirlume Server");
+    await enterFromCatalog(page, other, "Remote computers", "Saved Dirlume Server");
     for (const name of folders) await row(page, other, name).dblclick();
-    await checkCatalog(page, other, deep, "Remote machine", home, { root: "/", connectionName: "Server fixture" });
+    await checkRemotePicker(page, other, deep, deep.slice(0, deep.lastIndexOf("/")));
     await checkLan(page, other);
     await button(pane(page, other), `Locations for ${other} pane`).click();
-    await button(pane(page, other), "Home").click();
+    await pickSource(sourcePicker(page, other), "Home");
     await waitPath(page, other, home);
     if (index === 0) {
       const breadcrumbs = crumbs(page, side);
@@ -826,9 +712,6 @@ try {
       await address.fill(smbDeep);
       await address.press("Enter");
       await checkCatalog(page, side, smbDeep, "SMB", home, { root: smbRoot, connectionName: "fixture" });
-      await enterFromCatalog(page, other, "Remote machine", "Saved KSwitcher");
-      for (const name of ["C:", ...folders]) await row(page, other, name).dblclick();
-      await checkCatalog(page, other, bridgeDeep, "Remote machine", home, { root: "", connectionName: "Saved KSwitcher" });
     }
     await enterFromCatalog(page, side, "NetBox", "Saved FTP");
     await waitPath(page, side, deep);
@@ -859,9 +742,6 @@ try {
     await page.close();
   }
   console.log("Verified NetBox cached Back and Forward, manual refresh, and the remembered path on reconnect.");
-  const { page } = await fixture(browser, platforms[0]);
-  await checkKSwitcherOperations(page);
-  await page.close();
   const archive = await fixture(browser, platforms[1]);
   await archive.page.evaluate(() => { window.connectionFixture.measureArchive = true; });
   await row(archive.page, "left", "fixture.zip").dblclick();
@@ -878,8 +758,7 @@ try {
   const shareWrites = await fixture(browser, platforms[1]);
   await checkWritableServer(shareWrites.page);
   await shareWrites.page.close();
-  console.log("Verified KSwitcher transfer routing across drives, revision-checked editing, rename, folder creation, and remote Trash.");
-  console.log("Verified parent-row measures through KSwitcher and archived uncompressed file sizes.");
+  console.log("Verified archive parent-row measures using uncompressed file sizes.");
   console.log("Verified read-only Server and archive Trees, nested archive changes, and moves between a local folder or archive folder.");
   console.log("Verified copy and move routing between local, FTP, and SFTP panes.");
   console.log("Verified Dirlume Server changes in Tree and copy and move routing between Dirlume Server and FTP panes.");

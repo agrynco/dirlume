@@ -47,8 +47,11 @@ import { testOsTimestamps } from "./os-timestamps-smoke.mjs";
 import { testStoppedTransfer } from "./transfer-retry-smoke.mjs";
 import { testNativeQuickView } from "./quick-view-smoke.mjs";
 import { testNativeOptionalStatusBar } from "./status-bar-smoke.mjs";
+import { verifyFindResultsContext } from "./find-results-context-smoke.mjs";
+import { testContinuousLargeText } from "./large-text-navigation-smoke.mjs";
 import { appendDiagnosticFixture, checkDiagnosticLog } from "./diagnostic-log-smoke.mjs";
 import { checkResizeMarker, closeToolWindow, keepSuggestedColorSchemeName, openOptionsWindow, testMarkdownOptionsDismissal } from "./tool-window-smoke.mjs";
+import { openSourcePicker, openSourceSubmenu, pickSource, selectSourceRow, sourcePicker } from "./pane-source-smoke-helpers.mjs";
 
 if (process.platform !== "win32") throw new Error("This smoke test uses Windows WebView2.");
 const profile = process.env.DIRLUME_BUILD_PROFILE ?? "release";
@@ -126,6 +129,7 @@ async function launchDesktop(program, storage) {
       COMPOSE_FILE: "",
       DIRLUME_TEST_PROCESS_ONLY: "launcher-value",
       DIRLUME_TEST_SKIP_UPDATE_CHECK: "1",
+      DIRLUME_TEST_PAIRING_IP: "127.0.0.1",
       ...(process.env.DIRLUME_INTERNAL_CDP === "1"
         ? { DIRLUME_CDP_PORT: String(debuggingPort) }
         : { WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-address=127.0.0.1 --remote-debugging-port=${debuggingPort}` }),
@@ -186,29 +190,35 @@ async function testDirectComputerPairing(guest) {
   await copyFile(executable, hostProgram);
   const host = await launchDesktop(hostProgram, hostStorage);
   const systemDrive = process.env.SystemDrive ?? "C:";
-  let name;
+  let pairedId;
   try {
     assert.notEqual(host.process.pid, child.pid);
-    name = await host.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("computer_name")) ?? "127.0.0.1";
-    const share = await host.page.evaluate(() =>
-      window.__TAURI_INTERNALS__.invoke("start_desktop_computer_share", { address: "127.0.0.1" }));
+    const name = await host.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("computer_name"));
+    assert.ok(name);
+    await assert.rejects(host.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("start_desktop_computer_share")));
     await guest.bringToFront();
     const options = await openOptionsWindow(guest);
     await options.getByRole("button", { name: "Computers", exact: true }).click();
-    await options.getByText("Legacy pairing codes", { exact: true }).click();
-    assert.equal(await options.getByLabel("Computer name", { exact: true }).count(), 0);
-    await options.getByLabel("Pairing code", { exact: true }).evaluate((input, invitation) => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(input, invitation);
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    }, share.invitation);
-    await options.getByRole("button", { name: "Pair computer", exact: true }).click();
-    await options.getByRole("button", { name: `Forget ${name}`, exact: true }).waitFor();
+    const nearby = options.getByRole("list", { name: "Nearby computers", exact: true });
+    await nearby.getByRole("button", { name: "Connect to " + name, exact: true }).click();
+    const outgoing = options.getByRole("dialog", { name: "Pair with a computer", exact: true });
+    const incoming = host.page.getByRole("dialog", { name: "Incoming LAN pairing", exact: true });
+    await incoming.waitFor();
+    const number = await outgoing.locator("output").textContent();
+    assert.match(number, /^\d{2}$/);
+    await incoming.getByRole("button", { name: number, exact: true }).press("Enter");
+    const confirmation = host.page.getByRole("dialog", { name: "Computers paired", exact: true });
+    await confirmation.getByRole("button", { name: "Close", exact: true }).click();
+    await options.getByRole("list", { name: "Paired computers", exact: true }).getByText("Online", { exact: true }).waitFor();
+    const status = await guest.evaluate(() => window.__TAURI_INTERNALS__.invoke("lan_pairing_status"));
+    pairedId = status.paired.find((peer) => peer.name === name)?.id;
+    assert.ok(pairedId);
     await closeToolWindow(options, () => options.getByRole("button", { name: "Done", exact: true }).click());
 
     for (const side of ["left", "right"]) {
       const pane = guest.getByRole("region", { name: `${side} pane`, exact: true });
-      await pane.getByRole("button", { name: `Locations for ${side} pane`, exact: true }).click();
-      const computer = pane.getByRole("group", { name, exact: true });
+      const remote = await openSourceSubmenu(await openSourcePicker(guest, side), "Remote computers");
+      const computer = remote.getByRole("group", { name, exact: true });
       const drive = computer.getByRole("button", { name: new RegExp(`^${systemDrive}`) });
       await drive.getByText("Fixed", { exact: true }).waitFor();
       await drive.getByText(/free of/).waitFor();
@@ -217,25 +227,18 @@ async function testDirectComputerPairing(guest) {
         document.querySelector(`#${side}-path`)?.dataset.path === `/${drive}`, { side, drive: systemDrive });
       await pane.getByRole("option", { name: /^Windows(?:\s|$)/i }).waitFor();
     }
-    await host.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("stop_desktop_share"));
+    await guest.evaluate((peer) => window.__TAURI_INTERNALS__.invoke("forget_lan_pairing", { peer }), pairedId);
+    pairedId = undefined;
+    await host.page.waitForFunction(async () =>
+      (await window.__TAURI_INTERNALS__.invoke("lan_pairing_status")).paired.length === 0);
     const left = guest.getByRole("region", { name: "left pane", exact: true });
-    await left.getByRole("button", { name: "Locations for left pane", exact: true }).click();
-    const offline = left.getByRole("group", { name, exact: true });
-    await offline.getByRole("status").filter({ hasText: /could not|offline/i }).waitFor();
-    assert.equal(await offline.getByRole("button").count(), 0);
-    await left.getByRole("button", { name: "Locations for left pane", exact: true }).click();
-    console.log("Verified native Dirlume-to-Dirlume pairing, drives in both panes, and revocation on a separate host process.");
+    await pickSource(await openSourcePicker(guest, "left"), "Home");
+    await left.locator(".address-breadcrumbs[data-editable=true]").waitFor();
+    console.log("Verified native number matching, drives in both panes, revocation, and removal of legacy pairing commands.");
   } finally {
     try {
-      if (name && !guest.isClosed()) await guest.evaluate(async (label) => {
-        const key = "dirlume.remote-connections";
-        const profiles = JSON.parse(localStorage.getItem(key) ?? "[]");
-        const paired = profiles.find((profile) => profile.label === label && profile.lan === true);
-        if (paired) {
-          await window.__TAURI_INTERNALS__.invoke("remove_server_invitation", { credential: paired.credential });
-          localStorage.setItem(key, JSON.stringify(profiles.filter((profile) => profile.id !== paired.id)));
-        }
-      }, name);
+      if (pairedId && !guest.isClosed()) await guest.evaluate((peer) =>
+        window.__TAURI_INTERNALS__.invoke("forget_lan_pairing", { peer }), pairedId);
     } finally {
       await host.connection.close().catch(() => {});
       await close(host.process);
@@ -362,10 +365,12 @@ try {
   await locationsTrigger.click();
   const netboxSource = leftTools.getByRole("button", { name: "NetBox", exact: true });
   assert.equal(await netboxSource.locator("kbd").innerText(), "2");
-  const homeLocation = leftTools.getByRole("button", { name: "Home", exact: true });
+  const userFolders = await openSourceSubmenu(sourcePicker(page, "left"), "User folders");
+  const homeLocation = userFolders.getByRole("button", { name: "Home", exact: true });
   const homePath = await homeLocation.getAttribute("data-tooltip");
   assert.ok(homePath && homePath !== "Home");
   await checkTooltip(homeLocation, homePath);
+  await page.keyboard.press("Escape");
   await checkTooltip(netboxSource);
   await locationsTrigger.click();
   await testNativeAppearancePicker(page);
@@ -785,6 +790,7 @@ try {
   await search.getByText("2 matches.", { exact: true }).waitFor();
   const matches = search.getByRole("listbox", { name: "Search results", exact: true });
   await matches.getByRole("option", { name: "overlap/data.bin", exact: true }).waitFor();
+  await verifyFindResultsContext(search);
   await matches.selectOption("measured/data.bin");
   if (process.env.DIRLUME_SEARCH_SCREENSHOT) await page.screenshot({ path: process.env.DIRLUME_SEARCH_SCREENSHOT, scale: "css" });
   await search.getByRole("button", { name: "Show in panel", exact: true }).click();
@@ -1044,6 +1050,12 @@ try {
   await page.getByRole("listbox", { name: "right files", exact: true }).getByRole("option", { name: /^notes.txt/ }).waitFor();
   assert.equal(await readFile(join(dst, "notes.txt"), "utf8"), "Dirlume\n");
   assert.equal(await readFile(join(dst, "second.txt"), "utf8"), "Second file\n");
+  const operationMarks = left.locator(".file-row.marked");
+  await operationMarks.first().waitFor({ state: "detached" });
+  await left.and(page.locator('[aria-busy="false"]')).waitFor();
+  await left.press("Control+Shift+m");
+  await left.getByRole("option", { name: /^notes.txt/ }).and(operationMarks).waitFor();
+  await left.getByRole("option", { name: /^second.txt/ }).and(operationMarks).waitFor();
   await left.getByRole("option", { name: /^notes.txt/ }).click({ modifiers: ["Control"] });
   await left.getByRole("option", { name: /^second.txt/ }).click({ modifiers: ["Control"] });
   await writeFile(join(dst, "notes.txt"), "Previous version\n");
@@ -1790,30 +1802,28 @@ try {
   await withServer(async ({ invitation, config, bytes }) => {
     const remote = page.getByRole("listbox", { name: "left files", exact: true });
     const local = page.getByRole("listbox", { name: "right files", exact: true });
-    async function openRemoteConnections() {
-      await leftPane.getByRole("button", { name: "Locations for left pane", exact: true }).click();
-      await leftPane.getByRole("button", { name: "Remote machine", exact: true }).click();
-      await page.waitForFunction(() => document.getElementById("left-path")?.dataset.path === "Remote machine");
+    async function serverOptions() {
+      const options = await openOptionsWindow(page);
+      await options.getByRole("button", { name: "Computers", exact: true }).click();
+      return options;
     }
-    await openRemoteConnections();
-    assert.deepEqual(await remote.locator(".file-name-text").allTextContents(), []);
-    assert.equal(await leftPane.getByRole("button", { name: "Parent folder", exact: true }).isDisabled(), true);
-    await remote.press("Shift+F4");
-    const add = page.getByRole("dialog", { name: "Add remote machine", exact: true });
+    const connections = await serverOptions();
+    await connections.getByRole("button", { name: "Add Dirlume server", exact: true }).click();
+    const add = connections.getByRole("dialog", { name: "Add Dirlume server", exact: true });
     await add.getByLabel("Connection name").fill("Local test server");
     await add.getByLabel("Server invitation").fill(invitation);
     await add.getByRole("button", { name: "Save connection", exact: true }).click();
-    const savedServer = remote.getByRole("option", { name: /^Local test server/ });
-    await savedServer.click();
-    assert.doesNotMatch(await page.evaluate(() => localStorage.getItem("dirlume.remote-connections")), /dirlume-v1:/);
-    await remote.press("F4");
-    const edit = page.getByRole("dialog", { name: "Edit remote machine", exact: true });
+    await add.waitFor({ state: "hidden" });
+    assert.doesNotMatch(await connections.evaluate(() => localStorage.getItem("dirlume.remote-connections")), /dirlume-v1:/);
+    await connections.getByRole("button", { name: "Edit Local test server", exact: true }).click();
+    const edit = connections.getByRole("dialog", { name: "Edit Dirlume server", exact: true });
     assert.equal(await edit.getByLabel("Server invitation").inputValue(), "");
     await edit.getByLabel("Connection name").fill("Saved test server");
     await edit.getByRole("button", { name: "Save connection", exact: true }).click();
-    const renamedServer = remote.getByRole("option", { name: /^Saved test server/ });
-    await renamedServer.click();
-    await remote.press("Enter");
+    await edit.waitFor({ state: "hidden" });
+    await closeToolWindow(connections, () => connections.getByRole("button", { name: "Done", exact: true }).click());
+    const picker = await openSourceSubmenu(await openSourcePicker(page, "left"), "Remote computers");
+    await selectSourceRow(picker, "Saved test server");
     const remoteFolder = remote.getByRole("option", { name: /^folder/ });
     await remoteFolder.waitFor();
     await remote.press("Control+F12");
@@ -1857,15 +1867,13 @@ try {
     await page.waitForFunction(() => document.getElementById("left-path")?.dataset.path === "/");
     await back.click();
     await leftPane.getByRole("heading", { name: "from", exact: true }).waitFor({ state: "attached" });
-    await openRemoteConnections();
-    await renamedServer.click();
-    await remote.press("F8");
-    await page.getByRole("dialog", { name: "Remove connection", exact: true })
+    const manage = await serverOptions();
+    const remove = manage.getByRole("button", { name: "Remove Saved test server", exact: true });
+    await remove.click();
+    await manage.getByRole("dialog", { name: "Remove connection", exact: true })
       .getByRole("button", { name: "Remove connection", exact: true }).click();
-    await renamedServer.waitFor({ state: "detached" });
-    assert.equal(await leftPane.getByRole("button", { name: "Parent folder", exact: true }).isDisabled(), true);
-    await back.click();
-    await leftPane.getByRole("heading", { name: "from", exact: true }).waitFor({ state: "attached" });
+    await remove.waitFor({ state: "detached" });
+    await closeToolWindow(manage, () => manage.getByRole("button", { name: "Done", exact: true }).click());
   });
   await left.getByRole("option", { name: /^guide.md/ }).click({ modifiers: ["Control"] });
   await page.keyboard.press("F3");
@@ -1898,8 +1906,13 @@ try {
     const column = pane.querySelector(".col-size").getBoundingClientRect();
     const cell = list.querySelector(".file-size").getBoundingClientRect();
     const name = pane.querySelector(".col-name").getBoundingClientRect();
-    return fits && Math.abs(column.left - cell.left) <= 1 && Math.abs(column.left - name.right) <= 1;
-  }), "Name should fill the space up to Size, with matching headers and rows.");
+    const git = pane.querySelector(".col-git")?.getBoundingClientRect();
+    const gitCell = list.querySelector(".file-git-status")?.getBoundingClientRect();
+    const adjacent = (a, b) => Math.abs(a - b) <= 1;
+    return fits && adjacent(column.left, cell.left) && (git ?
+      gitCell && adjacent(name.right, git.left) && adjacent(git.right, column.left) && adjacent(git.left, gitCell.left) :
+      adjacent(column.left, name.right));
+  }), "Name should fill the space before the metadata, with matching headers and rows.");
   assert.ok(Math.abs(await timeEdge() - initialTimeEdge) <= 1);
   const columnMenu = () => page.getByRole("menu", { name: "Columns", exact: true });
   const rightHeader = () => page.locator("#right-pane .file-columns");
@@ -1951,7 +1964,9 @@ try {
   assert.equal(await panePath("right"), dst);
   await page.getByRole("listbox", { name: "left files", exact: true }).getByRole("option", { name: /^guide.md/, selected: true }).waitFor();
   await showOptions();
-  assert.equal(await optionsDialog.getByRole("button", { name: "Text tools", exact: true }).getAttribute("aria-pressed"), "true");
+  await optionsDialog.getByRole("button", { name: "Computers", exact: true, pressed: true }).waitFor();
+  const appearanceSection = optionsDialog.getByRole("button", { name: "Appearance", exact: true });
+  if (await appearanceSection.getAttribute("aria-expanded") !== "true") await appearanceSection.click();
   await optionsDialog.getByRole("button", { name: "View font sizes", exact: true }).click();
   assert.equal(await optionsDialog.getByRole("spinbutton", { name: "Markdown reading view font size" }).inputValue(), String(enlargedMarkdown));
   assert.equal(await optionsDialog.getByRole("spinbutton", { name: "Hexadecimal view font size" }).inputValue(), String(enlargedHexFont));
@@ -2036,7 +2051,7 @@ try {
     });
     const sources = page.locator("#left-pane .location-menu");
     await sources.getByRole("button", { name: "Locations for left pane", exact: true }).click();
-    await sources.getByRole("button", { name: "Home", exact: true }).click();
+    await pickSource(sourcePicker(page, "left"), "Home");
     await navigate("left", src);
     await navigate("right", dst);
   }
@@ -2311,6 +2326,8 @@ try {
   await updateAction.click();
   const updateStatus = page.getByRole("dialog", { name: "Check for updates", exact: true });
   await updateStatus.getByText("Dirlume is up to date.", { exact: true }).waitFor();
+  const runningVersion = await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("build_version"));
+  await updateStatus.getByText(runningVersion, { exact: true }).waitFor();
   await updateStatus.getByRole("button", { name: "Close", exact: true }).click();
   async function openAppearance() {
     await showOptions();
@@ -2331,8 +2348,8 @@ try {
     return (light + 0.05) / (dark + 0.05);
   };
   const modernAppearance = await openAppearance();
-  for (const [modernTheme, colorScheme] of [["lavender", "light"], ["emerald", "dark"], ["aurora", "dark"], ["midnight", "dark"],
-    ["sunrise", "light"], ["graphite", "dark"]]) {
+  for (const [modernTheme, colorScheme] of [["lavender", "light"], ["emerald", "dark"], ["midnight", "dark"],
+    ["sunrise", "light"]]) {
     await modernAppearance.getByLabel("Color scheme", { exact: true }).selectOption(modernTheme);
     await modernAppearance.locator(`.preview-frame[data-theme=${modernTheme}]`).waitFor();
     await modernAppearance.getByRole("button", { name: "Apply", exact: true }).click();
@@ -2361,7 +2378,7 @@ try {
     }
   }
   await closeToolWindow(optionsPage, () => modernAppearance.getByRole("button", { name: "Done", exact: true }).click());
-  console.log("Verified the Lavender, Emerald, Aurora, Midnight blue, Sunrise, and Graphite themes.");
+  console.log("Verified the Lavender, Emerald, Midnight blue, and Sunrise themes.");
   const themeRoot = () => page.locator("html[data-theme=classic-blue]");
   const appearance = await openAppearance();
   await appearance.getByLabel("Color scheme", { exact: true }).selectOption("classic-blue");
@@ -2466,8 +2483,7 @@ try {
   page = await testFolderShortcuts({ page, startDesktop, exitDesktop, src, dst });
   const localSources = page.getByRole("region", { name: "right pane", exact: true });
   await localSources.getByRole("button", { name: "Locations for right pane", exact: true }).click();
-  await localSources.getByRole("group", { name: "Right pane sources", exact: true })
-    .getByRole("button", { name: "Home", exact: true }).click();
+  await pickSource(sourcePicker(page, "right"), "Home");
   await page.waitForFunction(() => document.querySelector("#right-path nav:not([data-connection-source])"));
   await navigate("right", dst);
   if (process.env.CI || process.env.DIRLUME_VERIFY_WINDOWS_ENVIRONMENT === "1") await testTerminalEnvironment(page);
@@ -2507,6 +2523,8 @@ try {
     });
   }
   await testDirectComputerPairing(page);
+  await navigate("left", src);
+  await testContinuousLargeText(page, src);
   await exitDesktop(page);
   console.log("Verified the main menu, keyboard navigation, focus restoration, Help, About, and update action.");
   console.log("Verified copy progress, multiple selection, move, file creation, editing, deletion, appearance persistence, keyboard shortcuts, the command line, and remote transfers.");

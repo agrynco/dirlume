@@ -2,6 +2,7 @@ import { Channel, isTauri } from "@tauri-apps/api/core";
 import { invokeWithDiagnostics as invoke, reportFrontendError } from "./diagnostics";
 import { t } from "./i18n";
 import type { ImageTransform, Size } from "./imageCrop";
+import type { CollectionEntry } from "./collections";
 
 export interface Entry extends Partial<PanelMetadata> {
   name: string;
@@ -12,6 +13,7 @@ export interface Entry extends Partial<PanelMetadata> {
   size: number | null;
   modified: number | null;
   connection?: SavedConnection;
+  collection?: CollectionEntry;
   googleDrive?: GoogleDriveItem;
   description?: string | null;
   allocationId?: string;
@@ -110,16 +112,27 @@ export interface ComputerDrive {
   available: number | null;
 }
 
-export interface ComputerSharing {
-  address: string;
-  invitation: string;
-}
-
 export interface LanGroupStatus {
   active: boolean;
   remembered: boolean;
   writable: boolean;
   storageError: string | null;
+}
+
+export interface LanPeer {
+  id: string;
+  name: string;
+  online: boolean;
+}
+
+export interface LanPairStatus {
+  available: LanPeer[];
+  paired: LanPeer[];
+  attempt: { id: string; peer: string; incoming: boolean; number: number | null;
+    choices: number[] | null; finishing: boolean } | null;
+  notice: { id: string; peer: string; incoming: boolean; error: string | null } | null;
+  writable: boolean;
+  discovering: boolean;
 }
 
 export type GoogleDriveItem = {
@@ -146,16 +159,20 @@ export type FileLocation =
       directories?: DirectoryPreferences; environment?: EnvironmentPreferences }
   | { kind: "kswitcher"; directory: string; peer: string; address: string; path: string; parent: string | null; capabilities?: KSwitcherCapabilities };
 
-export const connectionSourceNames = { netbox: "NetBox", smb: "SMB", remote: "Remote machine", googleDrive: "Google Drive" } as const;
+export const connectionSourceNames = { netbox: "NetBox", smb: "SMB", remote: "Remote computers", googleDrive: "Google Drive" } as const;
 export type ConnectionSource = keyof typeof connectionSourceNames;
+export const retiredKSwitcherLan = "KSwitcher LAN file access was retired. Pair this computer through Dirlume LAN.";
+async function rejectRetiredKSwitcher(): Promise<never> { throw new Error(retiredKSwitcherLan); }
 export type ConnectionLocation = { kind: "connections"; source: ConnectionSource; from: FileLocation | null; trail?: FileLocation };
-export type Place = FileLocation | ConnectionLocation;
+export type CollectionPlace = { kind: "collection"; folders: { id: string; name: string }[] };
+export type PaneFolder = FileLocation | CollectionPlace;
+export type Place = PaneFolder | ConnectionLocation;
 export type SavedConnection =
   | GoogleDriveProfile
   | ({ kind: "ftp" } & FtpProfile)
   | ({ kind: "ssh" } & SshProfile)
   | { kind: "smb"; id: string; label: string; path: string }
-  | { kind: "server"; id: string; label: string; credential: string; lan?: boolean }
+  | { kind: "server"; id: string; label: string; credential: string }
   | { kind: "kswitcher"; id: string; label: string; peer: string };
 
 export type RemotePlace = Exclude<FileLocation, { kind: "local" | "smbRoot" | "archive" }>;
@@ -382,6 +399,19 @@ export interface DiskSpace {
   total: number;
 }
 
+export interface GoogleDriveQuota {
+  limit: number | null;
+  usage: number | null;
+  usageInDrive: number | null;
+  usageInDriveTrash: number | null;
+}
+
+export interface GoogleDriveSpacePage {
+  items: { id: string; name: string; directory: boolean; quotaBytes: number | null }[];
+  nextPageToken: string | null;
+  partial: boolean;
+}
+
 export interface VolumeInformation {
   path: string;
   share: boolean;
@@ -448,6 +478,59 @@ export interface GitDetails {
   changes: { status: string; path: string; previousPath: string | null }[];
 }
 
+export interface GitFileCommit extends GitCommit {
+  parent: string | null;
+  merge: boolean;
+  change: GitDetails["changes"][number];
+}
+
+export type GitFileContent = { state: "available"; text: string } | { state: "missing" | "binary" | "oversized" };
+export interface GitFileContext {
+  root: string;
+  path: string;
+  head: string | null;
+  hasHistory: boolean;
+  hasBlame: boolean;
+  hasDiff: boolean;
+}
+export type GitFileLaunch = { path: string; action: "history" | "blame" | "compare"; head: string } | { path: string; action: "diff" };
+export type GitPaneSource = { kind: "local"; directory: string } | { kind: "ssh"; id: number; segments: string[] };
+export interface GitPaneStatus {
+  root: string;
+  prefix: string;
+  head: string | null;
+  headRef: string | null;
+  metadata: string | null;
+  changes: GitWorkingChange[];
+}
+export type GitPaneRequest = { kind: "diff"; path: string; head: string | null } |
+  { kind: "compare"; path: string; revision: string; previousPath?: string } |
+  { kind: "revision"; path: string; revision: string } | { kind: "history"; path: string; tip: string; offset: number };
+export type GitTextVersions = { left: GitFileContent; right: GitFileContent };
+export type GitPaneFileDiff = { change: GitWorkingChange; versions: GitTextVersions | null };
+export type GitFileHistoryPage = { commits: GitFileCommit[]; nextOffset: number | null };
+type GitPaneReadResults = { diff: GitPaneFileDiff[]; compare: GitTextVersions; history: GitFileHistoryPage; revision: GitFileContent };
+export interface GitBlameLine {
+  number: number;
+  original: number;
+  hash: string;
+  author: string;
+  time: number;
+  path: string;
+  text: string;
+}
+export interface GitFileBlame {
+  revision: string;
+  path: string;
+  content: { state: "available"; lines: GitBlameLine[] } | { state: "empty" | "missing" | "binary" | "oversized" };
+}
+
+export interface GitFileRevision {
+  revision: string;
+  path: string;
+  content: GitFileContent;
+}
+
 export interface GitComparison {
   base: string;
   target: string;
@@ -502,6 +585,7 @@ export interface GitHistoryReview {
 }
 export interface GitHistoryPlan {
   review: GitHistoryReview;
+  subject: string | null;
   parents: string[];
   paths: GitDetails["changes"];
   localChanges: GitWorkingChange[];
@@ -594,7 +678,8 @@ export interface GitHunkPlan { review: GitHunkReview; hunks: string[] }
 export interface GitDiscardReview { expected: GitIndexSnapshot; change: GitWorkingChange; stamps: unknown[] }
 export interface GitDiscardPlan { review: GitDiscardReview; diff: GitWorkingDiff }
 export interface GitStashEntry { hash: string; position: number; subject: string }
-export interface GitStashPreview { combined: GitRevisionDiff; staged: GitRevisionDiff; working: GitRevisionDiff }
+export interface GitStashChange { base: string | null; target: string; change: GitDetails["changes"][number] }
+export interface GitStashPreview { combined: GitStashChange[]; staged: GitStashChange[]; working: GitStashChange[] }
 export type GitStashAction = "apply" | "pop" | "drop";
 export interface GitStashResult { changes: GitWorkingChange[]; error: string | null }
 export interface GitWorkingDiff {
@@ -603,6 +688,7 @@ export interface GitWorkingDiff {
   patch: string | null;
   fallback: "binary" | "conflict" | "oversized" | "unsupported" | null;
   unborn: boolean;
+  versions?: { left: GitFileContent; right: GitFileContent } | null;
 }
 
 export type EnvironmentScope = "user" | "system" | "process";
@@ -663,6 +749,7 @@ export type DeletionProgress = { path: string; currentTotal: number; currentProc
 export type DeletionEvent =
   | { phase: "preparing"; path: string; selection: DeletionSelection }
   | { phase: "removing"; progress: DeletionProgress; selection: DeletionSelection }
+  | { phase: "removed"; segments: string[] }
   | { phase: "locked"; token: number; path: string };
 export type DeletionResult = { selection: DeletionSelection; counts: DeletionCounts; cancelled: boolean; removedPaths: string[][];
   availableAfter: number | null; failures: { path: string; message: string }[] };
@@ -731,8 +818,11 @@ export interface TextPages {
 
 export interface TextPage {
   text: string;
-  original: { start: number; end: number };
+  firstLine: number;
 }
+
+export type TextPoint = { page: number; offset: number };
+export type TextMatch = { from: TextPoint; to: TextPoint };
 
 export interface BytePage {
   length: number;
@@ -777,6 +867,9 @@ export const api = {
   renameGoogleDrive: (id: string, label: string) => invoke<void>("rename_google_drive", { id, label }),
   removeGoogleDrive: (id: string) => invoke<void>("remove_google_drive", { id }),
   listGoogleDrive: (id: string, folder: string) => invoke<GoogleDriveItem[]>("list_google_drive", { id, folder }),
+  googleDriveQuota: (id: string) => invoke<GoogleDriveQuota>("google_drive_quota", { id }),
+  googleDriveSpacePage: (id: string, folder: string, pageToken: string | null, validateFolder: boolean) =>
+    invoke<GoogleDriveSpacePage>("google_drive_space_page", { id, folder, pageToken, validateFolder }),
   changeGoogleDrive: (id: string, change: GoogleDriveChange) => invoke<string | null>("change_google_drive", { id, change }),
   startMcp: () => invoke<McpConnection>("start_mcp"),
   stopMcp: () => invoke<void>("stop_mcp"),
@@ -814,9 +907,16 @@ export const api = {
   gitGraphUpstream: (root: string, reference: string) =>
     invoke<{ reference: string; tip: string } | null>("git_graph_upstream", { root, reference }),
   gitFileHistory: (root: string, tip: string, path: string, offset: number) =>
-    invoke<GitHistory>("git_file_history", { root, tip, path, offset }),
+    invoke<{ commits: GitFileCommit[]; nextOffset: number | null }>("git_file_history", { root, tip, path, offset }),
+  gitFileRevision: (root: string, revision: string, path: string) =>
+    invoke<GitFileRevision>("git_file_revision", { root, revision, path }),
   gitFileBlame: (root: string, tip: string, path: string) =>
-    invoke<string>("git_file_blame", { root, tip, path }),
+    invoke<GitFileBlame>("git_file_blame", { root, tip, path }),
+  gitFileContext: (directory: string, name: string) => invoke<GitFileContext>("git_file_context", { directory, name }),
+  gitPaneStatus: (source: GitPaneSource) => invoke<GitPaneStatus>("git_pane_status", { source }),
+  gitPaneRead: <Request extends GitPaneRequest>(source: GitPaneSource, root: string, request: Request) =>
+    invoke<GitPaneReadResults[Request["kind"]]>("git_pane_read", { source, root, request }),
+  gitWorkingFileContent: (root: string, path: string) => invoke<GitFileContent>("git_working_file_content", { root, path }),
   gitDetails: (root: string, hash: string) => invoke<GitDetails>("git_details", { root, hash }),
   gitUpdateBranch: (root: string, request: GitBranchRequest) =>
     invoke<GitRepository>("git_update_branch", { root, request }),
@@ -824,8 +924,8 @@ export const api = {
     invoke<GitComparison>("git_compare_revisions", { root, base, target }),
   gitRevisionHistory: (root: string, included: string, excluded: string, offset: number) =>
     invoke<GitHistory>("git_revision_history", { root, included, excluded, offset }),
-  gitRevisionDiff: (root: string, base: string | null, target: string, path: string, previousPath: string | null) =>
-    invoke<GitRevisionDiff>("git_revision_diff", { root, base, target, path, previousPath }),
+  gitRevisionDiff: (root: string, base: string | null, target: string, path: string, previousPath: string | null, reverse = false) =>
+    invoke<GitRevisionDiff>("git_revision_diff", { root, base, target, path, previousPath, reverse }),
   gitMergeState: (root: string) => invoke<GitMergeState | null>("git_merge_state", { root }),
   gitMergePlan: (root: string, source: string) => invoke<GitMergePlan>("git_merge_plan", { root, source }),
   gitStartMerge: (root: string, review: GitMergeReview, mode: GitMergeMode) =>
@@ -903,7 +1003,7 @@ export const api = {
     invoke<GitRemoteRefReview>("git_remote_ref_review", { root, remote, source, destination }),
   gitTransferRemoteRef: (root: string, review: GitRemoteRefReview) =>
     invoke<string>("git_transfer_remote_ref", { root, review }),
-  gitWorkingDiff: (root: string, change: GitWorkingChange) => invoke<GitWorkingDiff>("git_working_diff", { root, change }),
+  gitWorkingDiff: (root: string, change: GitWorkingChange, compare = false) => invoke<GitWorkingDiff>("git_working_diff", { root, change, compare }),
   environmentScope: (scope: EnvironmentScope) => invoke<{ rows: EnvironmentRow[]; info: EnvironmentInfo }>("environment_scope", { scope }),
   environmentValue: (scope: EnvironmentScope, name: string) => invoke<EnvironmentValue | null>("environment_value", { scope, name }),
   saveEnvironment: (scope: EnvironmentScope, edits: EnvironmentEdit[], integrate = false) =>
@@ -961,6 +1061,7 @@ export const api = {
     invoke<SmbConnection>("connect_smb", { path, credentials, remember }),
   fileAttributes: (directory: string, name: string) =>
     invoke<FileAttributes>("file_attributes", { directory, name }),
+  executableShellScript: (directory: string, name: string) => invoke<boolean>("executable_shell_script", { directory, name }),
   updateFileAttributes: (directory: string, name: string, changes: AttributeChange[]) =>
     invoke<FileAttributes>("update_file_attributes", { directory, name, changes }),
   operate: (directory: string, operation: Operation | { kind: "open_directory" }) =>
@@ -970,14 +1071,21 @@ export const api = {
   connectSavedServer: (credential: string, segments?: string[]) =>
     invoke<Connection & { share: string; writable?: boolean }>("connect_saved_server", { credential, segments }),
   connect: (invitation: string) => invoke<Connection & { share: string; writable?: boolean }>("connect_server", { invitation }),
-  listSavedComputerDrives: (credential: string) => invoke<ComputerDrive[]>("list_saved_computer_drives", { credential }),
   listConnectedComputerDrives: (id: number) => invoke<ComputerDrive[]>("list_connected_computer_drives", { id }),
   lanGroupStatus: () => invoke<LanGroupStatus>("lan_group_status"),
   setLanGroupWritable: (writable: boolean) => invoke<void>("set_lan_group_writable", { writable }),
   startLanGroup: (code?: string) => invoke<LanGroupStatus>("start_lan_group", { code }),
   copyLanGroupCode: () => invoke<void>("copy_lan_group_code"),
   leaveLanGroup: () => invoke<LanGroupStatus>("leave_lan_group"),
-  lanGroupPeers: () => invoke<{ id: string; name: string; online: boolean }[]>("list_lan_group_peers"),
+  lanGroupPeers: () => invoke<LanPeer[]>("list_lan_group_peers"),
+  serverProfileFingerprints: (credentials: string[]) => invoke<Record<string, string>>("server_profile_fingerprints", { credentials }),
+  lanPairingStatus: () => invoke<LanPairStatus>("lan_pairing_status"),
+  lanPairedPeers: () => invoke<LanPeer[]>("list_lan_paired_peers"),
+  beginLanPairing: (peer: string) => invoke<void>("begin_lan_pairing", { peer }),
+  answerLanPairing: (id: string, number: number) => invoke<void>("answer_lan_pairing", { id, number }),
+  cancelLanPairing: (id: string) => invoke<void>("cancel_lan_pairing", { id }),
+  forgetLanPairing: (peer: string) => invoke<void>("forget_lan_pairing", { peer }),
+  setLanPairingWritable: (writable: boolean) => invoke<void>("set_lan_pairing_writable", { writable }),
   listLanGroupDrives: (peer: string) => invoke<ComputerDrive[]>("list_lan_group_drives", { peer }),
   connectLanGroupPeer: (peer: string, segments: string[]) =>
     invoke<Connection & { share: string }>("connect_lan_group_peer", { peer, segments }),
@@ -985,10 +1093,6 @@ export const api = {
     invoke<void>("change_lan_item", { id: place.id, segments: [...place.segments, ...relative], change }),
   saveServerText: (place: WritableServerPlace, name: string, revision: string, text: string) =>
     invoke<string>("save_lan_text", { id: place.id, segments: [...place.segments, name], revision, text }),
-  activeComputerSharing: () => invoke<ComputerSharing | null>("active_desktop_share"),
-  startComputerSharing: () => invoke<ComputerSharing>("start_desktop_computer_share"),
-  stopComputerSharing: () => invoke<void>("stop_desktop_share"),
-  verifyComputerPairing: (invitation: string) => invoke<string>("verify_computer_pairing", { invitation }),
   saveServerInvitation: (invitation: string) => invoke<string>("save_server_invitation", { invitation }),
   removeServerInvitation: (credential: string) => invoke<void>("remove_server_invitation", { credential }),
   disconnect: (id: number) => invoke<void>("disconnect_server", { id }),
@@ -1053,8 +1157,10 @@ export const api = {
     invoke<TextPages | null>("open_ssh_text_pages", { id, segments, editing, sudoPassword }),
   openServerTextPages: (id: number, segments: string[]) =>
     invoke<TextPages | null>("open_server_text_pages", { id, segments }),
-  readTextPage: (id: number, index: number) => invoke<TextPage>("read_text_page", { id, index }),
+  readTextWindow: (id: number, start: number, count: number) => invoke<TextPage[]>("read_text_window", { id, start, count }),
+  findTextInPages: (id: number, query: string, from: TextPoint) => invoke<TextMatch | null>("find_text_in_pages", { id, query, from }),
   editTextPage: (id: number, index: number, text: string) => invoke<boolean>("edit_text_page", { id, index, text }),
+  replaceTextRange: (id: number, from: TextPoint, to: TextPoint, text: string) => invoke<boolean>("replace_text_range", { id, from, to, text }),
   saveTextPages: (id: number, sudoPassword?: string) => invoke<TextPages>("save_text_pages", { id, sudoPassword }),
   closeTextPages: (id: number) => invoke<void>("close_text_pages", { id }),
   resolveTextLink: (directory: string, destination: string) =>
@@ -1076,12 +1182,10 @@ export const api = {
   saveImageEdit: (id: string, target: string | null, edit: ImageTransform) =>
     invoke<void>("save_image_edit", { id, target, edit }),
   closeImageEdit: (id: string) => invoke<void>("close_image_edit", { id }),
-  kswitcherPeers: (directory: string) => invoke<KSwitcherPeer[]>("kswitcher_peers", { directory }),
-  listKSwitcher: (directory: string, peer: string, path: string) =>
-    invoke<Listing & { parent: string | null; drives?: ComputerDrive[] | null }>("list_kswitcher", { directory, peer, path }),
-  kswitcherCapabilities: (peer: string) => invoke<KSwitcherCapabilities>("kswitcher_capabilities", { peer }),
-  changeKSwitcher: (peer: string, path: string, change: KSwitcherChange) =>
-    invoke<void>("change_kswitcher", { peer, path, change }),
+  listKSwitcher: (_directory: string, _peer: string, _path: string): Promise<Listing & { parent: string | null; drives?: ComputerDrive[] | null }> =>
+    rejectRetiredKSwitcher(),
+  kswitcherCapabilities: (_peer: string): Promise<KSwitcherCapabilities> => rejectRetiredKSwitcher(),
+  changeKSwitcher: (_peer: string, _path: string, _change: KSwitcherChange) => rejectRetiredKSwitcher(),
   installedFonts: () => invoke<string[]>("installed_fonts"),
   computerName: () => invoke<string | null>("computer_name"),
   userMenuSources: (folder: string) => invoke<MenuSource[]>("user_menu_sources", { folder }),
@@ -1135,6 +1239,7 @@ export const api = {
 };
 
 export function placePath(place: Place) {
+  if (place.kind === "collection") return [t("Collections"), ...place.folders.map(({ name }) => name)].join("/");
   if (place.kind === "googleDrive") return [t("My Drive"), ...place.folders.map(({ name }) => name)].join("/");
   if (place.kind === "server" || isFileServer(place)) return "/" + place.segments.join("/");
   if (place.kind === "archive") return place.path + "!/" + place.segments.join("/");
@@ -1197,9 +1302,7 @@ export function readPlaceText(file: NamedFile, sudoPassword?: string, surface?: 
   const { place, name } = file;
   if (place.kind === "local") return api.readText(place.path, name, surface);
   if (place.kind === "googleDrive") return invoke<TextDocument>("read_google_drive_text", { id: place.id, item: file.driveItem });
-  if (place.kind === "kswitcher") return invoke<TextDocument>("read_kswitcher_text", {
-    peer: place.peer, path: kswitcherPath(place.path, name),
-  });
+  if (place.kind === "kswitcher") return rejectRetiredKSwitcher();
   const segments = [...place.segments, name];
   if (place.kind === "archive") return api.readArchiveText(place.id, segments);
   if (place.kind === "ssh") return api.readSshText(place.id, segments, sudoPassword);
@@ -1215,7 +1318,7 @@ export function readPlacePreviewText(file: NamedFile, sudoPassword?: string) {
 
 export function readPlacePreviewImage({ place, name, driveItem }: NamedFile, sudoPassword?: string) {
   if (place.kind === "googleDrive") return invoke<ArrayBuffer>("read_google_drive_image", { id: place.id, item: driveItem });
-  if (place.kind === "kswitcher") return invoke<ArrayBuffer>("read_kswitcher_preview", { peer: place.peer, path: kswitcherPath(place.path, name) });
+  if (place.kind === "kswitcher") return rejectRetiredKSwitcher();
   const source = place.kind === "local" ? { kind: place.kind, directory: place.path, name }
     : { kind: place.kind, id: place.id, segments: [...place.segments, name] };
   return invoke<ArrayBuffer>("read_preview_image", { source, sudoPassword });
@@ -1226,11 +1329,7 @@ export async function savePlaceText({ place, name, driveItem }: NamedFile, docum
     if (!document.revision) throw new Error("Reopen the Google Drive file before saving again.");
     return invoke<TextDocument>("save_google_drive_text", { id: place.id, item: driveItem, revision: document.revision, encoding: document.encoding, text });
   }
-  if (place.kind === "kswitcher") {
-    if (!document.revision) throw new Error("Reopen the KSwitcher file before saving again.");
-    return invoke<TextDocument>("save_kswitcher_text", { peer: place.peer, path: kswitcherPath(place.path, name),
-      revision: document.revision, encoding: document.encoding, text });
-  }
+  if (place.kind === "kswitcher") return rejectRetiredKSwitcher();
   if (place.kind === "archive") {
     if (!place.writable || !document.revision) throw new Error("The archive is read-only.");
     return api.saveArchiveText(place.id, [...place.segments, name], document.revision, text, document.encoding);
@@ -1256,7 +1355,7 @@ export async function savePlaceText({ place, name, driveItem }: NamedFile, docum
 export function readPlaceBytes({ place, name, driveItem }: NamedFile, offset: number, sudoPassword?: string) {
   if (place.kind === "googleDrive") return invoke<BytePage>("read_google_drive_bytes", { id: place.id, item: driveItem, offset });
   if (place.kind === "local") return api.readBytes(place.path, name, offset);
-  if (place.kind === "kswitcher") return invoke<BytePage>("read_kswitcher_bytes", { peer: place.peer, path: kswitcherPath(place.path, name), offset });
+  if (place.kind === "kswitcher") return rejectRetiredKSwitcher();
   const segments = [...place.segments, name];
   if (place.kind === "archive") return api.readArchiveBytes(place.id, segments, offset);
   if (place.kind === "ssh") return api.readSshBytes(place.id, segments, offset, sudoPassword);
@@ -1264,7 +1363,7 @@ export function readPlaceBytes({ place, name, driveItem }: NamedFile, offset: nu
 }
 
 export function writableTextPlace(place: TextPlace) {
-  if (place.kind === "kswitcher") return Boolean(place.capabilities?.write);
+  if (place.kind === "kswitcher") return false;
   return place.kind === "server" ? isWritableServerPlace(place) : place.kind !== "archive" || place.writable;
 }
 
@@ -1293,6 +1392,7 @@ export function isLockError(error: string) {
 }
 
 export function folderLabel(place: Place) {
+  if (place.kind === "collection") return place.folders.at(-1)?.name ?? t("Collections");
   if (place.kind === "googleDrive") return place.folders.at(-1)?.name ?? t("My Drive");
   if (place.kind === "connections") return connectionSourceNames[place.source];
   if (place.kind === "server" || isFileServer(place)) return place.segments.at(-1) ?? place.address;
