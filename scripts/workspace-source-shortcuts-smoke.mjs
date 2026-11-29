@@ -25,12 +25,19 @@ try {
     await page.addInitScript(({ home, bookmark, downloads }) => {
       localStorage.removeItem("dirlume.workspace.v1");
       const groups = Array.from({ length: 10 }, () => []);
+      groups[7] = [{ title: "Old desktop shortcut", path: "/Files", remote: {
+        kind: "server", id: "old-share", name: "Old desktop pairing", profileId: "legacy-pair",
+      } }];
       groups[8] = [{ title: "Bookmark", path: bookmark }];
       groups[9] = [...groups[8], { title: "Downloads folder", path: downloads }];
       localStorage.setItem("dirlume.folder-shortcuts.v1", JSON.stringify(groups));
       localStorage.setItem("dirlume.remote-connections", JSON.stringify([
-        { id: "pair", kind: "server", label: "Dirlume test PC", credential: "fixture-credential", lan: true },
+        { id: "legacy-pair", kind: "server", label: "Old desktop pairing", credential: "old-pairing-credential", lan: true },
       ]));
+      localStorage.setItem("dirlume.recent-locations.v1", JSON.stringify([
+        { kind: "server", profileId: "legacy-pair", name: "Old desktop folder", source: "Old desktop pairing", segments: ["Files"] },
+      ]));
+      const paired = [{ id: "paired:test", name: "Dirlume test PC", online: true }];
       const file = { name: "note.txt", directory: false, link: false, hidden: false, size: 4, modified: null };
       const listing = { entries: [file], omitted: 0 };
       const gib = 1024 ** 3;
@@ -46,7 +53,10 @@ try {
           switch (command) {
             case "locations": return [{ label: "Home", path: home }, { label: "Downloads", path: downloads }];
             case "server_profile_fingerprints":
-              return { "fixture-credential": "legacy", "duplicate-legacy": "legacy", "saved-first": "first", "saved-second": "second" };
+              return { "duplicate-server": "first", "saved-first": "first", "saved-second": "second" };
+            case "remove_server_invitation":
+              (window.removedServerCredentials ??= []).push(args.credential);
+              return null;
             case "list_directory": return { path: args.path, parent: null, ...listing };
             case "disk_space": return { total: 10 * gib, available: 4 * gib };
             case "list_processes": return [];
@@ -83,6 +93,8 @@ try {
               if (command.startsWith("create_ssh") && args.sudoPassword === undefined) throw "SSH permission denied.";
               return null;
             case "computer_name": return "This test PC";
+            case "lan_pairing_status": return { available: [], paired, writable: false, attempt: null };
+            case "list_lan_paired_peers": return paired;
             case "lan_group_status": return {
               active: Boolean(window.fixtureLanGroup), remembered: Boolean(window.fixtureLanGroup || window.fixtureSavedGroup),
               writable: Boolean(window.fixtureGroupWritable), storageError: null,
@@ -99,8 +111,16 @@ try {
               return { active: false, remembered: false, writable: false, storageError: null };
             case "list_lan_group_peers": return window.fixtureLanGroup ?
               [{ id: "group-peer", name: "Group test PC", online: true }] : [];
-            case "list_lan_group_drives": return pairedDrives();
+            case "list_lan_group_drives":
+              if (args.peer !== "paired:test") return pairedDrives();
+              if (window.fixturePickerError) throw "Could not connect to the file server.";
+              return [...pairedDrives(), ...Array.from({ length: window.fixturePickerDriveCount ?? 0 },
+                (_, index) => drive("Shared drive " + (index + 1), 100, 20))];
             case "connect_lan_group_peer":
+              if (args.peer === "paired:test") {
+                window.dirlumeDrive = args.segments;
+                return { id: 8, address: "fixture", origin: "https://fixture", share: args.peer, listing: remoteListing(args.segments) };
+              }
               window.groupTarget = { peer: args.peer, segments: args.segments };
               return { id: 10, address: "fixture", origin: "https://fixture", share: "group", listing: remoteListing(args.segments) };
             case "change_lan_item":
@@ -109,15 +129,6 @@ try {
               return null;
             case "read_server_text": return { text: "", encoding: "utf8", revision: "remote-start" };
             case "save_lan_text": window.savedLanText = args; return "remote-saved";
-            case "verify_computer_pairing": return "Name from the remote host";
-            case "save_server_invitation": return "new-fixture-credential";
-            case "list_saved_computer_drives":
-              if (window.fixturePickerError) throw "Could not connect to the file server.";
-              return [...pairedDrives(), ...Array.from({ length: window.fixturePickerDriveCount ?? 0 },
-                (_, index) => drive("Shared drive " + (index + 1), 100, 20))];
-            case "connect_saved_server":
-              window.dirlumeDrive = args.segments;
-              return { id: 8, address: "fixture", origin: "https://fixture", share: "fixture", listing: remoteListing(args.segments) };
             case "list_server": return remoteListing(args.segments);
             case "transfer_item":
               window.lastTransfer = args.request;
@@ -217,9 +228,9 @@ try {
       const key = "dirlume.remote-connections";
       const previous = localStorage.getItem(key);
       localStorage.setItem(key, JSON.stringify([...JSON.parse(previous), ...[
-        { id: "alias", label: "Duplicate direct connection", credential: "duplicate-legacy" },
         { id: "s1", label: "Build server", credential: "saved-first" },
         { id: "s2", label: "Build server", credential: "saved-second" },
+        { id: "alias", label: "Duplicate server", credential: "duplicate-server" },
       ].map((profile) => ({ ...profile, kind: "server" }))]));
       return previous;
     });
@@ -228,7 +239,7 @@ try {
     const savedServers = remoteProfiles.getByRole("group", { name: "Saved servers", exact: true });
     await savedServers.getByRole("button", { name: "Build server", exact: true }).last().waitFor();
     assert.equal(await savedServers.getByRole("button", { name: "Build server", exact: true }).count(), 2);
-    assert.equal(await savedServers.getByRole("button", { name: "Duplicate direct connection", exact: true }).count(), 0);
+    assert.equal(await savedServers.getByRole("button", { name: "Duplicate server", exact: true }).count(), 0);
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => document.activeElement?.getAttribute("data-source-submenu") === "remote");
     await page.keyboard.press("Escape");
@@ -288,7 +299,7 @@ try {
     await button(copyFolder, "Copy").click();
     await page.waitForFunction(() => window.lastTransfer);
     assert.deepEqual(await page.evaluate(() => window.lastTransfer.source), {
-      kind: "server", connection: 8, segments: ["Full disk", "nested"], folder: true,
+      kind: "server", connection: 8, segments: ["Full disk", "nested"], folder: true, writable_server: true,
     });
     await copyFolder.waitFor({ state: "hidden" });
     await control.getByText("0 B free of 100 GiB", { exact: true }).waitFor();
@@ -325,11 +336,9 @@ try {
     await options.getByRole("heading", { name: "Computers", exact: true }).waitFor();
     await options.getByText("This test PC", { exact: true }).waitFor();
     await options.getByText("Dirlume test PC", { exact: true }).waitFor();
-    await options.getByText("Legacy pairing codes", { exact: true }).click();
-    assert.equal(await options.getByLabel("Computer name", { exact: true }).count(), 0);
-    await options.getByLabel("Pairing code", { exact: true }).fill("test-invitation");
-    await button(options, "Pair computer").click();
-    await options.getByText("Name from the remote host", { exact: true }).waitFor();
+    assert.equal(await options.getByText("Legacy pairing codes", { exact: true }).count(), 0);
+    assert.equal(await options.getByText("Old desktop pairing", { exact: true }).count(), 0);
+    assert.deepEqual(await page.evaluate(() => window.removedServerCredentials), ["old-pairing-credential"]);
     const group = options.getByRole("group", { name: "Dirlume LAN group", exact: true });
     await group.getByLabel("Group code", { exact: true }).fill("same-fixture-code");
     await button(group, "Join group").click();
@@ -339,6 +348,17 @@ try {
     await group.getByText("Group code copied. Paste the same code on each computer.", { exact: true }).waitFor();
     assert.equal(await page.evaluate(() => window.fixtureLanGroup), "same-fixture-code");
     await button(options, "Done").click();
+    await files("left").focus();
+    await page.keyboard.down("ControlRight");
+    await page.keyboard.press("Digit7");
+    await page.keyboard.up("ControlRight");
+    await pane("left").getByRole("alert").getByText(/Connect to the Dirlume server at Old desktop pairing/).waitFor();
+    await files("left").press("Alt+F1");
+    await pickSource(sources("left"), "Recent");
+    const recent = page.getByRole("region", { name: "Recent locations in left pane", exact: true });
+    await recent.getByRole("option", { name: /^Old desktop folder/ }).dblclick();
+    await recent.getByRole("alert").getByText(/This saved connection is missing/).waitFor();
+    await button(recent, "Back to files").click();
     await files("left").press("Alt+F1");
     const groupSources = await openSourceSubmenu(sources("left"), "Remote computers");
     const groupPeer = groupSources.getByRole("group", { name: "Group test PC", exact: true });
@@ -736,7 +756,7 @@ try {
     await button(exportDialog, "Copy").click();
     await exportDialog.waitFor({ state: "hidden" });
     assert.deepEqual(await page.evaluate(() => window.lastTransfer.source), {
-      kind: "server", connection: 8, segments: ["Files", "nested"], folder: true,
+      kind: "server", connection: 8, segments: ["Files", "nested"], folder: true, writable_server: true,
     });
     const localized = {
       Windows: { language: "en", title: "Folder shortcuts", up: "Move up", down: "Move down" },

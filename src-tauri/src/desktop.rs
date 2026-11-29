@@ -3389,17 +3389,6 @@ async fn server_profile_fingerprints(
 }
 
 #[tauri::command]
-async fn list_saved_computer_drives(
-    credential: uuid::Uuid,
-    sharing: State<'_, crate::desktop_share::DesktopShare>,
-) -> Result<Vec<crate::server::ComputerDrive>> {
-    let invitation = read_server_invitation(credential).await?;
-    let connection = Connection::connect(&invitation)?;
-    sharing.check_pairing_target(&connection.invitation).await?;
-    computer_drive_metadata(&connection).await
-}
-
-#[tauri::command]
 async fn list_connected_computer_drives(
     id: u32,
     state: State<'_, Connections>,
@@ -3425,7 +3414,7 @@ async fn connect_lan_group_peer(
     state: State<'_, Connections>,
 ) -> Result<Connected> {
     let invitation = sharing.group_invitation(&peer).await?;
-    let mut connected = open_server(&invitation, segments, &state).await?;
+    let mut connected = open_server(Connection::connect(&invitation)?, segments, &state).await?;
     if peer.starts_with(crate::lan_pairing::PAIRED_PREFIX) {
         connected.share = peer;
     }
@@ -3482,58 +3471,43 @@ async fn computer_drive_metadata(
 }
 
 #[tauri::command]
-async fn verify_computer_pairing(
-    invitation: String,
-    sharing: State<'_, crate::desktop_share::DesktopShare>,
-) -> Result<String> {
-    let invitation = zeroize::Zeroizing::new(invitation);
-    let connection = Connection::connect(&invitation)?;
-    sharing.check_pairing_target(&connection.invitation).await?;
-    let response = connection
-        .request("v1/drives", (), Duration::from_secs(5))
-        .await?;
-    Ok(pairing_computer_name(&connection, &response))
-}
-
-fn pairing_computer_name(connection: &Connection, response: &Response) -> String {
-    response
-        .headers()
-        .get(crate::protocol::COMPUTER_NAME_HEADER)
-        .filter(|value| value.len() <= 340)
-        .and_then(|value| URL_SAFE_NO_PAD.decode(value.as_bytes()).ok())
-        .and_then(|bytes| String::from_utf8(bytes).ok())
-        .filter(|name| !name.trim().is_empty() && !name.chars().any(char::is_control))
-        .unwrap_or_else(|| {
-            connection
-                .invitation
-                .address
-                .host_str()
-                .unwrap_or_default()
-                .to_owned()
-        })
-}
-
-#[tauri::command]
 async fn connect_saved_server(
     credential: uuid::Uuid,
     segments: Option<Vec<String>>,
     state: State<'_, Connections>,
 ) -> Result<Connected> {
     let invitation = read_server_invitation(credential).await?;
-    open_server(&invitation, segments.unwrap_or_default(), &state).await
+    open_standalone_server(&invitation, segments.unwrap_or_default(), &state).await
 }
 
 #[tauri::command]
 async fn connect_server(invitation: String, state: State<'_, Connections>) -> Result<Connected> {
-    open_server(&invitation, Vec::new(), &state).await
+    open_standalone_server(&invitation, Vec::new(), &state).await
 }
 
-async fn open_server(
+async fn open_standalone_server(
     invitation: &str,
     segments: Vec<String>,
     state: &Connections,
 ) -> Result<Connected> {
     let connection = Connection::connect(invitation)?;
+    if connection
+        .request("v1/drives", (), Duration::from_secs(5))
+        .await
+        .is_ok()
+    {
+        return Err(
+            "Desktop pairing codes have been retired. Use Pair nearby computers.".to_owned(),
+        );
+    }
+    open_server(connection, segments, state).await
+}
+
+async fn open_server(
+    connection: Connection,
+    segments: Vec<String>,
+    state: &Connections,
+) -> Result<Connected> {
     let (listing, writable) = connection.list_with_access(segments).await?;
     let id = state.next.fetch_add(1, Ordering::Relaxed);
     let address = connection
@@ -3658,14 +3632,19 @@ mod server_download_tests {
         .await
         .unwrap();
         let guest = Connection::connect(&host.invitation).unwrap();
+        let state = Connections::default();
+        assert_eq!(
+            open_standalone_server(&host.invitation, Vec::new(), &state)
+                .await
+                .err()
+                .as_deref(),
+            Some("Desktop pairing codes have been retired. Use Pair nearby computers.")
+        );
+        assert!(state.connections.lock().unwrap().is_empty());
         let response = guest
             .request("v1/drives", (), Duration::from_secs(5))
             .await
             .unwrap();
-        assert_eq!(
-            pairing_computer_name(&guest, &response),
-            crate::protocol::computer_name().unwrap_or_else(|| "127.0.0.1".into())
-        );
         let drives: serde_json::Value =
             serde_json::from_slice(&collect_response(response, 4096).await.unwrap()).unwrap();
         assert_eq!(drives[0]["name"], "C:");
@@ -3744,6 +3723,11 @@ mod server_download_tests {
         let restarted = crate::server::DesktopServer::start(&root, ip)
             .await
             .unwrap();
+        assert!(
+            open_standalone_server(&restarted.invitation, Vec::new(), &Connections::default())
+                .await
+                .is_ok()
+        );
         let new_invitation = Invitation::parse(&restarted.invitation).unwrap();
         assert_ne!(new_invitation.token, guest.invitation.token);
         assert_ne!(new_invitation.certificate, guest.invitation.certificate);
@@ -5052,7 +5036,6 @@ pub fn run() {
         copy_into_archive,
         crate::folders::create_folders,
         crate::folders::prepare_collection_folders,
-        crate::desktop_share::active_desktop_share,
         crate::desktop_share::lan_group_status,
         crate::desktop_share::set_lan_group_writable,
         crate::desktop_share::start_lan_group,
@@ -5071,12 +5054,8 @@ pub fn run() {
         change_lan_item,
         save_lan_text,
         connect_server,
-        crate::desktop_share::start_desktop_computer_share,
-        crate::desktop_share::stop_desktop_share,
         connect_saved_server,
-        list_saved_computer_drives,
         list_connected_computer_drives,
-        verify_computer_pairing,
         save_server_invitation,
         server_profile_fingerprints,
         remove_server_invitation,

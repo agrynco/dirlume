@@ -185,7 +185,7 @@ export async function resolveCollectionReference(
       if (profile?.kind !== "server") throw new Error("Reconnect to the Dirlume server before copying.");
       const result = await api.connectSavedServer(profile.credential, origin.segments);
       place = { kind: "server", id: result.id, share: result.share, profileId: profile.id, address: profile.label,
-        origin: result.origin, segments: origin.segments, pairedComputer: profile.lan, writable: result.writable };
+        origin: result.origin, segments: origin.segments, writable: result.writable };
       register(place);
       listing = result.listing;
       if (origin.share && result.share !== origin.share) throw new Error("The Dirlume server share has changed.");

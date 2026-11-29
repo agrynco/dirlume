@@ -112,11 +112,6 @@ export interface ComputerDrive {
   available: number | null;
 }
 
-export interface ComputerSharing {
-  address: string;
-  invitation: string;
-}
-
 export interface LanGroupStatus {
   active: boolean;
   remembered: boolean;
@@ -177,7 +172,7 @@ export type SavedConnection =
   | ({ kind: "ftp" } & FtpProfile)
   | ({ kind: "ssh" } & SshProfile)
   | { kind: "smb"; id: string; label: string; path: string }
-  | { kind: "server"; id: string; label: string; credential: string; lan?: boolean }
+  | { kind: "server"; id: string; label: string; credential: string }
   | { kind: "kswitcher"; id: string; label: string; peer: string };
 
 export type RemotePlace = Exclude<FileLocation, { kind: "local" | "smbRoot" | "archive" }>;
@@ -1076,7 +1071,6 @@ export const api = {
   connectSavedServer: (credential: string, segments?: string[]) =>
     invoke<Connection & { share: string; writable?: boolean }>("connect_saved_server", { credential, segments }),
   connect: (invitation: string) => invoke<Connection & { share: string; writable?: boolean }>("connect_server", { invitation }),
-  listSavedComputerDrives: (credential: string) => invoke<ComputerDrive[]>("list_saved_computer_drives", { credential }),
   listConnectedComputerDrives: (id: number) => invoke<ComputerDrive[]>("list_connected_computer_drives", { id }),
   lanGroupStatus: () => invoke<LanGroupStatus>("lan_group_status"),
   setLanGroupWritable: (writable: boolean) => invoke<void>("set_lan_group_writable", { writable }),
@@ -1099,10 +1093,6 @@ export const api = {
     invoke<void>("change_lan_item", { id: place.id, segments: [...place.segments, ...relative], change }),
   saveServerText: (place: WritableServerPlace, name: string, revision: string, text: string) =>
     invoke<string>("save_lan_text", { id: place.id, segments: [...place.segments, name], revision, text }),
-  activeComputerSharing: () => invoke<ComputerSharing | null>("active_desktop_share"),
-  startComputerSharing: () => invoke<ComputerSharing>("start_desktop_computer_share"),
-  stopComputerSharing: () => invoke<void>("stop_desktop_share"),
-  verifyComputerPairing: (invitation: string) => invoke<string>("verify_computer_pairing", { invitation }),
   saveServerInvitation: (invitation: string) => invoke<string>("save_server_invitation", { invitation }),
   removeServerInvitation: (credential: string) => invoke<void>("remove_server_invitation", { credential }),
   disconnect: (id: number) => invoke<void>("disconnect_server", { id }),

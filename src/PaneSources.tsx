@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Activity, ChevronDown, ChevronLeft, ChevronRight, Cloud, Clock3, Folder, HardDrive, Info, LibraryBig, Monitor, Network, Server, TriangleAlert } from "lucide-react";
-import { api, describeError, type ComputerDrive, type ConnectionSource, type QuickLocation, type SavedConnection } from "./api";
+import { api, describeError, type ComputerDrive, type ConnectionSource, type LanPeer, type QuickLocation, type SavedConnection } from "./api";
 import { Button } from "./Button";
 import { helpIsOpen } from "./contextHelp";
 import { errorText, t } from "./i18n";
@@ -8,10 +8,8 @@ import { formatSize, type Side } from "./panes";
 import { bindingMatches, driveSourceCommand, eventShortcut, showShortcut, type Bindings } from "./preferences";
 import { readRemoteProfiles } from "./savedConnections";
 
-type LanHost = { kind: "dirlume"; id: string; name: string; credential: string } |
-  { kind: "group"; id: string; name: string; online: boolean };
-type RemoteDrive = { host: LanHost; drive: string };
-type LanComputer = { host: LanHost; drives?: ComputerDrive[]; error?: string };
+type RemoteDrive = { host: LanPeer; drive: string };
+type LanComputer = { host: LanPeer; drives?: ComputerDrive[]; error?: string };
 export type PaneSource = QuickLocation | RemoteDrive | { profile: SavedConnection } | ConnectionSource | "processes" | "recent" | "collections";
 type Submenu = "folders" | "remote";
 const driveTypes = ["", "", "Removable", "Fixed", "Network", "Optical", "RAM disk"];
@@ -87,45 +85,37 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
     if (credentials.length) void api.serverProfileFingerprints(credentials).then((values) => {
       if (current && values) setFingerprints(values);
     }).catch(() => {});
-    const seen = new Set<string>();
-    const hosts = profiles.flatMap((profile): LanHost[] => {
-      if (profile.kind !== "server" || profile.lan !== true || seen.has(profile.credential)) return [];
-      seen.add(profile.credential);
-      return [{ kind: "dirlume", id: profile.id, name: profile.label, credential: profile.credential }];
-    });
-    setComputers(hosts.map((host) => ({ host })));
-    async function load(host: LanHost) {
+    setComputers([]);
+    async function load(host: LanPeer) {
       let update: Pick<LanComputer, "drives" | "error">;
       try {
-        const drives = host.kind === "dirlume" ? await api.listSavedComputerDrives(host.credential) : await api.listLanGroupDrives(host.id);
+        const drives = await api.listLanGroupDrives(host.id);
         update = { drives };
       } catch (error) {
         update = { error: describeError(error) };
       }
       if (current) setComputers((computers) => computers.map((item) => item.host === host ? { host, ...update } : item));
     }
-    for (const host of hosts) void load(host);
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let groupHosts = new Map<string, Extract<LanHost, { kind: "group" }>>();
+    let knownPeers = new Map<string, LanPeer>();
     async function loadGroup() {
       try {
         const [group, paired] = await Promise.allSettled([api.lanGroupPeers(), api.lanPairedPeers()]);
         if (group.status === "rejected" && paired.status === "rejected") return;
         const peers = [group, paired].flatMap((result) => result.status === "fulfilled" ? result.value ?? [] : []);
         if (!current) return;
-        const next = new Map<string, Extract<LanHost, { kind: "group" }>>();
-        const updated: LanHost[] = [];
-        for (const peer of peers ?? []) {
-          const old = groupHosts.get(peer.id);
-          const host = old?.online === peer.online && old.name === peer.name ? old : { ...peer, kind: "group" as const };
+        const next = new Map<string, LanPeer>();
+        const updated: LanPeer[] = [];
+        for (const peer of peers) {
+          const old = knownPeers.get(peer.id);
+          const host = old?.online === peer.online && old.name === peer.name ? old : peer;
           next.set(host.id, host);
           if (host !== old && host.online) updated.push(host);
         }
-        groupHosts = next;
+        knownPeers = next;
         setComputers((computers) => {
-          const existing = new Map(computers.filter(({ host }) => host.kind === "group").map((item) => [item.host, item]));
-          return [...computers.filter(({ host }) => host.kind !== "group"),
-            ...[...next.values()].map((host) => existing.get(host) ?? { host })];
+          const existing = new Map(computers.map((item) => [item.host, item]));
+          return [...next.values()].map((host) => existing.get(host) ?? { host });
         });
         for (const host of updated) void load(host);
       } catch {
@@ -208,22 +198,14 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
   ];
 
   const remote: SourceSection[] = [];
-  const legacyRoutes = new Set<string>();
-  const hosts = computers.filter(({ host }) => {
-    if (host.kind === "group") return true;
-    const route = fingerprints[host.credential] ?? host.credential;
-    if (legacyRoutes.has(route)) return false;
-    legacyRoutes.add(route);
-    return true;
-  });
-  if (hosts.length) {
+  if (computers.length) {
     const label = t("Dirlume LAN");
     remote.push({ label, blocks: [
       { key: "dirlume", rows: [{ key: "heading", content: <strong className="source-row-heading">{label}</strong> }] },
-      ...hosts.map(({ host, drives, error }): SourceBlock => {
-        const offline = "online" in host && host.online === false;
+      ...computers.map(({ host, drives, error }): SourceBlock => {
+        const offline = !host.online;
         const status = offline ? t("Offline") : error ? errorText(error) : !drives ? t("Loading drives…") : !drives.length ? t("No drives.") : "";
-        return { key: host.kind + host.id, label: host.name, rows: [
+        return { key: host.id, label: host.name, rows: [
           { key: "computer", content: <div className="source-row-heading source-computer-name">
             <Monitor aria-hidden="true" /><span>{host.name}</span>
             {status && <SourceStatus message={status} warning={offline || !!error} />}
@@ -240,9 +222,9 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
     ] });
   }
 
-  const savedRoutes = new Set(legacyRoutes);
+  const savedRoutes = new Set<string>();
   const servers = saved.flatMap((profile): SourceRow[] => {
-    if (profile.kind !== "server" || profile.lan) return [];
+    if (profile.kind !== "server") return [];
     const route = fingerprints[profile.credential] ?? profile.credential;
     if (savedRoutes.has(route)) return [];
     savedRoutes.add(route);
