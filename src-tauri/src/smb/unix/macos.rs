@@ -1,4 +1,4 @@
-use std::{ffi::CStr, io, path::PathBuf, ptr, slice, time::Duration};
+use std::{ffi::CStr, io, mem, path::PathBuf, ptr, time::Duration};
 
 use core_foundation::{
     array::{CFArray, CFArrayRef},
@@ -144,14 +144,7 @@ fn existing_mount(url: &Url) -> Option<PathBuf> {
     let host = url.host_str()?;
     let share = url.path_segments()?.find(|segment| !segment.is_empty())?;
     let share = percent_decode_str(share).decode_utf8().ok()?;
-    let mut mounts: *mut libc::statfs = ptr::null_mut();
-    // getmntinfo returns a buffer owned by libc that stays valid until the next call.
-    let count = unsafe { libc::getmntinfo(&mut mounts, libc::MNT_NOWAIT) };
-    if count <= 0 || mounts.is_null() {
-        return None;
-    }
-    let mounts = unsafe { slice::from_raw_parts(mounts, count as usize) };
-    mounts.iter().find_map(|mount| {
+    mounted_file_systems()?.iter().find_map(|mount| {
         let kind = unsafe { CStr::from_ptr(mount.f_fstypename.as_ptr()) };
         if kind.to_bytes() != b"smbfs" {
             return None;
@@ -163,6 +156,36 @@ fn existing_mount(url: &Url) -> Option<PathBuf> {
         let path = unsafe { CStr::from_ptr(mount.f_mntonname.as_ptr()) };
         Some(PathBuf::from(path.to_string_lossy().into_owned())).filter(|path| path.is_dir())
     })
+}
+
+/// Lists mounted file systems into a buffer owned by the caller.
+///
+/// Uses getfsstat instead of getmntinfo, whose shared libc buffer is not thread-safe.
+fn mounted_file_systems() -> Option<Vec<libc::statfs>> {
+    let entry_size = mem::size_of::<libc::statfs>();
+    for _ in 0..4 {
+        // A null buffer asks getfsstat for the current number of mounts.
+        let count = unsafe { libc::getfsstat(ptr::null_mut(), 0, libc::MNT_NOWAIT) };
+        if count < 0 {
+            return None;
+        }
+        // Leave room for mounts that appear between the two calls.
+        let capacity = count as usize + 8;
+        let mut mounts: Vec<libc::statfs> = Vec::with_capacity(capacity);
+        let size = libc::c_int::try_from(capacity * entry_size).ok()?;
+        // getfsstat writes at most `size` bytes and returns how many entries it filled.
+        let filled = unsafe { libc::getfsstat(mounts.as_mut_ptr(), size, libc::MNT_NOWAIT) };
+        if filled < 0 {
+            return None;
+        }
+        let filled = filled as usize;
+        if filled < capacity {
+            unsafe { mounts.set_len(filled) };
+            return Some(mounts);
+        }
+        // The buffer filled up, so more mounts may exist; retry with a fresh count.
+    }
+    None
 }
 
 /// Compares an smbfs mount source such as `//user@server/share` with a host and share name.
