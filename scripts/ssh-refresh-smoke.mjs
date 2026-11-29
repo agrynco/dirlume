@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { chromium } from "playwright-core";
 import { editPaneAddress } from "./pane-address-smoke.mjs";
+import { pickSource, sourcePicker } from "./pane-source-smoke-helpers.mjs";
 
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
 const pane = (page, side) => page.getByRole("region", { name: `${side} pane`, exact: true });
@@ -313,7 +314,7 @@ async function verifyConnectionLoss(browser) {
     await closeSshTerminal(delayed, "disconnected");
     await delayed.waitForFunction(() => window.sshFixture.releaseLoss);
     await button(pane(delayed, "right"), "Locations for right pane").click();
-    await button(pane(delayed, "right"), "Home").click();
+    await pickSource(sourcePicker(delayed, "right"), "Home");
     const home = await delayed.evaluate(() => window.sshFixture.root);
     await waitPath(delayed, "right", home);
     await delayed.evaluate(() => window.sshFixture.releaseLoss());

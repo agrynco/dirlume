@@ -102,7 +102,7 @@ function LocationConnectionDialog({ source, profile, remoteProvider, bridgeDirec
   }
 
   const title = source === "smb" ? (profile ? "Edit SMB connection" : "Add SMB connection") :
-    (profile ? "Edit remote machine" : "Add remote machine");
+    paired ? t("Edit KSwitcher connection") : profile ? t("Edit Dirlume server") : t("Add Dirlume server");
   return <Dialog title={t(title)} onClose={() => { if (!working) onClose(); }}>
     <form className="dialog-form" onSubmit={(event) => { void save(event); }} autoComplete="off">
       <div className="dialog-body ftp-fields" inert={working}>

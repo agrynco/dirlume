@@ -164,7 +164,7 @@ export type FileLocation =
       directories?: DirectoryPreferences; environment?: EnvironmentPreferences }
   | { kind: "kswitcher"; directory: string; peer: string; address: string; path: string; parent: string | null; capabilities?: KSwitcherCapabilities };
 
-export const connectionSourceNames = { netbox: "NetBox", smb: "SMB", remote: "Remote machine", googleDrive: "Google Drive" } as const;
+export const connectionSourceNames = { netbox: "NetBox", smb: "SMB", remote: "Remote computers", googleDrive: "Google Drive" } as const;
 export type ConnectionSource = keyof typeof connectionSourceNames;
 export type ConnectionLocation = { kind: "connections"; source: ConnectionSource; from: FileLocation | null; trail?: FileLocation };
 export type CollectionPlace = { kind: "collection"; folders: { id: string; name: string }[] };
@@ -1082,6 +1082,7 @@ export const api = {
   copyLanGroupCode: () => invoke<void>("copy_lan_group_code"),
   leaveLanGroup: () => invoke<LanGroupStatus>("leave_lan_group"),
   lanGroupPeers: () => invoke<LanPeer[]>("list_lan_group_peers"),
+  serverProfileFingerprints: (credentials: string[]) => invoke<Record<string, string>>("server_profile_fingerprints", { credentials }),
   lanPairingStatus: () => invoke<LanPairStatus>("lan_pairing_status"),
   lanPairedPeers: () => invoke<LanPeer[]>("list_lan_paired_peers"),
   beginLanPairing: (peer: string) => invoke<void>("begin_lan_pairing", { peer }),

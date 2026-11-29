@@ -2,14 +2,16 @@ import { useEffect, useState, type FormEvent } from "react";
 import { api, describeError, type ComputerSharing, type LanGroupStatus, type SavedConnection } from "./api";
 import { Button } from "./Button";
 import { errorText, t } from "./i18n";
-import { RemoveConnectionDialog } from "./SavedConnectionDialog";
+import { RemoveConnectionDialog, SavedConnectionDialog } from "./SavedConnectionDialog";
 import { LanPairingSettings } from "./LanPairing";
 import { readRemoteProfiles, saveRemoteConnection } from "./savedConnections";
+import type { Bindings } from "./preferences";
 
-export function ComputersSettings() {
+export function ComputersSettings({ bindings, bridgeDirectory }: { bindings: Bindings; bridgeDirectory: string }) {
   const [name, setName] = useState("");
   const [computers, setComputers] = useState(readRemoteProfiles);
   const [removing, setRemoving] = useState<SavedConnection | null>(null);
+  const [editing, setEditing] = useState<{ provider: "server" | "kswitcher"; profile?: SavedConnection } | null>(null);
   const [activeSharing, setActiveSharing] = useState<ComputerSharing | null>(null);
   const [pairCode, setPairCode] = useState("");
   const [working, setWorking] = useState(false);
@@ -173,14 +175,20 @@ export function ComputersSettings() {
       {group?.storageError && <p role="alert" className="dialog-error">{errorText(group.storageError)}</p>}
     </fieldset>
     <fieldset>
-      <legend>{t("Saved computers")}</legend>
-      {computers.length === 0 ? <p>{t("No saved computers.")}</p> :
+      <legend>{t("Saved servers")}</legend>
+      <div className="dialog-actions">
+        <Button onClick={() => setEditing({ provider: "server" })}>{t("Add Dirlume server")}</Button>
+      </div>
+      {computers.length === 0 ? <p>{t("No saved servers.")}</p> :
         <ul className="computer-settings-list">
           {computers.map((computer) => <li key={computer.id}>
             <span>{computer.label}</span>
-            <Button type="button" aria-label={t("Forget {0}", computer.label)} onClick={() => setRemoving(computer)}>
-              {t("Forget computer")}
-            </Button>
+            <div className="saved-computer-actions">
+              <Button type="button" aria-label={t("Edit {0}", computer.label)}
+                onClick={() => setEditing({ provider: computer.kind, profile: computer })}>{t("Edit")}</Button>
+              <Button type="button" aria-label={t(computer.kind === "server" && computer.lan ? "Forget {0}" : "Remove {0}", computer.label)}
+                onClick={() => setRemoving(computer)}>{t(computer.kind === "server" && computer.lan ? "Forget computer" : "Remove")}</Button>
+            </div>
           </li>)}
         </ul>}
     </fieldset>
@@ -219,5 +227,10 @@ export function ComputersSettings() {
       setComputers(readRemoteProfiles());
       setRemoving(null);
     }} onClose={() => setRemoving(null)} />}
+    {editing && <SavedConnectionDialog source="remote" profile={editing.profile}
+      remoteProvider={editing.provider} bridgeDirectory={bridgeDirectory} bindings={bindings} onSaved={() => {
+        setComputers(readRemoteProfiles());
+        setEditing(null);
+      }} onClose={() => setEditing(null)} />}
   </div>;
 }

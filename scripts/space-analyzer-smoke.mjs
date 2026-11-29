@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { editPaneAddress } from "./pane-address-smoke.mjs";
+import { openSourceSubmenu, pickSource, selectSourceRow, sourcePicker } from "./pane-source-smoke-helpers.mjs";
 
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
 const row = (scope, name) => scope.locator(".space-tree-row").filter({ has: scope.page().getByText(name, { exact: true }) });
@@ -181,8 +182,11 @@ async function fixture(browser, layout, source = "local", diskBinding) {
 async function openSource(page, menu, profile) {
   const left = pane(page, "left");
   await button(left, "Locations for left pane").click();
-  await button(left, menu).click();
-  await left.getByRole("option", { name: new RegExp("^" + profile) }).dblclick();
+  if (menu === "Remote computers") await selectSourceRow(await openSourceSubmenu(sourcePicker(page, "left"), menu), profile);
+  else {
+    await button(left, menu).click();
+    await left.getByRole("option", { name: new RegExp("^" + profile) }).dblclick();
+  }
 }
 
 async function checkTreemapLabels(page, analyzer) {
@@ -490,8 +494,8 @@ try {
   for (const [menu, profile, source, label] of [
     ["NetBox", "FTP fixture", "ftp", "Analyze connection root"],
     ["NetBox", "SFTP fixture", "ssh", "Analyze connection root"],
-    ["Remote machine", "Server fixture", "server", "Analyze share"],
-    ["Remote machine", "Bridge fixture", "kswitcher", "Analyze share"],
+    ["Remote computers", "Server fixture", "server", "Analyze share"],
+    ["Remote computers", "Bridge fixture", "kswitcher", "Analyze share"],
   ]) {
     const page = await fixture(browser, "twin", source);
     const left = pane(page, "left");
@@ -544,7 +548,7 @@ try {
     const left = pane(page, "left");
     const right = pane(page, "right");
     await button(right, "Locations for right pane").click();
-    await right.getByRole("button", { name: /^Downloads/ }).click();
+    await pickSource(sourcePicker(page, "right"), "Downloads");
     await button(left, "Analyze space").click();
     const analyzer = page.getByRole("region", { name: "Space Analyzer", exact: true });
     const tree = analyzer.getByRole("treegrid");

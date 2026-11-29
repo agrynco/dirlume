@@ -3579,6 +3579,31 @@ async fn read_server_invitation(credential: uuid::Uuid) -> Result<zeroize::Zeroi
 }
 
 #[tauri::command]
+async fn server_profile_fingerprints(
+    credentials: Vec<uuid::Uuid>,
+) -> Result<std::collections::BTreeMap<uuid::Uuid, String>> {
+    blocking(move || {
+        let mut fingerprints = std::collections::BTreeMap::new();
+        for id in credentials {
+            let Ok(secret) =
+                server_invitation_entry(id).and_then(|entry| entry.get_password().map_err(message))
+            else {
+                continue;
+            };
+            let secret = zeroize::Zeroizing::new(secret);
+            let Ok(invitation) = Invitation::parse(&secret) else {
+                continue;
+            };
+            let canonical = zeroize::Zeroizing::new(invitation.encode().map_err(message)?);
+            let hash = ring::digest::digest(&ring::digest::SHA256, canonical.as_bytes());
+            fingerprints.insert(id, URL_SAFE_NO_PAD.encode(hash.as_ref()));
+        }
+        Ok(fingerprints)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn list_saved_computer_drives(
     credential: uuid::Uuid,
     sharing: State<'_, crate::desktop_share::DesktopShare>,
@@ -5322,6 +5347,7 @@ pub fn run() {
         list_connected_computer_drives,
         verify_computer_pairing,
         save_server_invitation,
+        server_profile_fingerprints,
         remove_server_invitation,
         list_server,
         disconnect_server,

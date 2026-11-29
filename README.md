@@ -288,7 +288,7 @@ With a writable, unencrypted ZIP or 7z archive open, select local files or folde
 
 ## Remote sources
 
-Choose **NetBox**, **SMB**, or **Remote machine** from either pane's sources menu to open saved connections. NetBox shows FTP and SFTP profiles together with their name, protocol, and host. Press **2** in the sources menu to open NetBox, **Shift+F4** to add a profile, **F4** to edit it, and **Enter** to connect. Configure the shortcuts in **Options → Keyboard shortcuts**.
+Choose **NetBox** or **SMB** from either pane's sources menu to open saved connections. **Remote computers** opens a submenu with LAN computers and saved Dirlume servers. Press **4** in the source picker to open it with the default binding. Manage Dirlume server profiles in **Options → Computers → Saved servers**. **User folders** groups Home, Desktop, Documents, and Downloads. NetBox shows FTP and SFTP profiles together with their name, protocol, and host. Press **2** in the sources menu to open NetBox, **Shift+F4** to add a profile, **F4** to edit it, and **Enter** to connect. Configure the shortcuts in **Options → Keyboard shortcuts**.
 
 While browsing a remote folder, choose the source breadcrumb or its entry in the sources menu to open saved connections in the same pane. NetBox selects the current connection. Use the dimmed path to return directly to a folder on that connection. **Back** returns to the remote folder, and **Forward** opens the list again.
 

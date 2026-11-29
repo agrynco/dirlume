@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
+import { pickSource, sourcePicker } from "./pane-source-smoke-helpers.mjs";
 
 export async function testSyntaxMenu(userAgent) {
   const browser = await chromium.launch({ channel: "chrome" });
@@ -175,7 +176,7 @@ export async function testSyntaxMenu(userAgent) {
     await site.getByRole("button", { name: "Close document", exact: true }).click();
 
     await page.getByRole("button", { name: "Locations for left pane", exact: true }).click();
-    await page.getByRole("button", { name: "Home", exact: true }).click();
+    await pickSource(sourcePicker(page, "left"), "Home");
     const closeSource = (source) => source.getByRole("button", { name: "Close document", exact: true }).click();
     async function openSource(name, action) {
       await list.getByRole("option", { name: new RegExp("^" + name.replace(".", "\\.")) }).click();
