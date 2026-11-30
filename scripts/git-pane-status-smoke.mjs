@@ -430,6 +430,11 @@ try {
             if (request.kind === "revision") return content("Committed line");
             return null;
           }
+          case "git_compare_text": {
+            const line = (text) => text ? { number: 1, text: text.trimEnd() } : null;
+            return { groups: 1, blocks: [{ group: 1, rows: [{ left: line(args.left), right: line(args.right) }],
+              ranges: { left: { start: 0, length: Number(!!args.left) }, right: { start: 0, length: Number(!!args.right) } } }] };
+          }
           default: return null;
         }
       } };

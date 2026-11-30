@@ -3,6 +3,7 @@ import { invokeWithDiagnostics as invoke, reportFrontendError } from "./diagnost
 import { t } from "./i18n";
 import type { ImageTransform, Size } from "./imageCrop";
 import type { CollectionEntry } from "./collections";
+import type { DiffResult } from "./compare.worker";
 
 export interface Entry extends Partial<PanelMetadata> {
   name: string;
@@ -504,11 +505,11 @@ export interface GitPaneStatus {
   metadata: string | null;
   changes: GitWorkingChange[];
 }
-export type GitPaneRequest = { kind: "diff"; path: string; head: string | null } |
+export type GitPaneRequest = { kind: "diff"; path: string; head: string | null; group?: GitChangeGroup } |
   { kind: "compare"; path: string; revision: string; previousPath?: string } |
   { kind: "revision"; path: string; revision: string } | { kind: "history"; path: string; tip: string; offset: number };
 export type GitTextVersions = { left: GitFileContent; right: GitFileContent };
-export type GitPaneFileDiff = { change: GitWorkingChange; versions: GitTextVersions | null };
+export type GitPaneFileDiff = { change: GitWorkingChange; versions: GitTextVersions | null; comparison?: DiffResult };
 export type GitFileHistoryPage = { commits: GitFileCommit[]; nextOffset: number | null };
 type GitPaneReadResults = { diff: GitPaneFileDiff[]; compare: GitTextVersions; history: GitFileHistoryPage; revision: GitFileContent };
 export interface GitBlameLine {
@@ -919,6 +920,8 @@ export const api = {
   gitPaneStatus: (source: GitPaneSource) => invoke<GitPaneStatus>("git_pane_status", { source }),
   gitPaneRead: <Request extends GitPaneRequest>(source: GitPaneSource, root: string, request: Request) =>
     invoke<GitPaneReadResults[Request["kind"]]>("git_pane_read", { source, root, request }),
+  gitCompareText: (left: string, right: string, whitespace: boolean) =>
+    invoke<DiffResult>("git_compare_text", { left, right, whitespace }),
   gitWorkingFileContent: (root: string, path: string) => invoke<GitFileContent>("git_working_file_content", { root, path }),
   gitDetails: (root: string, hash: string) => invoke<GitDetails>("git_details", { root, hash }),
   gitUpdateBranch: (root: string, request: GitBranchRequest) =>

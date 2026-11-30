@@ -53,16 +53,16 @@ export async function testNativeGitDiffWindow(main, root, processId, navigate) {
   await write("Working line");
   await writeFile(join(repository, folder, "other.txt"), "Another file\n");
 
-  const windowAction = async (action) => execFileSync("powershell.exe",
+  const windowAction = async (action, windowTitle = title) => execFileSync("powershell.exe",
     ["-NoProfile", "-NonInteractive", "-Command", nativeWindowAction], {
       windowsHide: true, timeout: 12_000,
-      env: { ...process.env, DIRLUME_TEST_DIFF_TITLE: title, DIRLUME_TEST_DIFF_PROCESS: String(processId), DIRLUME_TEST_DIFF_ACTION: action },
+      env: { ...process.env, DIRLUME_TEST_DIFF_TITLE: windowTitle, DIRLUME_TEST_DIFF_PROCESS: String(processId), DIRLUME_TEST_DIFF_ACTION: action },
     });
-  const open = async (trigger) => {
+  const open = async (trigger, windowTitle = title) => {
     const [tool] = await Promise.all([main.context().waitForEvent("page", { timeout: 20000 }), trigger()]);
     tool.setDefaultTimeout(8000);
     await tool.getByRole("main", { name: "Show diff", exact: true }).getByLabel("File differences", { exact: true }).waitFor();
-    assert.equal(await tool.title(), title);
+    assert.equal(await tool.title(), windowTitle);
     assert.equal(await tool.getByRole("button", { name: "Close", exact: true }).count(), 0);
     assert.equal(await main.getByRole("dialog", { name: "Show diff", exact: true }).count(), 0);
     return tool;
@@ -141,4 +141,38 @@ export async function testNativeGitDiffWindow(main, root, processId, navigate) {
   }
   await closeToolWindow(fileTool, () => windowAction("close"));
   console.log("Verified native Git diff windows, syntax colors in both layouts, and restoration of maximized and normal bounds.");
+
+  await left.press("Control+k");
+  await unstaged.click();
+  const totalTimes = [];
+  for (let cycle = 1; cycle <= 10; cycle++) {
+    const contents = `Working line ${cycle}`;
+    await write(contents);
+    const start = Date.now();
+    const preview = await open(() => unstaged.press("Control+d")).catch((error) => {
+      throw new Error(`Could not reopen the working diff in cycle ${cycle}.`, { cause: error });
+    });
+    await containsLine(preview, contents);
+    totalTimes.push(Date.now() - start);
+    await closeToolWindow(preview, () => windowAction("close"));
+    assert.equal(main.context().pages().length, 1, "The closed preview WebView should be discarded.");
+  }
+  git("add", "--", path);
+  const staged = review.getByRole("group", { name: "Staged", exact: true }).getByRole("option", { name: new RegExp(file) });
+  await staged.click();
+  const showDiff = button(review, "Show diff");
+  const stagedPreview = await open(() => showDiff.click()).catch((error) => {
+    throw new Error("Could not open the staged diff after staging the new contents.", { cause: error });
+  });
+  await containsLine(stagedPreview, "Working line 10");
+  await closeToolWindow(stagedPreview, () => windowAction("close"));
+  const untracked = review.getByRole("group", { name: "Untracked", exact: true }).getByRole("option", { name: /other\.txt/ });
+  await untracked.click();
+  const otherTitle = "Show diff · other.txt";
+  const untrackedPreview = await open(() => showDiff.click(), otherTitle).catch((error) => {
+    throw new Error("Could not open the untracked file's diff.", { cause: error });
+  });
+  await containsLine(untrackedPreview, "Another file");
+  await closeToolWindow(untrackedPreview, () => windowAction("close", otherTitle));
+  console.log(`Verified fresh edits, staging, an untracked file, and ten independent diff opens (${totalTimes.join(", ")} ms).`);
 }
