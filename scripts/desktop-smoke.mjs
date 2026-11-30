@@ -232,9 +232,14 @@ async function testDirectComputerPairing(guest) {
       const pane = guest.getByRole("region", { name: `${side} pane`, exact: true });
       const remote = await openSourceSubmenu(await openSourcePicker(guest, side), "Remote computers");
       const computer = remote.getByRole("group", { name, exact: true });
-      const drive = computer.getByRole("button", { name: new RegExp(`^${systemDrive}`) });
-      await drive.getByText("Fixed", { exact: true }).waitFor();
-      await drive.getByText(/free of/).waitFor();
+      const drive = computer.getByRole("button", { name: systemDrive, exact: true });
+      const sizes = drive.locator(".source-size");
+      await sizes.nth(0).waitFor();
+      await sizes.nth(1).waitFor();
+      const [free, total] = await sizes.allTextContents();
+      assert.match(free, /\d (?:B|KiB|MiB|GiB|TiB)$/);
+      assert.match(total, /\d (?:B|KiB|MiB|GiB|TiB)$/);
+      assert.equal(await drive.getAttribute("aria-description"), `Free space ${free}, Total space ${total}`);
       await drive.click();
       await guest.waitForFunction(({ side, drive }) =>
         document.querySelector(`#${side}-path`)?.dataset.path === `/${drive}`, { side, drive: systemDrive });
