@@ -44,6 +44,8 @@ mod lan_transfer;
 mod remote_provider_transfer;
 #[cfg(test)]
 pub(crate) use remote_provider_transfer::verify_file_server_relays;
+#[path = "git_diff_placement.rs"]
+mod git_diff_placement;
 #[path = "desktop_ssh_transfer.rs"]
 mod ssh_transfer;
 
@@ -75,6 +77,7 @@ async fn open_tool_window(
         return Err("Open this window from the main Dirlume window.".into());
     }
     let app = main.app_handle();
+    let remember_placement = git_diff.is_some();
     static NEXT_WINDOW: AtomicU32 = AtomicU32::new(1);
     let label = match (&comparison, &diagram, &git_diff) {
         (Some(_), _, _) => format!("compare-{}", NEXT_WINDOW.fetch_add(1, Ordering::Relaxed)),
@@ -136,6 +139,9 @@ async fn open_tool_window(
     config.maximizable = true;
     config.minimizable = true;
     config.closable = true;
+    if remember_placement {
+        config.visible = false;
+    }
     let mut builder = WebviewWindowBuilder::from_config(app, &config).map_err(message)?;
     let wait_for_close = comparison.is_some() || diagram.is_some();
     if let Some(comparison) = comparison {
@@ -153,6 +159,11 @@ async fn open_tool_window(
         builder = builder.initialization_script(format!("window.__dirlumeOptionsPage = {page};"));
     }
     let window = builder.build().map_err(message)?;
+    if remember_placement {
+        git_diff_placement::restore_and_track(&main, &window);
+        window.show().map_err(message)?;
+        let _ = window.set_focus();
+    }
     if wait_for_close {
         let (closed, receiver) = tokio::sync::oneshot::channel();
         let closed = Mutex::new(Some(closed));

@@ -7,11 +7,11 @@ import { Terminal, type IBufferRange, type ITerminalOptions, type ITheme } from 
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { X } from "lucide-react";
-import { FileContextMenu } from "./FileContextMenu";
+import { ContextMenuAction, FileContextMenu } from "./FileContextMenu";
 import { api, describeError, windowsClient, type ShellCompletionEnvironment, type TerminalCompletionContext, type TerminalCommand, type TerminalOutput, type TerminalSession } from "./api";
 import type { Scheme, Theme } from "./appearance";
 import { changeShellDirectory } from "./shell";
-import { bindingMatches, eventShortcut, showShortcut } from "./preferences";
+import { bindingMatches, eventShortcut } from "./preferences";
 import { CommandSuggestions, commandSuggestions, moveSuggestion, type CommandSuggestion } from "./CommandSuggestions";
 import { createTerminalSnippetTicket, replaceTerminalRange, replaceTerminalSnippet, trackTerminalDraft, type TerminalDraft } from "./terminalDraft";
 import { showTooltipAtPointer } from "./tooltips";
@@ -857,8 +857,8 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       {visible && popup && <CommandSuggestions id={suggestionId} {...popup} choose={(option) => chooseSuggestion.current(option)} />}
       {visible && menu && <FileContextMenu label="Terminal actions" x={menu.x} y={menu.y}
         onClose={() => setMenu(null)} onReturn={() => instance.current?.term.focus()}>
-        <Button role="menuitem" shortcut={showShortcut(copyShortcut[0])} disabled={!menu.selection} onClick={() => menuAction("copy")}>{t("Copy")}</Button>
-        <Button role="menuitem" shortcut={showShortcut(pasteShortcut[0])} onClick={() => menuAction("paste")}>{t("Paste")}</Button>
+        <ContextMenuAction bindings={copyShortcut} disabled={!menu.selection} onClick={() => menuAction("copy")}>{t("Copy")}</ContextMenuAction>
+        <ContextMenuAction bindings={pasteShortcut} onClick={() => menuAction("paste")}>{t("Paste")}</ContextMenuAction>
         <Button role="menuitem" onClick={() => menuAction("selectAll")}>{t("Select All")}</Button>
         {menu.href && <>
           <Button role="menuitem" onClick={() => menuAction("openLink")}>{t("Open Link")}</Button>

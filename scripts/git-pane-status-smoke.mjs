@@ -97,6 +97,7 @@ async function verifyGitChangeActions(page, leftFiles, mac) {
   const missing = option("Unstaged", /^folder\/deleted\.txt/);
   const fresh = option("Untracked", /^fresh\.txt/);
   const context = page.getByRole("menu", { name: /^Git actions for/ });
+  const bar = page.getByRole("navigation", { name: "Git Changes actions", exact: true });
   const fileActions = page.getByRole("menu", { name: "File actions", exact: true });
   const action = (name, scope = context) => scope.getByRole("menuitem", { name, exact: true });
   // Chrome treats a Control-click as a secondary click on a macOS host, even with a different user agent.
@@ -123,6 +124,9 @@ async function verifyGitChangeActions(page, leftFiles, mac) {
   await missing.click({ button: "right" });
   await action("Compare with HEAD").waitFor();
   await action("Show history").waitFor();
+  assert.equal(await context.locator(".process-menu-heading").count(), 0);
+  assert.equal(await action("Show diff").locator("kbd").textContent(), mac ? "⌃D" : "Ctrl+D");
+  for (const label of ["Show diff", "Compare with HEAD", "Show history"]) await button(bar, label).waitFor();
   assert.equal(await action("File actions").count(), 0);
   await page.keyboard.press("Escape");
   await staged.click();
@@ -131,6 +135,10 @@ async function verifyGitChangeActions(page, leftFiles, mac) {
   await unstaged.click({ button: "right" });
   await context.getByText("2 selected items", { exact: true }).waitFor();
   assert.equal(await action("Show diff").count(), 0);
+  for (const label of ["Stage selected files…", "Unstage selected files…", "Show diff"]) {
+    assert.equal(await action(label).count(), 0);
+    assert.equal(await button(bar, label).count(), 0);
+  }
   assert.equal(await button(review, "Show diff").isDisabled(), true);
   await openFileActions();
   assert.equal(await action("View", fileActions).count(), 0);
@@ -156,7 +164,9 @@ async function verifyGitChangeActions(page, leftFiles, mac) {
   await toggle(unstaged);
   await toggle(fresh);
   await fresh.click({ button: "right" });
-  await action("Stage selected files…").click();
+  await action("Stage selected files…").waitFor();
+  await page.keyboard.press("Escape");
+  await button(bar, "Stage selected files…").click();
   const stage = page.getByRole("dialog", { name: "Stage selected files", exact: true });
   await stage.getByText(/replace.*staged versions/).waitFor();
   await button(stage, "Stage selected files").click();
@@ -180,16 +190,36 @@ async function verifyGitChangeActions(page, leftFiles, mac) {
   const unstage = page.getByRole("dialog", { name: "Unstage selected files", exact: true });
   await unstage.getByText("added.txt", { exact: true }).waitFor();
   await button(unstage, "Cancel").click();
+  await unstaged.click();
+  await button(bar, "Stage hunk…").waitFor();
   await unstaged.click({ button: "right" });
   await action("Stage hunk…").click();
   const hunk = page.getByRole("dialog", { name: "Review text hunks", exact: true });
   await hunk.getByRole("combobox", { name: "Hunk", exact: true }).waitFor();
   await button(hunk, "Cancel").click();
   await unstaged.click({ button: "right" });
-  await action("Discard…").click();
+  await action("Discard…").waitFor();
+  await page.keyboard.press("Escape");
+  await button(bar, "Discard…").click();
   const discard = page.getByRole("dialog", { name: "Discard working change", exact: true });
   await discard.getByText("Restore the working file from the index. Staged changes are preserved.", { exact: true }).waitFor();
   await button(discard, "Cancel").click();
+  await fresh.dblclick();
+  const diff = page.getByRole("dialog", { name: "Show diff", exact: true });
+  await diff.getByText("Empty tree", { exact: true }).waitFor();
+  await button(diff, "Close").click();
+  await page.evaluate(() => { window.fixture.writeBlocked = true; });
+  await button(review, "Refresh").click();
+  await page.waitForFunction(() => document.getElementById("right-git-changes")?.getAttribute("aria-busy") === "false");
+  await unstaged.click({ button: "right" });
+  await action("Show diff").waitFor();
+  await page.waitForFunction(() => window.fixture.reportedWriteBlocked);
+  for (const label of ["Stage", "Stage hunk…", "Discard…"]) {
+    assert.equal(await action(label).count(), 0);
+    assert.equal(await button(bar, label).count(), 0);
+  }
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => { window.fixture.writeBlocked = false; });
   await button(review, "Close Git Changes").click();
 }
 
@@ -289,6 +319,39 @@ async function verifyGitColors(page, files) {
   assert.equal(await button(options, "Clear Modified color").isDisabled(), true);
   await button(options, "Done").click();
   await options.waitFor({ state: "hidden" });
+
+  const diffCommand = "Show diff in Git Changes";
+  const customizedDiff = review.page().getByRole("menuitem", { name: "Show diff", exact: true });
+  async function openDiffShortcutSettings() {
+    await openSettings();
+    await search.fill("show diff in git changes");
+    await search.press("Enter");
+  }
+  async function checkDiffHint(expected) {
+    await button(options, "Done").click();
+    await options.waitFor({ state: "hidden" });
+    await openChanges();
+    await option("Unstaged", /^note ł\.txt/).click({ button: "right" });
+    await customizedDiff.waitFor();
+    assert.equal(await customizedDiff.getAttribute("aria-keyshortcuts"), expected);
+    assert.equal(await customizedDiff.locator("kbd").count(), expected ? 1 : 0);
+    await page.keyboard.press("Escape");
+    await button(review, "Close Git Changes").click();
+  }
+  await openDiffShortcutSettings();
+  await button(options, "Add shortcut for " + diffCommand).click();
+  const capture = options.locator("[data-shortcut-capture]");
+  await capture.press("Alt+8");
+  await checkDiffHint("Alt+9 Alt+8");
+  await openDiffShortcutSettings();
+  await options.getByRole("button", { name: /^Change (Alt\+9|⌥9) for Show diff in Git Changes$/ }).click();
+  await capture.press("Alt+7");
+  await checkDiffHint("Alt+7 Alt+8");
+  await openDiffShortcutSettings();
+  for (const key of [7, 8]) {
+    await options.getByRole("button", { name: new RegExp(`^Remove (Alt\\+${key}|⌥${key}) from Show diff in Git Changes$`) }).click();
+  }
+  await checkDiffHint(null);
 }
 
 try {
@@ -328,7 +391,9 @@ try {
             window.fixture.lastWorkingRead = args;
             return { text: "Working file content", encoding: "utf8", revision: "working" };
           case "copy_file_references": window.fixture.copiedReferences = args.items; return null;
-          case "git_index_state": return { snapshot, writeBlocked: false, submodules: [], changes };
+          case "git_index_state":
+            window.fixture.reportedWriteBlocked = !!window.fixture.writeBlocked;
+            return { snapshot, writeBlocked: window.fixture.reportedWriteBlocked, submodules: [], changes };
           case "git_bulk_plan": return { ...args, stamps: [] };
           case "git_apply_bulk": window.fixture.appliedIndex = args.plan; return null;
           case "git_hunk_plan": return { review: args, hunks: ["@@ -1 +1 @@\n-Staged line\n+Working line"] };

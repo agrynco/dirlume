@@ -1,0 +1,8 @@
+{
+  "version": "0.1.56",
+  "highlights": [
+    "Run Git Changes commands from the bottom bar or the row context menu, and double-click a row to open its diff.",
+    "See configured shortcut hints in context menus.",
+    "Show diff remembers its window placement, and text comparisons highlight syntax in both layouts."
+  ]
+}

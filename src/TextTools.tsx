@@ -725,8 +725,8 @@ type CompareDialogProps = ComparisonShortcuts & {
   standalone?: boolean;
 };
 type ReadOnlyComparisonProps = ComparisonShortcuts & {
-  left: { text: string; heading: ReactNode };
-  right: { text: string; heading: ReactNode };
+  left: { text: string; heading: ReactNode; file?: NamedFile };
+  right: { text: string; heading: ReactNode; file?: NamedFile };
   markIdentical?: boolean;
   toolbarExtra?: ReactNode;
 };
@@ -755,6 +755,8 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
   const documents = readOnly ? inputText : editableDocuments;
   const left = files?.left;
   const right = files?.right;
+  const leftSyntaxFile = left ?? readOnly?.left.file;
+  const rightSyntaxFile = right ?? readOnly?.right.file;
   const [originals, setOriginals] = useState<Record<CompareSide, TextDocument> | null>(null);
   const [error, setError] = useState("");
   const [whitespace, setWhitespace] = useState(false);
@@ -886,14 +888,14 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
       failed();
       worker.terminate();
     };
-    const request: CompareRequest = { ...documents, whitespace };
+    const request: CompareRequest = { ...documents, whitespace, files: { left: leftSyntaxFile, right: rightSyntaxFile } };
     worker.postMessage(request);
     return () => {
       worker.onmessage = null;
       worker.onerror = null;
       worker.terminate();
     };
-  }, [documents, whitespace]);
+  }, [documents, whitespace, leftSyntaxFile, rightSyntaxFile]);
 
   function jump(offset: number) {
     if (!groups) return;

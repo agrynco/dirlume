@@ -1,10 +1,20 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ChevronRight } from "lucide-react";
 import { Button } from "./Button";
 import { helpIsOpen } from "./contextHelp";
 import type { HelpTopic } from "./helpTopics";
 import { t } from "./i18n";
+import { showShortcuts } from "./preferences";
+
+export function ContextMenuAction({ bindings = [], children, ...props }: ComponentProps<typeof Button> & {
+  bindings?: readonly string[];
+}) {
+  const hint = showShortcuts(bindings);
+  return <Button type="button" role="menuitem" {...props} shortcut={hint} aria-keyshortcuts={bindings.join(" ") || undefined}>
+    {children}{hint && <kbd className="context-menu-shortcut" aria-hidden="true">{hint}</kbd>}
+  </Button>;
+}
 
 function menuItems(menu: HTMLDivElement) {
   return [...menu.querySelectorAll<HTMLButtonElement>("button:enabled")]
