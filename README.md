@@ -344,11 +344,13 @@ Use the client's tool list for argument schemas. The server works with the locat
 | Files | Search, read properties and text, save text using a revision, create local items, and rename local or FTP items. |
 | Transfers | Copy from supported sources into a local pane, copy from local to FTP, or move between local panes. Existing targets are skipped. |
 | Connections | Connect a saved FTP profile or a Dirlume Server invitation. An open paired Dirlume pane supports browsing and downloads. |
-| Settings | List and add folder shortcuts, and list or create named color schemes with validated overrides. |
+| Settings | List and add folder shortcuts. List, create, and tune named color schemes with validated overrides. |
 | Processes | List processes and inspect Windows locking processes. |
 | Confirmed actions | Trash or permanently delete local regular files and folders, and forcibly end specific processes. |
 
 For a confirmed action, Dirlume presents the exact paths or process IDs in its window. A dismissed, expired, or unavailable dialog leaves the targets untouched. Remote deletions, link deletions, and terminal execution are unavailable through the MCP tool set. Custom schemes appear in **Options → Appearance → Color scheme** and persist across restarts.
+
+Use an ID from `list_appearance_schemes` with `tune_color_scheme` to change saved color overrides. For example, pass `{"schemeId":"<custom-id>","colors":{"panel-bg":"#13263a","accent":null}}` to set the panel background and inherit the accent from the base. Include a unique `name` to save a copy of a built-in or custom scheme. Other colors and font settings carry over, and creating a copy keeps the current scheme selected.
 Add an **SMB** connection on Windows, macOS, or Ubuntu using a server name, IP address, or share address such as `smb://server/documents`. Windows also supports UNC paths. Opening a saved server shows its shares as folders. At a share's root, use **Parent folder** to return to the share list. **Remember credentials** saves a successful sign-in in the system credential store. Ubuntu uses the `gvfs-backends` and `gvfs-fuse` packages to open shares from a desktop session.
 
 ## Desktop diagnostics

@@ -18,7 +18,11 @@ export function McpRequests({ context }: { context: McpContext }) {
     if (!isTauri()) return;
     const subscriptions = [
       listen<McpAction>("mcp-action", ({ payload }) => {
-        void executeMcp(payload, current.current, revisions.current).then(
+        const state = current.current;
+        void executeMcp(payload, { ...state, setPreferences: async (preferences) => {
+          await state.setPreferences(preferences);
+          current.current = { ...current.current, preferences };
+        } }, revisions.current).then(
           (result) => api.mcpResult(payload.id, { result }),
           (failure: unknown) => api.mcpResult(payload.id, { error: describeError(failure) }),
         ).catch(() => {});

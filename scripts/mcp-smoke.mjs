@@ -27,7 +27,7 @@ export async function testMcp({ page, root, startDesktop, exitDesktop, pid }) {
   }
   const server = await serverDialog();
   await button(server, "Start server").click();
-  const configuration = JSON.parse(await server.getByLabel("MCP connection configuration").inputValue());
+  let configuration = JSON.parse(await server.getByLabel("MCP connection configuration").inputValue());
   await button(server, "Close").click();
 
   let id = 0;
@@ -124,13 +124,48 @@ if ([McpFixtureWindow]::IsIconic($fixture) -ne (${state} -eq 6)) { throw 'Test w
     await data("transfer_items", { side: "left", destination: "right", operation: "copy", names: ["файл.bin"] });
     assert.deepEqual(await readFile(join(target, "файл.bin")), bytes);
   });
-  const scheme = await data("create_color_scheme", { name: "MCP smoke scheme", base: "dark", colors: { "panel-bg": "#13263a" } });
+  const scheme = await data("create_color_scheme", { name: "MCP smoke scheme", base: "dark",
+    colors: { "panel-bg": "#13263a", accent: "#6699bb" } });
   assert.equal(scheme.colors["panel-bg"], "#13263a");
+  const tune = (colors, name) => data("tune_color_scheme", { schemeId: scheme.id, colors, ...(name ? { name } : {}) });
+  await tune({ "panel-bg": "#264457" });
+  await tune({ "panel-muted": "#b8c9d4" });
+  const refined = await tune({ accent: null });
+  assert.equal(refined.id, scheme.id);
+  assert.equal(refined.name, scheme.name);
+  assert.equal(refined.base, scheme.base);
+  assert.deepEqual(refined.colors, { "panel-bg": "#264457", "panel-muted": "#b8c9d4" });
+  const copy = await tune({ "panel-muted": null }, "MCP copy");
+  assert.notEqual(copy.id, scheme.id);
+  assert.equal(copy.base, scheme.base);
+  assert.deepEqual(copy.colors, { "panel-bg": "#264457" });
+  const based = await data("tune_color_scheme", { schemeId: "light", colors: { "panel-bg": "#eef1f7" }, name: "MCP light copy" });
+  assert.equal(based.base, "light");
+  const saved = await data("list_appearance_schemes");
+  for (const invalid of [
+    { schemeId: "missing-scheme", colors: {} },
+    { schemeId: "dark", colors: {} },
+    { schemeId: scheme.id, colors: { "panel-bg": "#ffffff", unknown: "#000000" } },
+    { schemeId: scheme.id, colors: { "panel-bg": "none" } },
+    { schemeId: scheme.id, colors: {}, name: "mcp copy" },
+  ]) {
+    const result = await call("tune_color_scheme", invalid);
+    assert.ok(result.error || result.result.isError);
+  }
+  assert.deepEqual(await data("list_appearance_schemes"), saved);
   await writeFile(join(target, "keep.txt"), "not touched");
   const controls = await serverDialog();
   await button(controls, "Stop server").click();
   await button(controls, "Start server").waitFor();
   await button(controls, "Close").click();
+  await page.evaluate(async (schemeId) => {
+    const invoke = window.__TAURI_INTERNALS__.invoke;
+    const { preferences } = await invoke("read_windows_settings");
+    await invoke("save_windows_preferences", { onlyIfMissing: false, preferences: { ...preferences,
+      activeScheme: schemeId, systemDarkScheme: "custom:" + schemeId,
+      schemes: preferences.schemes.map((scheme) => scheme.id === schemeId ? { ...scheme, fonts: { ui: { size: 17 } } } : scheme),
+    } });
+  }, scheme.id);
   await exitDesktop(page);
   page = await startDesktop();
   const optionsWindow = await openOptionsWindow(page);
@@ -141,9 +176,25 @@ if ([McpFixtureWindow]::IsIconic($fixture) -ne (${state} -eq 6)) { throw 'Test w
   await options.getByRole("button", { name: "Window", exact: true }).click();
   const selector = options.getByLabel("Color scheme", { exact: true });
   await selector.getByRole("option", { name: "MCP smoke scheme", exact: true }).waitFor({ state: "attached" });
-  await selector.selectOption({ label: "MCP smoke scheme" });
-  await closeToolWindow(optionsWindow, () => button(options, "Done").click());
-  await page.waitForFunction(() => document.documentElement.style.getPropertyValue("--panel-bg") === "#13263a");
+  assert.equal(await selector.locator("option:checked").textContent(), "MCP smoke scheme");
+  await closeToolWindow(optionsWindow);
+  await page.waitForFunction(() => document.documentElement.style.getPropertyValue("--panel-bg") === "#264457");
+  const restarted = await serverDialog();
+  await button(restarted, "Start server").click();
+  configuration = JSON.parse(await restarted.getByLabel("MCP connection configuration").inputValue());
+  await button(restarted, "Close").click();
+  const active = await tune({ "panel-bg": "#24445c" });
+  assert.equal(active.fonts.ui.size, 17);
+  const fontCopy = await tune({ "panel-bg": "#19436b" }, "MCP font copy");
+  assert.deepEqual(fontCopy.fonts, active.fonts);
+  await page.waitForFunction(() => document.documentElement.style.getPropertyValue("--panel-bg") === "#24445c");
+  const final = await page.evaluate(async () => (await window.__TAURI_INTERNALS__.invoke("read_windows_settings")).preferences);
+  assert.equal(final.activeScheme, scheme.id);
+  assert.equal(final.systemDarkScheme, "custom:" + scheme.id);
+  const finalControls = await serverDialog();
+  await button(finalControls, "Stop server").click();
+  await button(finalControls, "Start server").waitFor();
+  await button(finalControls, "Close").click();
   console.log("Verified local MCP connection, file and remote operations, approval, refusal, unavailable confirmation, and saved color schemes.");
   return page;
 }
