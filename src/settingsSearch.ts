@@ -92,7 +92,7 @@ const pages: Page[] = [
   ] },
   { id: "profiles", path: ["Profiles"], controls: settings(["Current profile", "Save current setup as profile", "Duplicate profile"]) },
   { id: "computers", path: ["Computers"], controls: [
-    setting("Pair nearby computers", "Paired computers", "Dirlume LAN", "Remote connection"),
+    setting("Pair nearby computers", "Find nearby computers", "Paired computers", "Dirlume LAN", "Remote connection"),
     setting("Saved servers", "Dirlume server"), setting("Group code", "Dirlume LAN"), setting("Forget computer"), setting("This computer"),
   ] },
   { id: "gitColors", path: ["Git", "Status colors"], controls: [
