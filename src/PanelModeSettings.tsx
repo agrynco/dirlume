@@ -4,11 +4,6 @@ import { t } from "./i18n";
 import { panelFields, panelNameOptions, isNameField, panelWidthsFit, validPanelWidth, type PanelColumn, type PanelField, type PanelMode, type PanelNameOption } from "./panelModes";
 import { SettingSearchLabel } from "./SettingSearchLabel";
 
-export const panelModeSettingsLabels = [
-  "Name", "Column types", "Column widths", "Status line column types", "Status line column widths",
-  ...Object.values(panelFields), ...Object.values(panelNameOptions),
-];
-
 const options = Object.entries(panelFields) as [PanelField, string][];
 
 function ColumnSettings({ columns, status, onChange }: {

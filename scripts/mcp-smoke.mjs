@@ -48,7 +48,25 @@ export async function testMcp({ page, root, startDesktop, exitDesktop, pid }) {
   assert.equal((await http("initialize", {}, { ...configuration.headers, Origin: "https://example.invalid" })).status, 403);
   const initialized = await rpc("initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "Dirlume verification", version: "1" } });
   assert.equal(initialized.result.protocolVersion, "2025-11-25");
-  assert.ok((await rpc("tools/list")).result.tools.some((tool) => tool.name === "delete_items" && tool.annotations.destructiveHint));
+  const tools = (await rpc("tools/list")).result.tools;
+  assert.ok(tools.some((tool) => tool.name === "delete_items" && tool.annotations.destructiveHint));
+  assert.ok(tools.some((tool) => tool.name === "search_settings" && tool.annotations.readOnlyHint));
+  const settingsState = () => page.evaluate(async () => ({
+    preferences: (await window.__TAURI_INTERNALS__.invoke("read_windows_settings"))?.preferences ?? null,
+    optionsLocation: localStorage.getItem("dirlume.options-location"),
+  }));
+  const beforeSearch = await settingsState();
+  const hiddenFiles = (await data("search_settings", { query: " HIDDEN  Files " })).matches;
+  assert.deepEqual(hiddenFiles[0], { label: "Show hidden files", path: ["Options", "Main File Panels"] });
+  assert.ok(hiddenFiles.every(({ label, path, ...other }) => label && path[0] === "Options" && Object.keys(other).length === 0));
+  assert.ok((await data("search_settings", { query: "maximum content width" })).matches.some(({ label, path }) =>
+    label === "Max width (px)" && path.join("/") === "Options/Viewer"));
+  assert.ok((await data("search_settings", { query: "refresh environment variables" })).matches.some(({ label, path }) =>
+    label === "Automatically refresh environment variables" && path.join("/") === "Options/Terminal"));
+  assert.deepEqual(await data("search_settings", { query: "unknown-control-117" }), { matches: [] });
+  const invalidSearch = await call("search_settings", { query: "  " });
+  assert.match(invalidSearch.result.content[0].text, /Enter a settings search query/);
+  assert.deepEqual(await settingsState(), beforeSearch);
   await data("create_entry", { side: "left", kind: "file", name: "new-file.txt" });
   const original = await data("read_text", { side: "left", name: "new-file.txt" });
   await data("save_text", { side: "left", name: "new-file.txt", text: "Saved by MCP", revision: original.revision });
@@ -195,6 +213,24 @@ if ([McpFixtureWindow]::IsIconic($fixture) -ne (${state} -eq 6)) { throw 'Test w
   await button(finalControls, "Stop server").click();
   await button(finalControls, "Start server").waitFor();
   await button(finalControls, "Close").click();
+  const setFixtureLanguage = (language) => page.evaluate(async (language) => {
+    const invoke = window.__TAURI_INTERNALS__.invoke;
+    const { preferences } = await invoke("read_windows_settings");
+    await invoke("save_windows_preferences", { onlyIfMissing: false, preferences: { ...preferences, language } });
+  }, language);
+  await setFixtureLanguage("uk");
+  await exitDesktop(page);
+  page = await startDesktop();
+  await page.locator('html[lang="uk"]').waitFor();
+  const localizedConnection = await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("start_mcp"));
+  configuration = { url: localizedConnection.endpoint, headers: { Authorization: "Bearer " + localizedConnection.token } };
+  const localized = { label: "Показувати приховані файли", path: ["Налаштування", "Основні файлові панелі"] };
+  assert.deepEqual((await data("search_settings", { query: "ПриХовані файли" })).matches[0], localized);
+  assert.deepEqual((await data("search_settings", { query: "HIDDEN FILES" })).matches[0], localized);
+  await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("stop_mcp"));
+  await setFixtureLanguage("en");
+  await exitDesktop(page);
+  page = await startDesktop();
   console.log("Verified local MCP connection, file and remote operations, approval, refusal, unavailable confirmation, and saved color schemes.");
   return page;
 }
