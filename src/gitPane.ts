@@ -66,6 +66,7 @@ export const gitChangeGroups = { staged: "Staged", unstaged: "Unstaged", untrack
 export const gitChangeId = ({ group, path }: GitWorkingChange) => JSON.stringify([group, path]);
 export const gitChangePath = ({ path, previousPath }: GitWorkingChange) => previousPath ? previousPath + " → " + path : path;
 export const gitChangeStatus = ({ status }: GitWorkingChange) => t(gitStatusName(status) ?? status);
+export const gitChangeMarker = ({ group, status }: GitWorkingChange) => (group === "staged" ? "S" : group === "unstaged" ? "W" : "") + status;
 
 export function gitChangeLabel({ group, status }: GitWorkingChange) {
   const state = status === "?" ? undefined : gitStatusName(status);

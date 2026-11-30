@@ -1122,6 +1122,15 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .git-filename { color: var(--git-filename-color, var(--panel-ink)); }
 .git-branch-group button:is([aria-selected="true"], [aria-pressed="true"]) .git-filename { color: var(--panel-selected-ink); }
 .git-branch-group button:has(.git-filename) small { flex: none; }
+.git-changes-pane [data-current="true"] { box-shadow: inset 0 0 0 1px var(--line); }
+.git-changes-pane [data-marked] { box-shadow: inset 2px 0 var(--accent); }
+.git-changes-pane [data-current="true"]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.git-changes-pane button > .git-filename { flex: 1 1 0; }
+.git-changes-pane button > .file-git-status { flex: none; min-inline-size: 2.5ch; }
+.git-pane-actions-menu, .git-pane-actions-menu .file-menu-submenu { width: min(20rem, calc(100vw - 12px)); }
+.git-pane-actions-menu button { text-align: start; white-space: normal; }
+.git-pane-actions-menu kbd { margin-inline-start: auto; white-space: nowrap; }
+.file-action-paths { max-block-size: 10rem; overflow: auto; overflow-wrap: anywhere; }
 .git-branch-group button small, .git-commit button small { font-family: var(--ui-font); opacity: .85; }
 .git-commit { border-bottom: 1px solid var(--line); }
 .git-commit > button > span { display: grid; flex: 1; gap: 2px; }
