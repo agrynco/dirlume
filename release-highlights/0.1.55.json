@@ -1,6 +1,7 @@
 {
   "version": "0.1.55",
   "highlights": [
-    "See free space, total capacity, and keyboard shortcuts in aligned columns throughout the pane source picker."
+    "See free space, total capacity, and keyboard shortcuts in aligned columns throughout the pane source picker.",
+    "Confirm a Copy dialog with Enter when a destination is already filled in, including collection folders."
   ]
 }
