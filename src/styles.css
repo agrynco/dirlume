@@ -1781,6 +1781,7 @@ button.dialog-icon-button svg { width: 16px; height: 16px; }
 .dialog-footer button, .dialog .deletion-inspect, .text-toolbar button, .comparison-toolbar button { border-color: var(--line); background: var(--surface); }
 button.primary, button.primary:hover:not(:disabled) { color: var(--on-accent); background: var(--accent-fill); border-color: var(--accent-fill); }
 button.primary:hover:not(:disabled) { filter: brightness(1.08); }
+.transfer-confirm[aria-disabled="true"] { opacity: .45; cursor: default; filter: none; }
 button.negative, button.negative:hover:not(:disabled) { color: var(--danger); background: var(--danger-bg); }
 .dialog button.alert-confirm, .dialog button.alert-confirm:hover:not(:disabled) {
   color: var(--on-danger-action);

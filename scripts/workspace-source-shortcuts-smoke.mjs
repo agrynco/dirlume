@@ -132,6 +132,7 @@ try {
             case "save_lan_text": window.savedLanText = args; return "remote-saved";
             case "list_server": return remoteListing(args.segments);
             case "transfer_item":
+              window.transferCalls = (window.transferCalls ?? 0) + 1;
               window.lastTransfer = args.request;
               return { kind: "completed" };
             case "prepare_collection_folders":
@@ -170,6 +171,39 @@ try {
     await page.goto("http://dirlume.test/");
     await waitForPath("left", home);
     assert.equal(await button(page.locator(".topbar"), "Connect").count(), 0);
+
+    async function waitForFocus(target) {
+      await page.waitForFunction((element) => document.activeElement === element && element.matches(":focus-visible"), await target.elementHandle());
+    }
+    const copy = page.getByRole("dialog", { name: "Copy", exact: true });
+    for (const side of ["left", "right"]) {
+      await waitForPath(side, initialPath(side));
+      await files(side).getByRole("option", { name: /^note\.txt/ }).click();
+      await files(side).press("F5");
+      const destination = copy.getByRole("combobox", { name: "Destination", exact: true });
+      assert.equal(await destination.inputValue(), initialPath(opposite(side)));
+      await waitForFocus(button(copy, "Copy"));
+      assert.equal(await page.evaluate(() => window.transferCalls ?? 0), 0);
+      await page.keyboard.press("Escape");
+      await copy.waitFor({ state: "hidden" });
+    }
+    await files("right").press(sourceKey("right"));
+    await button(sources("right"), "NetBox").click();
+    await files("right").getByRole("option", { name: /^FTP fixture/ }).waitFor();
+    await files("left").getByRole("option", { name: /^note\.txt/ }).click();
+    await files("left").press("F5");
+    const emptyDestination = copy.getByRole("combobox", { name: "Destination", exact: true });
+    await waitForFocus(emptyDestination);
+    assert.equal(await emptyDestination.inputValue(), "");
+    assert.equal(await button(copy, "Copy").isDisabled(), true);
+    await emptyDestination.fill(downloads);
+    await waitForFocus(emptyDestination);
+    await button(copy, "Cancel").click();
+    assert.equal(await page.evaluate(() => window.transferCalls ?? 0), 0);
+    await files("right").press(sourceKey("right"));
+    await pickSource(sources("right"), "Downloads");
+    await waitForPath("right", downloads);
+
     async function checkSourcePicker(side) {
       const menu = sources(side);
       await menu.getByRole("button", { name: "Collections", exact: true }).waitFor();
@@ -324,8 +358,10 @@ try {
     await files("left").press("F5");
     const copyFolder = page.getByRole("dialog", { name: "Copy", exact: true });
     assert.equal(await copyFolder.getByRole("combobox", { name: "Destination", exact: true }).inputValue(), downloads);
-    await button(copyFolder, "Copy").click();
+    await waitForFocus(button(copyFolder, "Copy"));
+    await page.keyboard.press("Enter");
     await page.waitForFunction(() => window.lastTransfer);
+    assert.equal(await page.evaluate(() => window.transferCalls), 1);
     assert.deepEqual(await page.evaluate(() => window.lastTransfer.source), {
       kind: "server", connection: 8, segments: ["Full disk", "nested"], folder: true, writable_server: true,
     });
@@ -450,8 +486,11 @@ try {
     await files("right").press("F5");
     const uploadDialog = page.getByRole("dialog", { name: "Copy", exact: true });
     assert.equal(await uploadDialog.getByRole("textbox", { name: "Destination", exact: true }).inputValue(), "/Files/nested");
-    await button(uploadDialog, "Copy").click();
+    await waitForFocus(button(uploadDialog, "Copy"));
+    const beforeUpload = await page.evaluate(() => window.transferCalls);
+    await page.keyboard.press("Enter");
     await uploadDialog.waitFor({ state: "hidden" });
+    assert.equal(await page.evaluate(() => window.transferCalls), beforeUpload + 1);
     assert.equal(await page.evaluate(() => window.lastTransfer.serverDestination), 10);
     await files("left").getByRole("option", { name: /^note\.txt/ }).click();
     await files("left").press("F6");
@@ -654,6 +693,13 @@ try {
     await sources("left").press("Digit6");
     const collectionPane = page.locator("#left-pane");
     const collectionList = files("left");
+    await files("right").getByRole("option", { name: /^note\.txt/ }).click();
+    await files("right").press("F5");
+    const chooseFolder = copy.getByRole("combobox", { name: "Destination", exact: true });
+    await waitForFocus(chooseFolder);
+    assert.equal(await chooseFolder.inputValue(), "");
+    await page.keyboard.press("Escape");
+    await copy.waitFor({ state: "hidden" });
     async function nameCollectionItem(title, name) {
       const dialog = page.getByRole("dialog", { name: title, exact: true });
       await dialog.getByRole("textbox", { name: "Name", exact: true }).fill(name);
@@ -670,7 +716,17 @@ try {
       const dialog = page.getByRole("dialog", { name: "Copy", exact: true });
       const selectedDestination = dialog.getByRole("option", { name: "Collections / Delivery / Notes", exact: true });
       assert.equal(await selectedDestination.evaluate((option) => option.selected), true);
-      await button(dialog, confirm ? "Copy" : "Cancel").click();
+      await waitForFocus(button(dialog, "Copy"));
+      if (confirm) {
+        await page.keyboard.press("Enter");
+      } else {
+        await page.keyboard.press("Shift+Tab");
+        await page.keyboard.press("Shift+Tab");
+        await waitForFocus(chooseFolder);
+        await chooseFolder.selectOption({ label: "New collection…" });
+        await waitForFocus(chooseFolder);
+        await button(dialog, "Cancel").click();
+      }
       await dialog.waitFor({ state: "hidden" });
       assert.equal(await collectionList.getByRole("option", { name: /^note\.txt/ }).count(), confirm ? 1 : 0);
     }
