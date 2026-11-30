@@ -544,7 +544,8 @@ export async function testMountedSmbNavigation() {
       await editor.getByLabel("Connection name").fill(side + " SMB");
       await editor.getByLabel("SMB server or share").fill(side === "left" ? "fixture.test" : share);
       await editor.getByRole("button", { name: "Save connection" }).click();
-      await files(side).getByRole("option", { name: new RegExp("^" + side + " SMB") }).dblclick();
+      await files(side).getByRole("option", { name: new RegExp("^" + side + " SMB") }).click();
+      await page.keyboard.press("Enter");
       if (side === "left") {
         const login = page.getByRole("dialog", { name: "Connect to SMB" });
         await login.getByLabel("Username").fill("fixture");
@@ -554,13 +555,18 @@ export async function testMountedSmbNavigation() {
         await login.getByLabel("Password", { exact: true }).fill("correct");
         await login.getByRole("button", { name: "Connect", exact: true }).click();
         await pathIs(side, server);
-        await files(side).getByRole("option", { name: /^team docs/ }).dblclick();
+        await files(side).getByRole("option", { name: /^team docs/ }).click();
+        await page.keyboard.press("Enter");
       }
       await pathIs(side, share);
-      await files(side).getByRole("option", { name: /^subfolder/ }).dblclick();
+      const parentRow = files(side).locator('[data-tooltip=".."][data-current="true"]');
+      await parentRow.waitFor();
+      await files(side).getByRole("option", { name: /^subfolder/ }).click();
+      await page.keyboard.press("Enter");
       await pathIs(side, share + "/subfolder");
       const parent = pane(side).getByRole("button", { name: "Parent folder", exact: true });
-      await parent.click();
+      await parentRow.waitFor();
+      await page.keyboard.press("Enter");
       await pathIs(side, share);
       await parent.click();
       await pathIs(side, server);

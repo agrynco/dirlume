@@ -83,7 +83,7 @@ function SurfacePreview({ surface, preferences }: { surface: Surface; preference
 
 function PickPreview({ pick, preferences }: { pick: AppearancePick; preferences: Preferences }) {
   const background = ["panel-current-marked-bg", "danger-action", "accent-fill", "panel-selection", "panel-inactive-selection", "viewer-bg", "text-bg", "dialog-input",
-    "document-header", "dialog-header", "dialog-bg", "mermaid-node-bg", "panel-header", "panel-bg", "raised", "surface", "canvas"]
+    "document-header", "dialog-header", "dialog-bg", "mermaid-node-bg", "panel-header", "panel-bg", "titlebar-bg", "command-strip-bg", "file-actions-bg", "raised", "surface", "canvas"]
     .find((color) => pick.colors.some((item) => item === color));
   const foreground = ["panel-selected-ink", "panel-marked", "on-danger-action", "on-accent", ...pick.colors.filter((color) => color.startsWith("file-")),
     "mermaid-node-ink", "dialog-ink", "text-ink", "panel-ink", "muted", "ink"]
@@ -153,11 +153,17 @@ export function SettingsPreview({ page, preferences, pick }: { page: PreviewPage
           ) : (
             <>
               {page === "fonts" && <DialogFontSamples />}
-              <div className="preview-toolbar"><FolderTree />{t("Project")}<span className="preview-toolbar-action">{t("Connect")}</span></div>
+              <div className="preview-toolbar" style={page === "window" ? { background: "var(--titlebar-bg, var(--surface))" } : undefined}>
+                <FolderTree />{t("Project")}<span className="preview-toolbar-action">{t("Connect")}</span>
+              </div>
               <div className={page === "fonts" ? "preview-fonts" : undefined}>
                 <Samples hidden={preferences.hidden} groups={groups} all={false} showMarkedCursor={page === "panels" || page === "filePanels"} />
                 {page === "fonts" && <CodeSample />}
               </div>
+              {page === "window" && <>
+                <div className="preview-toolbar" style={{ background: "var(--command-strip-bg, transparent)" }}>{t("Command line strip")}</div>
+                <div className="preview-toolbar" style={{ background: "var(--file-actions-bg, transparent)" }}>{t("File actions")}</div>
+              </>}
             </>
           )}
       </div>

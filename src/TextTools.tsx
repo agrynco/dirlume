@@ -5,7 +5,7 @@ import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, us
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bookmark, Copy, Search, Settings2, X } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauri } from "@tauri-apps/api/core";
-import { api, describeError, documentPath, isPermissionError, openPlaceTextPages, readPlaceText, savePlaceText, textEncodingLabels, watchDirectory, writableTextPlace, type NamedFile, type TextDocument, type TextPages } from "./api";
+import { api, describeError, documentPath, isPermissionError, openPlaceTextPages, readPlaceBytes, readPlacePreviewBytes, readPlaceText, savePlaceText, textEncodingLabels, watchDirectory, writableTextPlace, type NamedFile, type TextDocument, type TextPages } from "./api";
 import { Dialog } from "./Dialog";
 import { DialogDisclosure, DialogIconButton } from "./DialogActions";
 import { DiagnosticLog } from "./DiagnosticLog";
@@ -26,19 +26,26 @@ import type { CompareRequest, DiffResult } from "./compare.worker";
 import { DiffRows } from "./DiffRows";
 import { SplitDivider } from "./SplitDivider";
 import { PathField } from "./PathField";
+import { ViewerEncoding } from "./ViewerEncoding";
+import type { Sheet } from "read-excel-file/browser";
 
 const CodeSurface = lazy(() => import("./CodeSurface"));
 const SyntaxPicker = lazy(() => import("./SyntaxPicker"));
 const MarkdownPreview = lazy(() => import("./MarkdownPreview").then(({ MarkdownPreview }) => ({ default: MarkdownPreview })));
 const PagedTextWindow = lazy(() => import("./PagedTextWindow").then(({ PagedTextWindow }) => ({ default: PagedTextWindow })));
+const WorkbookView = lazy(() => import("./WorkbookView").then(({ WorkbookView }) => ({ default: WorkbookView })));
 
 function sameDiskContents(previous: TextDocument | null, next: TextDocument) {
   return previous?.text === next.text && previous.encoding === next.encoding && previous.revision === next.revision;
 }
 
-export function TextWindow(props: Omit<Parameters<typeof WholeTextWindow>[0], "openPaged">) {
+export function TextWindow(props: Omit<Parameters<typeof WholeTextWindow>[0], "openPaged" | "encodingSelection" | "onEncodingChange">) {
   const { file, editing, active, fontSizes, diagnosticLog, onClose } = props;
-  const key = diagnosticLog ? null : JSON.stringify([documentPath(file), file.driveItem, editing]);
+  const fileKey = JSON.stringify([documentPath(file), file.driveItem, editing]);
+  const [encoding, setEncoding] = useState({ fileKey, name: "" });
+  const selectedEncoding = encoding.fileKey === fileKey ? encoding.name : "";
+  const onEncodingChange = (name: string) => setEncoding({ fileKey, name });
+  const key = diagnosticLog || selectedEncoding || (!editing && /\.xlsx$/i.test(file.name)) ? null : fileKey;
   const [opened, setOpened] = useState<{ key: string; pages: TextPages | null }>();
   const request = useRef<AbortController | null>(null);
 
@@ -47,7 +54,7 @@ export function TextWindow(props: Omit<Parameters<typeof WholeTextWindow>[0], "o
   }
 
   useEffect(() => {
-    if (key === null) return;
+    if (key === null) { setOpened(undefined); return; }
     const current = new AbortController();
     request.current = current;
     void openPlaceTextPages(file, editing).then((pages) => {
@@ -78,15 +85,16 @@ export function TextWindow(props: Omit<Parameters<typeof WholeTextWindow>[0], "o
     </section>;
   }
   if (key !== null && opened?.pages) return <Suspense>
-    <PagedTextWindow key={opened.pages.id} initial={opened.pages} {...props} fontSize={fontSizes[editing ? "editor" : "viewer"]} />
+    <PagedTextWindow key={opened.pages.id} initial={opened.pages} {...props} fontSize={fontSizes[editing ? "editor" : "viewer"]}
+      onEncodingChange={onEncodingChange} />
   </Suspense>;
-  return <WholeTextWindow {...props} openPaged={openPaged} />;
+  return <WholeTextWindow {...props} openPaged={openPaged} encodingSelection={selectedEncoding} onEncodingChange={onEncodingChange} />;
 }
 
 function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, viewerContentWidth, viewerMarkdownContentWidth, mermaidScale, colors, diagnosticLog,
   textTabWidth, showTextWhitespace, onToggleTextWhitespace,
   onOptions, onCopyPath, onSwitchMode, position, canGoBack, canGoForward, onNavigate, onOpenDocument, onDirtyChange, onSaved, onClose,
-  fileBookmarks, bookmarkJump, onBookmark, onFileBookmarks, openPaged }: {
+  fileBookmarks, bookmarkJump, onBookmark, onFileBookmarks, openPaged, encodingSelection, onEncodingChange }: {
   file: NamedFile;
   editing: boolean;
   active: boolean;
@@ -117,12 +125,18 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   onBookmark: (bookmark: FileBookmark) => void;
   onFileBookmarks: () => void;
   openPaged: (password?: string) => Promise<boolean>;
+  encodingSelection: string;
+  onEncodingChange: (encoding: string) => void;
 }) {
   const [document, setDocument] = useState<TextDocument | null>(null);
   const [text, setText] = useState("");
   const [preview, setPreview] = useState(!editing && (!bookmarkJump || "anchor" in bookmarkJump) && isMarkdownFile(file.name));
   const [htmlFormatting, setHtmlFormatting] = useState(true);
-  const [hex, setHex] = useState(false);
+  const [manualHex, setHex] = useState(false);
+  const [automaticHex, setAutomaticHex] = useState(false);
+  const [alternateText, setAlternateText] = useState<{ encoding: string; bytes: number }>();
+  const [workbook, setWorkbook] = useState<Sheet[]>();
+  const hex = manualHex || automaticHex;
   const [diagnosticSource, setDiagnosticSource] = useState(false);
   const [clearLog, setClearLog] = useState<{ clearing?: boolean; error?: string } | null>(null);
   const [clearRevision, setClearRevision] = useState(0);
@@ -157,7 +171,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   const dirty = Boolean(document && normalized(document.text) !== text);
   const markdownSource = document && !dirty ? document.text : text;
   const isMarkdown = isMarkdownFile(file.name);
-  const writable = writableTextPlace(file.place);
+  const writable = !alternateText && writableTextPlace(file.place);
   const path = documentPath(file);
   const filenameStart = path.endsWith(file.name) ? path.length - file.name.length : path.lastIndexOf("/") + 1;
   const section = useRef<HTMLElement>(null);
@@ -181,7 +195,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
     return encoding.startsWith("utf16") ? text.length * 2 + 2 :
       new TextEncoder().encode(text).length + (encoding === "utf8_bom" ? 3 : 0);
   }, [document]);
-  const fileSize = hex ? hexSize ?? byteSize : byteSize;
+  const fileSize = hex ? hexSize ?? alternateText?.bytes ?? byteSize : alternateText?.bytes ?? byteSize;
   const fontView = hex ? "hex" : preview ? "markdown" : editing ? "editor" : "viewer";
   const fontSize = fontSizes[fontView];
   const light = isLightTheme(theme);
@@ -263,6 +277,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
 
   useEffect(() => {
     let stopped = false;
+    const request = new AbortController();
     let reading = false;
     let timer: number | undefined;
     let fallback: number | undefined;
@@ -275,16 +290,70 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
       if (reading || diskBusy.current) { schedule(); return; }
       const operation = diskOperation.current;
       reading = true;
+      const current = () => !stopped && operation === diskOperation.current;
+      const clearPreview = () => {
+        lastDiskContents.current = null;
+        setDocument(null);
+        setAlternateText(undefined);
+        setWorkbook(undefined);
+      };
+      let textFailure = "";
+      let bytesRead = false;
       try {
-        const value = await readPlaceText(file, undefined, editing ? "editor" : "viewer");
-        if (!stopped && operation === diskOperation.current) observeDisk(value);
-      } catch (error) {
-        if (!stopped && operation === diskOperation.current) {
-          if (!editing) {
-            lastDiskContents.current = null;
-            setDocument(null);
+        const spreadsheet = !editing && !encodingSelection && /\.xlsx$/i.test(file.name);
+        if (!spreadsheet && !encodingSelection) {
+          try {
+            const value = await readPlaceText(file, undefined, editing ? "editor" : "viewer");
+            if (editing || diagnosticLog || !/[\u0000-\u0008\u000e-\u001f\u007f-\u009f]/u.test(value.text)) {
+              if (current()) {
+                setAlternateText(undefined);
+                setWorkbook(undefined);
+                setAutomaticHex(false);
+                observeDisk(value);
+              }
+              return;
+            }
+          } catch (error) {
+            textFailure = describeError(error);
+            if (editing || diagnosticLog || (file.place.kind === "ssh" && isPermissionError(textFailure))) throw error;
           }
-          setReadError(describeError(error));
+        }
+        if (!current()) return;
+        const bytes = await readPlacePreviewBytes(file);
+        if (!(bytes instanceof ArrayBuffer)) throw new Error(textFailure || t("Could not read this file."));
+        bytesRead = true;
+        const length = bytes.byteLength;
+        if (!current()) return;
+        if (spreadsheet) {
+          const sheets = await (await import("./WorkbookView")).readWorkbookPreview(bytes, request.signal);
+          if (!current()) return;
+          clearPreview();
+          setWorkbook(sheets ?? undefined);
+          setReadError("");
+          setAutomaticHex(!sheets);
+        } else {
+          const value = (await import("./decodeViewerText")).decodeViewerText(bytes, encodingSelection);
+          if (!current()) return;
+          clearPreview();
+          if (value) {
+            replaceDocument({ text: value.text, encoding: "utf8" });
+            setAlternateText({ encoding: value.encoding, bytes: length });
+          }
+          setReadError("");
+          setAutomaticHex(!value);
+        }
+      } catch (error) {
+        const reason = describeError(error);
+        let hexAvailable = bytesRead;
+        // The content preview has a size limit. Probe the paged reader before
+        // switching away from the read error, since the file may have moved.
+        if (current() && !hexAvailable && !editing && !diagnosticLog && !(file.place.kind === "ssh" && isPermissionError(reason))) {
+          hexAvailable = Boolean(await readPlaceBytes(file, 0).catch(() => null));
+        }
+        if (current()) {
+          if (!editing) clearPreview();
+          setAutomaticHex(hexAvailable);
+          setReadError(hexAvailable ? "" : reason);
         }
       } finally {
         reading = false;
@@ -302,11 +371,12 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
     } else void refresh();
     return () => {
       stopped = true;
+      request.abort();
       window.clearTimeout(timer);
       window.clearInterval(fallback);
       watch?.stop();
     };
-  }, [file, editing, clearRevision]);
+  }, [file, editing, diagnosticLog, clearRevision, encodingSelection]);
 
   async function clearErrorLog() {
     if (!clearLog || clearLog.clearing) return;
@@ -435,7 +505,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   const back = action("Back", "documentBack", () => navigate("back"), !canGoBack);
   const forward = action("Forward", "documentForward", () => navigate("forward"), !canGoForward);
   const searchAction = action("Search", "documentSearch", find);
-  const hexAction = action("Hex", "viewAsHex", () => setHex(!hex));
+  const hexAction = action("Hex", "viewAsHex", () => setHex(!manualHex), automaticHex);
   const bookmarkAction = action("Bookmark line", "bookmarkLine", () => {
     const line = sourceActions.current?.bookmarkLine();
     if (line && localBookmarkPath) onBookmark({ path: localBookmarkPath, line: line.line, fingerprint: lineFingerprint(line.text) });
@@ -542,7 +612,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
         </div>
         <div className="document-status">
           <span>{t(editing ? "Edit" : "View")}</span>
-          {document && <span className="document-encoding">{textEncodingLabels[document.encoding]}</span>}
+          {document && <span className="document-encoding">{alternateText?.encoding ?? textEncodingLabels[document.encoding]}</span>}
           {sourceVisible && <div className="syntax-toolbar">
             <Button ref={syntaxButton} aria-label={t("Syntax")} aria-haspopup="dialog" onClick={(event) => openSyntax(event.currentTarget)}>
               {syntax === "auto" ? t("Automatic ({0})", syntaxInfo?.detected ?? t("Plain text")) :
@@ -579,7 +649,11 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
             {t("HTML formatting")}
           </Button>
         )}
-        {!editing && <Button shortcut={hexAction.shortcut} aria-pressed={hex} onClick={hexAction.run}>{t(hexAction.label)}</Button>}
+        {!editing && <Button shortcut={hexAction.shortcut} aria-pressed={hex} disabled={hexAction.disabled} onClick={hexAction.run}>{t(hexAction.label)}</Button>}
+        {!editing && !diagnosticLog && <ViewerEncoding value={encodingSelection} onChange={(value) => {
+          setHex(false);
+          onEncodingChange(value);
+        }} />}
         {!editing && <Button type="button" shortcut={bookmarksAction.shortcut} onClick={bookmarksAction.run}>
           <Bookmark aria-hidden="true" /> {t(bookmarksAction.label)}
         </Button>}
@@ -623,7 +697,8 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
       {markdownViewer && missingAnchor !== undefined && missingAnchor === bookmarkJump?.request &&
         <p role="status" className="bookmark-position-status">{t("Could not locate the bookmarked passage.")}</p>}
       {hex ? <HexViewer file={file} revision={hexRevision} onSize={setHexSize} /> :
-        !document && !readError && <div className="dialog-body">{t("Loading…")}</div>}
+        workbook ? <Suspense fallback={<div className="dialog-body">{t("Loading…")}</div>}><WorkbookView sheets={workbook} /></Suspense> :
+          !document && !readError && <div className="dialog-body">{t("Loading…")}</div>}
       {document && <>
         {preview && !hex && (
           <Suspense fallback={<p className="text-view" role="status">{t("Loading text tools…")}</p>}>

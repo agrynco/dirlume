@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { openMainMenu } from "./menu-header-smoke.mjs";
+import { binaryFixture, openViewer, verifyBinary, verifyWorkbook, workbookFixture } from "./file-viewer-smoke.mjs";
 
 const browser = await chromium.launch({ channel: "chrome" });
 try {
@@ -13,7 +14,16 @@ try {
       return route.fulfill({ path: resolve("dist", path === "/" ? "index.html" : "." + path) });
     });
     const home = windows ? "C:\\fixture" : "/fixture";
-    await page.addInitScript(({ home }) => {
+    const jpg = await page.evaluate(() => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 40;
+      canvas.height = 20;
+      return canvas.toDataURL("image/jpeg").split(",")[1];
+    });
+    const names = ["Before.jpg", "Photo.jpg", "Z-after.jpg"];
+    const jpeg = [...Buffer.from(jpg, "base64")];
+    const files = { "08.09.xlsx": [...workbookFixture()], "Unknown": [...binaryFixture()], ...Object.fromEntries(names.map((name) => [name, jpeg])) };
+    await page.addInitScript(({ home, files, names }) => {
       const fileSize = 23851;
       const state = window.driveFixture = { profiles: JSON.parse(sessionStorage.getItem("drive-fixture-profiles") || "[]"),
         called: [], transfer: null, cancel: null, denied: false, changes: [], added: [], localFolder: "Local folder", spaceCalls: [] };
@@ -30,7 +40,21 @@ try {
             case "list_directory": return { path: args.path, parent: null, omitted: 0, entries: [
               { name: "local.txt", directory: false, hidden: false, link: false, size: fileSize, modified: null },
               { name: state.localFolder, directory: true, hidden: false, link: false, size: null, modified: null },
+              ...(state.viewerFiles ? Object.entries(files).map(([name, bytes]) => item(name, name, { size: bytes.length })) : []),
             ] };
+            case "read_google_drive_image":
+            case "read_preview_image": {
+              const name = args.item === "excel" ? "08.09.xlsx" : args.item ?? args.source.name;
+              return new Uint8Array(files[name]).buffer;
+            }
+            case "read_google_drive_bytes":
+            case "read_bytes": {
+              const name = args.item === "excel" ? "08.09.xlsx" : args.item ?? args.name;
+              const bytes = files[name];
+              return { length: bytes.length, data: bytes.slice(args.offset, args.offset + 1024) };
+            }
+            case "read_google_drive_text":
+            case "read_text": throw new Error("The file contains binary data.");
             case "operate":
               state.localRename = args;
               if (args.operation.kind === "rename") state.localFolder = args.operation.new_name;
@@ -74,10 +98,10 @@ try {
                 item("second", "Duplicate", { directory: true, download: false }),
                 ...(state.showDestination ? [item("destination", "Demo destination", { directory: true, download: false })] : []),
               ];
-              if (args.folder === "first") return [item("ordinary", "first.txt")];
+              if (args.folder === "first") return state.emptyFirst ? [] : [item("ordinary", "first.txt")];
               return [...state.added, item("copy", "download.txt", { size: fileSize }), item("excel", "08.09.xlsx", {
                 webViewLink: "https://drive.google.com/file/d/excel/view",
-              }), item("doc", "Paper", {
+              }), ...(state.viewerFiles ? ["Unknown", ...names].map((name) => item(name, name)) : []), item("doc", "Paper", {
                 download: false, webViewLink: "https://docs.google.com/document/d/example/edit",
               })];
             case "change_google_drive": {
@@ -112,7 +136,7 @@ try {
           }
         },
       };
-    }, { home });
+    }, { home, files, names });
     const list = (side) => page.locator("#" + side + "-files");
     const row = (side, name) => list(side).locator('[data-tooltip=' + JSON.stringify(name) + "]");
     const dialog = () => page.getByRole("dialog");
@@ -310,6 +334,51 @@ try {
     await page.getByRole("menuitem", { name: "Edit in browser" }).click();
     await page.waitForFunction(() => window.driveFixture.opened?.startsWith("https://docs.google.com/"));
 
+    await page.evaluate(() => { window.driveFixture.viewerFiles = true; });
+    for (const side of ["left", "right"]) {
+      await button(pane(side), "Refresh folder").click();
+      await verifyWorkbook(page, side, "08.09.xlsx");
+      await verifyBinary(page, side, "Unknown");
+      for (const quickView of [false, true]) {
+        await row(side, "Photo.jpg").click();
+        if (quickView) {
+          await list(side).press("Control+q");
+          await page.locator(".quick-view:not([hidden]) img[alt='Photo.jpg']").waitFor();
+        }
+        const image = await openViewer(page, side, "Photo.jpg");
+        await image.getByText("40 × 20 px", { exact: true }).waitFor();
+        await button(image, "Close document").click();
+        if (quickView) await list(side).press("Control+q");
+      }
+      const sort = await page.evaluate((side) => JSON.parse(localStorage.getItem("dirlume.workspace.v1")).panels[side].sort, side);
+      if (sort.column !== "name" || !sort.asc) await list(side).press("Control+F3");
+      const images = page.locator(".image-document:not([hidden])");
+      await openViewer(page, side, "Photo.jpg");
+      const previousImage = button(images, "Previous image");
+      const nextImage = button(images, "Next image");
+      assert.equal(await previousImage.isEnabled(), true);
+      assert.equal(await nextImage.isEnabled(), true);
+      await previousImage.click();
+      await images.getByRole("heading", { name: "Before.jpg", exact: true }).waitFor();
+      assert.equal(await previousImage.isDisabled(), true);
+      await images.press("ArrowRight");
+      await images.getByRole("heading", { name: "Photo.jpg", exact: true }).waitFor();
+      await nextImage.click();
+      await images.getByRole("heading", { name: "Z-after.jpg", exact: true }).waitFor();
+      assert.equal(await nextImage.isDisabled(), true);
+      assert.equal(await page.getByRole("navigation", { name: "Open documents" }).getByRole("button", { name: /^View .+\.jpg$/ }).count(), 1);
+      await button(images, "Close document").click();
+
+      await button(pane(side), "Filter folder").click();
+      await pane(side).getByRole("textbox", { name: `Filter ${side} folder`, exact: true }).fill("Photo.jpg");
+      await openViewer(page, side, "Photo.jpg");
+      assert.equal(await previousImage.isDisabled(), true);
+      assert.equal(await nextImage.isDisabled(), true);
+      await button(images, "Close document").click();
+      await button(pane(side), "Filter folder").click();
+    }
+    await page.evaluate(() => { window.driveFixture.viewerFiles = false; });
+
     await button(pane("left"), "Open Google Drive connection list").click();
     await row("left", "Renamed").waitFor();
     assert.equal(await row("left", "Renamed").getAttribute("data-current"), "true");
@@ -414,6 +483,24 @@ try {
     await row("left", "download.txt").waitFor();
     assert.equal(await row("left", "download.txt").getAttribute("data-current"), "true");
     await button(analyzer, "Close").click();
+    await openGroup("left", 7);
+    await row("left", "work.txt").waitFor();
+
+    for (const side of ["left", "right"]) {
+      await chooseDrive(side);
+      await row(side, "Renamed").dblclick();
+      for (const empty of [false, true]) {
+        await page.evaluate((value) => { window.driveFixture.emptyFirst = value; }, empty);
+        await row(side, "Duplicate").first().click();
+        await page.keyboard.press("Enter");
+        const parent = row(side, "..").and(list(side).locator('[data-current="true"]'));
+        await parent.waitFor();
+        assert.equal(await list(side).getAttribute("aria-activedescendant"), await parent.getAttribute("id"));
+        assert.equal(await row(side, "first.txt").count(), empty ? 0 : 1);
+        await page.keyboard.press("Enter");
+        await row(side, "Duplicate").first().waitFor();
+      }
+    }
     await openGroup("left", 7);
     await row("left", "work.txt").waitFor();
 

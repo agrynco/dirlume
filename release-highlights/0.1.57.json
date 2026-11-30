@@ -1,0 +1,9 @@
+{
+  "version": "0.1.57",
+  "highlights": [
+    "Open a folder from the keyboard and use the same shortcut again to return to its parent across file sources.",
+    "F3 opens XLSX worksheets, supports legacy text encodings, and falls back to Hex for readable files without a preview.",
+    "Use Previous and Next in the Image Viewer to browse images in a Google Drive folder.",
+    "Customize the title bar, command line strip, and File actions bar independently. Discover and update visual Options through MCP."
+  ]
+}

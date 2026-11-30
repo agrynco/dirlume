@@ -325,7 +325,7 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .top-actions, .brand, .pane-title, .pane-tools, .statusbar { display: flex; align-items: center; }
 .topbar {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
-  gap: 4px 10px; min-height: 38px; border-bottom: 1px solid var(--line); padding: 3px 16px; background: var(--surface);
+  gap: 4px 10px; min-height: 38px; border-bottom: 1px solid var(--line); padding: 3px 16px; background: var(--titlebar-bg, var(--surface));
 }
 .topbar button { padding-block: 2px; }
 .topbar-scheme { width: clamp(105px, 13vw, 154px); padding-block: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1323,6 +1323,7 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .dot { display: inline-block; width: 3px; height: 3px; margin: 0 7px 2px; border-radius: 50%; background: var(--muted); }
 .actionbar { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: center; gap: 4px; padding: 0 8px 4px; overflow: hidden; }
 .actionbar-row, .document-bar-row { display: grid; min-width: 0; position: relative; }
+.actionbar-row { background-color: var(--file-actions-bg, transparent); }
 .actionbar-row[hidden] { display: none; }
 :is(.actionbar-row, .document-bar-row):has(> .window-resize-marker) { padding-right: 28px; }
 .document-bar-row:has(> .window-resize-marker) { background: var(--surface); }
@@ -1427,7 +1428,7 @@ kbd { background: var(--raised); border-radius: 3px; color: var(--muted); paddin
 .dirlume-terminal-snippet-input { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); pointer-events: none; }
 [data-theme="classic-blue"] .terminal-surface .xterm .xterm-scrollable-element > .scrollbar { background: var(--scrollbar-track); }
 [data-theme="classic-blue"] .terminal-surface .xterm .xterm-scrollable-element > .scrollbar > .slider { background: var(--scrollbar-thumb); }
-.command-bar { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 0 12px; font: var(--font-zoom-command, var(--terminal-size))/1.4 var(--terminal-font); }
+.command-bar { display: flex; align-items: center; gap: 10px; min-width: 0; padding: 0 12px; background-color: var(--command-strip-bg, transparent); font: var(--font-zoom-command, var(--terminal-size))/1.4 var(--terminal-font); }
 .command-bar[hidden], .terminal-card[hidden] { display: none; }
 .command-bar .toolbar-button { font: var(--ui-size)/1.45 var(--ui-font); }
 .command-bar > span { max-width: 36%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); }
@@ -2138,6 +2139,22 @@ button.color-swatch {
 .text-toolbar, .comparison-toolbar { display: flex; align-items: center; gap: 8px; padding: 8px 14px; background: var(--surface); }
 .text-toolbar { flex-wrap: wrap; }
 .text-toolbar:empty { display: none; }
+.workbook-toolbar label { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.workbook-toolbar select { min-width: 0; max-width: min(55vw, 28rem); }
+.workbook-view table { border-collapse: separate; border-spacing: 0; font: inherit; }
+.workbook-view th, .workbook-view td {
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  padding: 5px 10px;
+  text-align: start;
+  min-width: 5ch;
+  max-width: 45ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.workbook-view th { background: var(--surface); }
+.workbook-view thead th { position: sticky; top: 0; z-index: 1; }
 .image-document .document-heading { grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; }
 .image-document .document-heading h2 { grid-column: 1; grid-row: 1; }
 .image-document .document-status { grid-column: 2; grid-row: 1; }
@@ -2904,7 +2921,7 @@ button.color-swatch {
 [data-look="modern"] body, .preview-frame[data-look="modern"] { background: var(--backdrop, var(--canvas)); }
 [data-look="modern"] :is(.topbar, .statusbar, .document-bar) { background: transparent; border-color: transparent; }
 [data-look="modern"] .document-bar-row { background: transparent; }
-[data-look="modern"] .topbar { min-height: 46px; }
+[data-look="modern"] .topbar { min-height: 46px; background: var(--titlebar-bg, transparent); }
 [data-look="modern"] .brand h1 { font-size: 1.32em; font-weight: 700; }
 [data-look="modern"] .brand-icon { width: 32px; height: 32px; }
 [data-look="modern"] .top-actions .toolbar-button {

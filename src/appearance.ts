@@ -50,6 +50,9 @@ export const colorGroups = {
     colors: {
       canvas: "Window background",
       surface: "Toolbar and status bar",
+      "titlebar-bg": "Main title bar background",
+      "command-strip-bg": "Command line strip background",
+      "file-actions-bg": "File actions bar background",
       raised: "Raised surfaces",
       "document-header": "Document header",
       ink: "Window text",
@@ -150,7 +153,7 @@ export function fileTypeColor({ id }: FileTypeGroup): ExtensionColor | undefined
   return Object.hasOwn(extensions, id) ? id as ExtensionColor : undefined;
 }
 
-function readFileTypeGroups(value: unknown): FileTypeGroup[] | undefined {
+export function readFileTypeGroups(value: unknown): FileTypeGroup[] | undefined {
   if (!Array.isArray(value)) return;
   const groups: FileTypeGroup[] = [];
   const allExtensions = new Set<string>();
@@ -536,6 +539,9 @@ export function basePalette(base: BaseTheme, scheme?: Scheme | null): Palette {
       result[color] = "#" + [red, green, blue].map((channel) => channel.toString(16).padStart(2, "0")).join("");
     }
   }
+  result["titlebar-bg"] ??= modernThemes.has(base) ? result.canvas : result.surface;
+  result["command-strip-bg"] ??= result.canvas;
+  result["file-actions-bg"] ??= result.canvas;
   sample.remove();
   return result;
 }

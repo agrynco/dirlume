@@ -141,6 +141,7 @@ type ConnectionOpenOptions = {
   approvals?: readonly SshHostVerification[];
   segments?: string[];
   fromRecent?: boolean;
+  selectParent?: boolean;
 };
 type RenameLocation = Extract<Place, { kind: "local" | "ftp" }>;
 type RowRename = { side: Side; place: RenameLocation; name: string; treeKey?: string };
@@ -218,7 +219,7 @@ type Modal =
   | { kind: "mkdir"; side: Side; place: Extract<Place, { kind: "local" | "archive" | "kswitcher" | "ftp" | "ssh" }> |
       WritableServerPlace | GoogleDrivePlace | CollectionPlace }
   | { kind: "createArchive"; side: Side; directory: string; names: string[] }
-  | { kind: "archivePassword"; side: Side; path: string; segments?: string[] }
+  | { kind: "archivePassword"; side: Side; path: string; segments?: string[]; selectParent?: boolean }
   | { kind: "sudoBrowse"; side: Side; target: DeniedSshListing }
   | { kind: "attributes"; item: NonNullable<ReturnType<typeof paneItem>> }
   | { kind: "folderShortcuts"; side: Side; screen: FolderShortcutScreen }
@@ -394,6 +395,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     right: useGitPane(panes.right.search || processPanels.right ? null : panes.right.place, panes.right.loading, panes.right.entries, fileRevision),
   };
   const [preferences, setPreferences] = useState(initialPreferences);
+  const savedPreferences = useRef(new WeakSet<Preferences>());
   const rowsPerGroup = useRef<Record<Side, number>>({ left: 0, right: 0 });
   const groupPageSize = useRef<Record<Side, number>>({ left: 0, right: 0 });
   const { theme, scheme } = resolveAppearance(preferences, useSystemTheme());
@@ -1075,10 +1077,21 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   }, [leftRemote, rightRemote, load, leftAnalyzing, rightAnalyzing, showingGit, leftEnvironment, rightEnvironment, recentPanes]);
 
   useEffect(() => {
+    if (savedPreferences.current.has(preferences)) return;
     void persistPreferences(preferences).catch((error: unknown) => {
       setStatus({ text: errorText(describeError(error)), error: true });
     });
   }, [preferences]);
+
+  async function applyPreferences(next: Preferences) {
+    await persistPreferences(next);
+    // The caller already saved this snapshot. Replaying it from the effect can
+    // overwrite a more recent settings request that has entered the write queue.
+    savedPreferences.current.add(next);
+    setLanguage(next.language);
+    setPreferences(next);
+    return next;
+  }
 
   useEffect(() => {
     const sync = (event: StorageEvent) => {
@@ -1788,6 +1801,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       }
       const history = pane.history.slice(0, pane.position + 1).filter((location) => location.kind === "local" || location.kind === "collection");
       const opened = applyListing({ ...pane, history, position: history.length - 1 }, place, listing, "push");
+      if (reveal === ".." && parentPlace(place)) return { ...opened, selected: ".." };
       const revealed = reveal === undefined ? undefined : listing.entries.find((entry) => entry.name === reveal);
       return revealed ? { ...opened, selected: revealed.name, revealedHidden: revealed.hidden ? revealed.name : undefined, marked: [], filter: "" } : opened;
     });
@@ -1948,18 +1962,19 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (entry.name === "..") { parentAction(side)?.(); return; }
     const pane = panes[side];
     if (pane.loading) return;
+    const reveal = selectParent ? ".." : undefined;
     if (!original && pane.place?.kind === "collection" && entry.collection) {
       if (entry.collection.kind === "folder") {
-        void load(side, { kind: "collection", folders: [...pane.place.folders, { id: entry.collection.id, name: entry.collection.name }] });
+        void load(side, { kind: "collection", folders: [...pane.place.folders, { id: entry.collection.id, name: entry.collection.name }] }, "push", reveal);
       } else void openCollectionOriginal(side, entry.collection, "open");
       return;
     }
     if (pane.place?.kind === "connections" && entry.connection) {
-      void openSavedConnection(side, entry.connection);
+      void openSavedConnection(side, entry.connection, { selectParent });
       return;
     }
     if (pane.place?.kind === "smbRoot" && entry.directory) {
-      void load(side, childPlace(pane.place, entry.name));
+      void load(side, childPlace(pane.place, entry.name), "push", reveal);
       return;
     }
     const item = original ?? paneItem(pane, entry);
@@ -1974,7 +1989,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       if (!item) return;
       if (item.directory) {
         if (entry.tree) toggleTreeBranch(side, entry);
-        else void load(side, { ...place, folders: [...place.folders, { id: item.id, name: item.name }] });
+        else void load(side, { ...place, folders: [...place.folders, { id: item.id, name: item.name }] }, "push", reveal);
       } else if (item.webViewLink) {
         openGoogleDriveLink(item.webViewLink);
       } else {
@@ -1984,16 +1999,16 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     }
     if (file.directory) {
       if (entry.tree && !file.link) { toggleTreeBranch(side, entry); return; }
-      void load(side, childPlace(place, file.name), "push", selectParent && place.kind === "local" ? ".." : undefined);
+      void load(side, childPlace(place, file.name), "push", reveal);
     } else if ((isFileServer(place) || place.kind === "archive" ||
         place.kind === "kswitcher" && place.capabilities?.revisionRead) && !file.link) {
       openDocument({ place, name: file.name }, false, { fromPane: side });
     } else if (place.kind === "local") {
       if (!file.link && isArchiveName(file.name)) {
         const path = placePath(childPlace(place, file.name));
-        void openArchive(side, path).catch((error: unknown) => {
+        void openArchive(side, path, undefined, [], selectParent).catch((error: unknown) => {
           const text = describeError(error);
-          if (text === passwordError) setModal({ kind: "archivePassword", side, path });
+          if (text === passwordError) setModal({ kind: "archivePassword", side, path, selectParent });
           else setStatus({ text, error: true });
         });
         return;
@@ -2174,7 +2189,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         if (place.kind === "server" || isFileServer(place)) disconnect(place);
         return false;
       }
-      routeLocation(side, place, listing);
+      routeLocation(side, place, listing, options.selectParent ? ".." : undefined);
       if (unavailable?.length && isFileServer(place)) {
         setStatus({ text: t("Could not open {0}. Opened {1} instead.", unavailable.join(", "), placePath(place)) });
       }
@@ -2288,7 +2303,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     }
   }
 
-  async function openArchive(side: Side, path: string, password?: string, segments: string[] = []) {
+  async function openArchive(side: Side, path: string, password?: string, segments: string[] = [], selectParent = false) {
     const { ticket, signal } = beginListing(side);
     updatePane(side, (pane) => ({ ...pane, loading: true, loadingPath: path }));
     try {
@@ -2300,7 +2315,10 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       if (signal.aborted || ticket !== request.current[side]) { await api.closeArchive(opened.id); return; }
       const place: ArchivePlace = { ...opened, kind: "archive", segments,
         address: opened.writable ? "Archive" : "Read-only archive" };
-      updatePane(side, (pane) => applyListing(pane, place, listing, "push"));
+      updatePane(side, (pane) => {
+        const opened = applyListing(pane, place, listing, "push");
+        return selectParent && parentPlace(place) ? { ...opened, selected: ".." } : opened;
+      });
     } catch (error) {
       if (!signal.aborted && ticket === request.current[side]) throw error;
     } finally {
@@ -3441,8 +3459,12 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   function imagesInPane(side: Side, file: NamedFile) {
     const source = panes[side];
     const place = source.place;
-    if (!source.search && !trees[side].enabled && (place?.kind !== file.place.kind || placePath(place) !== placePath(file.place) ||
-        (place.kind !== "local" && !sameConnection(place, file.place)))) return [];
+    if (!source.search && !trees[side].enabled) {
+      if (place?.kind === "googleDrive" && file.place.kind === "googleDrive") {
+        if (place.id !== file.place.id || place.folders.at(-1)?.id !== file.place.folders.at(-1)?.id) return [];
+      } else if (place?.kind !== file.place.kind || placePath(place) !== placePath(file.place) ||
+        (place.kind !== "local" && !sameConnection(place, file.place))) return [];
+    }
     return entries[side].flatMap((entry) => {
       if (!imageType(entry.name)) return [];
       const image = fileFor(side, entry);
@@ -4716,12 +4738,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         {!resizeInDocuments && !resizeInFileActions && <WindowResizeMarker />}
       </>}
       {modal?.kind === "settings" && <Settings initialPage={modal.page} preferences={preferences}
-        onPick={() => new Promise((resolve) => setLocalAppearancePick(() => resolve))} onChange={async (next) => {
-        await persistPreferences(next);
-        setLanguage(next.language);
-        setPreferences(next);
-        return next;
-      }} onClose={() => setModal(null)} />}
+        onPick={() => new Promise((resolve) => setLocalAppearancePick(() => resolve))} onChange={applyPreferences} onClose={() => setModal(null)} />}
       {localAppearancePick && <AppearancePicker onFinish={(pick) => {
         setLocalAppearancePick(null);
         localAppearancePick(pick);
@@ -5170,7 +5187,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       {modal?.kind === "createArchive" && <ArchiveDialog directory={modal.directory} names={modal.names}
         showHidden={preferences.hidden} onClose={() => setModal(null)} onCreated={() => { refresh("left"); refresh("right"); }} />}
       {modal?.kind === "archivePassword" && <ArchivePasswordDialog onClose={() => setModal(null)}
-        onOpen={async (password) => { await openArchive(modal.side, modal.path, password, modal.segments); setModal(null); }} />}
+        onOpen={async (password) => { await openArchive(modal.side, modal.path, password, modal.segments, modal.selectParent); setModal(null); }} />}
       {modal?.kind === "deletion" && <DeletionDialog deletion={modal.deletion} onClose={() => setModal(null)}
         onItemRemoved={(segments) => {
           if (modal.sourceSide) completeOperationItem(modal.sourceSide, segments.join("/"), true);
@@ -5434,7 +5451,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           updatePane(side, (pane) => ({ ...pane, marked: names, selected: names[0] ?? pane.selected }));
           setActive(side);
         },
-        setPreferences: async (next) => { await persistPreferences(next); setPreferences(next); },
+        setPreferences: async (next) => { await applyPreferences(next); },
         setShortcuts: (next) => { persistFolderShortcuts(next); setFolderShortcuts(next); },
       }} />
     </div>
