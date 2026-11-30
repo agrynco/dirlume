@@ -3447,8 +3447,12 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   function imagesInPane(side: Side, file: NamedFile) {
     const source = panes[side];
     const place = source.place;
-    if (!source.search && !trees[side].enabled && (place?.kind !== file.place.kind || placePath(place) !== placePath(file.place) ||
-        (place.kind !== "local" && !sameConnection(place, file.place)))) return [];
+    if (!source.search && !trees[side].enabled) {
+      if (place?.kind === "googleDrive" && file.place.kind === "googleDrive") {
+        if (place.id !== file.place.id || place.folders.at(-1)?.id !== file.place.folders.at(-1)?.id) return [];
+      } else if (place?.kind !== file.place.kind || placePath(place) !== placePath(file.place) ||
+        (place.kind !== "local" && !sameConnection(place, file.place))) return [];
+    }
     return entries[side].flatMap((entry) => {
       if (!imageType(entry.name)) return [];
       const image = fileFor(side, entry);
