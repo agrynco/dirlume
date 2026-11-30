@@ -174,6 +174,14 @@ try {
       const menu = sources(side);
       await menu.getByRole("button", { name: "Collections", exact: true }).waitFor();
       await menu.locator('.location-source-group button[data-tooltip-action="NetBox"][data-tooltip-shortcut="2"]').waitFor();
+      const root = menu.locator(".pane-source-popup:not(.pane-source-submenu)");
+      const columns = (popup) => popup.locator(".source-columns > span").allTextContents();
+      const sizes = (row) => row.locator(".source-size");
+      assert.deepEqual(await columns(root), ["Name", "Free", "Total", "Key"]);
+      const remoteTrigger = button(root, "Remote computers");
+      assert.equal(await remoteTrigger.locator("kbd").textContent(), "4");
+      assert.equal(await remoteTrigger.locator(".source-chevron").count(), 1);
+      assert.deepEqual(await sizes(remoteTrigger).allTextContents(), ["", ""]);
       assert.deepEqual(await menu.getByRole("group", { name: "This computer", exact: true }).getByRole("button")
         .evaluateAll((buttons) => buttons.map((button) => button.querySelector("span").textContent)), ["User folders", "Recent", "Collections"]);
       const noScroll = async (target) => {
@@ -186,15 +194,34 @@ try {
         assert.ok(layout.top >= 0 && layout.bottom <= layout.viewportHeight && layout.left >= 0 && layout.right <= layout.viewportWidth &&
           layout.scrollHeight <= layout.height + 1 && layout.scrollWidth <= layout.width + 1 && layout.overflow === "clip", JSON.stringify(layout));
       };
-      await noScroll(menu.locator(".pane-source-popup:not(.pane-source-submenu)"));
+      await noScroll(root);
       const userFolders = button(menu, "User folders");
       await userFolders.press("ArrowRight");
-      await menu.getByRole("group", { name: "User folders", exact: true }).getByRole("button", { name: "Home", exact: true }).waitFor();
+      const folders = menu.getByRole("group", { name: "User folders", exact: true });
+      const homeRow = button(folders, "Home");
+      await homeRow.getByText("4 GiB", { exact: true }).waitFor();
+      assert.deepEqual(await columns(folders), ["Name", "Free", "Total", "Key"]);
+      assert.deepEqual(await sizes(homeRow).allTextContents(), ["4 GiB", "10 GiB"]);
+      assert.equal(await homeRow.evaluate((row) => row.matches(":focus-visible")), true);
       await page.keyboard.press("Escape");
       await page.waitForFunction(() => document.activeElement?.getAttribute("data-source-submenu") === "folders");
       await page.keyboard.press("4");
       const remote = menu.locator(".pane-source-submenu");
       await remote.getByRole("button", { name: /^Shared drive 1(?:\s|$)/ }).waitFor();
+      assert.deepEqual(await columns(remote), ["Name", "Free", "Total", "Key"]);
+      assert.deepEqual(await sizes(button(remote, "Full disk")).allTextContents(), ["0 B", "100 GiB"]);
+      assert.deepEqual(await sizes(button(remote, "Older disk")).allTextContents(), ["", ""]);
+      assert.ok(await remote.evaluate((popup) => {
+        const header = [...popup.querySelectorAll(".source-columns > span")];
+        return [...popup.querySelectorAll(".source-computer-drive")].every((row) => {
+          const cells = [...row.querySelectorAll(".source-size")];
+          return cells.every((cell, index) => {
+            const cellEnd = cell.getBoundingClientRect().right;
+            const headingEnd = header[index + 1].getBoundingClientRect().right;
+            return Math.abs(cellEnd - headingEnd) < 1 && getComputedStyle(cell).textAlign === "end";
+          });
+        });
+      }));
       await page.setViewportSize({ width: 990, height: 385 });
       const next = button(remote, "Next page");
       await next.waitFor();
