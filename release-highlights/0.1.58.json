@@ -1,0 +1,7 @@
+{
+  "version": "0.1.58",
+  "highlights": [
+    "Git Changes computes diffs in Rust so repeated comparisons open faster and show current file contents.",
+    "Press Escape to close the standalone Show diff window, or change the Close Diff shortcut in Options."
+  ]
+}
