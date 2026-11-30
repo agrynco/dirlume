@@ -1,9 +1,9 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Activity, ChevronDown, ChevronLeft, ChevronRight, Cloud, Clock3, Folder, HardDrive, Info, LibraryBig, Monitor, Network, Server, TriangleAlert } from "lucide-react";
-import { api, describeError, type ComputerDrive, type ConnectionSource, type LanPeer, type QuickLocation, type SavedConnection } from "./api";
+import { api, describeError, type ComputerDrive, type ConnectionSource, type DiskSpace, type LanPeer, type QuickLocation, type SavedConnection } from "./api";
 import { Button } from "./Button";
 import { helpIsOpen } from "./contextHelp";
-import { errorText, t } from "./i18n";
+import { errorText, locale, t } from "./i18n";
 import { formatSize, type Side } from "./panes";
 import { bindingMatches, driveSourceCommand, eventShortcut, showShortcut, type Bindings } from "./preferences";
 import { readRemoteProfiles } from "./savedConnections";
@@ -12,13 +12,36 @@ type RemoteDrive = { host: LanPeer; drive: string };
 type LanComputer = { host: LanPeer; drives?: ComputerDrive[]; error?: string };
 export type PaneSource = QuickLocation | RemoteDrive | { profile: SavedConnection } | ConnectionSource | "processes" | "recent" | "collections";
 type Submenu = "folders" | "remote";
-const driveTypes = ["", "", "Removable", "Fixed", "Network", "Optical", "RAM disk"];
 const minimumRowHeight = 28;
 const focusableSource = "button:not(:disabled), [data-source-status]";
 
 type SourceRow = { key: string; content: ReactNode };
 type SourceBlock = { key: string; label?: string; rows: SourceRow[] };
 type SourceSection = { label: string; blocks: SourceBlock[] };
+
+function SourceCells({ name, icon, free, total, keyLabel, submenu }: {
+  name: string;
+  icon: ReactNode;
+  free?: string;
+  total?: string;
+  keyLabel?: string;
+  submenu?: boolean;
+}) {
+  return <>
+    <span className="source-name">{icon}<span>{name}</span></span>
+    <span className="source-size" aria-hidden="true">{free}</span>
+    <span className="source-size" aria-hidden="true">{total}</span>
+    {keyLabel && <kbd aria-hidden="true">{keyLabel}</kbd>}
+    {submenu && <ChevronRight className="source-chevron" aria-hidden="true" />}
+  </>;
+}
+
+function sourceSizes(space?: { available: number | null; total: number | null }) {
+  const free = space?.available == null ? undefined : formatSize(space.available);
+  const total = space?.total == null ? undefined : formatSize(space.total);
+  const description = [free && t("Free space") + " " + free, total && t("Total space") + " " + total].filter(Boolean).join(", ");
+  return { free, total, description: description || undefined };
+}
 
 function SourceStatus({ message, warning }: { message: string; warning?: boolean }) {
   return <span className={warning ? "source-status source-warning" : "source-status"}
@@ -44,7 +67,8 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
   const [computers, setComputers] = useState<LanComputer[]>([]);
   const [saved, setSaved] = useState<ReturnType<typeof readRemoteProfiles>>([]);
   const [fingerprints, setFingerprints] = useState<Record<string, string>>({});
-  const [metrics, setMetrics] = useState({ above: 0, below: 0, width: 320, row: minimumRowHeight, height: 0 });
+  const [capacities, setCapacities] = useState<Map<string, DiskSpace>>(new Map());
+  const [metrics, setMetrics] = useState({ above: 0, below: 0, width: 320, row: minimumRowHeight, height: 0, shift: 0 });
   const [page, setPage] = useState(0);
   const [subpage, setSubpage] = useState(0);
   const [submenu, setSubmenu] = useState<Submenu | null>(null);
@@ -64,17 +88,32 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
       const menu = popup.current;
       if (!rect || !menu) return;
       const row = Math.max(minimumRowHeight, Math.ceil(parseFloat(getComputedStyle(menu).fontSize) * 1.5));
-      const view = document.documentElement.clientHeight;
-      const next = { above: rect.top - 11, below: view - rect.bottom - 11, width: Math.max(1, Math.min(350, rect.right - 6)), row, height: view };
+      const { clientHeight: height, clientWidth: width } = document.documentElement;
+      const shift = Math.max(0, menu.offsetWidth + 4 - rect.right);
+      const next = { above: rect.top - 11, below: height - rect.bottom - 11, width: Math.max(1, width - 8), row, height, shift };
       setMetrics((current) => current.above === next.above && current.below === next.below && current.width === next.width &&
-        current.row === next.row && current.height === next.height ? current : next);
+        current.row === next.row && current.height === next.height && current.shift === next.shift ? current : next);
     }
     measure();
     const observer = new ResizeObserver(measure);
     if (box.current) observer.observe(box.current);
+    if (popup.current) observer.observe(popup.current);
     window.addEventListener("resize", measure);
     return () => { observer.disconnect(); window.removeEventListener("resize", measure); };
   }, [open, overlay, initialRemote]);
+  useEffect(() => {
+    if (!open) return;
+    let current = true;
+    setCapacities(new Map());
+    for (const path of new Set(locations.map((location) => location.path))) {
+      void api.diskSpace(path).then((capacity) => {
+        if (current && capacity) setCapacities((old) => new Map(old).set(path, capacity));
+      }).catch(() => {
+        // Sources remain available when capacity cannot be read.
+      });
+    }
+    return () => { current = false; };
+  }, [open, locations]);
   useEffect(() => {
     if (!open || submenu !== "remote") return;
     let current = true;
@@ -154,8 +193,11 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
   const foldersLabel = t("User folders");
   function sourceRow({ label, bindings, Icon, value }: (typeof sources)[number] | (typeof folders)[number] | typeof recent | typeof collections): SourceRow {
     const path = typeof value === "object" ? value.path : undefined;
-    return { key: path ?? label, content: <Button tooltip={path} shortcut={showShortcut(bindings[0])} onClick={() => onPick(value)}>
-      <Icon aria-hidden="true" /><span>{label}</span>{bindings.length > 0 && <kbd aria-hidden="true">{showShortcut(bindings[0])}</kbd>}
+    const sizes = sourceSizes(path ? capacities.get(path) : undefined);
+    const keyLabel = showShortcut(bindings[0]);
+    return { key: path ?? label, content: <Button className="source-action" aria-label={label} aria-description={sizes.description}
+      tooltip={path} shortcut={keyLabel} onClick={() => onPick(value)}>
+      <SourceCells name={label} icon={<Icon aria-hidden="true" />} free={sizes.free} total={sizes.total} keyLabel={keyLabel} />
     </Button> };
   }
 
@@ -174,12 +216,11 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
 
   function branch(kind: Submenu, label: string, bindings: readonly string[]) {
     const Icon = kind === "remote" ? Network : Folder;
-    return { key: kind, content: <Button data-source-submenu={kind} className="source-submenu-trigger"
-      aria-expanded={submenu === kind} shortcut={showShortcut(bindings[0])}
+    const keyLabel = showShortcut(bindings[0]);
+    return { key: kind, content: <Button data-source-submenu={kind} className="source-action"
+      aria-expanded={submenu === kind} shortcut={keyLabel}
       onClick={() => submenu === kind ? closeSubmenu() : openSubmenu(kind)}>
-      <Icon aria-hidden="true" /><span>{label}</span>
-      {bindings.length > 0 && <kbd aria-hidden="true">{showShortcut(bindings[0])}</kbd>}
-      <ChevronRight aria-hidden="true" />
+      <SourceCells name={label} icon={<Icon aria-hidden="true" />} keyLabel={keyLabel} submenu />
     </Button> };
   }
 
@@ -210,13 +251,13 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
             <Monitor aria-hidden="true" /><span>{host.name}</span>
             {status && <SourceStatus message={status} warning={offline || !!error} />}
           </div> },
-          ...(!status ? drives ?? [] : []).map(({ name, type, total, available }) => ({ key: name,
-            content: <Button type="button" className="source-computer-drive" onClick={() => onPick({ host, drive: name })}>
-              <HardDrive aria-hidden="true" /><span>{name}</span>
-              {type != null && driveTypes[type] && <small>{t(driveTypes[type])}</small>}
-              {total !== null && total > 0 && available !== null && <small>{t("{0} free of {1}", formatSize(available), formatSize(total))}</small>}
-            </Button>,
-          })),
+          ...(!status ? drives ?? [] : []).map((drive) => {
+            const sizes = sourceSizes(drive);
+            return { key: drive.name, content: <Button type="button" className="source-action source-computer-drive"
+              aria-label={drive.name} aria-description={sizes.description} onClick={() => onPick({ host, drive: drive.name })}>
+              <SourceCells name={drive.name} icon={<HardDrive aria-hidden="true" />} free={sizes.free} total={sizes.total} />
+            </Button> };
+          }),
         ] };
       }),
     ] });
@@ -228,8 +269,8 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
     const route = fingerprints[profile.credential] ?? profile.credential;
     if (savedRoutes.has(route)) return [];
     savedRoutes.add(route);
-    return [{ key: profile.id, content: <Button onClick={() => onPick({ profile })}>
-      <Server aria-hidden="true" /><span>{profile.label}</span>
+    return [{ key: profile.id, content: <Button className="source-action" onClick={() => onPick({ profile })}>
+      <SourceCells name={profile.label} icon={<Server aria-hidden="true" />} />
     </Button> }];
   });
   if (servers.length) {
@@ -243,11 +284,13 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
   }] }] });
   const submenuSections = submenu === "folders" ? [{ label: t("Folders"), blocks: [{ key: "folders", rows: userFolders.map(sourceRow) }] }] : remote;
 
-  const topHeight = countRows(top) * metrics.row + 9 * (top.length - 1);
+  const topHeight = (countRows(top) + 1) * metrics.row + 9 * (top.length - 1);
   const opensAbove = topHeight + 10 > metrics.below && metrics.above > metrics.below;
   const rootPage = sourcePage(top, page, opensAbove ? metrics.above : metrics.below, metrics.row);
   const childSections = narrow ? [{ label: t("Back"), blocks: [{ key: "back", rows: [{
-    key: "back", content: <Button onClick={closeSubmenu}><ChevronLeft aria-hidden="true" />{t("Back")}</Button>,
+    key: "back", content: <Button className="source-action" onClick={closeSubmenu}>
+      <SourceCells name={t("Back")} icon={<ChevronLeft aria-hidden="true" />} />
+    </Button>,
   }] }] }, ...submenuSections] : submenuSections;
   const childPage = sourcePage(childSections, subpage, metrics.height - 12, metrics.row);
 
@@ -322,12 +365,20 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
     event.stopPropagation();
   }
 
-  const style = { "--source-row-height": metrics.row + "px", minWidth: Math.min(180, metrics.width), maxWidth: metrics.width } as CSSProperties;
+  const keyWidth = Math.max(t("Key").length, ...[...pinned, ...sources, collections, { bindings: shortcuts.remoteSources }]
+    .map(({ bindings }) => showShortcut(bindings[0]).length));
+  const style = {
+    "--source-row-height": metrics.row + "px",
+    "--source-key-width": Math.min(20, keyWidth + 1) + "ch",
+    minWidth: Math.min(180, metrics.width),
+    maxWidth: metrics.width,
+  } as CSSProperties;
   return <div className="location-menu" data-overlay={overlay ? side : undefined} data-help-side={side} data-help-topic="paneSources" ref={box}>
     {!overlay && <Button className="icon-button location-trigger"
       aria-label={t(side === "left" ? "Locations for left pane" : "Locations for right pane")}
       aria-expanded={open} onClick={onToggle}><HardDrive /><ChevronDown /></Button>}
-    {open && <div className="pane-source-surface" data-above={opensAbove || undefined}
+    {open && <div className="pane-source-surface" data-above={opensAbove || undefined} data-stacked={submenu && narrow ? true : undefined}
+      style={{ insetInlineEnd: -metrics.shift }}
       role="group" aria-label={t(side === "left" ? "Left pane sources" : "Right pane sources")}>
       <div className="location-popup pane-source-popup" ref={popup} tabIndex={-1}
         style={style} onKeyDown={(event) => onKeys(event, false)}>
@@ -359,7 +410,7 @@ function countRows(sections: SourceSection[]) {
 
 function sourcePage(sections: SourceSection[], page: number, height: number, rowHeight: number) {
   const rows = countRows(sections);
-  const visible = Math.max(3, Math.floor((height - 10 - 9 * (sections.length - 1)) / rowHeight));
+  const visible = Math.max(3, Math.floor((height - 10 - 9 * (sections.length - 1)) / rowHeight) - 1);
   const pageSize = rows > visible ? visible - 2 : visible;
   const total = Math.max(1, Math.ceil(rows / pageSize));
   const current = Math.min(page, total - 1);
@@ -386,6 +437,10 @@ function SourcePage({ page, onPage }: { page: ReturnType<typeof sourcePage>; onP
     return children.some(Boolean) && <div className="location-source-group" key={label} role="group" aria-label={label}>{children}</div>;
   });
   return <>
+    <div className="source-columns">
+      <span>{t("Name")}</span><span>{locale() === "en-US" ? "Free" : t("Free capacity column")}</span>
+      <span>{t("Total")}</span><span>{t("Key")}</span>
+    </div>
     {continued && <div className="source-picker-row"><strong className="source-row-heading">{continued}</strong></div>}
     {visibleSections}
     {total > 1 && <div className="source-pages">
