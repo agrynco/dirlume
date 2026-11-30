@@ -2138,6 +2138,22 @@ button.color-swatch {
 .text-toolbar, .comparison-toolbar { display: flex; align-items: center; gap: 8px; padding: 8px 14px; background: var(--surface); }
 .text-toolbar { flex-wrap: wrap; }
 .text-toolbar:empty { display: none; }
+.workbook-toolbar label { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.workbook-toolbar select { min-width: 0; max-width: min(55vw, 28rem); }
+.workbook-view table { border-collapse: separate; border-spacing: 0; font: inherit; }
+.workbook-view th, .workbook-view td {
+  border-right: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  padding: 5px 10px;
+  text-align: start;
+  min-width: 5ch;
+  max-width: 45ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.workbook-view th { background: var(--surface); }
+.workbook-view thead th { position: sticky; top: 0; z-index: 1; }
 .image-document .document-heading { grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; }
 .image-document .document-heading h2 { grid-column: 1; grid-row: 1; }
 .image-document .document-status { grid-column: 2; grid-row: 1; }

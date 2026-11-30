@@ -1088,48 +1088,86 @@ pub(crate) async fn read_google_drive_bytes(
     item: String,
     offset: u64,
 ) -> Result<crate::protocol::BytePage> {
-    use crate::protocol::{BytePage, BYTE_PAGE_SIZE};
-    valid_child_id(&item)?;
     let client = http()?;
     let token = access(&app, &client, id).await?;
-    let url = format!("{API}/files/{item}");
+    drive_byte_page(&client, API, &token, &item, offset).await
+}
+
+async fn drive_byte_page(
+    client: &Client,
+    api: &str,
+    token: &str,
+    item: &str,
+    offset: u64,
+) -> Result<crate::protocol::BytePage> {
+    use crate::protocol::{BytePage, BYTE_PAGE_SIZE};
+    use reqwest::header::{ACCEPT_ENCODING, CONTENT_RANGE, RANGE};
+    const INCOMPLETE: &str = "The Google Drive download was incomplete.";
+
+    valid_child_id(item)?;
+    let url = format!("{api}/files/{item}");
     let meta: DriveFile = json(
         client
             .get(&url)
-            .bearer_auth(&token)
+            .bearer_auth(token)
             .query(&[("fields", FILE_FIELDS)]),
     )
     .await?;
     if !meta.downloadable() {
         return Err(DOWNLOAD_DENIED.into());
     }
-    let length = meta.size().ok_or(DOWNLOAD_DENIED)?;
-    if offset >= length {
-        return Ok(BytePage {
-            length,
-            data: Vec::new(),
-        });
+    let known_length = meta.size();
+    if let Some(length) = known_length {
+        if offset >= length {
+            return Ok(BytePage {
+                length,
+                data: Vec::new(),
+            });
+        }
     }
-    let end = length.min(offset.saturating_add(BYTE_PAGE_SIZE)) - 1;
+    let end = offset.saturating_add(BYTE_PAGE_SIZE - 1);
     let mut response = checked(
         client
             .get(&url)
-            .bearer_auth(&token)
+            .bearer_auth(token)
             .query(&[("alt", "media")])
-            .header(reqwest::header::RANGE, format!("bytes={offset}-{end}")),
+            .header(RANGE, format!("bytes={offset}-{end}"))
+            .header(ACCEPT_ENCODING, "identity"),
         true,
     )
     .await?;
-    if offset != 0 && response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
-        return Err(DOWNLOAD_DENIED.into());
-    }
-    let limit = (end - offset + 1) as usize;
+    let length = if response.status() == StatusCode::PARTIAL_CONTENT {
+        let range = response
+            .headers()
+            .get(CONTENT_RANGE)
+            .and_then(|value| value.to_str().ok());
+        let (span, total) = range
+            .and_then(|value| value.strip_prefix("bytes "))
+            .and_then(|value| value.split_once('/'))
+            .ok_or(INCOMPLETE)?;
+        let length: u64 = total.parse().map_err(|_| INCOMPLETE)?;
+        if offset >= length || span != format!("{offset}-{}", end.min(length - 1)) {
+            return Err(INCOMPLETE.into());
+        }
+        length
+    } else if offset == 0 {
+        response
+            .content_length()
+            .or(known_length)
+            .ok_or(INCOMPLETE)?
+    } else {
+        return Err(INCOMPLETE.into());
+    };
+    let limit = (length - offset).min(BYTE_PAGE_SIZE) as usize;
     let mut data = Vec::with_capacity(limit);
     while data.len() < limit {
         let Some(chunk) = response.chunk().await.map_err(network)? else {
             break;
         };
         data.extend_from_slice(&chunk[..chunk.len().min(limit - data.len())]);
+    }
+    if data.len() != limit {
+        return Err(INCOMPLETE.into());
     }
     Ok(BytePage { length, data })
 }
@@ -1692,6 +1730,65 @@ pub(crate) async fn download(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn byte_pages_use_drive_ranges_even_when_metadata_has_no_size() {
+        use axum::{extract::Path, http::HeaderMap, response::IntoResponse, Json};
+        use serde_json::json;
+
+        let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+            .await
+            .unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let router = Router::new().route(
+            "/files/{item}",
+            get(|Path(item): Path<String>, headers: HeaderMap| async move {
+                assert_eq!(headers["authorization"], "Bearer fixture-token");
+                if let Some(range) = headers.get("range") {
+                    assert_eq!(headers["accept-encoding"], "identity");
+                    let (start, end, content) = match range.to_str().unwrap() {
+                        "bytes=0-1023" => (0, 1023, vec![42; 1024]),
+                        "bytes=2048-3071" => (2048, 2054, vec![57; 7]),
+                        _ => panic!("Unexpected range {range:?}"),
+                    };
+                    let start = if item == "wrong-range" { 0 } else { start };
+                    (
+                        StatusCode::PARTIAL_CONTENT,
+                        [("content-range", format!("bytes {start}-{end}/2055"))],
+                        content,
+                    )
+                        .into_response()
+                } else {
+                    Json(json!({"id": item, "name":"report.xlsx", "mimeType":"application/octet-stream",
+                        "capabilities": {"canDownload": item != "denied"}}))
+                        .into_response()
+                }
+            }),
+        );
+        let service = tokio::spawn(axum::serve(listener, router).into_future());
+        let client = http().unwrap();
+        let first = drive_byte_page(&client, &origin, "fixture-token", "workbook", 0)
+            .await
+            .unwrap();
+        assert_eq!(first.length, 2055);
+        assert_eq!(first.data, vec![42; 1024]);
+        let later = drive_byte_page(&client, &origin, "fixture-token", "workbook", 2048)
+            .await
+            .unwrap();
+        assert_eq!(later.length, 2055);
+        assert_eq!(later.data, vec![57; 7]);
+        assert!(
+            drive_byte_page(&client, &origin, "fixture-token", "wrong-range", 2048)
+                .await
+                .is_err()
+        );
+        assert!(
+            drive_byte_page(&client, &origin, "fixture-token", "denied", 0)
+                .await
+                .is_err()
+        );
+        service.abort();
+    }
 
     #[tokio::test]
     async fn reads_storage_quota_and_pages_without_following_shortcut_targets() {

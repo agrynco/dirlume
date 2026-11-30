@@ -1320,13 +1320,15 @@ export function readPlacePreviewText(file: NamedFile, sudoPassword?: string) {
   }) : readPlaceText(file, sudoPassword);
 }
 
-export function readPlacePreviewImage({ place, name, driveItem }: NamedFile, sudoPassword?: string) {
+export function readPlacePreviewBytes({ place, name, driveItem }: NamedFile, sudoPassword?: string) {
   if (place.kind === "googleDrive") return invoke<ArrayBuffer>("read_google_drive_image", { id: place.id, item: driveItem });
   if (place.kind === "kswitcher") return rejectRetiredKSwitcher();
   const source = place.kind === "local" ? { kind: place.kind, directory: place.path, name }
     : { kind: place.kind, id: place.id, segments: [...place.segments, name] };
   return invoke<ArrayBuffer>("read_preview_image", { source, sudoPassword });
 }
+
+export const readPlacePreviewImage = readPlacePreviewBytes;
 
 export async function savePlaceText({ place, name, driveItem }: NamedFile, document: TextDocument, text: string, sudoPassword?: string): Promise<TextDocument> {
   if (place.kind === "googleDrive") {

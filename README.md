@@ -98,6 +98,8 @@ Use **Settings** in the viewer or editor toolbar to open its section directly. T
 
 **Viewer → Reading area** controls the shared maximum width and the background beside a narrower reading column. The document scrolls at the right edge of the Viewer. Under **Viewer → Markdown**, rendered Markdown can use the shared width, a custom width, or full width. Markdown in **Source** uses the shared width. **Viewer → Mermaid diagrams** controls the default block background, text, and border colors. The document header displays the encoding and, in source view, the syntax selector.
 
+Press **F3** to view a readable file. For XLSX, **Worksheet** switches sheets and the grid displays cell values. Files without a supported preview open in **Hex**, which can jump to any byte offset. **Encoding** accepts the [iconv-lite names and aliases](https://github.com/pillarjs/iconv-lite/wiki/Supported-Encodings) and [web encoding labels](https://encoding.spec.whatwg.org/#names-and-labels). Choosing an encoding affects the preview of the current document. The source file stays intact.
+
 Drag the Options title bar to position it independently of the main window. Drag any edge or corner to resize it. When Options reopens, it restores the last window size, section, search, and scroll position. The preview below the settings shows draft colors and fonts before you apply them. Click a color swatch to choose a hue and shade or enter a HEX value. Editing a built-in color creates a custom scheme. Hover over a control to see details such as an icon's action, a shortcut that is missing from the control, or the full text of a clipped value. On Windows, file panels and the process table share a cache of Shell icons for executables and registered file types.
 
 | Default keys | Action |
