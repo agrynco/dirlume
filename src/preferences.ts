@@ -7,6 +7,7 @@ import { folderGroups, type FolderGroup } from "./folderShortcuts";
 import { api, windowsClient, type QuickLocation } from "./api";
 import { readRemoteScriptRoutes, type RemoteScriptRoute } from "./remoteScripts";
 import { isPanelMode, panelModeDigits, panelModeIds, panelModeNames, readPanelModes, type PanelModeId, type PanelModes } from "./panelModes";
+import { readGitStatusColors, type GitStatusColors } from "./gitStatusColors";
 
 import { isSortMode, readSortSettings, sortModeIds, sortModes, type SortMode, type SortSettings } from "./fileSort";
 
@@ -353,6 +354,7 @@ export interface Preferences {
   rightClickSelection: boolean;
   spaceAnalyzerView?: SpaceAnalyzerView;
   paneViews: { left: "list" | "tree"; right: "list" | "tree" };
+  gitStatusColors: GitStatusColors;
   refreshEnvironment: boolean;
   terminalPasteOnRightClick: boolean;
   remoteScriptRoutes: Record<string, RemoteScriptRoute>;
@@ -543,6 +545,7 @@ export const preferenceGroups = {
   appearance: "Appearance",
   shortcuts: "Keyboard shortcuts",
   filePanels: "Main File Panels",
+  git: "Git",
   terminal: "Terminal",
   viewer: "Viewer",
 } as const;
@@ -611,6 +614,7 @@ export const preferenceDefinitions: { [K in keyof Preferences]-?: PreferenceDefi
     const saved = value as Partial<Preferences["paneViews"]> | null | undefined;
     return { left: saved?.left === "tree" ? "tree" : "list", right: saved?.right === "tree" ? "tree" : "list" };
   } },
+  gitStatusColors: { group: "git", portable: true, read: readGitStatusColors },
   refreshEnvironment: { group: "terminal", portable: true, read: (value) => value !== false },
   terminalPasteOnRightClick: { group: "terminal", portable: true, read: (value) => value === true },
   remoteScriptRoutes: { group: "terminal", portable: false, read: readRemoteScriptRoutes },

@@ -1119,6 +1119,9 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .git-branch-group button[aria-selected="true"], .git-commit > button[aria-expanded="true"] {
   background: var(--panel-selection); color: var(--panel-selected-ink);
 }
+.git-filename { color: var(--git-filename-color, var(--panel-ink)); }
+.git-branch-group button:is([aria-selected="true"], [aria-pressed="true"]) .git-filename { color: var(--panel-selected-ink); }
+.git-branch-group button:has(.git-filename) small { flex: none; }
 .git-branch-group button small, .git-commit button small { font-family: var(--ui-font); opacity: .85; }
 .git-commit { border-bottom: 1px solid var(--line); }
 .git-commit > button > span { display: grid; flex: 1; gap: 2px; }
@@ -2008,6 +2011,16 @@ html:has(.appearance-picker) #dirlume-tooltip { display: none; }
 .appearance-hint { color: var(--muted); }
 .color-settings h4 { margin: 2px 0; }
 .color-settings, .font-settings { display: grid; gap: 7px; }
+.git-status-settings, .git-status-colors { display: grid; gap: 8px; }
+.git-status-settings { max-inline-size: 36rem; }
+.git-status-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.git-status-toolbar button { border-color: var(--line); }
+.git-status-color {
+  display: grid; grid-template-columns: minmax(0, 1fr) 32px minmax(0, 8em) 32px; gap: 8px; align-items: center;
+}
+.git-status-preview { margin: 0; background: var(--panel-bg); color: var(--panel-ink); }
+.git-status-preview button[aria-pressed="true"] { background: var(--panel-selection); color: var(--panel-selected-ink); }
+.git-status-preview button:focus-visible { outline-offset: -2px; }
 .color-setting {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 32px minmax(120px, 9em) 28px;

@@ -85,6 +85,104 @@ async function verifyRepositoryReview(page, leftFiles, rightFiles) {
   await page.evaluate(() => { window.fixture.reviewExtra = false; window.fixture.clean = false; });
 }
 
+async function verifyGitColors(page, files) {
+  await page.evaluate(() => {
+    const key = "dirlume.preferences.v1";
+    const saved = JSON.parse(localStorage.getItem(key) ?? "{}");
+    localStorage.setItem(key, JSON.stringify({ ...saved, theme: "light",
+      activeScheme: "git-fixture", schemes: [{ id: "git-fixture", name: "Fixture", base: "light",
+        colors: {}, fonts: {}, fileTypes: [{ id: "fixture-txt", name: "Fixture files", extensions: ["txt"], color: "#123456" }] }],
+      bindingDefaults: 12, activeShortcutScheme: "git-shortcuts",
+      shortcutSchemes: [{ id: "git-shortcuts", name: "Git shortcuts fixture", bindings: { gitChangesDiff: ["Alt+9"], gitContextMenu: [] } }],
+    }));
+  });
+  await page.reload();
+  await page.evaluate(() => { window.fixture.colorRows = true; });
+  const review = page.getByRole("region", { name: "Git Changes", exact: true });
+  const option = (group, name) => review.getByRole("group", { name: group, exact: true }).getByRole("option", { name });
+  const regular = (name) => files.getByRole("option", { name }).locator(".file-name");
+  const color = (locator) => locator.evaluate((node) => getComputedStyle(node).color);
+  async function openChanges() {
+    await files.getByRole("option", { name: /^folder/ }).click();
+    await files.press("Control+k");
+    await option("Unstaged", /^folder\/deleted\.txt/).waitFor();
+  }
+  await openChanges();
+  const modified = option("Unstaged", /^note ł\.txt/).locator(".git-filename");
+  const removed = option("Unstaged", /^folder\/deleted\.txt/).locator(".git-filename");
+  const fallback = option("Untracked", /^LICENSE/).locator(".git-filename");
+  assert.equal(await color(modified), await color(regular(/^note ł\.txt/)));
+  assert.equal(await color(removed), "rgb(18, 52, 86)");
+  assert.equal(await color(fallback), await color(regular(/^LICENSE/)));
+  await button(review, "Close Git Changes").click();
+
+  const options = page.getByRole("dialog", { name: "Options", exact: true });
+  async function openSettings() {
+    await button(page, "Options").click();
+    await options.waitFor();
+  }
+  await openSettings();
+  const search = options.getByRole("searchbox", { name: "Search settings" });
+  await search.fill("show diff in git changes");
+  await search.press("Enter");
+  await options.getByRole("button", { name: /^Change (Alt\+9|⌥9) for Show diff in Git Changes$/ }).waitFor();
+  assert.equal(await options.getByRole("button", { name: "Add shortcut for Open Git context menu", exact: true }).count(), 0);
+  await search.fill("");
+  await options.getByRole("button", { name: "Add shortcut for Open Git context menu", exact: true }).waitFor();
+  assert.equal(await options.getByRole("button", { name: /^Remove .* from Open Git context menu$/ }).count(), 0);
+  await button(options, "Keyboard shortcuts").click();
+  assert.equal(await options.getByRole("button", { name: "Add shortcut for Show diff in Git Changes", exact: true }).count(), 0);
+  await button(options, "Status colors").click();
+  const enable = options.getByRole("checkbox", { name: "Use status color overrides", exact: true });
+  await enable.check();
+  for (const [status, hex] of Object.entries({
+    Added: "#665511", Modified: "#285173", Deleted: "#733128", New: "#705073",
+    Renamed: "#284e4e", Copied: "#574739", "Type changed": "#513463", Conflict: "#992222",
+  })) {
+    await button(options, status + " color").click();
+    const picker = page.getByRole("dialog", { name: status + " color", exact: true });
+    await picker.getByRole("textbox", { name: "HEX", exact: true }).fill(hex);
+    await button(picker, "Use color").click();
+    await button(options, "Clear " + status + " color").waitFor();
+  }
+  const preview = options.getByRole("group", { name: "Git Changes", exact: true });
+  const previewModified = preview.getByRole("button", { name: /^src\/commands\.ts/ });
+  const previewFilename = previewModified.locator(".git-filename");
+  assert.equal(await color(previewFilename), "rgb(40, 81, 115)");
+  await previewModified.press("Enter");
+  assert.equal(await previewModified.getAttribute("aria-pressed"), "true");
+  assert.ok(await previewModified.evaluate((node) => node.matches(":focus-visible")));
+  assert.notEqual(await color(previewFilename), "rgb(40, 81, 115)");
+  await previewModified.press("Enter");
+  await enable.uncheck();
+  assert.notEqual(await color(previewFilename), "rgb(40, 81, 115)");
+  await button(options, "Done").click();
+  await options.waitFor({ state: "hidden" });
+  await page.reload();
+  await openSettings();
+  await button(options, "Status colors").click();
+  assert.equal(await enable.isChecked(), false);
+  assert.equal(await button(options, "Clear Modified color").isEnabled(), true);
+  await enable.check();
+  assert.equal(await color(previewFilename), "rgb(40, 81, 115)");
+  await button(options, "Clear Deleted color").click();
+  assert.equal(await button(options, "Clear Deleted color").isDisabled(), true);
+  await button(options, "Done").click();
+  await options.waitFor({ state: "hidden" });
+  await page.evaluate(() => { window.fixture.colorRows = true; });
+  await openChanges();
+  assert.equal(await color(option("Staged", /^added\.txt/).locator(".git-filename")), "rgb(102, 85, 17)");
+  assert.equal(await color(option("Unstaged", /^added\.txt/).locator(".git-filename")), "rgb(40, 81, 115)");
+  assert.equal(await color(removed), "rgb(18, 52, 86)");
+  await button(review, "Close Git Changes").click();
+  await openSettings();
+  await button(options, "Reset all status colors").click();
+  assert.equal(await button(options, "Clear Added color").isDisabled(), true);
+  assert.equal(await button(options, "Clear Modified color").isDisabled(), true);
+  await button(options, "Done").click();
+  await options.waitFor({ state: "hidden" });
+}
+
 try {
   for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh; Intel Mac OS X 10_15_7"]) {
     const page = await browser.newPage({ viewport: { width: 1150, height: 800 }, locale: "en-US", userAgent: `Mozilla/5.0 (${platform})` });
@@ -106,7 +204,7 @@ try {
         change("unstaged", "D", "folder/deleted.txt"), change("staged", "A", "added.txt"),
         change("staged", "R", "renamed.txt", "before.txt"), change("unstaged", "U", "conflict.txt")];
       const content = (text) => ({ state: "available", text });
-      const entries = [entry(note), entry("folder", true), ...["ignored.txt", "fresh.txt", "added.txt", "renamed.txt", "conflict.txt"].map((name) => entry(name))];
+      const entries = [entry(note), entry("folder", true), ...["ignored.txt", "fresh.txt", "added.txt", "renamed.txt", "conflict.txt", "LICENSE"].map((name) => entry(name))];
       window.fixture = { root, nested, other, lastRead: null, fail: false, delay: false };
       const initialStatus = new Promise((resolve) => { window.fixture.releaseInitial = resolve; });
       if (sessionStorage.getItem("git-pane-status-loaded")) window.fixture.releaseInitial();
@@ -132,7 +230,8 @@ try {
             return { root: ssh ? "/remote" : root, prefix: args.source.directory === nested ? "folder/" : "",
               headRef: ssh ? "refs/heads/remote-topic" : "refs/heads/local-main",
               head: window.fixture.unborn ? null : head, metadata: null, changes: window.fixture.clean ? [] : window.fixture.reviewExtra
-                ? [...changes, change("untracked", "?", "elsewhere/added-after-refresh.txt")] : changes };
+                ? [...changes, change("untracked", "?", "elsewhere/added-after-refresh.txt")] : window.fixture.colorRows
+                  ? [...changes, change("untracked", "?", "LICENSE"), change("unstaged", "M", "added.txt")] : changes };
           }
           case "git_pane_read": {
             const { source, root: readRoot, request } = args;
@@ -246,6 +345,7 @@ try {
     await page.reload();
     await left.getByText("local-main", { exact: true }).waitFor();
     assert.equal(await left.locator(".file-columns .col-git").count(), 0);
+    await verifyGitColors(page, leftFiles);
     await page.close();
   }
   console.log("Verified local and SSH Git pane statuses, repository-wide review from both panes, shared comparisons, focus restoration, and unavailable states.");
