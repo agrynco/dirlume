@@ -57,7 +57,7 @@ function Preview({ root, change, actions, fileActions, unavailable, compareShort
   </>;
 }
 
-function WorkingFileComparison({ diff, change, compareShortcuts, commands = [] }: {
+export function WorkingFileComparison({ diff, change, compareShortcuts, commands = [] }: {
   diff: GitWorkingDiff; change: GitWorkingChange; compareShortcuts?: ComparisonShortcuts; commands?: GitAction[];
 }) {
   const menu = useGitMenu();

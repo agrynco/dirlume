@@ -27,6 +27,7 @@ import { isLanGroupPlace, isWritableServerPlace, supportsFileTree, type TreePlac
 import type { GitFileContext, GitFileLaunch } from "./api";
 import { GitPaneInspection, gitDiffTitle, type GitPaneDiffTarget, type GitPaneTarget } from "./GitPaneInspection";
 import { GitChangesPane } from "./GitChangesPane";
+import type { GitChangeFile, GitChangeFileCommand } from "./gitChangeFiles";
 import { gitPanePath, useGitPane, type GitPaneAction } from "./gitPane";
 import { canAnalyze, scanSpace, spaceRelativePath, type SpaceItemCommand, type SpaceLocalItem, type SpacePlace } from "./spaceScan";
 import { useSudoFolderScan } from "./useSudoFolderScan";
@@ -148,7 +149,8 @@ type AnalysisPane = {
   navigation: SpaceNavigation; initialView: SpaceAnalyzerView;
 };
 type PaneDocumentOrigin = { kind: "pane"; side: Side; file: NamedFile };
-type DocumentOrigin = PaneDocumentOrigin | { kind: "document"; id: number };
+type GitChangeDocumentOrigin = { kind: "gitChange"; side: Side; row: string };
+type DocumentOrigin = PaneDocumentOrigin | GitChangeDocumentOrigin | { kind: "document"; id: number };
 type DocumentTab = DocumentWindow & {
   returnTo?: DocumentOrigin;
   position?: MarkdownPosition;
@@ -182,7 +184,7 @@ type DeletionSource = { side: Side; started?: true };
 
 type ActionModal = (
   | { kind: "rename" | "newFile"; path: string; name: string; side?: Side }
-  | { kind: "recycle" | "delete"; path: string; names: string[]; directories?: string[]; relativePaths?: string[][]; searchSide?: Side; source?: DeletionSource }
+  | { kind: "recycle" | "delete"; path: string; names: string[]; directories?: string[]; relativePaths?: string[][]; searchSide?: Side; source?: DeletionSource; showPaths?: boolean }
 ) & { remote?: FtpPlace | SshPlace; archive?: ArchivePlace; kswitcher?: KSwitcherPlace; shared?: WritableServerPlace;
   drive?: { place: GoogleDrivePlace; itemIds: string[]; side: Side };
   collection?: { place: CollectionPlace; itemIds: string[]; side: Side } };
@@ -1251,7 +1253,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (workspaceMenuHasFocus()) return;
     if (side === gitChangesSide) {
       const list = document.getElementById(side + "-git-changes");
-      (list?.querySelector<HTMLElement>("[role=option][aria-selected=true]") ?? list)?.focus({ preventScroll: true });
+      (list?.querySelector<HTMLElement>('[role=option][tabindex="0"]') ?? list)?.focus({ preventScroll: true });
       return;
     }
     side = quickViewSource ?? side;
@@ -1520,12 +1522,12 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     } });
   }
 
-  function selectDocument(id: number | null, paneOrigin?: PaneDocumentOrigin) {
+  function selectDocument(id: number | null, origin?: PaneDocumentOrigin | GitChangeDocumentOrigin) {
     setActiveDocument(id);
     if (id === null && !panelsHidden) {
       const document = documents.find((tab) => tab.id === activeDocument);
-      const source = paneOrigin?.side ?? document?.imageOrigin ?? active;
-      const file = paneOrigin?.file ?? (document?.imageOrigin ? document.file : undefined);
+      const source = origin?.side ?? document?.imageOrigin ?? active;
+      const file = origin?.kind === "pane" ? origin.file : document?.imageOrigin ? document.file : undefined;
       if (file) {
         const row = entries[source].find((entry) => {
           const candidate = fileFor(source, entry);
@@ -1536,7 +1538,13 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       requestAnimationFrame(() => {
         if (gitView) (window.document.querySelector<HTMLElement>(".git-pane [role=option][aria-selected=true]") ??
           window.document.querySelector<HTMLElement>(".git-pane .git-filter"))?.focus();
-        else focus(source);
+        else if (origin?.kind === "gitChange" && source === gitChangesSide) {
+          const list = window.document.getElementById(source + "-git-changes");
+          const row = [...(list?.querySelectorAll<HTMLElement>("[data-change-id]") ?? [])]
+            .find((option) => option.dataset.changeId === origin.row);
+          if (row) row.focus({ preventScroll: true });
+          else focus(source);
+        } else focus(source);
       });
     }
   }
@@ -1630,7 +1638,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     const id = existing?.id ?? ++nextDocument.current;
     const imageOrigin = image ? fromPane : undefined;
     const imageIndex = imageOrigin ? imagesInPane(imageOrigin, file).findIndex((candidate) => sameDocumentFile(candidate, file)) : undefined;
-    const returnTo: DocumentOrigin | undefined = image ? undefined : fromPane ? { kind: "pane", side: fromPane, file } :
+    const returnTo: DocumentOrigin | undefined = origin?.kind === "gitChange" ? origin : image ? undefined : fromPane ? { kind: "pane", side: fromPane, file } :
       origin?.kind === "document" && origin.id === id ? existing?.returnTo : origin;
     const canEdit = editing && (!image || canEditImage(file));
     if (!existing) {
@@ -1706,7 +1714,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (activeDocument === id) {
       const origin = documents[index].returnTo;
       if (origin?.kind === "document" && remaining.some((tab) => tab.id === origin.id)) selectDocument(origin.id);
-      else selectDocument(null, origin?.kind === "pane" ? origin : undefined);
+      else selectDocument(null, origin?.kind !== "document" ? origin : undefined);
     }
   }
 
@@ -2826,6 +2834,32 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     }
   }
 
+  async function gitChangesFileAction(side: Side, command: GitChangeFileCommand, root: string, items: GitChangeFile[], row: string) {
+    if (modal || busy || !items.length) return;
+    const { place, entry } = items[0];
+    if (command === "view" || command === "edit") {
+      const file = documentForItem({ place, entry });
+      if (file) openDocument(file, command === "edit", { origin: { kind: "gitChange", side, row } });
+    } else if (command === "copyClipboard") {
+      await copyFileReferences(items);
+    } else if (command === "rename") {
+      setModal({ kind: "rename", path: place.path, name: entry.name });
+    } else if (command === "recycle" || command === "delete") {
+      setModal({ kind: command, path: root, names: items.map(({ path }) => path),
+        relativePaths: items.map(({ path }) => path.split("/")), showPaths: true });
+    } else {
+      const targetSide = opposite(side);
+      const target = panes[targetSide];
+      if (command === "copy" && collectionPanes[targetSide]) {
+        collectReferences(side, items.map((item) => collectionReference(item.place, item.entry)));
+        return;
+      }
+      if (command === "move" && collectionPanes[targetSide]) return;
+      const targetFolder = paneCovered(targetSide) || processPanels[targetSide] || target.search ? null : treeFolder(targetSide) ?? target.place;
+      openTransfer(command, items.length === 1 ? place : localPath(root), items, targetFolder, false, side);
+    }
+  }
+
   function spaceItemAction(side: Side, items: readonly SpaceLocalItem[], command: SpaceItemCommand) {
     if (busy || modal || !items.length) return;
     const root = analysisPanes[side]?.root;
@@ -2941,13 +2975,16 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   async function copyClipboard(side: Side, entry?: Entry, useMarks?: boolean) {
     if (!entry) return;
     const items = transferItems(side, entry, useMarks ?? (panes[side].marked.includes(entry.name) || entry === current));
-    try {
-      await api.copyFileReferences(items.map(({ place, entry }) => {
-        if (place.kind !== "local") throw new Error("Choose local files to copy to the system clipboard.");
-        return { directory: place.path, name: entry.name };
-      }));
-      setStatus({ text: t(items.length === 1 ? "{0} item copied to the clipboard." : "{0} items copied to the clipboard.", items.length) });
-    } catch (failure) { setStatus({ text: describeError(failure), error: true }); }
+    try { await copyFileReferences(items); }
+    catch (failure) { setStatus({ text: describeError(failure), error: true }); }
+  }
+
+  async function copyFileReferences(items: Transfer["items"]) {
+    await api.copyFileReferences(items.map(({ place, entry }) => {
+      if (place.kind !== "local") throw new Error("Choose local files to copy to the system clipboard.");
+      return { directory: place.path, name: entry.name };
+    }));
+    setStatus({ text: t(items.length === 1 ? "{0} item copied to the clipboard." : "{0} items copied to the clipboard.", items.length) });
   }
 
   async function pasteClipboard(side: Side) {
@@ -4453,9 +4490,12 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         </Suspense>}
         {panesAvailable && gitChanges && gitChangesSide && <GitChangesPane key={JSON.stringify(gitChanges)}
           side={gitChangesSide} directory={gitChanges.path} active={active === gitChangesSide} shortcuts={shortcuts}
-          fileTypes={fileTypes} statusColors={preferences.gitStatusColors}
+          fileTypes={fileTypes} statusColors={preferences.gitStatusColors} fileRevision={fileRevision}
           onFocus={() => setActive(gitChangesSide)} onClose={closeGitChanges}
-          onDiff={(target) => openGitDiff(gitChangesSide, target)} />}
+          onFileAction={(command, root, files, row) => gitChangesFileAction(gitChangesSide, command, root, files, row)}
+          onGitChanged={fileLocationsChanged}
+          onInspect={(target) => target.action === "diff" ? openGitDiff(gitChangesSide, { ...target, action: "diff" }) :
+            setModal({ kind: "gitPane", side: gitChangesSide, target })} />}
         {sourceMenu && paneCovered(sourceMenu.side) && paneSources(sourceMenu.side, true)}
         {terminalVisible && !panelsHidden && <div className="terminal-divider" role="separator" data-help-topic="workspace"
           aria-label={t("Resize terminal")} aria-orientation="horizontal" aria-valuenow={Math.round(terminalShare)} tabIndex={0}
@@ -5557,6 +5597,8 @@ function FileDialog({ modal, onClose, onSubmit, hasNonemptyFolders }: {
                   </Message>}</p>
                 {permanent && <p className="permanent-delete-note">{t(modal.collection ? "Original files and folders stay in place." :
                   modal.archive ? "These items will be permanently deleted from the archive." : "This action cannot be undone.")}</p>}
+                {modal.showPaths && modal.names.length > 1 &&
+                  <ul className="file-action-paths">{modal.names.map((path) => <li key={path}>{path}</li>)}</ul>}
                 {remoteRecycle && modal.remote?.environment?.recycleBin?.folder && <p dir="auto">{modal.remote.environment.recycleBin.folder}</p>}
               </div>
             </div>

@@ -23,7 +23,7 @@ import { QuickSearch, useQuickSearch } from "./QuickSearch";
 import { SpaceControl } from "./SpaceControl";
 import { canAnalyze, type Metric, type SpacePlace } from "./spaceScan";
 import { useRightClickSelection } from "./useRightClickSelection";
-import { gitChangeLabel, gitPanePath, type GitPaneListing } from "./gitPane";
+import { gitChangeLabel, gitChangeMarker, gitPanePath, type GitPaneListing } from "./gitPane";
 
 function sizeLabel(bytes: number, incomplete?: boolean, formatter?: Intl.NumberFormat) {
   const value = formatter ? formatter.format(bytes) : formatSize(bytes);
@@ -715,7 +715,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
                         const rect = event.currentTarget.getBoundingClientRect();
                         onContext(rect.left, rect.bottom, entry);
                       }}>
-                      {gitChanges.map(({ group, status }) => <span key={group} data-git-group={group}>{group === "staged" ? "S" : group === "unstaged" ? "W" : ""}{status}</span>)}
+                      {gitChanges.map((change) => <span key={change.group} data-git-group={change.group}>{gitChangeMarker(change)}</span>)}
                     </Button>}
                   </span> :
                   <span key={slot} className={`file-metadata file-${fieldClass[field] === "modified" ? "date" : fieldClass[field]}`}>
