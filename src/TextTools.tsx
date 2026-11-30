@@ -5,7 +5,7 @@ import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, us
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bookmark, Copy, Search, Settings2, X } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauri } from "@tauri-apps/api/core";
-import { api, describeError, documentPath, isPermissionError, openPlaceTextPages, readPlacePreviewBytes, readPlaceText, savePlaceText, textEncodingLabels, watchDirectory, writableTextPlace, type NamedFile, type TextDocument, type TextPages } from "./api";
+import { api, describeError, documentPath, isPermissionError, openPlaceTextPages, readPlaceBytes, readPlacePreviewBytes, readPlaceText, savePlaceText, textEncodingLabels, watchDirectory, writableTextPlace, type NamedFile, type TextDocument, type TextPages } from "./api";
 import { Dialog } from "./Dialog";
 import { DialogDisclosure, DialogIconButton } from "./DialogActions";
 import { DiagnosticLog } from "./DiagnosticLog";
@@ -297,6 +297,8 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
         setAlternateText(undefined);
         setWorkbook(undefined);
       };
+      let textFailure = "";
+      let bytesRead = false;
       try {
         const spreadsheet = !editing && !encodingSelection && /\.xlsx$/i.test(file.name);
         if (!spreadsheet && !encodingSelection) {
@@ -312,11 +314,14 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
               return;
             }
           } catch (error) {
-            if (editing || diagnosticLog || (file.place.kind === "ssh" && isPermissionError(describeError(error)))) throw error;
+            textFailure = describeError(error);
+            if (editing || diagnosticLog || (file.place.kind === "ssh" && isPermissionError(textFailure))) throw error;
           }
         }
         if (!current()) return;
         const bytes = await readPlacePreviewBytes(file);
+        if (!(bytes instanceof ArrayBuffer)) throw new Error(textFailure || t("Could not read this file."));
+        bytesRead = true;
         const length = bytes.byteLength;
         if (!current()) return;
         if (spreadsheet) {
@@ -338,12 +343,17 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
           setAutomaticHex(!value);
         }
       } catch (error) {
+        const reason = describeError(error);
+        let hexAvailable = bytesRead;
+        // The content preview has a size limit. Probe the paged reader before
+        // switching away from the read error, since the file may have moved.
+        if (current() && !hexAvailable && !editing && !diagnosticLog && !(file.place.kind === "ssh" && isPermissionError(reason))) {
+          hexAvailable = Boolean(await readPlaceBytes(file, 0).catch(() => null));
+        }
         if (current()) {
-          const reason = describeError(error);
           if (!editing) clearPreview();
-          const showReadError = editing || diagnosticLog || (file.place.kind === "ssh" && isPermissionError(reason));
-          setAutomaticHex(!showReadError);
-          setReadError(showReadError ? reason : "");
+          setAutomaticHex(hexAvailable);
+          setReadError(hexAvailable ? "" : reason);
         }
       } finally {
         reading = false;
