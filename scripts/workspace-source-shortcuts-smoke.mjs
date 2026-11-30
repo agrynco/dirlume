@@ -57,7 +57,9 @@ try {
             case "remove_server_invitation":
               (window.removedServerCredentials ??= []).push(args.credential);
               return null;
-            case "list_directory": return { path: args.path, parent: null, ...listing };
+            case "list_directory": return { path: args.path, parent: null, ...listing,
+              entries: sessionStorage.getItem("collection-extension-fixture")
+                ? ["a.md", "longer-filename.md", ".editorconfig", "LICENSE"].map((name) => ({ ...file, name })) : listing.entries };
             case "disk_space": return { total: 10 * gib, available: 4 * gib };
             case "list_processes": return [];
             case "read_text": return { text: window.collectionEdit?.text ?? "Test", encoding: "utf8" };
@@ -74,7 +76,9 @@ try {
               args.output.onmessage({ kind: "finished" });
               return;
             case "git_repository": return { root: home, name: "Fixture", headRef: null, head: null, branches: [] };
-            case "git_pane_status": return { root: args.source.directory, prefix: "", head: null, headRef: null, metadata: null, changes: [] };
+            case "git_pane_status":
+              if (sessionStorage.getItem("collection-extension-fixture")) throw "notRepository";
+              return { root: args.source.directory, prefix: "", head: null, headRef: null, metadata: null, changes: [] };
             case "git_history": return { commits: [], nextOffset: null };
             case "ftp_profiles": return [{ id: "ftp", label: "FTP fixture", host: "fixture", port: 21 }];
             case "ssh_profiles": return [{ id: "ssh", label: "SSH creation fixture", host: "fixture", port: 22 }];
@@ -888,6 +892,56 @@ try {
       assert.match(await list.getByRole("option").first().innerText(), /^Downloads folder/);
       assert.equal(await up.isDisabled(), true);
       assert.match(await up.getAttribute("data-tooltip"), /↑/);
+    }
+    const sampleNames = ["a.md", "longer-filename.md", ".editorconfig", "LICENSE"];
+    for (const alignFiles of [true, false]) {
+      await page.evaluate(({ alignFiles, home, sampleNames }) => {
+        sessionStorage.setItem("collection-extension-fixture", "true");
+        localStorage.setItem("dirlume.preferences.v1", JSON.stringify({ language: "en", theme: "light",
+          selectedPanelModes: { left: "full", right: "full" },
+          panelModes: { full: { name: "", list: [{ field: "name", width: "0" }], status: [{ field: "name", width: "0" }],
+            alignFiles, columnSizingVersion: 1 } },
+        }));
+        localStorage.setItem("dirlume.collections.v1", JSON.stringify([{ kind: "folder", id: "align", name: "Alignment samples",
+          children: sampleNames.map((name, index) => ({ kind: "reference", id: "align-" + index, name, directory: false,
+            origin: { kind: "local", path: index === 1 ? home : home + "/" + "long source path/".repeat(8) + "originals" } })),
+        }]));
+      }, { alignFiles, home, sampleNames });
+      await page.setViewportSize({ width: 1440, height: 760 });
+      await page.reload();
+      await waitForPath("left", home);
+      await files("right").press(sourceKey("right"));
+      await pickSource(sources("right"), "Collections");
+      await files("right").getByRole("option", { name: "Alignment samples", exact: true }).dblclick();
+      const names = (side) => files(side).locator(".file-row").filter({ has: page.locator(".file-name-text") });
+      await names("right").filter({ hasText: "longer-filename" }).waitFor();
+      for (const width of [1440, 820]) {
+        await page.setViewportSize({ width, height: 660 });
+        for (const name of sampleNames) {
+          const rightRow = files("right").locator(".file-row").filter({ has: page.locator(".collection-filename") })
+            .filter({ has: page.locator(".collection-base-name").and(page.getByText(alignFiles ? name.replace(/\.md$/, "") : name, { exact: true })) });
+          const rightName = rightRow.locator(".file-name");
+          await rightName.waitFor();
+          const hasExtension = name.endsWith(".md");
+          if (alignFiles && hasExtension) {
+            const position = (locator) => locator.evaluate((cell) => {
+              const extension = cell.querySelector(".file-name-aligned > span:last-child");
+              return { text: extension.textContent, offset: extension.getBoundingClientRect().left - cell.getBoundingClientRect().left };
+            });
+            const sameFile = files("left").locator(".file-row").filter({ has: page.locator(".file-name-aligned > span:first-child")
+              .and(page.getByText(name.slice(0, -3), { exact: true })) }).locator(".file-name");
+            const [left, right] = await Promise.all([position(sameFile), position(rightName)]);
+            assert.equal(right.text, "md");
+            assert.ok(Math.abs(left.offset - right.offset) <= 2, JSON.stringify({ left, right, name, width }));
+          } else {
+            assert.equal(await rightName.locator(".collection-base-name").textContent(), name);
+            assert.equal(await rightName.locator(".file-name-aligned").count(), 0);
+          }
+          assert.equal(await rightName.locator(".collection-base-name + .link-icon + .collection-origin").count(), 1);
+        }
+        const longOrigin = files("right").locator(".collection-filename").filter({ hasText: "long source path" });
+        assert.ok(await longOrigin.first().locator(".collection-origin").evaluate((node) => node.scrollWidth > node.clientWidth));
+      }
     }
     console.log(`Verified workspace sources and numbered bookmarks with ${client} bindings.`);
     console.log(`Verified one-row bookmark controls, localized labels, focus and remapped shortcuts with ${client} settings.`);

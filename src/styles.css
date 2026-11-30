@@ -849,7 +849,9 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
   overflow-wrap: anywhere;
 }
 .file-name-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--entry-font, inherit); }
-.collection-origin { min-width: 0; max-width: 48%; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.collection-filename { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+.collection-base-name { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.collection-origin { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
 .file-name svg { color: var(--muted); }
 .file-name img { width: 15px; height: 15px; object-fit: contain; flex: none; }
 .pane .file-name .folder-icon { color: var(--folder); }
@@ -2639,8 +2641,10 @@ button.color-swatch {
 .file-name-text.file-name-aligned { display: flex; width: 100%; }
 .file-name-aligned > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .file-name-aligned > span:last-child { flex: 0 0 min(6ch, 43%); overflow: hidden; text-overflow: ellipsis; }
+.file-name-aligned > .collection-filename { padding-inline-end: .5em; }
 .file-name-end { display: flex; justify-content: unsafe end; }
 .file-name-end > span { flex: none; }
+.file-name-end > .collection-filename { flex: 0 1 auto; }
 .file-name .panel-mode-mark { display: grid; place-items: center; width: 1em; flex: none; color: var(--panel-marked); }
 .file-name .panel-mode-mark svg, .pane[data-layout="classic"] .file-name .panel-mode-mark svg { width: 1em; height: 1em; color: inherit; }
 .panel-mode-settings { gap: 10px; }

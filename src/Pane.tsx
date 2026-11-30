@@ -440,10 +440,15 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
     const text = itemValue(entry, field, listing);
     if (listing && rename?.rowKey === entry.name) return <InlineRenameField {...rename} />;
     const dot = (entry.directory ? definition.alignFolders : definition.alignFiles) ? text.lastIndexOf(".") : -1;
-    const aligned = dot > text.lastIndexOf("/") + 1 && dot < text.length - 1;
-    return <span className={`file-name-text${field === "rightName" ? " file-name-end" : ""}${aligned && field !== "rightName" ? " file-name-aligned" : ""}`}>
-      {aligned && field !== "rightName" ? <><span>{text.slice(0, dot)}</span><span>{text.slice(entry.directory ? dot : dot + 1)}</span></> :
-        field === "rightName" ? <span>{text}</span> : text}
+    const aligned = field !== "rightName" && dot > text.lastIndexOf("/") + 1 && dot < text.length - 1;
+    const name = aligned ? text.slice(0, dot) : text;
+    const reference = listing && entry.collection?.kind === "reference";
+    return <span className={`file-name-text${field === "rightName" ? " file-name-end" : ""}${aligned ? " file-name-aligned" : ""}`}>
+      {reference ? <span className="collection-filename">
+        <span className="collection-base-name">{name}</span><Link2 className="link-icon" aria-hidden="true" />
+        <small className="collection-origin" dir="auto">{entry.description}</small>
+      </span> : aligned || field === "rightName" ? <span>{name}</span> : name}
+      {aligned && <span>{text.slice(entry.directory ? dot : dot + 1)}</span>}
     </span>;
   }
   // The drive bar highlights the most specific quick location that contains the current folder.
@@ -703,10 +708,6 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
                       icon ? <img className="native-file-icon" alt="" src={`data:image/png;base64,${icon}`} /> : <File />}
                     {renderName(entry, field, true)}
                     {entry.link && <Link2 className="link-icon" aria-label={t("Link")} />}
-                    {entry.collection?.kind === "reference" && <>
-                      <Link2 className="link-icon" aria-hidden="true" />
-                      <small className="collection-origin" dir="auto">{entry.description}</small>
-                    </>}
                   </span> : field === "git" ? <span key={slot} className="file-git-status">
                     {gitFolder ? <span data-tooltip={gitLabel} aria-label={gitLabel}>Δ</span> : gitChanges && <Button type="button"
                       tabIndex={-1} aria-label={gitLabel} tooltip={gitLabel} onPointerDown={(event) => event.stopPropagation()}
