@@ -38,10 +38,10 @@ const featureControls: Record<FeaturePage, Setting[]> = {
     setting("Max width (px)", "Reading area", "Maximum content width (px)", "Full width"),
     setting("Default diagram scale (%)", "Mermaid diagrams"),
     setting("Markdown reading width", "Use shared width", "Full width", "Custom width"),
-    setting("Markdown max width (px)"), setting("Tab width"),
+    setting("Markdown max width (px)"), setting("Tab width"), setting("Show whitespace"),
     ...settings([...Object.values(viewerColors), ...Object.values(mermaidColors)]),
   ],
-  editor: [setting("Tab width")],
+  editor: [setting("Tab width"), setting("Show whitespace")],
   terminal: [
     setting("Resize step (rows)"), setting("Paste on right-click"),
     ...(windowsClient ? [setting("Automatically refresh environment variables")] : []),

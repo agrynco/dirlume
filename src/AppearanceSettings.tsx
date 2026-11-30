@@ -295,10 +295,16 @@ export function AppearanceSettings({ section, preferences, onChange, fontGroup, 
         {colorFields(selection.colors)}
       </div>}
       {!selection && (fontGroup === "viewer" || fontGroup === "editor") &&
-        <label className="setting"><SettingSearchLabel label="Tab width" />
-          <OptionalNumberInput label={t("Tab width")} size={preferences.textTabWidth} fallback={String(defaultTextTabWidth)}
-            min={1} max={maxTextTabWidth} onChange={(value) => onChange({ ...preferences, textTabWidth: value ?? defaultTextTabWidth })} />
-        </label>}
+        <>
+          <label className="setting"><SettingSearchLabel label="Tab width" />
+            <OptionalNumberInput label={t("Tab width")} size={preferences.textTabWidth} fallback={String(defaultTextTabWidth)}
+              min={1} max={maxTextTabWidth} onChange={(value) => onChange({ ...preferences, textTabWidth: value ?? defaultTextTabWidth })} />
+          </label>
+          <label className="setting"><SettingSearchLabel label="Show whitespace" />
+            <input type="checkbox" checked={preferences.showTextWhitespace}
+              onChange={(event) => onChange({ ...preferences, showTextWhitespace: event.target.checked })} />
+          </label>
+        </>}
       {!selection && fontGroup === "viewer" && <>
         <fieldset className="view-font-group reading-area-settings">
           <legend><SettingSearchLabel label="Reading area" /></legend>

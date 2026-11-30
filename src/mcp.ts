@@ -11,6 +11,7 @@ import { findFiles } from "./SearchDialog";
 import { itemSource, nextTransferId } from "./TransferDialog";
 import { invalidateDirectories, rememberedDirectory } from "./netboxDirectories";
 import { searchSettings } from "./settingsSearch";
+import { changeVisualSettings, listVisualSettings } from "./visualSettings";
 
 export type McpAction = { id: string; tool: string; arguments: Record<string, unknown> };
 export type McpApproval = { id: string; action: "permanent" | "trash" | "terminate"; targets: string[] };
@@ -246,6 +247,12 @@ export async function executeMcp({ tool, arguments: args }: McpAction, context: 
       return bookmark;
     }
     case "search_settings": return { matches: searchSettings(string("query")) };
+    case "list_visual_settings": return { settings: listVisualSettings(context.preferences, args.prefix === undefined ? "" : string("prefix")) };
+    case "set_visual_settings": {
+      const updated = changeVisualSettings(context.preferences, args.changes);
+      await context.setPreferences(updated);
+      return { updated: Object.keys(args.changes as object) };
+    }
     case "list_appearance_schemes": return { builtIn: builtInThemes, custom: context.preferences.schemes };
     case "create_color_scheme": {
       const base = baseThemes.find((theme) => theme === args.base);

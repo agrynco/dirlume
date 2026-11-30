@@ -354,6 +354,10 @@ For a confirmed action, Dirlume presents the exact paths or process IDs in its w
 
 Use an ID from `list_appearance_schemes` with `tune_color_scheme` to change saved color overrides. For example, pass `{"schemeId":"<custom-id>","colors":{"panel-bg":"#13263a","accent":null}}` to set the panel background and inherit the accent from the base. Include a unique `name` to save a copy of a built-in or custom scheme. Other colors and font settings carry over, and creating a copy keeps the current scheme selected.
 
+Use `list_visual_settings` to find appearance controls by stable ID, with their Options paths, current values, allowed values, and available resets. Pass an optional `prefix` to limit the list. Call `set_visual_settings` with `{"changes":{"colorScheme":"custom:<id>","hideActionButtonIcons":true}}` to apply both settings. A batch is saved only if all values are valid. Pass `null` to restore the default or inherited value where the control offers a reset.
+
+**Options → Appearance → Window** includes independent backgrounds for the main title bar, command line strip, and File actions bar. Their custom scheme color keys are `titlebar-bg`, `command-strip-bg`, and `file-actions-bg`. Resetting one field restores its inherited appearance.
+
 Call `search_settings` with `{"query":"hidden files"}` to find **Show hidden files** under **Options → Main File Panels**. Results contain a display `label` and a `path` array. Search accepts English and the current app language and works with Options closed. It reads the Options catalog and returns control names and paths.
 Add an **SMB** connection on Windows, macOS, or Ubuntu using a server name, IP address, or share address such as `smb://server/documents`. Windows also supports UNC paths. Opening a saved server shows its shares as folders. At a share's root, use **Parent folder** to return to the share list. **Remember credentials** saves a successful sign-in in the system credential store. Ubuntu uses the `gvfs-backends` and `gvfs-fuse` packages to open shares from a desktop session.
 
