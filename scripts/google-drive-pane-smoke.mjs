@@ -74,7 +74,7 @@ try {
                 item("second", "Duplicate", { directory: true, download: false }),
                 ...(state.showDestination ? [item("destination", "Demo destination", { directory: true, download: false })] : []),
               ];
-              if (args.folder === "first") return [item("ordinary", "first.txt")];
+              if (args.folder === "first") return state.emptyFirst ? [] : [item("ordinary", "first.txt")];
               return [...state.added, item("copy", "download.txt", { size: fileSize }), item("excel", "08.09.xlsx", {
                 webViewLink: "https://drive.google.com/file/d/excel/view",
               }), item("doc", "Paper", {
@@ -414,6 +414,24 @@ try {
     await row("left", "download.txt").waitFor();
     assert.equal(await row("left", "download.txt").getAttribute("data-current"), "true");
     await button(analyzer, "Close").click();
+    await openGroup("left", 7);
+    await row("left", "work.txt").waitFor();
+
+    for (const side of ["left", "right"]) {
+      await chooseDrive(side);
+      await row(side, "Renamed").dblclick();
+      for (const empty of [false, true]) {
+        await page.evaluate((value) => { window.driveFixture.emptyFirst = value; }, empty);
+        await row(side, "Duplicate").first().click();
+        await page.keyboard.press("Enter");
+        const parent = row(side, "..").and(list(side).locator('[data-current="true"]'));
+        await parent.waitFor();
+        assert.equal(await list(side).getAttribute("aria-activedescendant"), await parent.getAttribute("id"));
+        assert.equal(await row(side, "first.txt").count(), empty ? 0 : 1);
+        await page.keyboard.press("Enter");
+        await row(side, "Duplicate").first().waitFor();
+      }
+    }
     await openGroup("left", 7);
     await row("left", "work.txt").waitFor();
 
