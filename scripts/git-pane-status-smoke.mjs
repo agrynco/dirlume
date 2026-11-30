@@ -99,7 +99,8 @@ async function verifyGitChangeActions(page, leftFiles, mac) {
   const context = page.getByRole("menu", { name: /^Git actions for/ });
   const fileActions = page.getByRole("menu", { name: "File actions", exact: true });
   const action = (name, scope = context) => scope.getByRole("menuitem", { name, exact: true });
-  const toggle = (row) => row.click({ modifiers: [mac ? "Meta" : "Control"] });
+  // Chrome treats a Control-click as a secondary click on a macOS host, even with a different user agent.
+  const toggle = (row) => row.click({ modifiers: [mac || process.platform === "darwin" ? "Meta" : "Control"] });
   const openFileActions = async () => {
     await action("File actions").press("ArrowRight");
     await fileActions.waitFor();
