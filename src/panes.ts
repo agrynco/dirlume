@@ -113,7 +113,7 @@ export function visibleEntries(pane: PaneState, hidden: boolean, settings: SortS
       }
     },
   );
-  if (!pane.search && parentPlace(pane.place)) {
+  if (!pane.search && hasParentRow(pane.place)) {
     visible.unshift({ name: "..", directory: true, link: false, hidden: false, size: null, modified: null });
   }
   return visible;
@@ -239,6 +239,10 @@ export function parentPlace(place: Place | null): PaneFolder | null {
   const [host, share, folder] = uncParts(place.path);
   if (host && share && !folder) return { kind: "smbRoot", path: "\\\\" + host };
   return place.parent ? filesystemPlace(place.parent) : null;
+}
+
+export function hasParentRow(place: Place | null) {
+  return place?.kind === "googleDrive" || parentPlace(place) !== null;
 }
 
 export function parentPath(path: string, windows: boolean) {
@@ -408,7 +412,7 @@ export function applyListing(pane: PaneState, place: Place, listing: Listing, ac
     entries: listing.entries,
     omitted: listing.omitted,
     selected: samePlace && pane.selected &&
-      (pane.selected === ".." ? parentPlace(place) !== null : retained(pane.selected)) ? pane.selected : departed && current.has(departed) ? departed : null,
+      (pane.selected === ".." ? hasParentRow(place) : retained(pane.selected)) ? pane.selected : departed && current.has(departed) ? departed : null,
     revealedHidden: samePlace && pane.revealedHidden && current.has(pane.revealedHidden) ? pane.revealedHidden : undefined,
     marked: samePlace ? pane.marked.filter(retained) : [],
     sizes: new Map([...pane.sizes].filter(([name]) => unchangedFolders.has(name))),

@@ -110,6 +110,9 @@ export function AddressBreadcrumbs({ place: shown, path, label, trail, onNavigat
   const target = place?.kind === "local" && place.parent === null ? { ...place, parent: parentPath(place.path, windowsClient) } : place;
   const source = connectionSource(target);
   const sourceName = source ? t(connectionSourceNames[source]) : "";
+  const driveAccount = target?.kind === "googleDrive" ? target.address : undefined;
+  const sourceLabel = driveAccount || sourceName;
+  const openSource = source === "remote" ? t("Open Remote computers") : t("Open {0} connection list", sourceName);
   const forward = previousPath(shown, trail);
   const ancestors = breadcrumbPlaces(target).slice(0, -1);
   const location = JSON.stringify([catalog?.source, target && placeKey(target), forward.map(placeKey)]);
@@ -179,10 +182,11 @@ export function AddressBreadcrumbs({ place: shown, path, label, trail, onNavigat
     setOverflow(null);
   }}>
     {source && place && <div className="address-ancestor address-source">
-      {onOpenConnections ? <Button type="button" aria-label={source === "remote" ? t("Open Remote computers") : t("Open {0} connection list", sourceName)} onClick={() => {
+      {onOpenConnections ? <Button type="button" aria-label={driveAccount ? undefined : openSource}
+        aria-description={driveAccount ? openSource : undefined} tooltip={openSource} onClick={() => {
         setOverflow(null);
         onOpenConnections(source);
-      }}>{sourceName}</Button> : <span>{sourceName}</span>}
+      }}>{sourceLabel}</Button> : <span>{sourceLabel}</span>}
       <ChevronRight aria-hidden="true" />
     </div>}
     {overflowMenu("parents", parents)}
