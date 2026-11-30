@@ -20,8 +20,10 @@ try {
       canvas.height = 20;
       return canvas.toDataURL("image/jpeg").split(",")[1];
     });
-    const files = { "08.09.xlsx": [...workbookFixture()], "Unknown": [...binaryFixture()], "Photo.jpg": [...Buffer.from(jpg, "base64")] };
-    await page.addInitScript(({ home, files }) => {
+    const names = ["Before.jpg", "Photo.jpg", "Z-after.jpg"];
+    const jpeg = [...Buffer.from(jpg, "base64")];
+    const files = { "08.09.xlsx": [...workbookFixture()], "Unknown": [...binaryFixture()], ...Object.fromEntries(names.map((name) => [name, jpeg])) };
+    await page.addInitScript(({ home, files, names }) => {
       const fileSize = 23851;
       const state = window.driveFixture = { profiles: JSON.parse(sessionStorage.getItem("drive-fixture-profiles") || "[]"),
         called: [], transfer: null, cancel: null, denied: false, changes: [], added: [], localFolder: "Local folder", spaceCalls: [] };
@@ -99,7 +101,7 @@ try {
               if (args.folder === "first") return state.emptyFirst ? [] : [item("ordinary", "first.txt")];
               return [...state.added, item("copy", "download.txt", { size: fileSize }), item("excel", "08.09.xlsx", {
                 webViewLink: "https://drive.google.com/file/d/excel/view",
-              }), ...(state.viewerFiles ? [item("Unknown", "Unknown"), item("Photo.jpg", "Photo.jpg")] : []), item("doc", "Paper", {
+              }), ...(state.viewerFiles ? ["Unknown", ...names].map((name) => item(name, name)) : []), item("doc", "Paper", {
                 download: false, webViewLink: "https://docs.google.com/document/d/example/edit",
               })];
             case "change_google_drive": {
@@ -134,7 +136,7 @@ try {
           }
         },
       };
-    }, { home, files });
+    }, { home, files, names });
     const list = (side) => page.locator("#" + side + "-files");
     const row = (side, name) => list(side).locator('[data-tooltip=' + JSON.stringify(name) + "]");
     const dialog = () => page.getByRole("dialog");
@@ -348,6 +350,32 @@ try {
         await button(image, "Close document").click();
         if (quickView) await list(side).press("Control+q");
       }
+      const sort = await page.evaluate((side) => JSON.parse(localStorage.getItem("dirlume.workspace.v1")).panels[side].sort, side);
+      if (sort.column !== "name" || !sort.asc) await list(side).press("Control+F3");
+      const images = page.locator(".image-document:not([hidden])");
+      await openViewer(page, side, "Photo.jpg");
+      const previousImage = button(images, "Previous image");
+      const nextImage = button(images, "Next image");
+      assert.equal(await previousImage.isEnabled(), true);
+      assert.equal(await nextImage.isEnabled(), true);
+      await previousImage.click();
+      await images.getByRole("heading", { name: "Before.jpg", exact: true }).waitFor();
+      assert.equal(await previousImage.isDisabled(), true);
+      await images.press("ArrowRight");
+      await images.getByRole("heading", { name: "Photo.jpg", exact: true }).waitFor();
+      await nextImage.click();
+      await images.getByRole("heading", { name: "Z-after.jpg", exact: true }).waitFor();
+      assert.equal(await nextImage.isDisabled(), true);
+      assert.equal(await page.getByRole("navigation", { name: "Open documents" }).getByRole("button", { name: /^View .+\.jpg$/ }).count(), 1);
+      await button(images, "Close document").click();
+
+      await button(pane(side), "Filter folder").click();
+      await pane(side).getByRole("textbox", { name: `Filter ${side} folder`, exact: true }).fill("Photo.jpg");
+      await openViewer(page, side, "Photo.jpg");
+      assert.equal(await previousImage.isDisabled(), true);
+      assert.equal(await nextImage.isDisabled(), true);
+      await button(images, "Close document").click();
+      await button(pane(side), "Filter folder").click();
     }
     await page.evaluate(() => { window.driveFixture.viewerFiles = false; });
 
