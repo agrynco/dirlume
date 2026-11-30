@@ -4453,6 +4453,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         </Suspense>}
         {panesAvailable && gitChanges && gitChangesSide && <GitChangesPane key={JSON.stringify(gitChanges)}
           side={gitChangesSide} directory={gitChanges.path} active={active === gitChangesSide} shortcuts={shortcuts}
+          fileTypes={fileTypes} statusColors={preferences.gitStatusColors}
           onFocus={() => setActive(gitChangesSide)} onClose={closeGitChanges}
           onDiff={(target) => openGitDiff(gitChangesSide, target)} />}
         {sourceMenu && paneCovered(sourceMenu.side) && paneSources(sourceMenu.side, true)}

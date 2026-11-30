@@ -2,6 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from
 import { FileDiff, GitBranch, RefreshCw, X } from "lucide-react";
 import { api, type GitChangeGroup, type GitPaneSource, type GitPaneStatus, type GitWorkingChange } from "./api";
 import { Button } from "./Button";
+import type { FileTypeIndex } from "./appearance";
+import { GitFilename } from "./GitStatusSettings";
+import type { GitStatusColors } from "./gitStatusColors";
 import { GitActionMenuProvider, useGitMenu } from "./GitActions";
 import { gitChangeGroups, gitChangeId, gitChangePath, gitChangeStatus } from "./gitPane";
 import type { GitPaneDiffTarget } from "./GitPaneInspection";
@@ -13,6 +16,8 @@ type Props = {
   side: Side;
   directory: string;
   active: boolean;
+  fileTypes: FileTypeIndex;
+  statusColors: GitStatusColors;
   shortcuts: Bindings;
   onFocus: () => void;
   onDiff: (target: GitPaneDiffTarget) => void;
@@ -36,7 +41,7 @@ export function GitChangesPane(props: Props) {
   </GitActionMenuProvider>;
 }
 
-function ChangesList({ side, directory, active, shortcuts, refresh, onFocus, onDiff, onRefresh, onClose }:
+function ChangesList({ side, directory, active, fileTypes, statusColors, shortcuts, refresh, onFocus, onDiff, onRefresh, onClose }:
   Props & { refresh: number; onRefresh: () => void }) {
   const [result, setResult] = useState<{ refresh: number; status: GitPaneStatus } | { refresh: number; error: string }>();
   const [selected, setSelected] = useState<string>();
@@ -126,7 +131,8 @@ function ChangesList({ side, directory, active, shortcuts, refresh, onFocus, onD
             onFocus={() => setSelected(id)} onClick={() => setSelected(id)}
             {...menu([{ label: "Show diff", icon: FileDiff, disabled: loading, run: () => show(change) }],
               t(gitChangeGroups[group]) + " · " + label)}>
-            <span title={label}>{label}</span><small>{gitChangeStatus(change)}</small>
+            <GitFilename path={change.path} label={label} status={change.status} fileTypes={fileTypes} colors={statusColors} />
+            <small>{gitChangeStatus(change)}</small>
           </Button>;
         })}
       </div>)}
