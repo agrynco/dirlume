@@ -395,6 +395,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     right: useGitPane(panes.right.search || processPanels.right ? null : panes.right.place, panes.right.loading, panes.right.entries, fileRevision),
   };
   const [preferences, setPreferences] = useState(initialPreferences);
+  const savedPreferences = useRef(new WeakSet<Preferences>());
   const rowsPerGroup = useRef<Record<Side, number>>({ left: 0, right: 0 });
   const groupPageSize = useRef<Record<Side, number>>({ left: 0, right: 0 });
   const { theme, scheme } = resolveAppearance(preferences, useSystemTheme());
@@ -1076,10 +1077,21 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   }, [leftRemote, rightRemote, load, leftAnalyzing, rightAnalyzing, showingGit, leftEnvironment, rightEnvironment, recentPanes]);
 
   useEffect(() => {
+    if (savedPreferences.current.has(preferences)) return;
     void persistPreferences(preferences).catch((error: unknown) => {
       setStatus({ text: errorText(describeError(error)), error: true });
     });
   }, [preferences]);
+
+  async function applyPreferences(next: Preferences) {
+    await persistPreferences(next);
+    // The caller already saved this snapshot. Replaying it from the effect can
+    // overwrite a more recent settings request that has entered the write queue.
+    savedPreferences.current.add(next);
+    setLanguage(next.language);
+    setPreferences(next);
+    return next;
+  }
 
   useEffect(() => {
     const sync = (event: StorageEvent) => {
@@ -4726,12 +4738,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         {!resizeInDocuments && !resizeInFileActions && <WindowResizeMarker />}
       </>}
       {modal?.kind === "settings" && <Settings initialPage={modal.page} preferences={preferences}
-        onPick={() => new Promise((resolve) => setLocalAppearancePick(() => resolve))} onChange={async (next) => {
-        await persistPreferences(next);
-        setLanguage(next.language);
-        setPreferences(next);
-        return next;
-      }} onClose={() => setModal(null)} />}
+        onPick={() => new Promise((resolve) => setLocalAppearancePick(() => resolve))} onChange={applyPreferences} onClose={() => setModal(null)} />}
       {localAppearancePick && <AppearancePicker onFinish={(pick) => {
         setLocalAppearancePick(null);
         localAppearancePick(pick);
@@ -5444,7 +5451,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           updatePane(side, (pane) => ({ ...pane, marked: names, selected: names[0] ?? pane.selected }));
           setActive(side);
         },
-        setPreferences: async (next) => { await persistPreferences(next); setPreferences(next); },
+        setPreferences: async (next) => { await applyPreferences(next); },
         setShortcuts: (next) => { persistFolderShortcuts(next); setFolderShortcuts(next); },
       }} />
     </div>

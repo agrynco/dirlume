@@ -16,7 +16,7 @@ import { hasShortcutSettings, matchesSettingsPage, matchesShortcutSetting, setti
 import { api, describeError, windowsClient } from "./api";
 import {
   actionButtonWidths, assignShortcut, commandLabel, commandNames, commands, defaultBindings, captureShortcut, commandPanelMode, folderGroupCommand, maxTerminalResizeRows,
-  panelLayouts, shortcutBindings, shortcutConflicts, showShortcut, wheelBindings, type ActionButtonWidth, type Bindings, type Command,
+  panelLayouts, preferenceKeys, shortcutBindings, shortcutConflicts, showShortcut, wheelBindings, type ActionButtonWidth, type Bindings, type Command,
   type PanelLayout, type Preferences,
 } from "./preferences";
 import { viewFontKeys } from "./viewFonts";
@@ -94,7 +94,7 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
   const pageBody = useRef<HTMLDivElement>(null);
   const schemeSelect = useRef<HTMLSelectElement>(null);
   const [preferences, onChange] = useState(saved);
-  const savedZoom = useRef(saved.viewFontSizes);
+  const lastSaved = useRef(saved);
   const [picking, setPicking] = useState(false);
   const [pickError, setPickError] = useState(false);
   const [selection, setSelection] = useState<PickHistoryEntry | null>(null);
@@ -158,22 +158,25 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
   }, [initialLocation]);
 
   useEffect(() => {
-    const previous = savedZoom.current;
+    const previous = lastSaved.current;
     const sizes = saved.viewFontSizes;
-    savedZoom.current = sizes;
-    const changed = viewFontKeys.filter((key) => previous[key] !== sizes[key]);
-    if (!changed.length) return;
+    lastSaved.current = saved;
+    const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
+    const changed = preferenceKeys.filter((key) => key !== "viewFontSizes" && !same(previous[key], saved[key]));
+    const changedSizes = viewFontKeys.filter((key) => previous.viewFontSizes[key] !== sizes[key]);
+    if (!changed.length && !changedSizes.length) return;
     onChange((draft) => {
       const viewFontSizes = { ...draft.viewFontSizes };
-      for (const key of changed) {
-        if (key === "options" || viewFontSizes[key] === previous[key]) {
+      for (const key of changedSizes) {
+        if (key === "options" || viewFontSizes[key] === previous.viewFontSizes[key]) {
           if (sizes[key] === undefined) delete viewFontSizes[key];
           else viewFontSizes[key] = sizes[key];
         }
       }
-      return { ...draft, viewFontSizes };
+      const refreshed = changed.filter((key) => same(draft[key], previous[key])).map((key) => [key, saved[key]]);
+      return { ...draft, ...Object.fromEntries(refreshed), viewFontSizes };
     });
-  }, [saved.viewFontSizes]);
+  }, [saved]);
 
   useEffect(() => {
     if (page !== "general" || buildVersion) return;

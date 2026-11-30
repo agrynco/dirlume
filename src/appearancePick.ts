@@ -10,6 +10,7 @@ const targets = {
   dialogField: "Dialog field", viewer: "Viewer", editor: "Editor", terminal: "Terminal",
   diagram: "Mermaid diagrams", comparison: "Compare files", hex: "Hex Viewer", markdown: "Markdown preview",
   command: "Command line",
+  commandStrip: "Command line strip", fileActions: "File actions",
 } as const;
 
 export type AppearancePick = {
@@ -147,13 +148,16 @@ export function resolvePick(element: Element): Target | null {
     match(".terminal-surface", surfacePick("terminal", "terminal")) ??
     match(".terminal-card header", { target: "terminal", colors: ["raised", "ink", "muted", "line"], font: "ui" }) ??
     match(".terminal-card", surfacePick("terminal", "terminal")) ??
-    match(".command-bar", surfacePick("command", "command")) ??
+    match(".command-bar .command-entry", surfacePick("command", "command")) ??
+    match(".command-bar", { target: "commandStrip", colors: ["command-strip-bg", "ink", "muted", "line"], font: "ui" }) ??
     match(".main-menu, [role=menu]", { target: "menu", colors: ["surface", "raised", "ink", "muted", "line", "accent"], font: "ui" }) ??
     match(".pane-heading, .pane-footer, .file-columns, .pane-tools, .pane address, .pane-drive-bar, .pane-status", {
       target: "panelHeader", colors: ["panel-header", "panel-ink", "panel-muted", "line", "accent"], font: "panel",
     }) ??
     match(".pane .file-list, .pane .pane-empty, .pane", { target: "panel", colors: ["panel-bg", "panel-ink", "panel-muted", "line", "accent"], font: "panel" }) ??
     match("button.primary", { target: "button", colors: ["accent-fill", "on-accent", "accent"], font: "ui" }) ??
-    match(".topbar, .actionbar, .document-bar", { target: "toolbar", colors: ["surface", "raised", "ink", "muted", "line", "accent"], font: "ui" }) ??
+    match(".topbar", { target: "toolbar", colors: ["titlebar-bg", "raised", "ink", "muted", "line", "accent"], font: "ui" }) ??
+    match(".actionbar-row", { target: "fileActions", colors: ["file-actions-bg", "surface", "ink", "muted", "line", "accent"], font: "ui" }) ??
+    match(".document-bar", { target: "toolbar", colors: ["surface", "raised", "ink", "muted", "line", "accent"], font: "ui" }) ??
     match(".app", { target: "window", colors: ["canvas", "ink", "muted", "line", "accent"], font: "ui" });
 }
