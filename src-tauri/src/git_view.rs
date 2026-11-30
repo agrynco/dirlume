@@ -18,6 +18,7 @@ pub(crate) mod rebase;
 pub(crate) mod remote_push;
 pub(crate) mod stash;
 pub(crate) mod sync;
+pub(crate) mod text_diff;
 pub(crate) mod workspace;
 pub(crate) mod writes;
 

@@ -1,13 +1,13 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { emitTo } from "@tauri-apps/api/event";
 import { applyAppearance, isLightTheme, resolveAppearance, useSystemTheme } from "./appearance";
 import { reportFrontendError } from "./diagnostics";
 import { saveDialogSize } from "./Dialog";
-import { useHelpShortcut } from "./contextHelp";
+import { helpIsOpen, useHelpShortcut } from "./contextHelp";
 import { setLanguage, t } from "./i18n";
-import { acceptWindowsPreferences, persistPreferences, preferenceKey, readPreferences, shortcutBindings, type Preferences } from "./preferences";
+import { acceptWindowsPreferences, bindingMatches, eventShortcut, persistPreferences, preferenceKey, readPreferences, shortcutBindings, type Preferences } from "./preferences";
 import { Settings } from "./Settings";
 import type { FeaturePage } from "./featureOptions";
 import { CompareDialog } from "./TextTools";
@@ -102,6 +102,17 @@ export function ToolWindow({ initialPreferences, comparison, diagram, gitDiff, o
     else if (windowHandle) void windowHandle.close();
     else window.close();
   };
+  const closeGitDiff = useEffectEvent((event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.isComposing || helpIsOpen() || !bindingMatches(shortcuts.gitCloseDiff, eventShortcut(event))) return;
+    event.preventDefault();
+    if (!event.repeat) close();
+  });
+  useEffect(() => {
+    if (!gitDiff) return;
+    function onKeyDown(event: KeyboardEvent) { closeGitDiff(event); }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [gitDiff]);
   return <>
     {gitDiff ? <GitPaneInspection target={gitDiff}
       shortcuts={{ previousShortcut: shortcuts.previousChange, nextShortcut: shortcuts.nextChange, swapShortcut: shortcuts.swap }} /> :

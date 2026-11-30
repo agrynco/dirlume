@@ -171,6 +171,7 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Reset all status colors": ["Скинути всі кольори статусів", "Сбросить все цвета статусов"],
   "Clear {0} color": ["Скинути колір статусу «{0}»", "Сбросить цвет статуса «{0}»"],
   "Show diff in Git Changes": ["Показати різницю в змінах Git", "Показать различия в изменениях Git"],
+  "Close Diff": ["Закрити порівняння Git", "Закрыть сравнение Git"],
   "Close Git Changes": ["Закрити зміни Git", "Закрыть изменения Git"],
   "Close Git View": ["Закрити перегляд Git", "Закрыть просмотр Git"],
   "Branches": ["Гілки", "Ветки"],

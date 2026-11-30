@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { closeToolWindow } from "./tool-window-smoke.mjs";
+import { closeToolWindow, openOptionsWindow } from "./tool-window-smoke.mjs";
 
 const nativeWindowAction = String.raw`
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
@@ -53,16 +53,16 @@ export async function testNativeGitDiffWindow(main, root, processId, navigate) {
   await write("Working line");
   await writeFile(join(repository, folder, "other.txt"), "Another file\n");
 
-  const windowAction = async (action) => execFileSync("powershell.exe",
+  const windowAction = async (action, windowTitle = title) => execFileSync("powershell.exe",
     ["-NoProfile", "-NonInteractive", "-Command", nativeWindowAction], {
       windowsHide: true, timeout: 12_000,
-      env: { ...process.env, DIRLUME_TEST_DIFF_TITLE: title, DIRLUME_TEST_DIFF_PROCESS: String(processId), DIRLUME_TEST_DIFF_ACTION: action },
+      env: { ...process.env, DIRLUME_TEST_DIFF_TITLE: windowTitle, DIRLUME_TEST_DIFF_PROCESS: String(processId), DIRLUME_TEST_DIFF_ACTION: action },
     });
-  const open = async (trigger) => {
+  const open = async (trigger, windowTitle = title) => {
     const [tool] = await Promise.all([main.context().waitForEvent("page", { timeout: 20000 }), trigger()]);
     tool.setDefaultTimeout(8000);
     await tool.getByRole("main", { name: "Show diff", exact: true }).getByLabel("File differences", { exact: true }).waitFor();
-    assert.equal(await tool.title(), title);
+    assert.equal(await tool.title(), windowTitle);
     assert.equal(await tool.getByRole("button", { name: "Close", exact: true }).count(), 0);
     assert.equal(await main.getByRole("dialog", { name: "Show diff", exact: true }).count(), 0);
     return tool;
@@ -93,6 +93,8 @@ export async function testNativeGitDiffWindow(main, root, processId, navigate) {
   await details.press("Tab");
   assert.equal(await paths.getByText(path, { exact: true }).evaluate((element) => document.activeElement === element), true);
   await tool.keyboard.press("Escape");
+  await paths.waitFor({ state: "hidden" });
+  assert.equal(tool.isClosed(), false);
   await selector.focus();
   await selector.selectOption("staged");
   await containsLine(tool, "Committed line");
@@ -103,6 +105,7 @@ export async function testNativeGitDiffWindow(main, root, processId, navigate) {
   await diffText.locator(".diff-unified .syntax-keyword").first().waitFor();
   await diffText.locator(".diff-unified mark .syntax-string").first().waitFor();
   await button(tool, "Options").press("Escape");
+  assert.equal(await button(tool, "Options").getAttribute("aria-expanded"), "false");
 
   await windowAction("minimize");
   const other = left.getByRole("option", { name: /^other\.txt/ });
@@ -120,7 +123,8 @@ export async function testNativeGitDiffWindow(main, root, processId, navigate) {
   await windowAction("maximize");
   assert.equal(JSON.parse(await windowAction("bounds")).state, "Maximized");
   assert.equal(await selector.inputValue(), "staged");
-  await closeToolWindow(tool, () => windowAction("close"));
+  await closeToolWindow(tool, () => button(tool, "Next").press("Escape"));
+  await main.waitForFunction(() => document.hasFocus());
   assert.equal(await other.getAttribute("data-current"), "true");
   assert.equal(await main.locator("#left-path").getAttribute("data-path"), join(repository, folder));
 
@@ -139,6 +143,70 @@ export async function testNativeGitDiffWindow(main, root, processId, navigate) {
   for (const key of ["x", "y", "width", "height"]) {
     assert.ok(Math.abs(restored[key] - saved[key]) <= 2, `Restored ${key} (${restored[key]}) should match ${saved[key]}.`);
   }
-  await closeToolWindow(fileTool, () => windowAction("close"));
+  await closeToolWindow(fileTool, () => fileTool.getByLabel("File differences", { exact: true }).press("Escape"));
+  await main.waitForFunction(() => document.hasFocus());
+  assert.equal(await row.getAttribute("data-current"), "true");
   console.log("Verified native Git diff windows, syntax colors in both layouts, and restoration of maximized and normal bounds.");
+
+  await left.press("Control+k");
+  await unstaged.click();
+  const totalTimes = [];
+  for (let cycle = 1; cycle <= 10; cycle++) {
+    const contents = `Working line ${cycle}`;
+    await write(contents);
+    const start = Date.now();
+    const preview = await open(() => unstaged.press("Control+d")).catch((error) => {
+      throw new Error(`Could not reopen the working diff in cycle ${cycle}.`, { cause: error });
+    });
+    await containsLine(preview, contents);
+    totalTimes.push(Date.now() - start);
+    await closeToolWindow(preview, () => windowAction("close"));
+    assert.equal(main.context().pages().length, 1, "The closed preview WebView should be discarded.");
+  }
+  git("add", "--", path);
+  const staged = review.getByRole("group", { name: "Staged", exact: true }).getByRole("option", { name: new RegExp(file) });
+  await staged.click();
+  const showDiff = button(review, "Show diff");
+  const stagedPreview = await open(() => showDiff.click()).catch((error) => {
+    throw new Error("Could not open the staged diff after staging the new contents.", { cause: error });
+  });
+  await containsLine(stagedPreview, "Working line 10");
+  await closeToolWindow(stagedPreview, () => windowAction("close"));
+  const untracked = review.getByRole("group", { name: "Untracked", exact: true }).getByRole("option", { name: /other\.txt/ });
+  await untracked.click();
+  const otherTitle = "Show diff · other.txt";
+  const untrackedPreview = await open(() => showDiff.click(), otherTitle).catch((error) => {
+    throw new Error("Could not open the untracked file's diff.", { cause: error });
+  });
+  await containsLine(untrackedPreview, "Another file");
+  await closeToolWindow(untrackedPreview, () => windowAction("close", otherTitle));
+  console.log(`Verified fresh edits, staging, an untracked file, and ten independent diff opens (${totalTimes.join(", ")} ms).`);
+
+  async function updateCloseShortcut(binding, replacement) {
+    const settings = await openOptionsWindow(main);
+    const search = settings.getByRole("searchbox", { name: "Search settings" });
+    await search.fill("Close Diff");
+    await search.press("Enter");
+    if (binding && !replacement) await button(settings, `Remove ${binding} from Close Diff`).click();
+    else {
+      await button(settings, binding ? `Change ${binding} for Close Diff` : "Add shortcut for Close Diff").click();
+      await settings.locator("[data-shortcut-capture]").press(replacement);
+    }
+    await closeToolWindow(settings, () => button(settings, "Done").click());
+  }
+  await updateCloseShortcut("Escape", "Alt+8");
+  const remapped = await open(() => showDiff.click(), otherTitle);
+  const remappedContents = remapped.getByLabel("File differences", { exact: true });
+  await remappedContents.press("Escape");
+  assert.equal(await remappedContents.isVisible(), true);
+  await closeToolWindow(remapped, () => remappedContents.press("Alt+8"));
+  await updateCloseShortcut("Alt+8");
+  const unassigned = await open(() => showDiff.click(), otherTitle);
+  const unassignedContents = unassigned.getByLabel("File differences", { exact: true });
+  await unassignedContents.press("Escape");
+  await unassignedContents.press("Alt+8");
+  assert.equal(await unassignedContents.isVisible(), true);
+  await closeToolWindow(unassigned, () => windowAction("close", otherTitle));
+  await updateCloseShortcut(undefined, "Escape");
+  console.log("Verified that Escape dismisses toolbar menus before closing Show diff and that Close Diff can be changed, disabled, and restored.");
 }
