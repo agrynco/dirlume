@@ -5,8 +5,10 @@ use tauri::State;
 
 use super::{
     bounded, directory, executable, file, line, oid, optional_line, parse_working_changes, query,
-    run, success, working_changes, worktree_root, ChangeGroup, GitError, Result, WorkingChange,
-    PATCH_LIMIT, STATUS_LIMIT, WORKING_STATUS_ARGS,
+    run, success,
+    text_diff::{self, TextComparison},
+    working_changes, worktree_root, ChangeGroup, GitError, Result, WorkingChange, PATCH_LIMIT,
+    STATUS_LIMIT, WORKING_STATUS_ARGS,
 };
 use crate::{
     remote_transfer::UploadSession as _,
@@ -315,7 +317,11 @@ impl Reader {
                     }
                 })
             };
-            comparisons.push(PaneComparison { change, versions });
+            comparisons.push(PaneComparison {
+                change,
+                versions,
+                comparison: None,
+            });
         }
         Ok(comparisons)
     }
@@ -346,6 +352,7 @@ pub enum PaneRead {
     Diff {
         path: String,
         head: Option<String>,
+        group: Option<ChangeGroup>,
     },
     Compare {
         path: String,
@@ -368,6 +375,8 @@ pub enum PaneRead {
 pub struct PaneComparison {
     change: WorkingChange,
     versions: Option<file::WorkingVersions>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    comparison: Option<TextComparison>,
 }
 
 #[derive(Serialize)]
@@ -408,11 +417,20 @@ pub async fn git_pane_read(
             super::relative_file(path)?;
         }
         match request {
-            PaneRead::Diff { path, head } => Ok(PaneReadResult::Diff(reader.diffs(
-                &root,
-                &path,
-                head.as_deref(),
-            )?)),
+            PaneRead::Diff { path, head, group } => {
+                let mut diffs = reader.diffs(&root, &path, head.as_deref())?;
+                let selected = diffs
+                    .iter()
+                    .position(|diff| Some(diff.change.group) == group)
+                    .unwrap_or(0);
+                if let Some(diff) = diffs.get_mut(selected) {
+                    if let Some(versions) = &diff.versions {
+                        diff.comparison =
+                            text_diff::compare_versions(&versions.left, &versions.right);
+                    }
+                }
+                Ok(PaneReadResult::Diff(diffs))
+            }
             PaneRead::Compare {
                 path,
                 revision,

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { api, type GitChangeGroup, type GitFileContent, type GitFileHistoryPage, type GitPaneFileDiff, type GitPaneSource, type GitTextVersions, type NamedFile } from "./api";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
@@ -7,6 +7,7 @@ import { GitFileVersions } from "./GitFileVersions";
 import { gitChangeLabel, type GitPaneAction } from "./gitPane";
 import { t } from "./i18n";
 import { ReadOnlyFileComparison, type ComparisonShortcuts } from "./TextTools";
+import type { DiffResult } from "./compare.worker";
 
 export interface GitPaneTarget {
   action: GitPaneAction;
@@ -38,10 +39,12 @@ function comparisonFile(root: string, path: string): NamedFile {
   return { name: path.slice(slash + 1), place: { kind: "local", parent: null, path: slash < 0 ? root : root + "/" + path.slice(0, slash) } };
 }
 
-function Comparison({ versions, root, leftLabel, rightLabel, leftPath, rightPath, showPaths = true, shortcuts, toolbarExtra }: {
+function Comparison({ versions, root, leftLabel, rightLabel, leftPath, rightPath, showPaths = true, shortcuts, toolbarExtra, gitDiff }: {
   versions: GitTextVersions; root: string; leftLabel: string; rightLabel: string; leftPath: string; rightPath: string;
-  showPaths?: boolean; shortcuts: ComparisonShortcuts; toolbarExtra?: ReactNode;
+  showPaths?: boolean; shortcuts: ComparisonShortcuts; toolbarExtra?: ReactNode; gitDiff?: { initial?: DiffResult };
 }) {
+  const leftFile = useMemo(() => comparisonFile(root, leftPath), [root, leftPath]);
+  const rightFile = useMemo(() => comparisonFile(root, rightPath), [root, rightPath]);
   const left = <ContentHeading label={leftLabel} path={showPaths ? leftPath : undefined} content={versions.left} />;
   const right = <ContentHeading label={rightLabel} path={showPaths ? rightPath : undefined} content={versions.right} />;
   const isText = (item: GitFileContent) => item.state === "available" || item.state === "missing";
@@ -49,15 +52,15 @@ function Comparison({ versions, root, leftLabel, rightLabel, leftPath, rightPath
     {toolbarExtra && <div className="comparison-toolbar">{toolbarExtra}</div>}
     <div className="git-file-version-headings">{left}{right}</div>
   </>;
-  return <ReadOnlyFileComparison {...shortcuts} toolbarExtra={toolbarExtra}
+  return <ReadOnlyFileComparison {...shortcuts} toolbarExtra={toolbarExtra} gitDiff={gitDiff}
     markIdentical={versions.left.state === "available" && versions.right.state === "available"}
-    left={{ text: versions.left.state === "available" ? versions.left.text : "", heading: left, file: comparisonFile(root, leftPath) }}
-    right={{ text: versions.right.state === "available" ? versions.right.text : "", heading: right, file: comparisonFile(root, rightPath) }} />;
+    left={{ text: versions.left.state === "available" ? versions.left.text : "", heading: left, file: leftFile }}
+    right={{ text: versions.right.state === "available" ? versions.right.text : "", heading: right, file: rightFile }} />;
 }
 
 export function GitPaneInspection({ target, shortcuts, onClose }: { shortcuts: ComparisonShortcuts } &
   ({ target: GitPaneTarget; onClose: () => void } | { target: GitPaneDiffTarget; onClose?: undefined })) {
-  const { source, root, path, previousPath, action, head } = target;
+  const { source, root, path, previousPath, action, head, group } = target;
   const standalone = !onClose;
   const [diffs, setDiffs] = useState<GitPaneFileDiff[]>();
   const [diffGroup, setDiffGroup] = useState<string | undefined>(target.group);
@@ -72,7 +75,7 @@ export function GitPaneInspection({ target, shortcuts, onClose }: { shortcuts: C
     let current = true;
     setPending(true);
     setError(false);
-    const operation = action === "diff" ? api.gitPaneRead(source, root, { kind: "diff", path, head }).then((value) => { if (current) setDiffs(value); }) :
+    const operation = action === "diff" ? api.gitPaneRead(source, root, { kind: "diff", path, head, group }).then((value) => { if (current) setDiffs(value); }) :
       !head ? Promise.resolve() : action === "compare" ? api.gitPaneRead(source, root, { kind: "compare", path, previousPath, revision: head })
         .then((value) => { if (current) setVersions(value); }) :
         api.gitPaneRead(source, root, { kind: "history", path: previousPath ?? path, tip: head, offset }).then((value) => {
@@ -82,7 +85,7 @@ export function GitPaneInspection({ target, shortcuts, onClose }: { shortcuts: C
         });
     void operation.catch(() => { if (current) setError(true); }).finally(() => { if (current) setPending(false); });
     return () => { current = false; };
-  }, [source, root, path, previousPath, action, head, offset]);
+  }, [source, root, path, previousPath, action, head, group, offset]);
   const diff = diffs?.find(({ change }) => change.group === diffGroup) ?? diffs?.[0];
   const comparison = history?.commits.find(({ hash }) => hash === selected);
   const diffSelector = diff && (diffs && diffs.length > 1 ? <select aria-label={t("Change to compare")}
@@ -102,6 +105,7 @@ export function GitPaneInspection({ target, shortcuts, onClose }: { shortcuts: C
   </> : undefined;
   const diffComparison = diff?.versions && <div className="git-working-comparison-result">
     <Comparison key={standalone ? undefined : diff.change.group} versions={diff.versions} root={root} shortcuts={shortcuts} toolbarExtra={toolbar}
+      gitDiff={{ initial: diff.comparison }}
       leftPath={diff.change.previousPath ?? path} rightPath={path} showPaths={!standalone}
       leftLabel={diff.change.group === "staged" && head ? "HEAD" : diff.change.group === "unstaged" ? "Index" : "Empty tree"}
       rightLabel={diff.change.group === "staged" ? "Index" : "Working file"} />

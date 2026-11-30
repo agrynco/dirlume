@@ -804,6 +804,7 @@ type ReadOnlyComparisonProps = ComparisonShortcuts & {
   right: { text: string; heading: ReactNode; file?: NamedFile };
   markIdentical?: boolean;
   toolbarExtra?: ReactNode;
+  gitDiff?: { initial?: DiffResult };
 };
 
 export function CompareDialog({ left, right, ...props }: CompareDialogProps) {
@@ -832,6 +833,8 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
   const right = files?.right;
   const leftSyntaxFile = left ?? readOnly?.left.file;
   const rightSyntaxFile = right ?? readOnly?.right.file;
+  const usesNativeDiff = readOnly?.gitDiff !== undefined;
+  const initialGitDiff = readOnly?.gitDiff?.initial;
   const [originals, setOriginals] = useState<Record<CompareSide, TextDocument> | null>(null);
   const [error, setError] = useState("");
   const [whitespace, setWhitespace] = useState(false);
@@ -945,32 +948,38 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
   }
 
   useEffect(() => {
-    if (!documents) return;
-    let worker: Worker;
-    const finish = (result: DiffResult) => setComparison({ documents, whitespace, result });
+    const input = documents;
+    if (!input) return;
+    let worker: Worker | undefined;
+    let cancelled = false;
+    const finish = (result: DiffResult) => setComparison({ documents: input, whitespace, result });
     const failed = () => finish({ error: "Could not compare the files." });
-    try {
+    async function prepare(input: Record<CompareSide, string>) {
+      const comparison = usesNativeDiff
+        ? (!whitespace && initialGitDiff) || await api.gitCompareText(input.left, input.right, whitespace)
+        : undefined;
+      if (cancelled) return;
       worker = new Worker(new URL("./compare.worker.ts", import.meta.url), { type: "module" });
-    } catch {
-      failed();
-      return;
+      worker.onmessage = (event: MessageEvent<DiffResult>) => {
+        finish(event.data);
+        worker?.terminate();
+      };
+      worker.onerror = () => {
+        failed();
+        worker?.terminate();
+      };
+      const request: CompareRequest = { ...input, whitespace, files: { left: leftSyntaxFile, right: rightSyntaxFile }, comparison };
+      worker.postMessage(request);
     }
-    worker.onmessage = (event: MessageEvent<DiffResult>) => {
-      finish(event.data);
-      worker.terminate();
-    };
-    worker.onerror = () => {
-      failed();
-      worker.terminate();
-    };
-    const request: CompareRequest = { ...documents, whitespace, files: { left: leftSyntaxFile, right: rightSyntaxFile } };
-    worker.postMessage(request);
+    void prepare(input).catch(() => { if (!cancelled) failed(); });
     return () => {
+      cancelled = true;
+      if (!worker) return;
       worker.onmessage = null;
       worker.onerror = null;
       worker.terminate();
     };
-  }, [documents, whitespace, leftSyntaxFile, rightSyntaxFile]);
+  }, [documents, whitespace, leftSyntaxFile, rightSyntaxFile, usesNativeDiff, initialGitDiff]);
 
   function jump(offset: number) {
     if (!groups) return;

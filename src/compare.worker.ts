@@ -10,6 +10,7 @@ export interface CompareRequest {
   right: string;
   whitespace: boolean;
   files?: Partial<Record<"left" | "right", NamedFile>>;
+  comparison?: DiffResult;
 }
 
 export type DiffFragment = { text: string; changed: boolean; syntax?: string };
@@ -160,7 +161,7 @@ async function highlightSyntax(blocks: DiffBlock[], side: "left" | "right", text
 }
 
 self.onmessage = async ({ data }: MessageEvent<CompareRequest>) => {
-  const result = compare(data.left, data.right, data.whitespace);
+  const result = data.comparison ?? compare(data.left, data.right, data.whitespace);
   if ("blocks" in result) await Promise.all([
     highlightSyntax(result.blocks, "left", data.left, data.files?.left),
     highlightSyntax(result.blocks, "right", data.right, data.files?.right),
