@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "git-diff",
+  "description": "Standalone Git diff windows",
+  "windows": ["git-diff-*"],
+  "permissions": ["core:window:allow-show", "core:window:allow-set-theme", "core:window:allow-set-title", "core:window:allow-set-focus"]
+}

@@ -7,6 +7,7 @@ import { chromium } from "playwright-core";
 import { close, fixture, port, withServer } from "./server-smoke.mjs";
 import { testFtp } from "./ftp-smoke.mjs";
 import { testNativeJumpHosts } from "./ssh-jump-native-smoke.mjs";
+import { testNativeGitDiffWindow } from "./git-diff-native-smoke.mjs";
 import { testMountedSmbNavigation, testSmbNavigation } from "./smb-navigation-smoke.mjs";
 import { testSyntaxMenu } from "./syntax-menu-smoke.mjs";
 import { testSystemTheme } from "./system-theme-smoke.mjs";
@@ -2535,6 +2536,7 @@ try {
     });
   }
   await testDirectComputerPairing(page);
+  await testNativeGitDiffWindow(page, temp, child.pid, navigate);
   await navigate("left", src);
   await testContinuousLargeText(page, src);
   await exitDesktop(page);

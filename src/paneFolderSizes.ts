@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Entry } from "./api";
+import { useCollectionSizes, type CollectionSizeResource } from "./collectionSizes";
 import { childPlace, type PaneBackgroundSize, type PaneState } from "./panes";
 import { scanSpace, spaceSegments, unavailable, type Metric, type SpaceNode, type SpaceResult } from "./spaceScan";
 
@@ -26,7 +27,9 @@ function settled(result: SpaceResult | undefined, node: SpaceNode, metric: Metri
   return node.pending === 0 || (result?.phase === "partial" && node[metric] > 0);
 }
 
-export function usePaneFolderSizes(pane: PaneState, enabled: boolean, tree: boolean) {
+export function usePaneFolderSizes(pane: PaneState, enabled: boolean, tree: boolean, close: (place: CollectionSizeResource) => void) {
+  const collection = !pane.search && pane.place?.kind === "collection" ? pane.entries : undefined;
+  const collectionSizes = useCollectionSizes(collection, enabled, close);
   const path = !pane.search && pane.place?.kind === "local" ? pane.place.path : undefined;
   const backgroundPath = enabled ? path : undefined;
   const treePath = tree ? path : undefined;
@@ -121,6 +124,7 @@ export function usePaneFolderSizes(pane: PaneState, enabled: boolean, tree: bool
   const metric = support ? preferredMetric : "logical";
   const indexes = useMemo(() => new WeakMap<SpaceNode, Map<string, SpaceNode>>(), [current?.result, previous?.result, scopedBranch?.result]);
   const measures = useCallback((entries: readonly Entry[]) => {
+    if (collectionSizes.sizes) return collectionSizes.sizes;
     if (!backgroundPath && !scopedBranch && !cachedBranchSizes) return undefined;
     const sizes = new Map<string, PaneBackgroundSize>();
     function lookup(result: SpaceResult | undefined, segments: readonly string[]) {
@@ -158,11 +162,11 @@ export function usePaneFolderSizes(pane: PaneState, enabled: boolean, tree: bool
         ...(backgroundScanning || (covered && branchScanning) ? pending : missing) });
     }
     return sizes.size ? sizes : undefined;
-  }, [backgroundPath, backgroundScanning, branchScanning, cachedBranchSizes, current, indexes, metric, previous, scopedBranch]);
+  }, [backgroundPath, backgroundScanning, branchScanning, cachedBranchSizes, collectionSizes.sizes, current, indexes, metric, previous, scopedBranch]);
 
   return {
-    active: !!backgroundPath, branchActive: !!scopedBranch || !!cachedBranchSizes,
-    scanning: backgroundScanning || branchScanning, error: scopedBranch?.result?.error || current?.result?.error,
+    active: !!backgroundPath || enabled && !!collection, branchActive: !!scopedBranch || !!cachedBranchSizes,
+    scanning: backgroundScanning || branchScanning || collectionSizes.scanning, error: scopedBranch?.result?.error || current?.result?.error,
     metric, support, setMetric, measures, refresh, measureBranch,
   };
 }

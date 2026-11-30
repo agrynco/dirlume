@@ -4,7 +4,7 @@ import { api, type GitChangeGroup, type GitPaneSource, type GitPaneStatus, type 
 import { Button } from "./Button";
 import { GitActionMenuProvider, useGitMenu } from "./GitActions";
 import { gitChangeGroups, gitChangeId, gitChangePath, gitChangeStatus } from "./gitPane";
-import type { GitPaneTarget } from "./GitPaneInspection";
+import type { GitPaneDiffTarget } from "./GitPaneInspection";
 import { t } from "./i18n";
 import type { Side } from "./panes";
 import { bindingMatches, eventShortcut, showShortcut, type Bindings } from "./preferences";
@@ -15,7 +15,7 @@ type Props = {
   active: boolean;
   shortcuts: Bindings;
   onFocus: () => void;
-  onDiff: (target: GitPaneTarget) => void;
+  onDiff: (target: GitPaneDiffTarget) => void;
   onClose: () => void;
 };
 

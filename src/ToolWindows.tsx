@@ -17,13 +17,15 @@ import { useFontZoom } from "./useFontZoom";
 import { resizeViewFont } from "./viewFonts";
 import { DiagramViewer } from "./MermaidDiagram";
 import type { DiagramWindowData } from "./diagramWindow";
+import { GitPaneInspection, gitDiffTitle, type GitPaneDiffTarget } from "./GitPaneInspection";
 
 const HelpDialog = lazy(() => import("./HelpDialog"));
 
-export function ToolWindow({ initialPreferences, comparison, diagram, optionsPage }: {
+export function ToolWindow({ initialPreferences, comparison, diagram, gitDiff, optionsPage }: {
   initialPreferences: Preferences;
   comparison?: { left: NamedFile; right: NamedFile };
   diagram?: DiagramWindowData;
+  gitDiff?: GitPaneDiffTarget;
   optionsPage?: FeaturePage;
 }) {
   const [preferences, setPreferences] = useState(initialPreferences);
@@ -41,9 +43,9 @@ export function ToolWindow({ initialPreferences, comparison, diagram, optionsPag
       reportFrontendError("save_preferences", error);
     });
   });
-  const [help, setHelp] = useHelpShortcut(shortcuts.help, diagram ? "viewer" : comparison ? "compare" : "general");
+  const [help, setHelp] = useHelpShortcut(shortcuts.help, diagram ? "viewer" : gitDiff ? "gitView" : comparison ? "compare" : "general");
   const { scheme, theme } = resolveAppearance(preferences, useSystemTheme());
-  const title = t(diagram ? "Mermaid diagram" : comparison ? "Compare files" : "Options");
+  const title = gitDiff ? gitDiffTitle(gitDiff.path) : t(diagram ? "Mermaid diagram" : comparison ? "Compare files" : "Options");
   const windowHandle = isTauri() ? getCurrentWindow() : null;
 
   useLayoutEffect(() => {
@@ -77,7 +79,7 @@ export function ToolWindow({ initialPreferences, comparison, diagram, optionsPag
         }
       }).catch(() => {});
     };
-    if (!comparison && !diagram) {
+    if (!comparison && !diagram && !gitDiff) {
       window.addEventListener("resize", saveSize);
     }
     const sync = (event: StorageEvent) => {
@@ -89,10 +91,10 @@ export function ToolWindow({ initialPreferences, comparison, diagram, optionsPag
     };
     window.addEventListener("storage", sync);
     return () => {
-      if (!comparison && !diagram) window.removeEventListener("resize", saveSize);
+      if (!comparison && !diagram && !gitDiff) window.removeEventListener("resize", saveSize);
       window.removeEventListener("storage", sync);
     };
-  }, [comparison, diagram]);
+  }, [comparison, diagram, gitDiff]);
 
   const reportDirty = (dirty: boolean) => emitTo("main", "dirlume:comparison-dirty", { label: windowHandle?.label, dirty });
   const close = () => {
@@ -101,7 +103,9 @@ export function ToolWindow({ initialPreferences, comparison, diagram, optionsPag
     else window.close();
   };
   return <>
-    {diagram ? <DiagramViewer diagram={diagram} shortcuts={shortcuts} onClose={close} /> :
+    {gitDiff ? <GitPaneInspection target={gitDiff}
+      shortcuts={{ previousShortcut: shortcuts.previousChange, nextShortcut: shortcuts.nextChange, swapShortcut: shortcuts.swap }} /> :
+      diagram ? <DiagramViewer diagram={diagram} shortcuts={shortcuts} onClose={close} /> :
       comparison ? <CompareDialog {...comparison} standalone
       previousShortcut={shortcuts.previousChange} nextShortcut={shortcuts.nextChange} swapShortcut={shortcuts.swap}
       onDirtyChange={(dirty) => { void reportDirty(dirty).catch(() => {}); }} onClose={close} /> :

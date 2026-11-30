@@ -606,6 +606,8 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Changes in this folder": ["Зміни в цій папці", "Изменения в этой папке"],
   "Compare with HEAD": ["Порівняти з HEAD", "Сравнить с HEAD"],
   "Change to compare": ["Зміна для порівняння", "Изменение для сравнения"],
+  "File path": ["Шлях до файлу", "Путь к файлу"],
+  "Previous path": ["Попередній шлях", "Предыдущий путь"],
   "This repository has no commits yet.": ["У цьому репозиторії ще немає комітів.", "В этом репозитории ещё нет коммитов."],
   "No file history at this revision.": ["У цій ревізії немає історії файлу.", "В этой ревизии нет истории файла."],
   "No matching branches.": ["Немає відповідних гілок.", "Подходящих веток нет."],

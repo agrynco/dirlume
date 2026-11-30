@@ -728,6 +728,7 @@ type ReadOnlyComparisonProps = ComparisonShortcuts & {
   left: { text: string; heading: ReactNode };
   right: { text: string; heading: ReactNode };
   markIdentical?: boolean;
+  toolbarExtra?: ReactNode;
 };
 
 export function CompareDialog({ left, right, ...props }: CompareDialogProps) {
@@ -983,6 +984,7 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
             setCollapse(event.target.checked); setExpanded([]); saveCompareOption(compareCollapseKey, String(event.target.checked));
           }} /><span>{t("Collapse unchanged sections")}</span></label>
         </DialogDisclosure>
+        {readOnly?.toolbarExtra}
       </div>
       {failure && <p className="dialog-error" role="alert">{errorText(failure)}</p>}
       {!documents && !failure && <div className="dialog-body">{t("Loading…")}</div>}

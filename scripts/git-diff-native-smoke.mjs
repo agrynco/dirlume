@@ -1,0 +1,125 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { closeToolWindow } from "./tool-window-smoke.mjs";
+
+const nativeWindowAction = String.raw`
+Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+$ui = [System.Windows.Automation.AutomationElement]
+$condition = [System.Windows.Automation.AndCondition]::new(
+  [System.Windows.Automation.PropertyCondition]::new($ui::NameProperty, $env:DIRLUME_TEST_DIFF_TITLE),
+  [System.Windows.Automation.PropertyCondition]::new($ui::ProcessIdProperty, [int]$env:DIRLUME_TEST_DIFF_PROCESS)
+)
+$element = $ui::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Children, $condition)
+if (!$element) { throw "The native Git diff window was not found." }
+$window = $element.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
+switch ($env:DIRLUME_TEST_DIFF_ACTION) {
+  "minimize" { $window.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Minimized) }
+  "maximize" { $window.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Maximized) }
+  "restore" { $window.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Normal) }
+  "resize" {
+    $transform = $element.GetCurrentPattern([System.Windows.Automation.TransformPattern]::Pattern)
+    $bounds = $element.Current.BoundingRectangle
+    $transform.Move($bounds.X + 14, $bounds.Y + 14)
+    $transform.Resize(600, 380)
+  }
+  "close" { $window.Close() }
+}
+`;
+
+export async function testNativeGitDiffWindow(main, root, processId, navigate) {
+  const repository = join(root, "diff-window-repo");
+  const folder = "a-nested-folder-with-a-long-name-for-the-path-disclosure";
+  const file = "window-diff-example.txt";
+  const path = folder + "/" + file;
+  const title = "Show diff · " + file;
+  await mkdir(join(repository, folder), { recursive: true });
+  const git = (...args) => execFileSync("git", ["-C", repository, "-c", "user.name=Dirlume Test",
+    "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false",
+    ...args], { windowsHide: true });
+  const write = (text) => writeFile(join(repository, path), text + "\n");
+  git("init", "-q");
+  await write("Committed line");
+  git("add", "--", path);
+  git("commit", "-qm", "Fixture");
+  await write("Staged line");
+  git("add", "--", path);
+  await write("Working line");
+  await writeFile(join(repository, folder, "other.txt"), "Another file\n");
+
+  const windowAction = async (action) => execFileSync("powershell.exe",
+    ["-NoProfile", "-NonInteractive", "-Command", nativeWindowAction], {
+      windowsHide: true, timeout: 12_000,
+      env: { ...process.env, DIRLUME_TEST_DIFF_TITLE: title, DIRLUME_TEST_DIFF_PROCESS: String(processId), DIRLUME_TEST_DIFF_ACTION: action },
+    });
+  const open = async (trigger) => {
+    const [tool] = await Promise.all([main.context().waitForEvent("page", { timeout: 20000 }), trigger()]);
+    tool.setDefaultTimeout(8000);
+    await tool.getByRole("main", { name: "Show diff", exact: true }).getByLabel("File differences", { exact: true }).waitFor();
+    assert.equal(await tool.title(), title);
+    assert.equal(await tool.getByRole("button", { name: "Close", exact: true }).count(), 0);
+    assert.equal(await main.getByRole("dialog", { name: "Show diff", exact: true }).count(), 0);
+    return tool;
+  };
+  const containsLine = (tool, line) => tool.locator(".diff-text").filter({ hasText: line }).first().waitFor();
+  const button = (scope, name) => scope.getByRole("button", { name, exact: true });
+  await navigate("left", join(repository, folder));
+  const left = main.locator("#left-files");
+  const row = left.getByRole("option", { name: new RegExp("^" + file) });
+  await row.click();
+  await left.press("Control+k");
+  const review = main.getByRole("region", { name: "Git Changes", exact: true });
+  const unstaged = review.getByRole("group", { name: "Unstaged", exact: true }).getByRole("option", { name: new RegExp(file) });
+  const tool = await open(() => unstaged.press("Control+d"));
+  const selector = tool.getByRole("combobox", { name: "Change to compare", exact: true });
+  assert.equal(await selector.inputValue(), "unstaged");
+  await containsLine(tool, "Working line");
+  const details = button(tool, "Details");
+  await details.press("Enter");
+  const paths = tool.getByRole("group", { name: "Details", exact: true });
+  await paths.getByText(path, { exact: true }).waitFor();
+  const repositoryPath = await paths.locator("dd").last().textContent();
+  assert.equal(repositoryPath.replaceAll("\\", "/"), repository.replaceAll("\\", "/"));
+  await details.press("Tab");
+  assert.equal(await paths.getByText(path, { exact: true }).evaluate((element) => document.activeElement === element), true);
+  await tool.keyboard.press("Escape");
+  await selector.focus();
+  await selector.selectOption("staged");
+  await containsLine(tool, "Committed line");
+  assert.equal(await selector.evaluate((element) => document.activeElement === element), true);
+  await button(tool, "Options").click();
+  await tool.getByRole("combobox", { name: "Layout", exact: true }).selectOption("unified");
+  assert.equal(await tool.getByLabel("File differences", { exact: true }).getAttribute("data-layout"), "unified");
+  await button(tool, "Options").press("Escape");
+
+  await windowAction("minimize");
+  const other = left.getByRole("option", { name: /^other\.txt/ });
+  await other.click();
+  await button(review, "Close Git Changes").click();
+  await windowAction("restore");
+  await windowAction("resize");
+  await tool.waitForFunction(() => innerWidth < 700);
+  const bounds = await tool.locator(".comparison-toolbar").boundingBox();
+  for (const control of [details, selector, button(tool, "Options"), button(tool, "Next")]) {
+    const rect = await control.boundingBox();
+    assert.ok(rect && bounds && rect.x >= bounds.x && rect.x + rect.width <= bounds.x + bounds.width);
+  }
+  await windowAction("maximize");
+  await windowAction("restore");
+  assert.equal(await selector.inputValue(), "staged");
+  await closeToolWindow(tool, () => windowAction("close"));
+  assert.equal(await other.getAttribute("data-current"), "true");
+  assert.equal(await main.locator("#left-path").getAttribute("data-path"), join(repository, folder));
+
+  const menu = main.getByRole("menu", { name: "File actions", exact: true });
+  await main.bringToFront();
+  await row.click();
+  await left.press("Shift+F10");
+  await menu.getByRole("menuitem", { name: "Git", exact: true }).press("ArrowRight");
+  const action = menu.getByRole("menu", { name: "Git", exact: true }).getByRole("menuitem", { name: "Show diff", exact: true });
+  const fileTool = await open(() => action.press("Enter"));
+  await containsLine(fileTool, "Staged line");
+  await closeToolWindow(fileTool, () => windowAction("close"));
+  console.log("Verified native Git diff windows from both entry points, compact controls, keyboard paths, resizing, and independent pane selection.");
+}

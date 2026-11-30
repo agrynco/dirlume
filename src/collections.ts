@@ -123,7 +123,33 @@ export async function resolveCollectionReference(
   archivePassword?: string,
   activePlaces: readonly (FilePlace | null)[] = [],
 ) {
-  const { origin, originalName: name = reference.name } = reference;
+  const opened = await readCollectionOrigin(reference.origin, register, archivePassword, activePlaces);
+  return collectionOriginal(reference, opened);
+}
+
+type OriginalFolder = { place: TextPlace; listing: Listing };
+
+export function collectionOriginalFolderKey({ origin }: CollectionReference) {
+  return JSON.stringify(origin.kind === "googleDrive"
+    ? [origin.kind, origin.profileId, origin.folders.map(({ id }) => id)] : origin);
+}
+
+export function collectionOriginalFolderReader(reference: CollectionReference, register: (place: TextPlace) => void) {
+  const folder = readCollectionOrigin(reference.origin, register, undefined, []).then((opened) => ({
+    opened, byName: new Map(opened.listing.entries.map((entry) => [entry.name, entry])),
+  }));
+  return async (item: CollectionReference) => {
+    const { opened, byName } = await folder;
+    return collectionOriginal(item, opened, byName);
+  };
+}
+
+async function readCollectionOrigin(
+  origin: Origin,
+  register: (place: TextPlace) => void,
+  archivePassword: string | undefined,
+  activePlaces: readonly (FilePlace | null)[],
+): Promise<OriginalFolder> {
   let place: TextPlace;
   let listing: Listing;
   switch (origin.kind) {
@@ -208,8 +234,14 @@ export async function resolveCollectionReference(
   }
   if ((place.kind === "ftp" || place.kind === "ssh") && "segments" in origin &&
       JSON.stringify(place.segments) !== JSON.stringify(origin.segments)) throw new Error("The original folder is unavailable.");
-  const entry = listing.entries.find((item) => item.name === (origin.kind === "googleDrive" ? origin.item : name) && item.directory === reference.directory);
-  if (!entry) throw new Error("The original item is unavailable.");
+  return { place, listing };
+}
+
+function collectionOriginal(reference: CollectionReference, { place, listing }: OriginalFolder, byName?: ReadonlyMap<string, Entry>) {
+  const { origin, originalName = reference.name } = reference;
+  const name = origin.kind === "googleDrive" ? origin.item : originalName;
+  const entry = byName ? byName.get(name) : listing.entries.find((item) => item.name === name && item.directory === reference.directory);
+  if (!entry || entry.directory !== reference.directory) throw new Error("The original item is unavailable.");
   return { place, entry, listing };
 }
 

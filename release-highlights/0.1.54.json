@@ -1,0 +1,7 @@
+{
+  "version": "0.1.54",
+  "highlights": [
+    "Open Git Show diff in a separate, resizable window and keep working in the file panes.",
+    "See current file sizes in Collections and measure referenced and virtual folders."
+  ]
+}
