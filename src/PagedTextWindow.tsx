@@ -17,6 +17,7 @@ import { applyTextChanges, compareTextPoints, containsTextPoint, makeTextBuffer,
 import { viewFontStyle } from "./viewFonts";
 import { MainMenu } from "./MainMenu";
 import SyntaxPicker from "./SyntaxPicker";
+import { ViewerEncoding } from "./ViewerEncoding";
 
 const bufferPages = 8;
 const overlap = bufferPages / 2;
@@ -33,7 +34,7 @@ type ViewPosition = DocumentSelection & { top?: VisiblePosition; replay?: Editor
 
 export function PagedTextWindow({ initial, file, active, editing, shortcuts, fontSize,
   textTabWidth, showTextWhitespace, onToggleTextWhitespace,
-  onOptions, onCopyPath, onSwitchMode, onDirtyChange, onSaved, onClose }: {
+  onOptions, onCopyPath, onSwitchMode, onDirtyChange, onSaved, onClose, onEncodingChange }: {
   initial: TextPages;
   file: NamedFile;
   active: boolean;
@@ -49,6 +50,7 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
   onDirtyChange: (dirty: boolean) => void;
   onSaved: () => void;
   onClose: () => void;
+  onEncodingChange: (encoding: string) => void;
 }) {
   const [info, setInfo] = useState(initial);
   const [buffer, setBuffer] = useState<TextWindowBuffer>();
@@ -356,7 +358,10 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
         {t(editing ? "Open in Viewer" : "Open in Editor")}
       </Button>
       {editing ? <Button type="button" shortcut={showShortcut(shortcuts.saveText[0])} onClick={() => void save()} disabled={busy || !writable || !dirty}>{t("Save")}</Button> :
-        <Button type="button" aria-pressed={hex} onClick={() => setHex(!hex)}>{t("Hex")}</Button>}
+        <>
+          <Button type="button" aria-pressed={hex} onClick={() => setHex(!hex)}>{t("Hex")}</Button>
+          <ViewerEncoding onChange={onEncodingChange} />
+        </>}
       {!hex && <Button type="button" shortcut={showShortcut(shortcuts.documentSearch[0])} aria-expanded={searchOpen}
         onClick={() => { setSearchOpen(true); searchField.current?.focus(); }}>
         <Search aria-hidden="true" />{t("Search")}

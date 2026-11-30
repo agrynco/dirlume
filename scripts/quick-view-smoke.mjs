@@ -295,12 +295,9 @@ async function checkImageDocuments(page) {
     await document.press("ArrowRight");
     await heading(name).waitFor();
   }
-  await document.getByText("Could not display this image.", { exact: true }).waitFor();
-  assert.equal(await image("13-last.png").count(), 0);
-  await document.press("F4");
   await document.getByLabel("Hexadecimal contents").waitFor();
-  await document.press("F4");
-  await document.getByText("Could not display this image.", { exact: true }).waitFor();
+  assert.equal(await image("13-last.png").count(), 0);
+  assert.equal(await nav("Hex").getAttribute("aria-pressed"), "true");
   await document.press("ArrowRight");
   await image("05-image.png").waitFor();
   assert.equal(await nav("Next image").isDisabled(), true);

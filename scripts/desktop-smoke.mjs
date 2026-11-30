@@ -47,6 +47,7 @@ import { testFolderLockInspector, testLockingProcessPane } from "./locking-proce
 import { testOsTimestamps } from "./os-timestamps-smoke.mjs";
 import { testStoppedTransfer } from "./transfer-retry-smoke.mjs";
 import { testNativeQuickView } from "./quick-view-smoke.mjs";
+import { testNativeFileViewer } from "./file-viewer-smoke.mjs";
 import { testNativeOptionalStatusBar } from "./status-bar-smoke.mjs";
 import { verifyFindResultsContext } from "./find-results-context-smoke.mjs";
 import { testContinuousLargeText } from "./large-text-navigation-smoke.mjs";
@@ -2536,6 +2537,7 @@ try {
   await testScreenColor(page);
   page = await testFileSort({ page, startDesktop, exitDesktop, root: temp });
   await testNativeQuickView(page, temp, diagnosticsFile);
+  await testNativeFileViewer(page, temp);
   await navigate("left", attributes);
   await testNativeSpaceAnalyzer(page);
   await testViewerReadingArea(page, attributes);

@@ -1,6 +1,7 @@
 {
   "version": "0.1.57",
   "highlights": [
-    "Open a folder from the keyboard and use the same shortcut again to return to its parent across file sources."
+    "Open a folder from the keyboard and use the same shortcut again to return to its parent across file sources.",
+    "F3 opens XLSX worksheets, supports legacy text encodings, and falls back to Hex for readable files without a preview."
   ]
 }

@@ -3,6 +3,10 @@ import { defineConfig } from "vite";
 
 export default defineConfig({
   plugins: [react()],
+  resolve: { alias: [
+    { find: /^buffer$/, replacement: "buffer/" },
+    { find: /^string_decoder$/, replacement: "string_decoder/" },
+  ] },
   clearScreen: false,
   build: { sourcemap: "hidden" },
   server: {
