@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { createPortal } from "react-dom";
 import { ArrowDownToLine, ArrowUpFromLine, ClipboardCopy, Copy, Eye, FileDiff, FolderOutput, GitBranch, History,
   Pencil, RefreshCw, Scissors, Trash2, X } from "lucide-react";
-import { api, describeError, type GitChangeGroup, type GitPaneSource, type GitPaneStatus, type GitWorkingChange } from "./api";
+import { api, describeError, watchDirectory, type GitChangeGroup, type GitPaneSource, type GitPaneStatus, type GitWorkingChange,
+  type GitWorkingIndex } from "./api";
 import type { FileTypeIndex } from "./appearance";
 import { Button } from "./Button";
-import { FileContextMenu, FileContextSubmenu } from "./FileContextMenu";
+import { ContextMenuAction, FileContextMenu, FileContextSubmenu } from "./FileContextMenu";
 import { GitFilename } from "./GitStatusSettings";
 import type { GitStatusColors } from "./gitStatusColors";
 import { gitChangeFileCommands, readGitChangeFiles, type GitChangeFile, type GitChangeFileCommand } from "./gitChangeFiles";
@@ -14,12 +16,14 @@ import type { GitPaneTarget } from "./GitPaneInspection";
 import { canEditImage, imageType } from "./ImageViewport";
 import { errorText, t } from "./i18n";
 import type { Side } from "./panes";
-import { bindingMatches, eventShortcut, showShortcut, type Bindings } from "./preferences";
+import { bindingMatches, eventShortcut, showShortcut, showShortcuts, type Bindings } from "./preferences";
 
 type Props = {
   side: Side;
   directory: string;
   active: boolean;
+  actionbar: HTMLElement | null;
+  showActionIcons: boolean;
   fileTypes: FileTypeIndex;
   statusColors: GitStatusColors;
   shortcuts: Bindings;
@@ -60,16 +64,22 @@ function availableFileAction(command: GitChangeFileCommand, rowCount: number, fi
   return !entry.directory && !entry.link && (command === "view" || !imageType(entry.name) || canEditImage({ name: entry.name, place }));
 }
 
-function MenuAction({ label, icon, shortcut, run, destructive }: {
-  label: string; icon: React.ReactNode; shortcut?: string; run: () => void; destructive?: boolean;
-}) {
-  return <Button type="button" role="menuitem" shortcut={shortcut} className={destructive ? "negative" : undefined} onClick={run}>
-    {icon}<span>{label}</span>{shortcut && <kbd aria-hidden="true">{shortcut}</kbd>}
-  </Button>;
+type ChangeAction = {
+  label: string;
+  Icon: typeof FileDiff;
+  bindings?: readonly string[];
+  run: () => void;
+  destructive?: boolean;
+};
+
+function MenuAction({ label, Icon, bindings, run, destructive }: ChangeAction) {
+  return <ContextMenuAction bindings={bindings} className={destructive ? "negative" : undefined} onClick={run}>
+    <Icon aria-hidden="true" /><span>{label}</span>
+  </ContextMenuAction>;
 }
 
-export function GitChangesPane({ side, directory, active, fileTypes, statusColors, shortcuts, fileRevision, onFocus, onInspect,
-  onFileAction, onGitChanged, onClose }: Props) {
+export function GitChangesPane({ side, directory, active, actionbar, showActionIcons, fileTypes, statusColors, shortcuts, fileRevision,
+  onFocus, onInspect, onFileAction, onGitChanged, onClose }: Props) {
   const [refresh, setRefresh] = useState(0);
   const [result, setResult] = useState<{ refresh: number; fileRevision: number; status: GitPaneStatus } |
     { refresh: number; fileRevision: number; error: string }>();
@@ -77,6 +87,7 @@ export function GitChangesPane({ side, directory, active, fileTypes, statusColor
   const [marked, setMarked] = useState<string[]>([]);
   const [menu, setMenu] = useState<{ x: number; y: number; row: string }>();
   const [files, setFiles] = useState<{ key: string; items: GitChangeFile[] }>();
+  const [writeIndex, setWriteIndex] = useState<{ status: GitPaneStatus; index: GitWorkingIndex }>();
   const [writeReview, setWriteReview] = useState<Awaited<ReturnType<typeof readGitPaneWriteReview>>>();
   const [feedback, setFeedback] = useState("");
   const [hunkTarget, setHunkTarget] = useState<{ key: string; eligible: boolean }>();
@@ -110,6 +121,27 @@ export function GitChangesPane({ side, directory, active, fileTypes, statusColor
   const workingKey = JSON.stringify([root, selectionKey, refresh, fileRevision]);
   const workingFiles = files?.key === workingKey ? files.items : [];
   const busy = loading || pending || !!writeReview;
+  const metadata = status?.metadata;
+  const index = !loading && writeIndex && writeIndex.status === status ? writeIndex.index : undefined;
+  const canWrite = index && !index.writeBlocked && selection.length > 0 && selection.every(({ path }) => !index.submodules.includes(path));
+
+  useEffect(() => {
+    if (!metadata) return;
+    const watch = watchDirectory(metadata, () => setRefresh((value) => value + 1));
+    void watch.ready.catch(() => {});
+    return watch.stop;
+  }, [metadata]);
+
+  useEffect(() => {
+    if (!status || loading) return;
+    let live = true;
+    void api.gitIndexState(status.root).then((index) => {
+      if (live) setWriteIndex({ status, index });
+    }, () => {
+      if (live) setWriteIndex(undefined);
+    });
+    return () => { live = false; };
+  }, [status, loading]);
 
   function focusRow(id: string) {
     const options = [...(list.current?.querySelectorAll<HTMLButtonElement>("[data-change-id]") ?? [])];
@@ -136,18 +168,18 @@ export function GitChangesPane({ side, directory, active, fileTypes, statusColor
     return () => { live = false; };
   }, [root, workingKey, selectionKey, loading]);
 
-  const hunkKey = menu && single?.status === "M" && single.group !== "untracked" ? workingKey : "";
+  const hunkKey = canWrite && single?.status === "M" && single.group !== "untracked" ? workingKey : "";
   useEffect(() => {
-    if (!root || loading || !hunkKey) return;
+    if (!root || !index || !hunkKey) return;
     let live = true;
     const change = (JSON.parse(selectionKey) as GitWorkingChange[])[0];
-    void readGitPaneWriteReview({ root, action: "hunks", changes: [change] }).then(() => {
-      if (live) setHunkTarget({ key: hunkKey, eligible: true });
+    void api.gitHunkPlan(root, index.snapshot, change).then((plan) => {
+      if (live) setHunkTarget({ key: hunkKey, eligible: !!plan });
     }, () => {
       if (live) setHunkTarget({ key: hunkKey, eligible: false });
     });
     return () => { live = false; };
-  }, [root, hunkKey, selectionKey, loading]);
+  }, [root, hunkKey, selectionKey, index]);
 
   function reload(focus = false) {
     setMenu(undefined);
@@ -278,11 +310,31 @@ export function GitChangesPane({ side, directory, active, fileTypes, statusColor
   }
 
   const fileActions = gitChangeFileCommands.filter((command) => availableFileAction(command, selection.length, workingFiles));
-  const canStage = selection.length > 0 && selection.every(({ group }) => group !== "staged");
-  const canUnstage = selection.length > 0 && selection.every(({ group }) => group === "staged");
+  const canStage = selection.every(({ group }) => group !== "staged");
+  const canUnstage = selection.every(({ group }) => group === "staged");
   const canDiscard = single?.group === "unstaged" && !["R", "C", "U"].includes(single.status);
-  const menuTarget = selection.length > 1 ? t("{0} selected items", selection.length) : single ? gitChangePath(single) : "";
-  const useMenu = (run: () => void) => { closeMenu(true); run(); };
+  const selectionCount = selection.length > 1 ? t("{0} selected items", selection.length) : "";
+  const menuTarget = selectionCount || (single ? gitChangePath(single) : "");
+  const actions: ChangeAction[] = [];
+  if (single) {
+    actions.push({ label: t("Show diff"), Icon: FileDiff, bindings: shortcuts.gitChangesDiff, run: () => inspect("diff", single) });
+    if (status?.head && single.group !== "untracked") {
+      actions.push({ label: t("Compare with HEAD"), Icon: FileDiff, run: () => inspect("compare", single) },
+        { label: t("Show history"), Icon: History, run: () => inspect("history", single) });
+    }
+  }
+  if (canWrite) {
+    if (canStage) actions.push({ label: t(single ? "Stage" : "Stage selected files…"), Icon: ArrowDownToLine,
+      run: () => void reviewWrite("stage") });
+    if (canUnstage) actions.push({ label: t(single ? "Unstage" : "Unstage selected files…"), Icon: ArrowUpFromLine,
+      run: () => void reviewWrite("unstage") });
+    if (single && hunkTarget?.key === hunkKey && hunkTarget.eligible) {
+      actions.push({ label: t(single.group === "staged" ? "Unstage hunk…" : "Stage hunk…"), Icon: Scissors,
+        run: () => void reviewWrite("hunks") });
+    }
+    if (canDiscard) actions.push({ label: t("Discard…"), Icon: Trash2, run: () => void reviewWrite("discard"), destructive: true });
+  }
+  function useMenu(run: () => void) { closeMenu(true); run(); }
 
   return <section className={"pane git-pane git-pane-" + side + " git-changes-pane" + (active ? " active" : "")}
     aria-label={t("Git Changes")} data-pane-side={side} data-help-topic="gitView" onFocus={onFocus} onKeyDown={handleKeys}>
@@ -317,6 +369,9 @@ export function GitChangesPane({ side, directory, active, fileTypes, statusColor
             aria-selected={markedRows.length ? isMarked : isCurrent} tabIndex={isCurrent ? 0 : -1}
             data-change-id={id} data-current={isCurrent} data-marked={isMarked || undefined}
             onFocus={() => setSelected(id)} onClick={(event) => selectRow(event, id)}
+            onDoubleClick={(event) => {
+              if (!event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) inspect("diff", change);
+            }}
             onMouseDown={(event) => { if (event.button === 2 || event.ctrlKey && /Mac/i.test(navigator.userAgent)) event.preventDefault(); }}
             onContextMenu={(event) => {
               event.preventDefault();
@@ -329,31 +384,23 @@ export function GitChangesPane({ side, directory, active, fileTypes, statusColor
         })}
       </div>)}
     </div>
+    {active && actionbar && createPortal(actions.map(({ label, Icon, bindings, run, destructive }) =>
+      <Button key={label} type="button" className={destructive ? "negative" : undefined}
+        disabled={busy} shortcut={bindings && showShortcuts(bindings)} aria-keyshortcuts={bindings?.join(" ") || undefined}
+        onClick={() => { focusRow(currentId); run(); }}>
+        {bindings?.[0] && <kbd aria-hidden="true">{showShortcut(bindings[0])}</kbd>}
+        {showActionIcons && <Icon aria-hidden="true" />}<span>{label}</span>
+      </Button>), actionbar)}
     {menu && !busy && <FileContextMenu x={menu.x} y={menu.y}
       label={t("Git actions for {0}", menuTarget)} helpTopic="gitView" className="git-pane-actions-menu"
       onClose={() => closeMenu()} onReturn={() => focusRow(menu.row)}>
-      {menuTarget && <div className="process-menu-heading" role="presentation"><strong>{menuTarget}</strong></div>}
-      {single && <>
-        <MenuAction label={t("Show diff")} icon={<FileDiff />} shortcut={showShortcut(shortcuts.gitChangesDiff[0])}
-          run={() => useMenu(() => inspect("diff", single))} />
-        {status?.head && single.group !== "untracked" && <>
-          <MenuAction label={t("Compare with HEAD")} icon={<FileDiff />} run={() => useMenu(() => inspect("compare", single))} />
-          <MenuAction label={t("Show history")} icon={<History />} run={() => useMenu(() => inspect("history", single))} />
-        </>}
-      </>}
-      {canStage && <MenuAction label={t(single ? "Stage" : "Stage selected files…")} icon={<ArrowDownToLine />}
-        run={() => useMenu(() => { void reviewWrite("stage"); })} />}
-      {canUnstage && <MenuAction label={t(single ? "Unstage" : "Unstage selected files…")} icon={<ArrowUpFromLine />}
-        run={() => useMenu(() => { void reviewWrite("unstage"); })} />}
-      {single && hunkTarget?.key === hunkKey && hunkTarget.eligible && <MenuAction
-        label={t(single.group === "staged" ? "Unstage hunk…" : "Stage hunk…")} icon={<Scissors />}
-        run={() => useMenu(() => { void reviewWrite("hunks"); })} />}
-      {canDiscard && <MenuAction label={t("Discard…")} icon={<Trash2 />} destructive run={() => useMenu(() => { void reviewWrite("discard"); })} />}
+      {selectionCount && <div className="process-menu-heading" role="presentation"><strong>{selectionCount}</strong></div>}
+      {actions.map((action) => <MenuAction key={action.label} {...action} run={() => useMenu(action.run)} />)}
       {!!fileActions.length && <FileContextSubmenu label={t("File actions")}>
         {fileActions.map((command) => {
           const { Icon, label } = commands[command];
           const displayLabel = t(label) + (!single && command !== "copyClipboard" ? "…" : "");
-          return <MenuAction key={command} label={displayLabel} icon={<Icon />} shortcut={showShortcut(shortcuts[command][0])}
+          return <MenuAction key={command} label={displayLabel} Icon={Icon} bindings={shortcuts[command]}
             destructive={command === "recycle" || command === "delete"} run={() => useMenu(() => { void fileAction(command); })} />;
         })}
       </FileContextSubmenu>}

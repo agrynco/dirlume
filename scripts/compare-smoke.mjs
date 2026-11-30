@@ -10,6 +10,7 @@ export async function testCompareWorker(page, sameLeft, sameRight) {
       Array.from({ length: 5500 }, (_, index) => `${prefix} ${index}\n`).join(""));
     await writeFile(join(directory, "line-limit.txt"), "line\n".repeat(20_001));
     await writeFile(join(directory, "spaces.txt"), prefix === "before" ? " alpha\nbeta\n" : "alpha\nbeta\n");
+    await writeFile(join(directory, "syntax.ts"), `const changed = "${prefix}";\nconst unchanged = 23;\n`);
   }
 
   let window, dialog, busy, whitespace, tooDifferent;
@@ -59,6 +60,20 @@ export async function testCompareWorker(page, sameLeft, sameRight) {
   await hideComparisonOptions(dialog);
   await next.click();
   await dialog.getByText("1 / 1", { exact: true }).waitFor();
+  assert.equal(await dialog.locator(".diff-text [class^=syntax-]").count(), 0);
   await closeToolWindow(window);
-  console.log("Verified comparison responsiveness, stale-result cleanup, limits, and whitespace navigation.");
+
+  await compare("syntax.ts");
+  const differences = dialog.getByLabel("File differences", { exact: true });
+  const layout = dialog.getByLabel("Layout", { exact: true });
+  for (const mode of ["side-by-side", "unified"]) {
+    await showComparisonOptions(dialog);
+    await layout.selectOption(mode);
+    await hideComparisonOptions(dialog);
+    await differences.locator(".diff-text .syntax-keyword").first().waitFor();
+    await differences.locator(".diff-text .syntax-number").first().waitFor();
+    await differences.locator(".diff-text mark .syntax-string").first().waitFor();
+  }
+  await closeToolWindow(window);
+  console.log("Verified comparison responsiveness, limits, whitespace navigation, and syntax in both layouts.");
 }

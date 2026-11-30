@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { api, type GitChangeGroup, type GitFileContent, type GitFileHistoryPage, type GitPaneFileDiff, type GitPaneSource, type GitTextVersions } from "./api";
+import { api, type GitChangeGroup, type GitFileContent, type GitFileHistoryPage, type GitPaneFileDiff, type GitPaneSource, type GitTextVersions, type NamedFile } from "./api";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import { DialogDisclosure } from "./DialogActions";
@@ -33,12 +33,17 @@ function ContentHeading({ label, path, content }: { label: string; path?: string
   </div>;
 }
 
-function Comparison({ versions, leftLabel, rightLabel, leftPath, rightPath, shortcuts, toolbarExtra }: {
-  versions: GitTextVersions; leftLabel: string; rightLabel: string; leftPath?: string; rightPath?: string;
-  shortcuts: ComparisonShortcuts; toolbarExtra?: ReactNode;
+function comparisonFile(root: string, path: string): NamedFile {
+  const slash = path.lastIndexOf("/");
+  return { name: path.slice(slash + 1), place: { kind: "local", parent: null, path: slash < 0 ? root : root + "/" + path.slice(0, slash) } };
+}
+
+function Comparison({ versions, root, leftLabel, rightLabel, leftPath, rightPath, showPaths = true, shortcuts, toolbarExtra }: {
+  versions: GitTextVersions; root: string; leftLabel: string; rightLabel: string; leftPath: string; rightPath: string;
+  showPaths?: boolean; shortcuts: ComparisonShortcuts; toolbarExtra?: ReactNode;
 }) {
-  const left = <ContentHeading label={leftLabel} path={leftPath} content={versions.left} />;
-  const right = <ContentHeading label={rightLabel} path={rightPath} content={versions.right} />;
+  const left = <ContentHeading label={leftLabel} path={showPaths ? leftPath : undefined} content={versions.left} />;
+  const right = <ContentHeading label={rightLabel} path={showPaths ? rightPath : undefined} content={versions.right} />;
   const isText = (item: GitFileContent) => item.state === "available" || item.state === "missing";
   if (!isText(versions.left) || !isText(versions.right)) return <>
     {toolbarExtra && <div className="comparison-toolbar">{toolbarExtra}</div>}
@@ -46,8 +51,8 @@ function Comparison({ versions, leftLabel, rightLabel, leftPath, rightPath, shor
   </>;
   return <ReadOnlyFileComparison {...shortcuts} toolbarExtra={toolbarExtra}
     markIdentical={versions.left.state === "available" && versions.right.state === "available"}
-    left={{ text: versions.left.state === "available" ? versions.left.text : "", heading: left }}
-    right={{ text: versions.right.state === "available" ? versions.right.text : "", heading: right }} />;
+    left={{ text: versions.left.state === "available" ? versions.left.text : "", heading: left, file: comparisonFile(root, leftPath) }}
+    right={{ text: versions.right.state === "available" ? versions.right.text : "", heading: right, file: comparisonFile(root, rightPath) }} />;
 }
 
 export function GitPaneInspection({ target, shortcuts, onClose }: { shortcuts: ComparisonShortcuts } &
@@ -96,8 +101,8 @@ export function GitPaneInspection({ target, shortcuts, onClose }: { shortcuts: C
     </DialogDisclosure>
   </> : undefined;
   const diffComparison = diff?.versions && <div className="git-working-comparison-result">
-    <Comparison key={standalone ? undefined : diff.change.group} versions={diff.versions} shortcuts={shortcuts} toolbarExtra={toolbar}
-      leftPath={standalone ? undefined : (diff.change.previousPath ?? path)} rightPath={standalone ? undefined : path}
+    <Comparison key={standalone ? undefined : diff.change.group} versions={diff.versions} root={root} shortcuts={shortcuts} toolbarExtra={toolbar}
+      leftPath={diff.change.previousPath ?? path} rightPath={path} showPaths={!standalone}
       leftLabel={diff.change.group === "staged" && head ? "HEAD" : diff.change.group === "unstaged" ? "Index" : "Empty tree"}
       rightLabel={diff.change.group === "staged" ? "Index" : "Working file"} />
   </div>;
@@ -124,7 +129,7 @@ export function GitPaneInspection({ target, shortcuts, onClose }: { shortcuts: C
           {diffComparison || unavailable}
         </>}
         {versions && <div className="git-working-comparison-result">
-          <Comparison versions={versions} shortcuts={shortcuts} leftPath={previousPath ?? path} rightPath={path}
+          <Comparison versions={versions} root={root} shortcuts={shortcuts} leftPath={previousPath ?? path} rightPath={path}
             leftLabel="HEAD" rightLabel="Working file" />
         </div>}
         {history && (history.commits.length ? <>

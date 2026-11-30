@@ -5,7 +5,7 @@ import { ArrowLeft, ChevronDown, ChevronRight, File, Folder, HardDrive, LoaderCi
 import { AddressBreadcrumbs } from "./AddressField";
 import { Button } from "./Button";
 import { api, describeError, smbHost, watchDirectory, windowsClient } from "./api";
-import { FileContextMenu } from "./FileContextMenu";
+import { ContextMenuAction, FileContextMenu } from "./FileContextMenu";
 import { errorText, locale, t } from "./i18n";
 import { formatSize, type Side } from "./panes";
 import { bindingMatches, eventShortcut, type Bindings, type PanelLayout, type SpaceAnalyzerView } from "./preferences";
@@ -617,10 +617,10 @@ export default function SpaceAnalyzer({ ref, side, place, currentFolder, navigat
     {menu && <FileContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} onReturn={returnFromMenu}>
       {menu.kind === "chart" && <Button role="menuitem" onClick={() => runMenuAction("reveal")}>{t("Show in other pane")}</Button>}
       {place.kind === "local" && operationsAvailable && <>
-        <Button role="menuitem" onClick={() => runMenuAction("copy")}>{t("Copy")}</Button>
-        <Button role="menuitem" onClick={() => runMenuAction("move")}>{t("Rename or move")}</Button>
-        {!smbHost(place) && <Button role="menuitem" onClick={() => runMenuAction("recycle")}>{t("Move to Trash")}</Button>}
-        <Button role="menuitem" onClick={() => runMenuAction("delete")}>{t("Delete permanently")}</Button>
+        <ContextMenuAction bindings={shortcuts.copy} onClick={() => runMenuAction("copy")}>{t("Copy")}</ContextMenuAction>
+        <ContextMenuAction bindings={shortcuts.move} onClick={() => runMenuAction("move")}>{t("Rename or move")}</ContextMenuAction>
+        {!smbHost(place) && <ContextMenuAction bindings={shortcuts.recycle} onClick={() => runMenuAction("recycle")}>{t("Move to Trash")}</ContextMenuAction>}
+        <ContextMenuAction bindings={shortcuts.delete} onClick={() => runMenuAction("delete")}>{t("Delete permanently")}</ContextMenuAction>
       </>}
     </FileContextMenu>}
     {prompt}
