@@ -101,6 +101,7 @@ export const commands = {
   gitView: { label: "Git View", key: "Ctrl+Shift+G" },
   gitChanges: { label: "Git Changes", key: "Ctrl+K" },
   gitChangesDiff: { label: "Show diff in Git Changes", key: "Ctrl+D" },
+  gitCloseDiff: { label: "Close Diff", key: "Escape" },
   gitContextMenu: { label: "Open Git context menu", key: "Shift+F10" },
   environmentVariables: { label: "Environment variables", key: "" },
   analyzeSpace: { label: "Analyze space", key: "Ctrl+Shift+D" },
@@ -257,6 +258,7 @@ export function commandScope(command: Command) {
   if (command === "processContextMenu") return "processPane";
   if (command === "fileContextMenu") return "filePane";
   if (command === "gitContextMenu" || command === "gitChangesDiff") return "gitPane";
+  if (command === "gitCloseDiff") return "gitDiffWindow";
   if (command.endsWith("Sources")) return "sources";
   if (command === "addNetBoxProfile" || command === "editNetBoxProfile") return "netbox";
   if (command === "netboxPreviousPage" || command === "netboxNextPage") return "netboxEditor";
@@ -290,6 +292,7 @@ export function shortcutScopesOverlap(left: Command, right: Command) {
   if ((leftScope === "image" || rightScope === "image") &&
       commands.some((command) => ["viewAsHex", "closeText", "cancelText", "switchDocumentMode", "nextDocument", "previousDocument", "settings"].includes(command))) return true;
   if (commands.includes("swap") && (leftScope === "compare" || rightScope === "compare")) return true;
+  if (commands.includes("gitCloseDiff") && (leftScope === "compare" || rightScope === "compare" || commands.includes("swap"))) return true;
   return (leftScope === "text" || rightScope === "text" || leftScope === "viewer" || rightScope === "viewer") &&
     (commands.includes("nextDocument") || commands.includes("previousDocument") || commands.includes("settings"));
 }
