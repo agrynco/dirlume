@@ -6,7 +6,7 @@ const browser = await chromium.launch({ channel: "chrome" });
 const alpha = { id: "alpha", name: "Computer A", online: true };
 const beta = { id: "beta", name: "Computer B", online: true };
 const remember = { id: "old", name: "Saved workstation", online: false };
-const empty = { attempt: null, notice: null, writable: false, discovering: true };
+const empty = { attempt: null, notice: null, writable: false, discovering: true, discoveryEnabled: true };
 const states = new Map([
   ["options", { ...empty, available: [beta], paired: [remember] }],
   ["main", { ...empty, available: [alpha], paired: [] }],

@@ -200,6 +200,13 @@ async function testDirectComputerPairing(guest) {
     await guest.bringToFront();
     const options = await openOptionsWindow(guest);
     await options.getByRole("button", { name: "Computers", exact: true }).click();
+    for (const page of [guest, host.page]) {
+      const status = await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("lan_pairing_status"));
+      assert.equal(status.discoveryEnabled, false, "Discovery should require an explicit action on a fresh profile.");
+      assert.equal(status.discovering, false, "A fresh profile should have no active pairing listener.");
+    }
+    await options.getByRole("button", { name: "Find nearby computers", exact: true }).click();
+    await host.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("start_lan_pairing_discovery"));
     const nearby = options.getByRole("list", { name: "Nearby computers", exact: true });
     const guestName = await guest.evaluate(() => window.__TAURI_INTERNALS__.invoke("computer_name"));
     // A peer only accepts pairing requests from computers it has discovered.
