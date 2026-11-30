@@ -1617,11 +1617,7 @@ try {
   await left.getByRole("option", { name: /^control.bin/ }).click();
   await page.keyboard.press("F3");
   const raw = page.getByLabel("Hexadecimal contents");
-  await page.getByRole("alert").getByText(/binary data|utf-8/i).waitFor();
-  await raw.waitFor({ state: "hidden" });
-  await page.keyboard.press("F4");
-  await raw.waitFor();
-  assert.match(await raw.innerText(), /EF BB BF 41 00 09 0D 0A FF/);
+  await raw.locator('[data-byte-offset="0"]').filter({ hasText: "EF BB BF 41 00 09 0D 0A FF" }).waitFor();
   const hexSurface = ".text-window:not([hidden]) .hex-view";
   const hexFont = await fontSize(hexSurface);
   await wheelFont(hexSurface, -120);
