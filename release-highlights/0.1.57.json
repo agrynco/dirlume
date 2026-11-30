@@ -1,0 +1,6 @@
+{
+  "version": "0.1.57",
+  "highlights": [
+    "Open a folder from the keyboard and use the same shortcut again to return to its parent across file sources."
+  ]
+}

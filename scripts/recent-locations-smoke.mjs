@@ -45,6 +45,19 @@ async function chooseRecent(page, side, filter, viaMouse = false) {
   else await search.press("Enter");
 }
 
+async function verifyParentReturn(page, side, entry, destination, parent) {
+  const list = page.locator("#" + side + "-files");
+  await fileRow(page, side, entry).click();
+  await page.keyboard.press("Enter");
+  await waitPath(page, side, destination);
+  const parentRow = fileRow(page, side, "..");
+  assert.equal(await parentRow.getAttribute("data-current"), "true");
+  assert.equal(await list.getAttribute("aria-activedescendant"), await parentRow.getAttribute("id"));
+  assert.ok(await list.evaluate((node) => node === document.activeElement));
+  await page.keyboard.press("Enter");
+  await waitPath(page, side, parent);
+}
+
 async function checkRetiredLocations(page, local, downloads) {
   const path = "D:\\old-share";
   const label = "Old paired computer";
@@ -175,7 +188,8 @@ try {
       const localListing = (path) => ({
         path, parent: path === home ? null : path.slice(0, path.lastIndexOf(sep)),
         ...listing(path === home ? [folder("Local folder"), folder("Downloads folder"),
-          { ...folder("fixture.zip"), directory: false, size: 1 }] : []),
+          { ...folder("fixture.zip"), directory: false, size: 1 }] :
+          state.walkSmb && path === smb ? [folder("nested")] : []),
       });
       const network = (kind, id, address, segments = []) => ({
         id, address, origin: kind + "://fixture", segments, listing: nested(segments),
@@ -193,7 +207,12 @@ try {
               return nested(args.segments);
             case "connect_lan_group_peer":
               state.calls.push([command, args.peer, args.segments]);
-              return { ...network("https", 7001, "LAN host", args.segments), share: "lan-share" };
+              return { ...network("https", 7001, "LAN host", args.segments), share: "lan-share",
+                listing: state.walkSmb ? nested(args.segments.slice(1)) : nested(args.segments) };
+            case "list_lan_paired_peers":
+              return state.walkSmb ? [{ id: "paired:test", name: "LAN host", online: true }] : [];
+            case "list_lan_group_drives":
+              return [{ name: "Shared drive", kind: "fixed", available: 256, total: 512 }];
             case "file_icons": return args.items.map(() => null);
             case "ftp_profiles": return [{ id: "ftp-profile", label: "Saved FTP", host: "ftp.example", port: 21, hasSecret: true }];
             case "ssh_profiles": return [{ id: "ssh-profile", label: "Saved SFTP", host: "ssh.example", port: 22, hasSecret: true }];
@@ -212,8 +231,8 @@ try {
               assertCredential(args.credential);
               return { ...network("https", 9012, "Server fixture host", args.segments), share: "share-id" };
             case "list_ftp":
-            case "list_ssh":
-            case "list_server": return nested(args.segments);
+            case "list_ssh": return nested(args.segments);
+            case "list_server": return nested(state.walkSmb && args.id === 7001 ? args.segments.slice(1) : args.segments);
             case "connect_smb":
               state.calls.push([command, args.path, !!args.credentials]);
               return state.smbCredentials && !args.credentials ? { kind: "credentials_required" } :
@@ -398,6 +417,36 @@ try {
     await page.reload();
     await waitPath(page, "left", local);
     assert.deepEqual(await stored(page), []);
+    await page.setViewportSize({ width: 1180, height: 700 });
+    await page.evaluate(() => {
+      window.recentFixture.walkSmb = true;
+      localStorage.setItem("dirlume.remote-connections", JSON.stringify([
+        { kind: "server", id: "server-profile", label: "Saved Server", credential: "SECRET-invitation" },
+      ]));
+    });
+    for (const side of ["left", "right"]) {
+      await openSource(page, side, "Home");
+      await verifyParentReturn(page, side, "Local folder", local, home);
+      await verifyParentReturn(page, side, "fixture.zip", home + sep + "fixture.zip!/", home);
+      for (const profile of ["Saved FTP", "Saved SFTP"]) {
+        await openSource(page, side, "NetBox");
+        await fileRow(page, side, profile).dblclick();
+        await verifyParentReturn(page, side, "nested", "/nested", "/");
+      }
+      for (const source of ["Saved Server", "Shared drive"]) {
+        await button(filePane(page, side), "Locations for " + side + " pane").click();
+        await selectSourceRow(await openSourceSubmenu(sourcePicker(page, side), "Remote computers"), source);
+        const root = source === "Shared drive" ? "/Shared drive" : "/";
+        await verifyParentReturn(page, side, "nested", root === "/" ? "/nested" : root + "/nested", root);
+      }
+      if (windows) {
+        await openSource(page, side, "SMB");
+        await fileRow(page, side, "Saved SMB").dblclick();
+        await verifyParentReturn(page, side, "nested", smb + sep + "nested", smb);
+      }
+      await openSource(page, side, "Collections");
+      await verifyParentReturn(page, side, "Fixture collection", "Collections/Fixture collection", "Collections");
+    }
     if (windows) await checkRetiredLocations(page, local, downloads);
     await page.close();
     console.log("Verified shared Recent history, persistence, eviction, and provider reconnection for " + platform + ".");
