@@ -6,6 +6,6 @@
     "Git Changes uses file panel name colors, with per-status overrides and Git shortcuts under Options → Git.",
     "Select one or more Git Changes rows to review Git operations and use the usual file actions from the context menu.",
     "Collections align extensions at the same position as regular file panes.",
-    "Edit saved color schemes or create tuned copies through MCP."
+    "Find Options controls, edit saved color schemes, and create tuned copies through MCP."
   ]
 }

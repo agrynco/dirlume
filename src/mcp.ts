@@ -10,6 +10,7 @@ import type { Preferences } from "./preferences";
 import { findFiles } from "./SearchDialog";
 import { itemSource, nextTransferId } from "./TransferDialog";
 import { invalidateDirectories, rememberedDirectory } from "./netboxDirectories";
+import { searchSettings } from "./settingsSearch";
 
 export type McpAction = { id: string; tool: string; arguments: Record<string, unknown> };
 export type McpApproval = { id: string; action: "permanent" | "trash" | "terminate"; targets: string[] };
@@ -244,6 +245,7 @@ export async function executeMcp({ tool, arguments: args }: McpAction, context: 
       }
       return bookmark;
     }
+    case "search_settings": return { matches: searchSettings(string("query")) };
     case "list_appearance_schemes": return { builtIn: builtInThemes, custom: context.preferences.schemes };
     case "create_color_scheme": {
       const base = baseThemes.find((theme) => theme === args.base);
