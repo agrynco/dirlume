@@ -22,7 +22,11 @@ switch ($env:DIRLUME_TEST_DIFF_ACTION) {
     $transform = $element.GetCurrentPattern([System.Windows.Automation.TransformPattern]::Pattern)
     $bounds = $element.Current.BoundingRectangle
     $transform.Move($bounds.X + 14, $bounds.Y + 14)
-    $transform.Resize(600, 380)
+    $transform.Resize(624, 410)
+  }
+  "bounds" {
+    $bounds = $element.Current.BoundingRectangle
+    @{x=$bounds.X;y=$bounds.Y;width=$bounds.Width;height=$bounds.Height;state=[string]$window.Current.WindowVisualState} | ConvertTo-Json -Compress
   }
   "close" { $window.Close() }
 }
@@ -31,14 +35,15 @@ switch ($env:DIRLUME_TEST_DIFF_ACTION) {
 export async function testNativeGitDiffWindow(main, root, processId, navigate) {
   const repository = join(root, "diff-window-repo");
   const folder = "a-nested-folder-with-a-long-name-for-the-path-disclosure";
-  const file = "window-diff-example.txt";
+  const file = "window-diff-example.ts";
   const path = folder + "/" + file;
   const title = "Show diff · " + file;
   await mkdir(join(repository, folder), { recursive: true });
   const git = (...args) => execFileSync("git", ["-C", repository, "-c", "user.name=Dirlume Test",
     "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.autocrlf=false",
     ...args], { windowsHide: true });
-  const write = (text) => writeFile(join(repository, path), text + "\n");
+  const write = (text) => writeFile(join(repository, path),
+    `const changed = "${text}";\nconst unchanged = 23;\n`);
   git("init", "-q");
   await write("Committed line");
   git("add", "--", path);
@@ -75,6 +80,10 @@ export async function testNativeGitDiffWindow(main, root, processId, navigate) {
   const selector = tool.getByRole("combobox", { name: "Change to compare", exact: true });
   assert.equal(await selector.inputValue(), "unstaged");
   await containsLine(tool, "Working line");
+  const diffText = tool.getByLabel("File differences", { exact: true });
+  await diffText.locator(".diff-text .syntax-keyword").first().waitFor();
+  await diffText.locator(".diff-text mark .syntax-string").first().waitFor();
+  await diffText.locator(".diff-text .syntax-number").first().waitFor();
   const details = button(tool, "Details");
   await details.press("Enter");
   const paths = tool.getByRole("group", { name: "Details", exact: true });
@@ -91,6 +100,8 @@ export async function testNativeGitDiffWindow(main, root, processId, navigate) {
   await button(tool, "Options").click();
   await tool.getByRole("combobox", { name: "Layout", exact: true }).selectOption("unified");
   assert.equal(await tool.getByLabel("File differences", { exact: true }).getAttribute("data-layout"), "unified");
+  await diffText.locator(".diff-unified .syntax-keyword").first().waitFor();
+  await diffText.locator(".diff-unified mark .syntax-string").first().waitFor();
   await button(tool, "Options").press("Escape");
 
   await windowAction("minimize");
@@ -105,8 +116,9 @@ export async function testNativeGitDiffWindow(main, root, processId, navigate) {
     const rect = await control.boundingBox();
     assert.ok(rect && bounds && rect.x >= bounds.x && rect.x + rect.width <= bounds.x + bounds.width);
   }
+  const saved = JSON.parse(await windowAction("bounds"));
   await windowAction("maximize");
-  await windowAction("restore");
+  assert.equal(JSON.parse(await windowAction("bounds")).state, "Maximized");
   assert.equal(await selector.inputValue(), "staged");
   await closeToolWindow(tool, () => windowAction("close"));
   assert.equal(await other.getAttribute("data-current"), "true");
@@ -120,6 +132,13 @@ export async function testNativeGitDiffWindow(main, root, processId, navigate) {
   const action = menu.getByRole("menu", { name: "Git", exact: true }).getByRole("menuitem", { name: "Show diff", exact: true });
   const fileTool = await open(() => action.press("Enter"));
   await containsLine(fileTool, "Staged line");
+  assert.equal(JSON.parse(await windowAction("bounds")).state, "Maximized");
+  await windowAction("restore");
+  await fileTool.waitForFunction(() => innerWidth < 700);
+  const restored = JSON.parse(await windowAction("bounds"));
+  for (const key of ["x", "y", "width", "height"]) {
+    assert.ok(Math.abs(restored[key] - saved[key]) <= 2, `Restored ${key} (${restored[key]}) should match ${saved[key]}.`);
+  }
   await closeToolWindow(fileTool, () => windowAction("close"));
-  console.log("Verified native Git diff windows from both entry points, compact controls, keyboard paths, resizing, and independent pane selection.");
+  console.log("Verified native Git diff windows, syntax colors in both layouts, and restoration of maximized and normal bounds.");
 }

@@ -212,6 +212,7 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Could not read this comparison. Check both local revisions and retry.": ["Не вдалося порівняти ревізії. Перевірте обидві локальні ревізії та спробуйте знову.", "Не удалось сравнить ревизии. Проверьте обе локальные ревизии и повторите попытку."],
   "Could not read the commit graph. Retry or select a different branch.": ["Не вдалося зчитати граф комітів. Спробуйте знову або виберіть іншу гілку.", "Не удалось прочитать граф коммитов. Повторите попытку или выберите другую ветку."],
   "Git actions": ["Дії Git", "Действия Git"],
+  "Git Changes actions": ["Дії в панелі змін Git", "Действия в панели изменений Git"],
   "Open file context menu": ["Відкрити контекстне меню файлу", "Открыть контекстное меню файла"],
   "Open original location": ["Відкрити розташування оригіналу", "Открыть расположение оригинала"],
   "The original collection folder is unavailable.": ["Початкова папка колекції недоступна.", "Исходная папка коллекции недоступна."],

@@ -8,20 +8,13 @@ import { tags } from "@lezer/highlight";
 import type { NamedFile } from "./api";
 import { detectLanguage, languageChoices } from "./syntaxCatalog";
 import { sourceFolding } from "./syntaxFolding";
+import { syntaxPalette } from "./syntaxPalette";
 import { lineFingerprint, type LineBookmarkJump, type BookmarkResult } from "./fileBookmarks";
 import { bindingMatches, defaultTextTabWidth, eventShortcut, type Bindings } from "./preferences";
 
 type IndentationShortcuts = Pick<Bindings, "documentInsertTab" | "documentOutdent">;
 
-const palette = syntaxHighlighting(HighlightStyle.define([
-  { tag: [tags.comment, tags.docComment], class: "syntax-comment" },
-  { tag: [tags.keyword, tags.controlKeyword, tags.operatorKeyword, tags.definitionKeyword, tags.modifier], class: "syntax-keyword" },
-  { tag: [tags.string, tags.special(tags.string), tags.attributeValue, tags.regexp, tags.escape], class: "syntax-string" },
-  { tag: [tags.number, tags.bool, tags.null, tags.atom], class: "syntax-number" },
-  { tag: [tags.typeName, tags.className, tags.tagName, tags.heading], class: "syntax-type" },
-  { tag: [tags.propertyName, tags.attributeName, tags.function(tags.variableName), tags.standard(tags.variableName)], class: "syntax-property" },
-  { tag: tags.invalid, class: "syntax-invalid" },
-]));
+const palette = syntaxHighlighting(syntaxPalette);
 const externalEdit = Annotation.define<boolean>();
 export type SourceStatus = { line: number; column: number; canUndo: boolean; canRedo: boolean };
 export type SourceActions = {

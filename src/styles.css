@@ -1131,7 +1131,7 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .git-changes-pane button > .file-git-status { flex: none; min-inline-size: 2.5ch; }
 .git-pane-actions-menu, .git-pane-actions-menu .file-menu-submenu { width: min(20rem, calc(100vw - 12px)); }
 .git-pane-actions-menu button { text-align: start; white-space: normal; }
-.git-pane-actions-menu kbd { margin-inline-start: auto; white-space: nowrap; }
+.context-menu-shortcut { margin-inline-start: auto; max-inline-size: 46%; padding-inline-start: .65em; text-align: end; color: var(--muted); }
 .file-action-paths { max-block-size: 10rem; overflow: auto; overflow-wrap: anywhere; }
 .git-branch-group button small, .git-commit button small { font-family: var(--ui-font); opacity: .85; }
 .git-commit { border-bottom: 1px solid var(--line); }

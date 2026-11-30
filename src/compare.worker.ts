@@ -1,13 +1,18 @@
+import { Text } from "@codemirror/state";
+import { highlightTree } from "@lezer/highlight";
 import { diffChars, diffLines } from "diff";
+import type { NamedFile } from "./api";
+import { syntaxPalette } from "./syntaxPalette";
 import { normalized } from "./textFormat";
 
 export interface CompareRequest {
   left: string;
   right: string;
   whitespace: boolean;
+  files?: Partial<Record<"left" | "right", NamedFile>>;
 }
 
-export type DiffFragment = { text: string; changed: boolean };
+export type DiffFragment = { text: string; changed: boolean; syntax?: string };
 export type DiffLine = { number: number; text: string; fragments?: DiffFragment[] };
 export type DiffRow = { left: DiffLine | null; right: DiffLine | null };
 export type DiffRange = { start: number; length: number };
@@ -104,6 +109,61 @@ function compare(left: string, right: string, whitespace: boolean): DiffResult {
   return { blocks, groups };
 }
 
-self.onmessage = ({ data }: MessageEvent<CompareRequest>) => {
-  self.postMessage(compare(data.left, data.right, data.whitespace));
+type SyntaxSpan = { start: number; end: number; style: string };
+
+function colorFragments(line: DiffLine, syntax: SyntaxSpan[]) {
+  const fragments: DiffFragment[] = [];
+  let offset = 0;
+  let token = 0;
+  for (const { text, changed } of line.fragments ?? [{ text: line.text, changed: false }]) {
+    const start = offset;
+    const end = start + text.length;
+    while (offset < end) {
+      while (syntax[token] && syntax[token].end <= offset) token++;
+      const span = syntax[token];
+      const style = span && span.start <= offset ? span.style : undefined;
+      const next = Math.min(end, style ? span.end : span?.start ?? end);
+      fragments.push({ text: text.slice(offset - start, next - start), changed, syntax: style });
+      offset = next;
+    }
+  }
+  line.fragments = fragments;
+}
+
+async function highlightSyntax(blocks: DiffBlock[], side: "left" | "right", text: string, file?: NamedFile) {
+  if (!file || !text) return;
+  try {
+    const { detectLanguage } = await import("./syntaxCatalog");
+    const language = detectLanguage(file);
+    if (!language) return;
+    const support = await language.load();
+    const source = normalized(text);
+    const document = Text.of(source.split("\n"));
+    const syntax: SyntaxSpan[][] = [];
+    highlightTree(support.language.parser.parse(source), syntaxPalette, (from, to, style) => {
+      let line = document.lineAt(from);
+      while (line.from < to) {
+        const start = Math.max(0, from - line.from);
+        const end = Math.min(line.length, to - line.from);
+        if (end > start) (syntax[line.number] ??= []).push({ start, end, style });
+        if (line.to >= to || line.number === document.lines) break;
+        line = document.line(line.number + 1);
+      }
+    });
+    for (const block of blocks) for (const row of block.rows) {
+      const line = row[side];
+      if (line && syntax[line.number]) colorFragments(line, syntax[line.number]);
+    }
+  } catch {
+    // A language parser can be unavailable. The comparison still uses plain text.
+  }
+}
+
+self.onmessage = async ({ data }: MessageEvent<CompareRequest>) => {
+  const result = compare(data.left, data.right, data.whitespace);
+  if ("blocks" in result) await Promise.all([
+    highlightSyntax(result.blocks, "left", data.left, data.files?.left),
+    highlightSyntax(result.blocks, "right", data.right, data.files?.right),
+  ]);
+  self.postMessage(result);
 };

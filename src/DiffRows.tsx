@@ -3,8 +3,9 @@ import type { DiffBlock, DiffLine } from "./compare.worker";
 
 function DiffText({ line }: { line: DiffLine | null }) {
   if (!line?.text) return " ";
-  return line.fragments ? line.fragments.map(({ text, changed }, index) =>
-    changed ? <mark key={index}>{text}</mark> : text) : line.text;
+  return line.fragments ? line.fragments.map(({ text, changed, syntax }, index) =>
+    changed ? <mark key={index}>{syntax ? <span className={syntax}>{text}</span> : text}</mark> :
+      syntax ? <span className={syntax} key={index}>{text}</span> : text) : line.text;
 }
 
 function ChangeConnector({ block, ratio }: { block: DiffBlock; ratio: number }) {
