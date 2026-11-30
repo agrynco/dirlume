@@ -9,17 +9,18 @@ import { HistoryField } from "./HistoryField";
 import { SettingsPreview } from "./SettingsPreview";
 import { SettingsArchiveDialog, type SettingsArchiveAction } from "./SettingsArchiveDialog";
 import { parseSettingsArchive } from "./settingsArchive";
-import { builtInThemes, colorGroups, colorKeysForSurface, colorLabels, fontGroups, maxSchemeNameLength, mermaidColors, viewerColors, type Surface } from "./appearance";
-import { MenuAlignmentSetting, menuAlignmentTerms } from "./MenuAlignmentSetting";
-import { matchesSettings, SettingSearchLabel, SettingsSearchTerms } from "./SettingSearchLabel";
+import { colorGroups, maxSchemeNameLength } from "./appearance";
+import { MenuAlignmentSetting } from "./MenuAlignmentSetting";
+import { SettingSearchLabel, SettingsSearchTerms } from "./SettingSearchLabel";
+import { hasShortcutSettings, matchesSettingsPage, matchesShortcutSetting, settingsSearchTerms, shortcutSettingAvailable } from "./settingsSearch";
 import { api, describeError, windowsClient } from "./api";
 import {
   actionButtonWidths, assignShortcut, commandLabel, commandNames, commands, defaultBindings, captureShortcut, commandPanelMode, folderGroupCommand, maxTerminalResizeRows,
   panelLayouts, shortcutBindings, shortcutConflicts, showShortcut, wheelBindings, type ActionButtonWidth, type Bindings, type Command,
   type PanelLayout, type Preferences,
 } from "./preferences";
-import { viewFontKeys, viewFonts } from "./viewFonts";
-import { featureOptions, isFeaturePage, optionSurfaces, type FeaturePage } from "./featureOptions";
+import { viewFontKeys } from "./viewFonts";
+import { featureOptions, isFeaturePage, type FeaturePage } from "./featureOptions";
 import { ComputersSettings } from "./ComputersSettings";
 import { ProfileSettings } from "./ProfileSettings";
 import { builtInProfiles } from "./settingsProfiles";
@@ -28,28 +29,23 @@ import { errorText, languages, locale, readLanguage, t } from "./i18n";
 import { localPickDate, pickLabel, readPickHistory, savePickHistory, type AppearancePick, type PickHistoryEntry } from "./appearancePick";
 
 import { SortGroupsSettings } from "./FileSortMenu";
-import { PanelModeSettings, panelModeSettingsLabels } from "./PanelModeSettings";
+import { GitStatusSettings } from "./GitStatusSettings";
+import { PanelModeSettings } from "./PanelModeSettings";
 import { defaultPanelModes, isPanelMode, panelModeIds, panelModeName, panelModeNames, validPanelMode, type PanelModeId } from "./panelModes";
 
-type Page = AppearanceSection | FeaturePage | PanelModeId | "sortGroups" | "viewFonts" | "general" | "shortcuts" | "computers" | "profiles";
+type Page = AppearanceSection | FeaturePage | PanelModeId | "sortGroups" | "viewFonts" | "general" | "shortcuts" |
+  "gitColors" | "gitShortcuts" | "computers" | "profiles";
 type OptionsLocation = { page: Page; query: string; expanded: boolean; scrollTop: number };
 type ShortcutCapture = { command: Command; replacing?: string };
 type ShortcutSchemeDialog = { kind: "new" | "rename"; name: string } | { kind: "delete" };
 const optionsLocationKey = "dirlume.options-location";
 const profileShortcutOption = ":profile";
 const featurePages = Object.keys(featureOptions) as FeaturePage[];
-const surfaceTerms = (surfaces: readonly Surface[]) => surfaces.flatMap((surface) =>
-  [fontGroups[surface].label, "Font family", "Font size", ...colorKeysForSurface(surface).map((color) => colorLabels[color])]);
+const isGitPage = (page: Page) => page === "gitColors" || page === "gitShortcuts";
 const appearancePages = [
-  ...Object.entries(colorGroups).map(([id, group]) => ({
-    id: id as AppearanceSection, label: group.label,
-    terms: [...Object.values(group.colors), ...(id === "text" ? surfaceTerms(optionSurfaces.text) : []),
-      ...(id === "files" ? ["File extension groups", "Filename color", "Font family", "Add extension"] : []),
-      ...(id === "dialogs" ? [fontGroups.dialog.label, fontGroups.options.label, "font family size"] : [])],
-  })),
-  { id: "fonts" as const, label: "Fonts", terms: [fontGroups.ui.label, fontGroups.panel.label,
-    fontGroups.dialog.label, fontGroups.options.label, fontGroups.mono.label, "family size installed"] },
-  { id: "viewFonts" as const, label: "View font sizes", terms: [...Object.values(viewFonts).map(({ label }) => label), "zoom wheel"] },
+  ...Object.entries(colorGroups).map(([id, group]) => ({ id: id as AppearanceSection, label: group.label })),
+  { id: "fonts" as const, label: "Fonts" },
+  { id: "viewFonts" as const, label: "View font sizes" },
 ];
 
 function optionsHelpTopic(page: Page): HelpTopic {
@@ -57,6 +53,7 @@ function optionsHelpTopic(page: Page): HelpTopic {
   if (page === "files") return "fileTypes";
   if (page === "text") return "textTools";
   if (page === "computers") return "remote";
+  if (page === "gitColors" || page === "gitShortcuts") return "gitView";
   return page;
 }
 
@@ -65,7 +62,7 @@ function readOptionsLocation(): OptionsLocation {
   try {
     const saved = JSON.parse(localStorage.getItem(optionsLocationKey) ?? "null") as Partial<OptionsLocation> | null;
     const page = saved?.page;
-    if (!page || (page !== "general" && page !== "computers" && page !== "profiles" && page !== "shortcuts" && page !== "sortGroups" && !isFeaturePage(page) &&
+    if (!page || (page !== "general" && page !== "computers" && page !== "profiles" && page !== "shortcuts" && page !== "sortGroups" && !isGitPage(page) && !isFeaturePage(page) &&
         !isPanelMode(page) && !appearancePages.some(({ id }) => id === page))) return defaults;
     const scrollTop = saved.scrollTop;
     return {
@@ -93,6 +90,7 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
   const [query, setQuery] = useState(initialLocation.query);
   const [expanded, setExpanded] = useState(initialLocation.expanded);
   const [modesExpanded, setModesExpanded] = useState(isPanelMode(initialLocation.page));
+  const [gitExpanded, setGitExpanded] = useState(isGitPage(initialLocation.page));
   const pageBody = useRef<HTMLDivElement>(null);
   const schemeSelect = useRef<HTMLSelectElement>(null);
   const [preferences, onChange] = useState(saved);
@@ -125,51 +123,35 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
   const activeScheme = profileBindings ? undefined : shortcutSchemes.find(({ id }) => id === activeShortcutScheme);
   const shortcuts = shortcutBindings(preferences);
   const hasChanges = JSON.stringify(preferences) !== JSON.stringify(saved);
-  const searching = Boolean(query.trim());
-  const terms = searching ? query.trim().toLocaleLowerCase().split(/\s+/) : [];
-  const matches = (...labels: string[]) => matchesSettings(terms, labels);
-  const showGeneral = matches("General", "Language", ...Object.values(languages), "Main menu position", ...menuAlignmentTerms, "Version");
-  const showComputers = matches("Computers", "Paired computers", "Forget computer", "This computer",
-    "Remote connection", "Dirlume LAN", "Dirlume server", "Pair nearby computers", "Group code");
-  const showProfiles = matches("Profiles", "Current profile", "Save current setup as profile", "Duplicate profile",
-    ...[...builtInProfiles, ...preferences.settingsProfiles].map(({ name }) => name));
-  const featureMatches = featurePages.filter((feature) => {
-    const { label, font, views } = featureOptions[feature];
-    const terms = feature === "filePanels" ? [
-      "Show hidden files", "Panel layout", "Action button width", "Hide action button icons",
-      ...Object.values(panelLayouts), ...Object.values(actionButtonWidths), ...Object.values(colorGroups.panels.colors),
-    ] :
-      feature === "viewer" ? ["Reading area", "Max width (px)", "Maximum content width (px)", "Full width", "Mermaid diagrams",
-        "Default diagram scale (%)", "Markdown reading width", "Markdown max width (px)", "Use shared width", "Custom width",
-        ...Object.values(viewerColors), ...Object.values(mermaidColors)] :
-      feature === "terminal" ? ["Resize step (rows)", "Paste on right-click", ...(windowsClient ? ["Automatically refresh environment variables"] : [])] : [];
-    return matches(label, fontGroups[font].label, "Font family", "Installed fonts", "Size (px)", "font size",
-      ...(feature === "viewer" || feature === "editor" ? ["Tab width"] : []),
-      ...(views.length ? ["zoom", "wheel"] : []), ...views.map((view) => viewFonts[view].label), ...terms,
-      ...surfaceTerms(feature === "filePanels" ? [] : optionSurfaces[feature]));
-  });
-  const appearanceMatches = appearancePages.filter(({ id, label, terms }) => matches("Appearance", label, ...terms,
-    ...(id === "window" ? ["Color scheme", "Keep current fonts", "New scheme", "Scheme name", "Base theme", "Delete scheme",
-      "Manage custom color schemes", "Scheme to manage", ...preferences.schemes.map(({ name }) => name),
-      "Favorite light scheme", "Favorite dark scheme", "Show color scheme switcher in the title bar", "Show status bar",
-      "Main menu alignment", "Always show the main menu", ...menuAlignmentTerms, ...Object.values(builtInThemes)] : [])));
-  const modesMatch = panelModeIds.filter((id) => matches("Panel modes", panelModeNames[id],
-    panelModeName(id, preferences.panelModes), ...panelModeSettingsLabels));
-  const showSortGroups = matches("Sort groups", "Use sort groups", "Filename mask", "Before unmatched items", "After unmatched items");
+  const terms = settingsSearchTerms(query);
+  const searching = terms.length > 0;
+  const showGeneral = matchesSettingsPage("general", terms);
+  const showComputers = matchesSettingsPage("computers", terms);
+  const showProfiles = matchesSettingsPage("profiles", terms, ...[...builtInProfiles, ...preferences.settingsProfiles].map(({ name }) => name));
+  const featureMatches = featurePages.filter((id) => matchesSettingsPage(id, terms));
+  const appearanceMatches = appearancePages.filter(({ id }) => matchesSettingsPage(id, terms,
+    ...(id === "window" ? preferences.schemes.map(({ name }) => name) : [])));
+  const modesMatch = panelModeIds.filter((id) => matchesSettingsPage(id, terms, panelModeName(id, preferences.panelModes)));
+  const showSortGroups = matchesSettingsPage("sortGroups", terms);
   const invalidSettings = preferences.sortSettings.groups.some(({ mask }) => !mask.trim());
   const modePage = isPanelMode(page) ? page : undefined;
   const invalidModes = panelModeIds.filter((id) => !validPanelMode(preferences.panelModes[id]));
-  const allShortcuts = matches("Keyboard shortcuts", "keymap bindings", "Shortcut scheme");
-  const visibleCommands = commandNames.filter((command) =>
-    (windowsClient || !/^drive[A-Z]Sources$/.test(command)) &&
-    (allShortcuts || matches(commands[command].label, commandLabel(command), ...shortcuts[command], ...shortcuts[command].map(showShortcut))));
+  const allShortcuts = hasShortcutSettings(terms, false);
+  const allGitShortcuts = hasShortcutSettings(terms, true);
+  const visibleCommands = commandNames.filter((command) => !command.startsWith("git") &&
+    shortcutSettingAvailable(command) && (allShortcuts || matchesShortcutSetting(terms, command, shortcuts[command])));
+  const visibleGitCommands = commandNames.filter((command) => command.startsWith("git") &&
+    (allGitShortcuts || matchesShortcutSetting(terms, command, shortcuts[command])));
   const showShortcuts = allShortcuts || visibleCommands.length > 0;
+  const showGitShortcuts = allGitShortcuts || visibleGitCommands.length > 0;
+  const showGitColors = matchesSettingsPage("gitColors", terms);
+  const gitPage = isGitPage(page);
   const feature = isFeaturePage(page) ? featureOptions[page] : undefined;
   const isAppearance = !feature && page !== "sortGroups" && !isPanelMode(page) &&
-    page !== "general" && page !== "computers" && page !== "profiles" && page !== "shortcuts";
+    page !== "general" && page !== "computers" && page !== "profiles" && page !== "shortcuts" && !gitPage;
   const title = feature?.label ?? (isAppearance ? appearancePages.find(({ id }) => id === page)?.label :
     page === "computers" ? "Computers" : page === "profiles" ? "Profiles" : page === "general" ? "General" :
-      page === "sortGroups" ? "Sort groups" : "Keyboard shortcuts");
+      page === "sortGroups" ? "Sort groups" : page === "gitColors" ? "Status colors" : "Keyboard shortcuts");
 
   useLayoutEffect(() => {
     if (pageBody.current) pageBody.current.scrollTop = initialLocation.scrollTop;
@@ -204,6 +186,7 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
     if ((next !== page || selection) && pageBody.current) pageBody.current.scrollTop = 0;
     setSelection(null);
     setPage(next);
+    if (isGitPage(next)) setGitExpanded(true);
     setCapture(null);
     setConflict(null);
   }
@@ -416,6 +399,8 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
                 if (showGeneral) select("general");
                 else if (showProfiles) select("profiles");
                 else if (showComputers) select("computers");
+                else if (showGitColors) select("gitColors");
+                else if (showGitShortcuts && !allShortcuts) select("gitShortcuts");
                 else if (featureMatches.length) select(featureMatches[0]);
                 else if (modesMatch.length) select(modesMatch[0]);
                 else if (showSortGroups) select("sortGroups");
@@ -431,6 +416,21 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
             {showGeneral && <Button type="button" data-help-topic="general" aria-pressed={!selection && page === "general"} onClick={() => select("general")}>{t("General")}</Button>}
             {showProfiles && <Button type="button" data-help-topic="profiles" aria-pressed={!selection && page === "profiles"} onClick={() => select("profiles")}>{t("Profiles")}</Button>}
             {showComputers && <Button type="button" data-help-topic="remote" aria-pressed={!selection && page === "computers"} onClick={() => select("computers")}>{t("Computers")}</Button>}
+            {(showGitColors || showGitShortcuts) && <>
+              <Button type="button" data-help-topic="gitView" aria-expanded={gitExpanded || searching} aria-controls="options-git-pages"
+                onClick={() => {
+                  if (!gitPage || selection) select(showGitColors ? "gitColors" : "gitShortcuts");
+                  else setGitExpanded(!gitExpanded);
+                }}>
+                {gitExpanded || searching ? <ChevronDown /> : <ChevronRight />} Git
+              </Button>
+              <div id="options-git-pages" className="settings-tree-branch" hidden={!gitExpanded && !searching}>
+                {showGitColors && <Button type="button" data-help-topic="gitView" aria-pressed={!selection && page === "gitColors"}
+                  onClick={() => select("gitColors")}>{t("Status colors")}</Button>}
+                {showGitShortcuts && <Button type="button" data-help-topic="gitView" aria-pressed={!selection && page === "gitShortcuts"}
+                  aria-label={t("Git keyboard shortcuts")} onClick={() => select("gitShortcuts")}>{t("Keyboard shortcuts")}</Button>}
+              </div>
+            </>}
             {featureMatches.map((id) => <Button key={id} type="button" data-help-topic={optionsHelpTopic(id)} aria-pressed={!selection && page === id} onClick={() => select(id)}>
               {t(featureOptions[id].label)}
             </Button>)}
@@ -482,20 +482,22 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
                 </section>)}
               </div>
             </>}
-            {!showGeneral && !showComputers && !showProfiles && !featureMatches.length && !appearanceMatches.length && !modesMatch.length && !showSortGroups && !showShortcuts && <p role="status">{t("No settings match.")}</p>}
+            {!showGeneral && !showComputers && !showProfiles && !featureMatches.length && !appearanceMatches.length && !modesMatch.length && !showSortGroups &&
+              !showShortcuts && !showGitShortcuts && !showGitColors && <p role="status">{t("No settings match.")}</p>}
           </nav>
         </aside>
         <div className="settings-main">
           <header className="settings-page-heading">
             {(isAppearance || selection) && <><span>{t("Appearance")}</span><ChevronRight aria-hidden="true" /></>}
             {!selection && modePage && <><span>{t("Panel modes")}</span><ChevronRight aria-hidden="true" /></>}
+            {!selection && gitPage && <><span>Git</span><ChevronRight aria-hidden="true" /></>}
             <h3>{selection ? pickLabel(selection) : modePage ? panelModeName(modePage, preferences.panelModes) : t(title ?? "General")}</h3>
             <DialogDisclosure className="settings-archive-actions" label={t("Settings archive")} actions={[
               { label: t("Import settings"), disabled: loadingArchive, run: () => void startImport() },
               { label: t("Export settings"), disabled: loadingArchive, run: () => setSettingsArchive({ kind: "export" }) },
             ]} />
           </header>
-          {!selection && page === "shortcuts" && <div className="shortcut-scheme-bar">
+          {!selection && (page === "shortcuts" || page === "gitShortcuts") && <div className="shortcut-scheme-bar">
             <label><SettingSearchLabel label="Shortcut scheme" aliases={["keymap", "bindings"]} />
               <select ref={schemeSelect} value={profileBindings ? profileShortcutOption : activeShortcutScheme ?? ""} onChange={(event) => {
                 setCapture(null);
@@ -595,12 +597,14 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
           onChange={(mode) => onChange({ ...preferences, panelModes: { ...preferences.panelModes, [page]: mode } })} />
       ) : page === "viewFonts" ? (
         <div className="dialog-body appearance-settings"><ViewFontSettings preferences={preferences} onChange={onChange} /></div>
+      ) : page === "gitColors" ? (
+        <GitStatusSettings preferences={preferences} onChange={(gitStatusColors) => onChange({ ...preferences, gitStatusColors })} />
       ) : isAppearance ? (
         <AppearanceSettings section={page} preferences={preferences} onChange={onChange} />
       ) : (
         <>
           <div className="shortcut-list">
-            {visibleCommands.map((command) => {
+            {(page === "gitShortcuts" ? visibleGitCommands : visibleCommands).map((command) => {
               const label = commandLabel(command);
               const bindings = shortcuts[command];
               return <div key={command} className="shortcut-setting">

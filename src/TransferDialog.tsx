@@ -57,6 +57,7 @@ export function CollectionTransferDialog({ moving, count, collections, destinati
   const [error, setError] = useState("");
   const canSubmit = choice === "new" ? name.trim().length > 0 : options.some(({ path }) => path === choice);
   const action = moving ? "Move" : "Copy";
+  const focusCopy = !moving && canSubmit;
   return <Dialog title={t(moving ? "Rename or move" : action)} onClose={onClose} helpTopic="operations">
     <form className="dialog-form" onSubmit={(event) => {
       event.preventDefault();
@@ -67,7 +68,7 @@ export function CollectionTransferDialog({ moving, count, collections, destinati
       <div className="dialog-body transfer-body transfer-options">
         <p>{t("{0} selected items", count)}</p>
         <label className="field">{t("Destination")}
-          <select data-initial-focus value={choice} onChange={(event) => { setChoice(event.target.value); setError(""); }}>
+          <select data-initial-focus={!focusCopy || undefined} value={choice} onChange={(event) => { setChoice(event.target.value); setError(""); }}>
             <option value="" disabled>{t("Choose a collection folder")}</option>
             {options.map(({ path, label }) => <option value={path} key={path}>{label}</option>)}
             <option value="new">{t("New collection…")}</option>
@@ -80,7 +81,7 @@ export function CollectionTransferDialog({ moving, count, collections, destinati
       </div>
       <footer className="dialog-footer">
         <Button type="button" onClick={onClose}>{t("Cancel")}</Button>
-        <Button type="submit" className="primary" disabled={!canSubmit}>{t(action)}</Button>
+        <Button type="submit" className="primary" data-initial-focus={focusCopy || undefined} disabled={!canSubmit}>{t(action)}</Button>
       </footer>
     </form>
   </Dialog>;
@@ -264,6 +265,8 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
   const submitDisabled = checkingDestination || unsupportedDestination || targets.some((path) => !path.trim()) ||
     (localCopy && useFilter && !mask.trim());
   const focusMove = transfer.kind === "move" && !submitDisabled;
+  const focusCopy = verb === "Copy" && defaultDestination !== "";
+  const focusDestination = !focusCopy && !focusMove;
   const [setupPromptStart, setupPromptEnd] = moving && onRename
     ? t("Rename or move {0} to:").split("{0}") : [promptStart, promptEnd];
   const showConnection = !resolveEnteredMove || destination === defaultDestination;
@@ -530,7 +533,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (phase !== "setup" || checkingDestination || unsupportedDestination) return;
+    if (phase !== "setup" || submitDisabled) return;
     setCheckingDestination(true);
     setError("");
     try {
@@ -583,20 +586,20 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
               </label>
               {connectionLabel && <span className="muted" id="transfer-connection">{connectionLabel}</span>}
               {remoteCollectionRoot ? <input id="transfer-destination" type="text" readOnly value={destination}
-                aria-label={t("Destination")} aria-describedby="collection-remote-destination" /> :
+                aria-label={t("Destination")} aria-describedby="collection-remote-destination" data-initial-focus={focusDestination || undefined} /> :
               archiveTarget || driveTarget || resolveEnteredMove && (serverTarget || transfer.remoteDestination || kswitcherTarget) ? <input id="transfer-destination" type="text"
                 aria-label={t("Destination")} aria-describedby={connectionLabel ? "transfer-connection" : undefined}
                 readOnly={(!resolveEnteredMove && !driveTarget && !onRename) || checkingDestination}
-                data-initial-focus={!focusMove || undefined} value={destination}
+                data-initial-focus={focusDestination || undefined} value={destination}
                 onFocus={(event) => { if (resolveEnteredMove || driveTarget || onRename) event.currentTarget.select(); }} onChange={(event) => {
                   setDestination(event.target.value);
                   setError("");
                 }} /> :
               serverTarget ? <input id="transfer-destination" type="text" aria-label={t("Destination")} aria-describedby="transfer-connection"
-                required data-initial-focus={!focusMove || undefined} value={destination} onChange={(event) => setDestination(event.target.value)} /> :
+                required data-initial-focus={focusDestination || undefined} value={destination} onChange={(event) => setDestination(event.target.value)} /> :
               <PathField id="transfer-destination" label={t("Destination")} value={destination} onChange={setDestination}
                 describedBy={connectionLabel ? "transfer-connection" : undefined}
-                required initialFocus={!focusMove} selectOnFocus showHidden={showHidden} server={transfer.remoteDestination}
+                required initialFocus={focusDestination} selectOnFocus showHidden={showHidden} server={transfer.remoteDestination}
                 kswitcher={kswitcherTarget} includeFiles={singleFile}
                 browse={singleFile ? "save" : "folder"} browsePath={browsePath} />}
             </div>
@@ -676,8 +679,8 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
           </div>
           <footer className="dialog-footer">
             <Button type="button" disabled={checkingDestination} onClick={onClose}>{t("Cancel")}</Button>
-            <Button type="submit" className="primary" data-initial-focus={focusMove || undefined}
-              disabled={submitDisabled}>{t(renameName ? "Rename" : verb)}</Button>
+            <Button type="submit" className="primary transfer-confirm" data-initial-focus={focusCopy || focusMove || undefined}
+              disabled={!focusCopy && submitDisabled} aria-disabled={focusCopy && submitDisabled || undefined}>{t(renameName ? "Rename" : verb)}</Button>
           </footer>
         </form>
       ) : (

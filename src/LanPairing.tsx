@@ -142,13 +142,16 @@ export function LanPairingSettings() {
         {t("Allow paired computers to change files and folders")}
       </label>
     </> : null}
+    {status && !status.discoveryEnabled && <Button disabled={working} onClick={() => void act(api.startLanPairingDiscovery)}>
+      {t("Find nearby computers")}
+    </Button>}
     {status?.available.length ? <ul className="computer-settings-list lan-pairing-list" aria-label={t("Nearby computers")}>
       {status.available.map((peer) => <li key={peer.id}>
         <span className="lan-pairing-peer"><Monitor aria-hidden="true" /><strong>{peer.name}</strong></span>
         <Button disabled={working || !!status.attempt} aria-label={t("Connect to {0}", peer.name)}
           onClick={() => void act(() => api.beginLanPairing(peer.id))}><Link2 aria-hidden="true" />{t("Connect")}</Button>
       </li>)}
-    </ul> : status && <p role="status">{t(status.discovering ? "No other Dirlume computers found yet." : "Waiting for the local network…")}</p>}
+    </ul> : status?.discoveryEnabled && <p role="status">{t(status.discovering ? "No other Dirlume computers found yet." : "Waiting for the local network…")}</p>}
     {(error || statusError) && <p role="alert" className="dialog-error">{errorText(error || statusError)}</p>}
     {notice && <p role={notice.error ? "alert" : "status"}>
       {notice.error ? errorText(notice.error) : t("{0} is now available under Dirlume LAN.", notice.peer)}

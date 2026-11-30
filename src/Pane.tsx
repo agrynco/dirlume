@@ -23,7 +23,7 @@ import { QuickSearch, useQuickSearch } from "./QuickSearch";
 import { SpaceControl } from "./SpaceControl";
 import { canAnalyze, type Metric, type SpacePlace } from "./spaceScan";
 import { useRightClickSelection } from "./useRightClickSelection";
-import { gitChangeLabel, gitPanePath, type GitPaneListing } from "./gitPane";
+import { gitChangeLabel, gitChangeMarker, gitPanePath, type GitPaneListing } from "./gitPane";
 
 function sizeLabel(bytes: number, incomplete?: boolean, formatter?: Intl.NumberFormat) {
   const value = formatter ? formatter.format(bytes) : formatSize(bytes);
@@ -440,10 +440,15 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
     const text = itemValue(entry, field, listing);
     if (listing && rename?.rowKey === entry.name) return <InlineRenameField {...rename} />;
     const dot = (entry.directory ? definition.alignFolders : definition.alignFiles) ? text.lastIndexOf(".") : -1;
-    const aligned = dot > text.lastIndexOf("/") + 1 && dot < text.length - 1;
-    return <span className={`file-name-text${field === "rightName" ? " file-name-end" : ""}${aligned && field !== "rightName" ? " file-name-aligned" : ""}`}>
-      {aligned && field !== "rightName" ? <><span>{text.slice(0, dot)}</span><span>{text.slice(entry.directory ? dot : dot + 1)}</span></> :
-        field === "rightName" ? <span>{text}</span> : text}
+    const aligned = field !== "rightName" && dot > text.lastIndexOf("/") + 1 && dot < text.length - 1;
+    const name = aligned ? text.slice(0, dot) : text;
+    const reference = listing && entry.collection?.kind === "reference";
+    return <span className={`file-name-text${field === "rightName" ? " file-name-end" : ""}${aligned ? " file-name-aligned" : ""}`}>
+      {reference ? <span className="collection-filename">
+        <span className="collection-base-name">{name}</span><Link2 className="link-icon" aria-hidden="true" />
+        <small className="collection-origin" dir="auto">{entry.description}</small>
+      </span> : aligned || field === "rightName" ? <span>{name}</span> : name}
+      {aligned && <span>{text.slice(entry.directory ? dot : dot + 1)}</span>}
     </span>;
   }
   // The drive bar highlights the most specific quick location that contains the current folder.
@@ -703,10 +708,6 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
                       icon ? <img className="native-file-icon" alt="" src={`data:image/png;base64,${icon}`} /> : <File />}
                     {renderName(entry, field, true)}
                     {entry.link && <Link2 className="link-icon" aria-label={t("Link")} />}
-                    {entry.collection?.kind === "reference" && <>
-                      <Link2 className="link-icon" aria-hidden="true" />
-                      <small className="collection-origin" dir="auto">{entry.description}</small>
-                    </>}
                   </span> : field === "git" ? <span key={slot} className="file-git-status">
                     {gitFolder ? <span data-tooltip={gitLabel} aria-label={gitLabel}>Δ</span> : gitChanges && <Button type="button"
                       tabIndex={-1} aria-label={gitLabel} tooltip={gitLabel} onPointerDown={(event) => event.stopPropagation()}
@@ -715,7 +716,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
                         const rect = event.currentTarget.getBoundingClientRect();
                         onContext(rect.left, rect.bottom, entry);
                       }}>
-                      {gitChanges.map(({ group, status }) => <span key={group} data-git-group={group}>{group === "staged" ? "S" : group === "unstaged" ? "W" : ""}{status}</span>)}
+                      {gitChanges.map((change) => <span key={change.group} data-git-group={change.group}>{gitChangeMarker(change)}</span>)}
                     </Button>}
                   </span> :
                   <span key={slot} className={`file-metadata file-${fieldClass[field] === "modified" ? "date" : fieldClass[field]}`}>

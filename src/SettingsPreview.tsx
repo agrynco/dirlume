@@ -7,8 +7,9 @@ import { shortcutBindings, showShortcut, type Preferences } from "./preferences"
 import { viewFontKeys, viewFonts } from "./viewFonts";
 import { optionSurfaces, type FeaturePage } from "./featureOptions";
 import { pickedSurface, pickLabel, type AppearancePick } from "./appearancePick";
+import { GitStatusPreview } from "./GitStatusSettings";
 
-type PreviewPage = AppearanceSection | FeaturePage | "viewFonts" | "general" | "shortcuts";
+type PreviewPage = AppearanceSection | FeaturePage | "viewFonts" | "general" | "shortcuts" | "gitColors" | "gitShortcuts";
 
 function DialogFontSamples() {
   return <div className="preview-dialogs">
@@ -134,6 +135,15 @@ export function SettingsPreview({ page, preferences, pick }: { page: PreviewPage
           </>
         ) :
           page === "files" ? <Samples hidden={preferences.hidden} groups={groups} all /> :
+          page === "gitColors" ? <GitStatusPreview fileTypes={groups} colors={preferences.gitStatusColors} /> :
+          page === "gitShortcuts" ? (
+            <div className="preview-shortcuts">
+              {([["Git View", "gitView"], ["Git Changes", "gitChanges"],
+                ["Show diff in Git Changes", "gitChangesDiff"], ["Open Git context menu", "gitContextMenu"]] as const).map(([label, command]) => (
+                <span key={command}>{t(label)}<kbd>{showShortcut(shortcuts[command][0]) || t("Unassigned")}</kbd></span>
+              ))}
+            </div>
+          ) :
           page === "shortcuts" ? (
             <div className="preview-shortcuts">
               {([["View", "view"], ["Edit", "edit"], ["Find files", "search"], ["Copy", "copy"]] as const).map(([label, command]) => (

@@ -645,36 +645,60 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
   box-shadow: 0 7px 20px var(--overlay);
 }
 .location-popup { z-index: 1; position: absolute; inset: calc(100% + 5px) 0 auto auto; }
-.pane-source-popup { width: max-content; max-height: none; overflow: clip; }
+.pane-source-popup {
+  --source-columns: minmax(0, 1fr) repeat(2, minmax(0, min(13ch, 30%))) minmax(0, min(var(--source-key-width), 24%)) 1em;
+  width: 34em;
+  max-height: none;
+  overflow: clip;
+}
 .pane-source-surface { z-index: 1; position: absolute; inset: calc(100% + 5px) 0 auto auto; width: max-content; }
 .pane-source-surface[data-above] { inset-block: auto calc(100% + 5px); }
 .pane-source-surface > .pane-source-popup:not(.pane-source-submenu) { position: static; }
+.pane-source-surface[data-stacked] > .pane-source-popup:not(.pane-source-submenu) { visibility: hidden; }
 .location-source-group + .location-source-group {
   border-top: 1px solid color-mix(in srgb, var(--line) 65%, var(--muted));
   margin-top: 4px;
   padding-top: 4px;
 }
 .location-popup.pane-source-submenu { position: fixed; inset: auto; z-index: 2; }
-.source-submenu-trigger > svg:last-child { margin-inline-start: auto; }
-.source-submenu-trigger[aria-expanded="true"] { background: var(--active-row); }
-.source-picker-row, .source-pages { height: var(--source-row-height); }
-.source-picker-row > button, .source-row-heading {
+.source-action[aria-expanded="true"] { background: var(--active-row); }
+.source-picker-row, .source-columns, .source-pages { height: var(--source-row-height); }
+.source-row-heading {
   display: flex;
   align-items: center;
   height: 100%;
   min-height: 0;
-  padding-block: 0;
+  gap: 6px;
+  padding-inline: 8px;
   white-space: nowrap;
 }
-.source-row-heading { gap: 6px; padding-inline: 8px; }
-.source-picker-row button > :is(span, small), .source-row-heading > span {
+.source-picker-row > .source-action, .source-columns {
+  display: grid;
+  grid-template-columns: var(--source-columns);
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  font: inherit;
+  text-align: start;
+  white-space: nowrap;
+}
+.source-picker-row > .source-action { height: 100%; min-height: 0; }
+.source-picker-row > .source-action:focus { outline: 2px solid var(--accent); outline-offset: -2px; }
+.source-columns { border: 1px solid transparent; color: var(--muted); box-shadow: inset 0 -1px var(--line); }
+.source-columns > span { font-weight: 600; }
+.source-columns :is(:nth-child(2), :nth-child(3)), .source-size { text-align: end; }
+.source-columns :nth-child(4) { text-align: center; }
+.source-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.source-name > svg, .source-computer-name > svg { width: 15px; height: 15px; flex: none; stroke-width: 1.8; }
+.source-computer-drive .source-name { padding-inline-start: .5em; }
+.source-size { font-variant-numeric: tabular-nums; }
+.source-name > span, .source-size, .source-row-heading > span, .source-columns > span, .source-action > kbd {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.source-picker-row button > :is(svg, kbd) { flex: none; }
-.source-picker-row button.source-computer-drive { padding-inline-start: 16px; }
-.source-computer-drive small { color: var(--muted); }
+.source-action > kbd { margin: 0; }
+.source-chevron { grid-column: 5; justify-self: end; }
 .source-status {
   display: inline-grid;
   flex: none;
@@ -825,7 +849,9 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
   overflow-wrap: anywhere;
 }
 .file-name-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-family: var(--entry-font, inherit); }
-.collection-origin { min-width: 0; max-width: 48%; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.collection-filename { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; }
+.collection-base-name { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.collection-origin { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
 .file-name svg { color: var(--muted); }
 .file-name img { width: 15px; height: 15px; object-fit: contain; flex: none; }
 .pane .file-name .folder-icon { color: var(--folder); }
@@ -1095,6 +1121,18 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .git-branch-group button[aria-selected="true"], .git-commit > button[aria-expanded="true"] {
   background: var(--panel-selection); color: var(--panel-selected-ink);
 }
+.git-filename { color: var(--git-filename-color, var(--panel-ink)); }
+.git-branch-group button:is([aria-selected="true"], [aria-pressed="true"]) .git-filename { color: var(--panel-selected-ink); }
+.git-branch-group button:has(.git-filename) small { flex: none; }
+.git-changes-pane [data-current="true"] { box-shadow: inset 0 0 0 1px var(--line); }
+.git-changes-pane [data-marked] { box-shadow: inset 2px 0 var(--accent); }
+.git-changes-pane [data-current="true"]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.git-changes-pane button > .git-filename { flex: 1 1 0; }
+.git-changes-pane button > .file-git-status { flex: none; min-inline-size: 2.5ch; }
+.git-pane-actions-menu, .git-pane-actions-menu .file-menu-submenu { width: min(20rem, calc(100vw - 12px)); }
+.git-pane-actions-menu button { text-align: start; white-space: normal; }
+.git-pane-actions-menu kbd { margin-inline-start: auto; white-space: nowrap; }
+.file-action-paths { max-block-size: 10rem; overflow: auto; overflow-wrap: anywhere; }
 .git-branch-group button small, .git-commit button small { font-family: var(--ui-font); opacity: .85; }
 .git-commit { border-bottom: 1px solid var(--line); }
 .git-commit > button > span { display: grid; flex: 1; gap: 2px; }
@@ -1757,6 +1795,7 @@ button.dialog-icon-button svg { width: 16px; height: 16px; }
 .dialog-footer button, .dialog .deletion-inspect, .text-toolbar button, .comparison-toolbar button { border-color: var(--line); background: var(--surface); }
 button.primary, button.primary:hover:not(:disabled) { color: var(--on-accent); background: var(--accent-fill); border-color: var(--accent-fill); }
 button.primary:hover:not(:disabled) { filter: brightness(1.08); }
+.transfer-confirm[aria-disabled="true"] { opacity: .45; cursor: default; filter: none; }
 button.negative, button.negative:hover:not(:disabled) { color: var(--danger); background: var(--danger-bg); }
 .dialog button.alert-confirm, .dialog button.alert-confirm:hover:not(:disabled) {
   color: var(--on-danger-action);
@@ -1983,6 +2022,16 @@ html:has(.appearance-picker) #dirlume-tooltip { display: none; }
 .appearance-hint { color: var(--muted); }
 .color-settings h4 { margin: 2px 0; }
 .color-settings, .font-settings { display: grid; gap: 7px; }
+.git-status-settings, .git-status-colors { display: grid; gap: 8px; }
+.git-status-settings { max-inline-size: 36rem; }
+.git-status-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; }
+.git-status-toolbar button { border-color: var(--line); }
+.git-status-color {
+  display: grid; grid-template-columns: minmax(0, 1fr) 32px minmax(0, 8em) 32px; gap: 8px; align-items: center;
+}
+.git-status-preview { margin: 0; background: var(--panel-bg); color: var(--panel-ink); }
+.git-status-preview button[aria-pressed="true"] { background: var(--panel-selection); color: var(--panel-selected-ink); }
+.git-status-preview button:focus-visible { outline-offset: -2px; }
 .color-setting {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 32px minmax(120px, 9em) 28px;
@@ -2592,8 +2641,10 @@ button.color-swatch {
 .file-name-text.file-name-aligned { display: flex; width: 100%; }
 .file-name-aligned > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .file-name-aligned > span:last-child { flex: 0 0 min(6ch, 43%); overflow: hidden; text-overflow: ellipsis; }
+.file-name-aligned > .collection-filename { padding-inline-end: .5em; }
 .file-name-end { display: flex; justify-content: unsafe end; }
 .file-name-end > span { flex: none; }
+.file-name-end > .collection-filename { flex: 0 1 auto; }
 .file-name .panel-mode-mark { display: grid; place-items: center; width: 1em; flex: none; color: var(--panel-marked); }
 .file-name .panel-mode-mark svg, .pane[data-layout="classic"] .file-name .panel-mode-mark svg { width: 1em; height: 1em; color: inherit; }
 .panel-mode-settings { gap: 10px; }

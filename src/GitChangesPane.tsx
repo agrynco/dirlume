@@ -1,11 +1,18 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { FileDiff, GitBranch, RefreshCw, X } from "lucide-react";
-import { api, type GitChangeGroup, type GitPaneSource, type GitPaneStatus, type GitWorkingChange } from "./api";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { ArrowDownToLine, ArrowUpFromLine, ClipboardCopy, Copy, Eye, FileDiff, FolderOutput, GitBranch, History,
+  Pencil, RefreshCw, Scissors, Trash2, X } from "lucide-react";
+import { api, describeError, type GitChangeGroup, type GitPaneSource, type GitPaneStatus, type GitWorkingChange } from "./api";
+import type { FileTypeIndex } from "./appearance";
 import { Button } from "./Button";
-import { GitActionMenuProvider, useGitMenu } from "./GitActions";
-import { gitChangeGroups, gitChangeId, gitChangePath, gitChangeStatus } from "./gitPane";
-import type { GitPaneDiffTarget } from "./GitPaneInspection";
-import { t } from "./i18n";
+import { FileContextMenu, FileContextSubmenu } from "./FileContextMenu";
+import { GitFilename } from "./GitStatusSettings";
+import type { GitStatusColors } from "./gitStatusColors";
+import { gitChangeFileCommands, readGitChangeFiles, type GitChangeFile, type GitChangeFileCommand } from "./gitChangeFiles";
+import { gitPaneWriteError, GitPaneWriteReview, readGitPaneWriteReview, type GitPaneWriteAction } from "./GitPaneWriteReview";
+import { gitChangeGroups, gitChangeId, gitChangeMarker, gitChangePath, gitChangeStatus } from "./gitPane";
+import type { GitPaneTarget } from "./GitPaneInspection";
+import { canEditImage, imageType } from "./ImageViewport";
+import { errorText, t } from "./i18n";
 import type { Side } from "./panes";
 import { bindingMatches, eventShortcut, showShortcut, type Bindings } from "./preferences";
 
@@ -13,13 +20,28 @@ type Props = {
   side: Side;
   directory: string;
   active: boolean;
+  fileTypes: FileTypeIndex;
+  statusColors: GitStatusColors;
   shortcuts: Bindings;
+  fileRevision: number;
   onFocus: () => void;
-  onDiff: (target: GitPaneDiffTarget) => void;
+  onInspect: (target: GitPaneTarget) => void;
+  onFileAction: (command: GitChangeFileCommand, root: string, files: GitChangeFile[], row: string) => void | Promise<void>;
+  onGitChanged: () => void;
   onClose: () => void;
 };
 
 const groups = Object.keys(gitChangeGroups) as GitChangeGroup[];
+const commands = {
+  view: { label: "View", Icon: Eye },
+  edit: { label: "Edit", Icon: Pencil },
+  copy: { label: "Copy", Icon: Copy },
+  move: { label: "Move", Icon: FolderOutput },
+  rename: { label: "Rename", Icon: Pencil },
+  copyClipboard: { label: "Copy files to clipboard", Icon: ClipboardCopy },
+  recycle: { label: "Move to Trash", Icon: Trash2 },
+  delete: { label: "Delete permanently", Icon: Trash2 },
+} as const;
 
 function readError(error: unknown) {
   switch (error instanceof Error ? error.message : error) {
@@ -29,48 +51,179 @@ function readError(error: unknown) {
   }
 }
 
-export function GitChangesPane(props: Props) {
-  const [refresh, setRefresh] = useState(0);
-  return <GitActionMenuProvider shortcut={props.shortcuts.gitContextMenu} revision={refresh}>
-    <ChangesList {...props} refresh={refresh} onRefresh={() => setRefresh((value) => value + 1)} />
-  </GitActionMenuProvider>;
+function availableFileAction(command: GitChangeFileCommand, rowCount: number, files: readonly GitChangeFile[]) {
+  if (!files.length || files.some(({ entry }) => entry.directory && !entry.link)) return false;
+  if (command !== "view" && command !== "edit" && command !== "rename") return true;
+  if (rowCount !== 1) return false;
+  const { entry, place } = files[0];
+  if (command === "rename") return true;
+  return !entry.directory && !entry.link && (command === "view" || !imageType(entry.name) || canEditImage({ name: entry.name, place }));
 }
 
-function ChangesList({ side, directory, active, shortcuts, refresh, onFocus, onDiff, onRefresh, onClose }:
-  Props & { refresh: number; onRefresh: () => void }) {
-  const [result, setResult] = useState<{ refresh: number; status: GitPaneStatus } | { refresh: number; error: string }>();
-  const [selected, setSelected] = useState<string>();
+function MenuAction({ label, icon, shortcut, run, destructive }: {
+  label: string; icon: React.ReactNode; shortcut?: string; run: () => void; destructive?: boolean;
+}) {
+  return <Button type="button" role="menuitem" shortcut={shortcut} className={destructive ? "negative" : undefined} onClick={run}>
+    {icon}<span>{label}</span>{shortcut && <kbd aria-hidden="true">{shortcut}</kbd>}
+  </Button>;
+}
+
+export function GitChangesPane({ side, directory, active, fileTypes, statusColors, shortcuts, fileRevision, onFocus, onInspect,
+  onFileAction, onGitChanged, onClose }: Props) {
+  const [refresh, setRefresh] = useState(0);
+  const [result, setResult] = useState<{ refresh: number; fileRevision: number; status: GitPaneStatus } |
+    { refresh: number; fileRevision: number; error: string }>();
+  const [selected, setSelected] = useState("");
+  const [marked, setMarked] = useState<string[]>([]);
+  const [menu, setMenu] = useState<{ x: number; y: number; row: string }>();
+  const [files, setFiles] = useState<{ key: string; items: GitChangeFile[] }>();
+  const [writeReview, setWriteReview] = useState<Awaited<ReturnType<typeof readGitPaneWriteReview>>>();
+  const [feedback, setFeedback] = useState("");
+  const [hunkTarget, setHunkTarget] = useState<{ key: string; eligible: boolean }>();
+  const [pending, setPending] = useState(false);
   const list = useRef<HTMLDivElement>(null);
-  const menu = useGitMenu();
+  const rangeAnchor = useRef("");
+  const restoreFocus = useRef(false);
+  const writing = useRef(false);
 
   useEffect(() => {
     let current = true;
     void api.gitPaneStatus({ kind: "local", directory }).then((status) => {
-      if (current) setResult({ refresh, status });
+      if (current) setResult({ refresh, fileRevision, status });
     }, (error) => {
-      if (current) setResult({ refresh, error: readError(error) });
+      if (current) setResult({ refresh, fileRevision, error: readError(error) });
     });
     return () => { current = false; };
-  }, [directory, refresh]);
+  }, [directory, refresh, fileRevision]);
 
-  const loading = result?.refresh !== refresh;
+  const loading = result?.refresh !== refresh || result.fileRevision !== fileRevision;
   const status = result && "status" in result ? result.status : undefined;
   const sections = groups.map((group) => ({ group, rows: status?.changes.filter((change) => change.group === group) ?? [] }));
   const rows = sections.flatMap(({ rows }) => rows);
-  const selection = rows.find((change) => gitChangeId(change) === selected) ?? rows[0];
+  const current = rows.find((change) => gitChangeId(change) === selected) ?? rows[0];
+  const currentId = current ? gitChangeId(current) : "";
+  const markedRows = rows.filter((row) => marked.includes(gitChangeId(row)));
+  const selection = markedRows.length ? markedRows : current ? [current] : [];
+  const single = selection.length === 1 ? selection[0] : undefined;
+  const selectionKey = JSON.stringify(selection);
+  const root = status?.root;
+  const workingKey = JSON.stringify([root, selectionKey, refresh, fileRevision]);
+  const workingFiles = files?.key === workingKey ? files.items : [];
+  const busy = loading || pending || !!writeReview;
+
+  function focusRow(id: string) {
+    const options = [...(list.current?.querySelectorAll<HTMLButtonElement>("[data-change-id]") ?? [])];
+    (options.find((option) => option.dataset.changeId === id) ?? options.find((option) => option.tabIndex === 0) ?? list.current)
+      ?.focus({ preventScroll: true });
+  }
 
   useLayoutEffect(() => { list.current?.focus(); }, []);
   useLayoutEffect(() => {
-    if (!loading && document.activeElement === list.current) {
-      list.current?.querySelector<HTMLElement>("[role=option][aria-selected=true]")?.focus();
-    }
-  }, [loading]);
+    if (loading) return;
+    if (restoreFocus.current || document.activeElement === list.current ||
+      active && document.activeElement === document.body) focusRow(currentId);
+    restoreFocus.current = false;
+    const valid = new Set(status?.changes.map(gitChangeId));
+    setMarked((old) => old.every((id) => valid.has(id)) ? old : old.filter((id) => valid.has(id)));
+  }, [loading, currentId, status, active]);
 
-  function show(change: GitWorkingChange) {
-    if (!status || loading) return;
+  useEffect(() => {
+    if (!root || loading || selectionKey === "[]") return;
+    let live = true;
+    void readGitChangeFiles(root, JSON.parse(selectionKey) as GitWorkingChange[]).then((items) => {
+      if (live) setFiles({ key: workingKey, items });
+    });
+    return () => { live = false; };
+  }, [root, workingKey, selectionKey, loading]);
+
+  const hunkKey = menu && single?.status === "M" && single.group !== "untracked" ? workingKey : "";
+  useEffect(() => {
+    if (!root || loading || !hunkKey) return;
+    let live = true;
+    const change = (JSON.parse(selectionKey) as GitWorkingChange[])[0];
+    void readGitPaneWriteReview({ root, action: "hunks", changes: [change] }).then(() => {
+      if (live) setHunkTarget({ key: hunkKey, eligible: true });
+    }, () => {
+      if (live) setHunkTarget({ key: hunkKey, eligible: false });
+    });
+    return () => { live = false; };
+  }, [root, hunkKey, selectionKey, loading]);
+
+  function reload(focus = false) {
+    setMenu(undefined);
+    restoreFocus.current = focus;
+    setRefresh((value) => value + 1);
+  }
+
+  function inspect(action: GitPaneTarget["action"], change: GitWorkingChange) {
+    if (!status || busy) return;
     const source: GitPaneSource = { kind: "local", directory };
-    onDiff({ action: "diff", source, root: status.root, head: status.head,
+    onInspect({ action, source, root: status.root, head: status.head,
       path: change.path, previousPath: change.previousPath ?? undefined, group: change.group });
+  }
+
+  function markRange(first: string, last: string) {
+    const a = rows.findIndex((row) => gitChangeId(row) === first);
+    const b = rows.findIndex((row) => gitChangeId(row) === last);
+    if (a >= 0 && b >= 0) setMarked(rows.slice(Math.min(a, b), Math.max(a, b) + 1).map(gitChangeId));
+  }
+
+  function toggleMark(id: string) {
+    setMarked((old) => old.includes(id) ? old.filter((item) => item !== id) : [...old, id]);
+  }
+
+  function selectRow(event: MouseEvent<HTMLButtonElement>, id: string) {
+    if (event.shiftKey) markRange(rangeAnchor.current || currentId, id);
+    else {
+      if (event.ctrlKey || event.metaKey) toggleMark(id);
+      else setMarked([]);
+      rangeAnchor.current = id;
+    }
+    setSelected(id);
+    event.currentTarget.focus();
+  }
+
+  function openMenu(row: string, x: number, y: number) {
+    if (busy) return;
+    if (markedRows.length && !marked.includes(row)) setMarked([]);
+    rangeAnchor.current = row;
+    setSelected(row);
+    setMenu({ row, x, y });
+  }
+
+  function closeMenu(restore = false) {
+    setMenu(undefined);
+    if (restore && menu) focusRow(menu.row);
+  }
+
+  async function fileAction(command: GitChangeFileCommand) {
+    if (!root || busy || !selection.length || writing.current) return;
+    writing.current = true;
+    setFeedback("");
+    try {
+      const items = await readGitChangeFiles(root, selection);
+      if (!availableFileAction(command, selection.length, items)) {
+        setFeedback(t("The selected working files are unavailable for this action."));
+        reload(true);
+        return;
+      }
+      await onFileAction(command, root, items, menu?.row ?? currentId);
+    } catch (error) {
+      setFeedback(errorText(describeError(error)));
+      reload(true);
+    } finally {
+      writing.current = false;
+    }
+  }
+
+  async function reviewWrite(action: GitPaneWriteAction) {
+    if (!root || busy || !selection.length || writing.current) return;
+    writing.current = true;
+    setPending(true);
+    setFeedback("");
+    try { setWriteReview(await readGitPaneWriteReview({ root, action, changes: selection })); }
+    catch (error) { setFeedback(gitPaneWriteError(error)); reload(true); }
+    finally { writing.current = false; setPending(false); }
   }
 
   function handleKeys(event: KeyboardEvent<HTMLElement>) {
@@ -78,58 +231,139 @@ function ChangesList({ side, directory, active, shortcuts, refresh, onFocus, onD
     const key = eventShortcut(event);
     if (event.key === "Escape" || bindingMatches(shortcuts.refresh, key)) {
       event.preventDefault();
-      if (!event.repeat) (event.key === "Escape" ? onClose : onRefresh)();
+      if (!event.repeat) event.key === "Escape" ? onClose() : reload(true);
       return;
     }
-    if (!list.current?.contains(event.target as Node)) return;
+    if (!list.current?.contains(event.target as Node) || !current) return;
+    if (event.key === "ContextMenu" || bindingMatches(shortcuts.gitContextMenu, key)) {
+      event.preventDefault();
+      const bounds = (event.target as HTMLElement).getBoundingClientRect();
+      if (!event.repeat) openMenu(currentId, bounds.left + 8, bounds.bottom);
+      return;
+    }
     if (bindingMatches(shortcuts.gitChangesDiff, key)) {
       event.preventDefault();
-      if (!event.repeat && selection) show(selection);
+      if (!event.repeat && single) inspect("diff", single);
       return;
     }
-    if (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey || !rows.length) return;
-    const index = selection ? rows.indexOf(selection) : 0;
-    const next = event.key === "ArrowDown" ? index + 1 : event.key === "ArrowUp" ? index - 1 :
-      event.key === "Home" ? 0 : event.key === "End" ? rows.length - 1 : undefined;
+    const fileCommand = gitChangeFileCommands.find((command) => bindingMatches(shortcuts[command], key));
+    if (fileCommand) {
+      event.preventDefault();
+      const singleOnly = fileCommand === "view" || fileCommand === "edit" || fileCommand === "rename";
+      if (!event.repeat && (!singleOnly || single) && (files?.key !== workingKey ||
+        availableFileAction(fileCommand, selection.length, workingFiles))) void fileAction(fileCommand);
+      return;
+    }
+    if (bindingMatches(shortcuts.mark, key)) {
+      event.preventDefault();
+      if (!event.repeat) toggleMark(currentId);
+      return;
+    }
+    const direction = bindingMatches(shortcuts.selectDownRow, key) ? 1 : bindingMatches(shortcuts.selectUpRow, key) ? -1 : 0;
+    if (!direction && (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey)) return;
+    const index = rows.indexOf(current);
+    const next = direction ? index + direction : event.key === "ArrowDown" ? index + 1 :
+      event.key === "ArrowUp" ? index - 1 : event.key === "Home" ? 0 : event.key === "End" ? rows.length - 1 : undefined;
     if (next === undefined) return;
     event.preventDefault();
-    list.current.querySelectorAll<HTMLElement>("[role=option]")[Math.max(0, Math.min(next, rows.length - 1))]?.focus();
+    const offset = Math.max(0, Math.min(next, rows.length - 1));
+    const id = gitChangeId(rows[offset]);
+    if (direction) {
+      if (!rangeAnchor.current) rangeAnchor.current = currentId;
+      markRange(rangeAnchor.current, id);
+    } else rangeAnchor.current = id;
+    const button = list.current?.querySelectorAll<HTMLButtonElement>("[data-change-id]")[offset];
+    button?.focus({ preventScroll: true });
+    button?.scrollIntoView({ block: "nearest" });
   }
 
-  return <section className={`pane git-pane git-pane-${side} git-changes-pane${active ? " active" : ""}`}
+  const fileActions = gitChangeFileCommands.filter((command) => availableFileAction(command, selection.length, workingFiles));
+  const canStage = selection.length > 0 && selection.every(({ group }) => group !== "staged");
+  const canUnstage = selection.length > 0 && selection.every(({ group }) => group === "staged");
+  const canDiscard = single?.group === "unstaged" && !["R", "C", "U"].includes(single.status);
+  const menuTarget = selection.length > 1 ? t("{0} selected items", selection.length) : single ? gitChangePath(single) : "";
+  const useMenu = (run: () => void) => { closeMenu(true); run(); };
+
+  return <section className={"pane git-pane git-pane-" + side + " git-changes-pane" + (active ? " active" : "")}
     aria-label={t("Git Changes")} data-pane-side={side} data-help-topic="gitView" onFocus={onFocus} onKeyDown={handleKeys}>
     <header className="pane-heading">
       <div className="pane-title"><GitBranch aria-hidden="true" /><h2>{t("Git Changes")}</h2></div>
-      <Button className="git-action" shortcut={showShortcut(shortcuts.gitChangesDiff[0])} disabled={!selection || loading}
-        onClick={() => { if (selection) show(selection); }}><FileDiff aria-hidden="true" />{t("Show diff")}</Button>
+      <Button className="git-action" shortcut={showShortcut(shortcuts.gitChangesDiff[0])} disabled={!single || busy}
+        onClick={() => { if (single) inspect("diff", single); }}><FileDiff aria-hidden="true" />{t("Show diff")}</Button>
       <Button className="icon-button" aria-label={t("Refresh")} shortcut={showShortcut(shortcuts.refresh[0])}
-        onClick={onRefresh}><RefreshCw aria-hidden="true" /></Button>
+        onClick={() => reload(true)}><RefreshCw aria-hidden="true" /></Button>
       <Button className="icon-button" aria-label={t("Close Git Changes")} onClick={onClose}><X aria-hidden="true" /></Button>
     </header>
     <div className="git-repository">
       {status?.headRef && <strong>{status.headRef.replace(/^refs\/heads\//, "")}</strong>}
-      <span title={status?.root ?? directory}>{status?.root ?? directory}</span>
+      <span title={root ?? directory}>{root ?? directory}</span>
     </div>
+    {feedback && <p className="git-write-feedback git-error" role="alert">{feedback}</p>}
     {loading && <p className="pane-empty" role="status">{t("Reading Git repository…")}</p>}
     {!loading && result && "error" in result && <p className="pane-empty git-error" role="alert">{t(result.error)}</p>}
     {!loading && status && !rows.length && <p className="pane-empty" role="status">{t("No changed paths.")}</p>}
     <div id={side + "-git-changes"} className="git-scroll" ref={list} role="listbox" aria-label={t("Changed paths")}
-      aria-busy={loading} tabIndex={selection ? -1 : 0}>
+      aria-multiselectable="true" aria-busy={loading} tabIndex={current ? -1 : 0}>
       {sections.map(({ group, rows }) => rows.length > 0 && <div className="git-branch-group" role="group"
         key={group} aria-label={t(gitChangeGroups[group])}>
         <h3>{t(gitChangeGroups[group])}</h3>
         {rows.map((change) => {
           const id = gitChangeId(change);
           const label = gitChangePath(change);
-          const current = selection === change;
-          return <Button key={id} role="option" aria-selected={current} tabIndex={current ? 0 : -1}
-            onFocus={() => setSelected(id)} onClick={() => setSelected(id)}
-            {...menu([{ label: "Show diff", icon: FileDiff, disabled: loading, run: () => show(change) }],
-              t(gitChangeGroups[group]) + " · " + label)}>
-            <span title={label}>{label}</span><small>{gitChangeStatus(change)}</small>
+          const statusLabel = gitChangeStatus(change);
+          const isCurrent = currentId === id;
+          const isMarked = marked.includes(id);
+          return <Button key={id} type="button" role="option" aria-label={label + " · " + statusLabel}
+            aria-selected={markedRows.length ? isMarked : isCurrent} tabIndex={isCurrent ? 0 : -1}
+            data-change-id={id} data-current={isCurrent} data-marked={isMarked || undefined}
+            onFocus={() => setSelected(id)} onClick={(event) => selectRow(event, id)}
+            onMouseDown={(event) => { if (event.button === 2 || event.ctrlKey && /Mac/i.test(navigator.userAgent)) event.preventDefault(); }}
+            onContextMenu={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              if (event.button >= 0) openMenu(id, event.clientX, event.clientY);
+            }}>
+            <GitFilename path={change.path} label={label} status={change.status} fileTypes={fileTypes} colors={statusColors} />
+            <span className="file-git-status"><span data-git-group={group} aria-hidden="true" data-tooltip={statusLabel}>{gitChangeMarker(change)}</span></span>
           </Button>;
         })}
       </div>)}
     </div>
+    {menu && !busy && <FileContextMenu x={menu.x} y={menu.y}
+      label={t("Git actions for {0}", menuTarget)} helpTopic="gitView" className="git-pane-actions-menu"
+      onClose={() => closeMenu()} onReturn={() => focusRow(menu.row)}>
+      {menuTarget && <div className="process-menu-heading" role="presentation"><strong>{menuTarget}</strong></div>}
+      {single && <>
+        <MenuAction label={t("Show diff")} icon={<FileDiff />} shortcut={showShortcut(shortcuts.gitChangesDiff[0])}
+          run={() => useMenu(() => inspect("diff", single))} />
+        {status?.head && single.group !== "untracked" && <>
+          <MenuAction label={t("Compare with HEAD")} icon={<FileDiff />} run={() => useMenu(() => inspect("compare", single))} />
+          <MenuAction label={t("Show history")} icon={<History />} run={() => useMenu(() => inspect("history", single))} />
+        </>}
+      </>}
+      {canStage && <MenuAction label={t(single ? "Stage" : "Stage selected files…")} icon={<ArrowDownToLine />}
+        run={() => useMenu(() => { void reviewWrite("stage"); })} />}
+      {canUnstage && <MenuAction label={t(single ? "Unstage" : "Unstage selected files…")} icon={<ArrowUpFromLine />}
+        run={() => useMenu(() => { void reviewWrite("unstage"); })} />}
+      {single && hunkTarget?.key === hunkKey && hunkTarget.eligible && <MenuAction
+        label={t(single.group === "staged" ? "Unstage hunk…" : "Stage hunk…")} icon={<Scissors />}
+        run={() => useMenu(() => { void reviewWrite("hunks"); })} />}
+      {canDiscard && <MenuAction label={t("Discard…")} icon={<Trash2 />} destructive run={() => useMenu(() => { void reviewWrite("discard"); })} />}
+      {!!fileActions.length && <FileContextSubmenu label={t("File actions")}>
+        {fileActions.map((command) => {
+          const { Icon, label } = commands[command];
+          const displayLabel = t(label) + (!single && command !== "copyClipboard" ? "…" : "");
+          return <MenuAction key={command} label={displayLabel} icon={<Icon />} shortcut={showShortcut(shortcuts[command][0])}
+            destructive={command === "recycle" || command === "delete"} run={() => useMenu(() => { void fileAction(command); })} />;
+        })}
+      </FileContextSubmenu>}
+    </FileContextMenu>}
+    {writeReview && root && <GitPaneWriteReview root={root} review={writeReview} onClose={() => setWriteReview(undefined)}
+      onFinished={(error) => {
+        setWriteReview(undefined);
+        if (error) setFeedback(error);
+        else onGitChanged();
+        reload(true);
+      }} />}
   </section>;
 }

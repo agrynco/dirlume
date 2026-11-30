@@ -133,6 +133,7 @@ export interface LanPairStatus {
   notice: { id: string; peer: string; incoming: boolean; error: string | null } | null;
   writable: boolean;
   discovering: boolean;
+  discoveryEnabled: boolean;
 }
 
 export type GoogleDriveItem = {
@@ -1082,6 +1083,7 @@ export const api = {
   lanGroupPeers: () => invoke<LanPeer[]>("list_lan_group_peers"),
   serverProfileFingerprints: (credentials: string[]) => invoke<Record<string, string>>("server_profile_fingerprints", { credentials }),
   lanPairingStatus: () => invoke<LanPairStatus>("lan_pairing_status"),
+  startLanPairingDiscovery: () => invoke<void>("start_lan_pairing_discovery"),
   lanPairedPeers: () => invoke<LanPeer[]>("list_lan_paired_peers"),
   beginLanPairing: (peer: string) => invoke<void>("begin_lan_pairing", { peer }),
   answerLanPairing: (id: string, number: number) => invoke<void>("answer_lan_pairing", { id, number }),

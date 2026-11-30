@@ -3,13 +3,14 @@ import {
   api, connectFtpLocation, isFileServer, placePath, readPlaceText, savePlaceText, textEncodingLabels, windowsClient,
   type Entry, type FileLocation, type Listing, type NamedFile, type Place, type RemotePlace, type TextDocument, type TextEncoding, type TransferEvent,
 } from "./api";
-import { baseThemes, builtInThemes, colorLabels, isHexColor, maxSchemeNameLength, type Palette } from "./appearance";
+import { baseThemes, builtInThemes, colorLabels, isHexColor, maxSchemeNameLength, type Color, type Palette } from "./appearance";
 import { sameFolderShortcut, shortcutFromPlace, type FolderShortcuts } from "./folderShortcuts";
 import { filesystemPlace, readPlace, type PaneState, type Side } from "./panes";
 import type { Preferences } from "./preferences";
 import { findFiles } from "./SearchDialog";
 import { itemSource, nextTransferId } from "./TransferDialog";
 import { invalidateDirectories, rememberedDirectory } from "./netboxDirectories";
+import { searchSettings } from "./settingsSearch";
 
 export type McpAction = { id: string; tool: string; arguments: Record<string, unknown> };
 export type McpApproval = { id: string; action: "permanent" | "trash" | "terminate"; targets: string[] };
@@ -29,6 +30,32 @@ export interface McpContext {
 
 const allowedColors = new Set(Object.keys(colorLabels));
 export type McpRevisions = Map<string, { file: NamedFile; contents: TextDocument }>;
+
+function colorSchemeName(name: string, preferences: Preferences) {
+  const title = name.trim();
+  if (!title || title.length > maxSchemeNameLength) throw new Error("Choose a color scheme name.");
+  const key = title.toLocaleLowerCase();
+  if (Object.values(builtInThemes).some((label) => label.toLocaleLowerCase() === key) ||
+      preferences.schemes.some((scheme) => scheme.name.toLocaleLowerCase() === key)) {
+    throw new Error("A color scheme with this name already exists.");
+  }
+  return title;
+}
+
+function colorPatch(existing: Palette, patch: unknown, canClear = false): Palette {
+  if (!patch || typeof patch !== "object" || Array.isArray(patch)) throw new Error("Choose color overrides.");
+  const colors = { ...existing };
+  for (const [name, value] of Object.entries(patch)) {
+    const key = name as Color;
+    if (!allowedColors.has(name) || !(canClear && value === null) && (typeof value !== "string" || !isHexColor(value))) {
+      throw new Error(canClear ? "Use valid color keys and six-digit hex colors, or null to clear an override." :
+        "Use valid color keys and six-digit hex colors.");
+    }
+    if (value === null) delete colors[key];
+    else colors[key] = value;
+  }
+  return colors;
+}
 
 function sameFile(a: NamedFile, b: NamedFile) {
   return a.name === b.name && a.place.kind === b.place.kind && placePath(a.place) === placePath(b.place) &&
@@ -218,21 +245,31 @@ export async function executeMcp({ tool, arguments: args }: McpAction, context: 
       }
       return bookmark;
     }
+    case "search_settings": return { matches: searchSettings(string("query")) };
     case "list_appearance_schemes": return { builtIn: builtInThemes, custom: context.preferences.schemes };
     case "create_color_scheme": {
       const base = baseThemes.find((theme) => theme === args.base);
-      const title = name.trim();
-      const colors = args.colors as Record<string, unknown>;
-      if (!base || !title || title.length > maxSchemeNameLength) throw new Error("Choose a scheme name and a base theme.");
-      if (Object.values(builtInThemes).some((label) => label.toLocaleLowerCase() === title.toLocaleLowerCase()) ||
-          context.preferences.schemes.some(({ name }) => name.toLocaleLowerCase() === title.toLocaleLowerCase())) {
-        throw new Error("A color scheme with this name already exists.");
-      }
-      for (const [key, color] of Object.entries(colors)) {
-        if (!allowedColors.has(key) || typeof color !== "string" || !isHexColor(color)) throw new Error("Use valid color keys and six-digit hex colors.");
-      }
-      const scheme = { id: crypto.randomUUID(), name: title, base, colors: colors as Palette, fonts: {} };
+      if (!base || !name.trim() || name.trim().length > maxSchemeNameLength) throw new Error("Choose a scheme name and a base theme.");
+      const title = colorSchemeName(name, context.preferences);
+      const scheme = { id: crypto.randomUUID(), name: title, base, colors: colorPatch({}, args.colors), fonts: {} };
       await context.setPreferences({ ...context.preferences, schemes: [...context.preferences.schemes, scheme] });
+      return scheme;
+    }
+    case "tune_color_scheme": {
+      const schemeId = string("schemeId");
+      const source = context.preferences.schemes.find(({ id }) => id === schemeId);
+      const base = source?.base ?? (schemeId === "system"
+        ? matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"
+        : baseThemes.find((theme) => theme === schemeId));
+      if (!base) throw new Error("Choose a scheme ID returned by list_appearance_schemes.");
+      const copying = Object.hasOwn(args, "name");
+      if (!source && !copying) throw new Error("Choose a new name to save a tuned copy of a built-in scheme.");
+      const title = copying ? colorSchemeName(string("name"), context.preferences) : source!.name;
+      const colors = colorPatch(source?.colors ?? {}, args.colors, true);
+      const scheme = { fonts: {}, ...source, id: copying ? crypto.randomUUID() : schemeId, name: title, base, colors };
+      const schemes = copying ? [...context.preferences.schemes, scheme] :
+        context.preferences.schemes.map((item) => item.id === schemeId ? scheme : item);
+      await context.setPreferences({ ...context.preferences, schemes });
       return scheme;
     }
     case "list_processes": return api.listProcesses();

@@ -25,7 +25,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 use tauri::{AppHandle, Manager, State as TauriState};
 use tokio::{
-    sync::{oneshot, Mutex, OnceCell},
+    sync::{oneshot, Mutex, Notify, OnceCell},
     task::JoinHandle,
 };
 use tokio_util::sync::CancellationToken;
@@ -306,6 +306,7 @@ pub(crate) struct PairStatus {
     notice: Option<PairNotice>,
     writable: bool,
     discovering: bool,
+    discovery_enabled: bool,
 }
 
 struct Inner {
@@ -623,14 +624,29 @@ pub(crate) struct Pairing {
     store: Option<Store>,
     state: OnceCell<Arc<State>>,
     network: Mutex<Option<Network>>,
+    discovery_requested: AtomicBool,
+    discovery_changed: Notify,
+    fixture_ip: Option<Ipv4Addr>,
 }
 
 impl Pairing {
     pub(crate) fn new(profile: String, directory: Option<PathBuf>) -> Self {
+        let fixture_ip =
+            if cfg!(feature = "ui-automation") && std::env::var_os("DIRLUME_CDP_PORT").is_some() {
+                std::env::var("DIRLUME_TEST_PAIRING_IP")
+                    .ok()
+                    .and_then(|ip| ip.parse::<Ipv4Addr>().ok())
+                    .filter(Ipv4Addr::is_loopback)
+            } else {
+                None
+            };
         Self {
             store: directory.map(|directory| Store { directory, profile }),
             state: OnceCell::new(),
             network: Mutex::default(),
+            discovery_requested: AtomicBool::default(),
+            discovery_changed: Notify::new(),
+            fixture_ip,
         }
     }
 
@@ -647,6 +663,14 @@ impl Pairing {
                 .map_err(message)?
             })
             .await
+    }
+
+    fn discovery_available(&self) -> bool {
+        self.store.is_some() || self.fixture_ip.is_some()
+    }
+
+    fn discovery_enabled(&self, inner: &Inner) -> bool {
+        self.discovery_requested.load(Ordering::Acquire) || !inner.database.peers.is_empty()
     }
 
     async fn network(&self, ip: Option<Ipv4Addr>) -> Result<()> {
@@ -769,6 +793,7 @@ impl Pairing {
             notice: inner.notice.clone(),
             writable: state.access.writable.load(Ordering::Acquire),
             discovering: inner.local.is_some(),
+            discovery_enabled: self.discovery_enabled(&inner),
         })
     }
 }
@@ -776,23 +801,27 @@ impl Pairing {
 pub(crate) fn start_discovery(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
+        let sharing = app.state::<crate::desktop_share::DesktopShare>();
+        let pairing = &sharing.pairing;
+        if !pairing.discovery_available() {
+            return;
+        }
         loop {
-            let sharing = app.state::<crate::desktop_share::DesktopShare>();
-            let fixture = if cfg!(feature = "ui-automation")
-                && std::env::var_os("DIRLUME_CDP_PORT").is_some()
-            {
-                std::env::var("DIRLUME_TEST_PAIRING_IP")
-                    .ok()
-                    .and_then(|ip| ip.parse::<Ipv4Addr>().ok())
-                    .filter(Ipv4Addr::is_loopback)
-            } else {
-                None
-            };
-            if sharing.pairing.store.is_some() || fixture.is_some() {
-                let ip = fixture.or_else(|| crate::desktop_share::pairing_ipv4().ok());
-                let _ = sharing.pairing.network(ip).await;
+            if let Ok(state) = pairing.state().await {
+                let enabled = pairing.discovery_enabled(&*state.inner.lock().await);
+                let ip = if enabled {
+                    pairing
+                        .fixture_ip
+                        .or_else(|| crate::desktop_share::pairing_ipv4().ok())
+                } else {
+                    None
+                };
+                let _ = pairing.network(ip).await;
             }
-            tokio::time::sleep(Duration::from_secs(5)).await;
+            tokio::select! {
+                _ = pairing.discovery_changed.notified() => {}
+                _ = tokio::time::sleep(Duration::from_secs(5)) => {}
+            }
         }
     });
 }
@@ -802,6 +831,22 @@ pub(crate) async fn lan_pairing_status(
     sharing: TauriState<'_, crate::desktop_share::DesktopShare>,
 ) -> Result<PairStatus> {
     sharing.pairing.status().await
+}
+
+#[tauri::command]
+pub(crate) async fn start_lan_pairing_discovery(
+    sharing: TauriState<'_, crate::desktop_share::DesktopShare>,
+) -> Result<()> {
+    if !sharing.pairing.discovery_available() {
+        return Err("LAN pairing is unavailable in this instance of Dirlume.".to_owned());
+    }
+    sharing.pairing.state().await?;
+    sharing
+        .pairing
+        .discovery_requested
+        .store(true, Ordering::Release);
+    sharing.pairing.discovery_changed.notify_one();
+    Ok(())
 }
 
 #[tauri::command]

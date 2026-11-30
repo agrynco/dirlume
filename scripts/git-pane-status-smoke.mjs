@@ -85,6 +85,212 @@ async function verifyRepositoryReview(page, leftFiles, rightFiles) {
   await page.evaluate(() => { window.fixture.reviewExtra = false; window.fixture.clean = false; });
 }
 
+async function verifyGitChangeActions(page, leftFiles, mac) {
+  const source = leftFiles.getByRole("option", { name: /^note ł\.txt/ });
+  await source.click();
+  await leftFiles.press("Control+k");
+  const review = page.getByRole("region", { name: "Git Changes", exact: true });
+  const option = (group, name) => review.getByRole("group", { name: group, exact: true }).getByRole("option", { name });
+  const staged = option("Staged", /^note ł\.txt/);
+  const added = option("Staged", /^added\.txt/);
+  const unstaged = option("Unstaged", /^note ł\.txt/);
+  const missing = option("Unstaged", /^folder\/deleted\.txt/);
+  const fresh = option("Untracked", /^fresh\.txt/);
+  const context = page.getByRole("menu", { name: /^Git actions for/ });
+  const fileActions = page.getByRole("menu", { name: "File actions", exact: true });
+  const action = (name, scope = context) => scope.getByRole("menuitem", { name, exact: true });
+  // Chrome treats a Control-click as a secondary click on a macOS host, even with a different user agent.
+  const toggle = (row) => row.click({ modifiers: [mac || process.platform === "darwin" ? "Meta" : "Control"] });
+  const openFileActions = async () => {
+    await action("File actions").press("ArrowRight");
+    await fileActions.waitFor();
+  };
+  const viewed = page.locator(".text-window:not([hidden])");
+  assert.equal(await staged.locator("[data-git-group]").textContent(), "SM");
+  assert.equal(await unstaged.locator("[data-git-group]").textContent(), "WM");
+  assert.equal(await missing.locator("[data-git-group]").textContent(), "WD");
+  assert.equal(await fresh.locator("[data-git-group]").textContent(), "?");
+  assert.ok((await unstaged.locator(".git-filename").boundingBox()).width > 30);
+  for (const [key, editing] of [["F3", "false"], ["F4", "true"]]) {
+    await unstaged.press(key);
+    await viewed.waitFor();
+    assert.equal(await viewed.getAttribute("data-editing"), editing);
+    await page.waitForFunction(() => window.fixture.lastWorkingRead?.name === "note ł.txt");
+    assert.equal(await page.evaluate(() => window.fixture.lastWorkingRead.directory), await page.evaluate(() => window.fixture.root));
+    await button(viewed, "Close document").click();
+    await page.waitForFunction((element) => element === document.activeElement, await unstaged.elementHandle());
+  }
+  await missing.click({ button: "right" });
+  await action("Compare with HEAD").waitFor();
+  await action("Show history").waitFor();
+  assert.equal(await action("File actions").count(), 0);
+  await page.keyboard.press("Escape");
+  await staged.click();
+  await toggle(staged);
+  await toggle(unstaged);
+  await unstaged.click({ button: "right" });
+  await context.getByText("2 selected items", { exact: true }).waitFor();
+  assert.equal(await action("Show diff").count(), 0);
+  assert.equal(await button(review, "Show diff").isDisabled(), true);
+  await openFileActions();
+  assert.equal(await action("View", fileActions).count(), 0);
+  assert.equal(await action("Copy…", fileActions).locator("kbd").textContent(), "F5");
+  for (const [menuLabel, title] of [["Move to Trash…", "Move to Trash"], ["Delete permanently…", "Delete permanently"]]) {
+    await action(menuLabel, fileActions).click();
+    const confirmation = page.getByRole("dialog", { name: title, exact: true });
+    await confirmation.getByText(/note ł\.txt/).waitFor();
+    await button(confirmation, "Cancel").click();
+    await unstaged.press("Shift+F10");
+    await openFileActions();
+  }
+  await action("Copy files to clipboard", fileActions).click();
+  await page.waitForFunction(() => window.fixture.copiedReferences);
+  assert.deepEqual(await page.evaluate(() => window.fixture.copiedReferences), [
+    { directory: await page.evaluate(() => window.fixture.root), name: "note ł.txt" },
+  ]);
+  await unstaged.press("F5");
+  const copy = page.getByRole("dialog", { name: "Copy", exact: true });
+  await copy.getByText(/note ł\.txt/).waitFor();
+  await button(copy, "Cancel").click();
+  await unstaged.click();
+  await toggle(unstaged);
+  await toggle(fresh);
+  await fresh.click({ button: "right" });
+  await action("Stage selected files…").click();
+  const stage = page.getByRole("dialog", { name: "Stage selected files", exact: true });
+  await stage.getByText(/replace.*staged versions/).waitFor();
+  await button(stage, "Stage selected files").click();
+  await page.waitForFunction(() => window.fixture.appliedIndex?.action === "stage");
+  assert.deepEqual(await page.evaluate(() => window.fixture.appliedIndex.changes.map(({ path }) => path)), ["note ł.txt", "fresh.txt"]);
+  await stage.waitFor({ state: "hidden" });
+  await button(review, "Refresh").click();
+  await page.waitForFunction(() => document.getElementById("right-git-changes")?.getAttribute("aria-busy") === "false");
+  assert.equal(await unstaged.getAttribute("aria-selected"), "true");
+  assert.equal(await fresh.getAttribute("aria-selected"), "true");
+  await fresh.press("Insert");
+  assert.equal(await fresh.getAttribute("aria-selected"), "false");
+  await fresh.press("Insert");
+  assert.equal(await fresh.getAttribute("aria-selected"), "true");
+  await staged.click();
+  await staged.press("Shift+ArrowDown");
+  assert.equal(await added.getAttribute("aria-selected"), "true");
+  assert.equal(await staged.getAttribute("aria-selected"), "true");
+  await added.press("Shift+F10");
+  await action("Unstage selected files…").click();
+  const unstage = page.getByRole("dialog", { name: "Unstage selected files", exact: true });
+  await unstage.getByText("added.txt", { exact: true }).waitFor();
+  await button(unstage, "Cancel").click();
+  await unstaged.click({ button: "right" });
+  await action("Stage hunk…").click();
+  const hunk = page.getByRole("dialog", { name: "Review text hunks", exact: true });
+  await hunk.getByRole("combobox", { name: "Hunk", exact: true }).waitFor();
+  await button(hunk, "Cancel").click();
+  await unstaged.click({ button: "right" });
+  await action("Discard…").click();
+  const discard = page.getByRole("dialog", { name: "Discard working change", exact: true });
+  await discard.getByText("Restore the working file from the index. Staged changes are preserved.", { exact: true }).waitFor();
+  await button(discard, "Cancel").click();
+  await button(review, "Close Git Changes").click();
+}
+
+async function verifyGitColors(page, files) {
+  await page.evaluate(() => {
+    const key = "dirlume.preferences.v1";
+    const saved = JSON.parse(localStorage.getItem(key) ?? "{}");
+    localStorage.setItem(key, JSON.stringify({ ...saved, theme: "light",
+      activeScheme: "git-fixture", schemes: [{ id: "git-fixture", name: "Fixture", base: "light",
+        colors: {}, fonts: {}, fileTypes: [{ id: "fixture-txt", name: "Fixture files", extensions: ["txt"], color: "#123456" }] }],
+      bindingDefaults: 12, activeShortcutScheme: "git-shortcuts",
+      shortcutSchemes: [{ id: "git-shortcuts", name: "Git shortcuts fixture", bindings: { gitChangesDiff: ["Alt+9"], gitContextMenu: [] } }],
+    }));
+  });
+  await page.reload();
+  await page.evaluate(() => { window.fixture.colorRows = true; });
+  const review = page.getByRole("region", { name: "Git Changes", exact: true });
+  const option = (group, name) => review.getByRole("group", { name: group, exact: true }).getByRole("option", { name });
+  const regular = (name) => files.getByRole("option", { name }).locator(".file-name");
+  const color = (locator) => locator.evaluate((node) => getComputedStyle(node).color);
+  async function openChanges() {
+    await files.getByRole("option", { name: /^folder/ }).click();
+    await files.press("Control+k");
+    await option("Unstaged", /^folder\/deleted\.txt/).waitFor();
+  }
+  await openChanges();
+  const modified = option("Unstaged", /^note ł\.txt/).locator(".git-filename");
+  const removed = option("Unstaged", /^folder\/deleted\.txt/).locator(".git-filename");
+  const fallback = option("Untracked", /^LICENSE/).locator(".git-filename");
+  assert.equal(await color(modified), await color(regular(/^note ł\.txt/)));
+  assert.equal(await color(removed), "rgb(18, 52, 86)");
+  assert.equal(await color(fallback), await color(regular(/^LICENSE/)));
+  await button(review, "Close Git Changes").click();
+
+  const options = page.getByRole("dialog", { name: "Options", exact: true });
+  async function openSettings() {
+    await button(page, "Options").click();
+    await options.waitFor();
+  }
+  await openSettings();
+  const search = options.getByRole("searchbox", { name: "Search settings" });
+  await search.fill("show diff in git changes");
+  await search.press("Enter");
+  await options.getByRole("button", { name: /^Change (Alt\+9|⌥9) for Show diff in Git Changes$/ }).waitFor();
+  assert.equal(await options.getByRole("button", { name: "Add shortcut for Open Git context menu", exact: true }).count(), 0);
+  await search.fill("");
+  await options.getByRole("button", { name: "Add shortcut for Open Git context menu", exact: true }).waitFor();
+  assert.equal(await options.getByRole("button", { name: /^Remove .* from Open Git context menu$/ }).count(), 0);
+  await button(options, "Keyboard shortcuts").click();
+  assert.equal(await options.getByRole("button", { name: "Add shortcut for Show diff in Git Changes", exact: true }).count(), 0);
+  await button(options, "Status colors").click();
+  const enable = options.getByRole("checkbox", { name: "Use status color overrides", exact: true });
+  await enable.check();
+  for (const [status, hex] of Object.entries({
+    Added: "#665511", Modified: "#285173", Deleted: "#733128", New: "#705073",
+    Renamed: "#284e4e", Copied: "#574739", "Type changed": "#513463", Conflict: "#992222",
+  })) {
+    await button(options, status + " color").click();
+    const picker = page.getByRole("dialog", { name: status + " color", exact: true });
+    await picker.getByRole("textbox", { name: "HEX", exact: true }).fill(hex);
+    await button(picker, "Use color").click();
+    await button(options, "Clear " + status + " color").waitFor();
+  }
+  const preview = options.getByRole("group", { name: "Git Changes", exact: true });
+  const previewModified = preview.getByRole("button", { name: /^src\/commands\.ts/ });
+  const previewFilename = previewModified.locator(".git-filename");
+  assert.equal(await color(previewFilename), "rgb(40, 81, 115)");
+  await previewModified.press("Enter");
+  assert.equal(await previewModified.getAttribute("aria-pressed"), "true");
+  assert.ok(await previewModified.evaluate((node) => node.matches(":focus-visible")));
+  assert.notEqual(await color(previewFilename), "rgb(40, 81, 115)");
+  await previewModified.press("Enter");
+  await enable.uncheck();
+  assert.notEqual(await color(previewFilename), "rgb(40, 81, 115)");
+  await button(options, "Done").click();
+  await options.waitFor({ state: "hidden" });
+  await page.reload();
+  await openSettings();
+  await button(options, "Status colors").click();
+  assert.equal(await enable.isChecked(), false);
+  assert.equal(await button(options, "Clear Modified color").isEnabled(), true);
+  await enable.check();
+  assert.equal(await color(previewFilename), "rgb(40, 81, 115)");
+  await button(options, "Clear Deleted color").click();
+  assert.equal(await button(options, "Clear Deleted color").isDisabled(), true);
+  await button(options, "Done").click();
+  await options.waitFor({ state: "hidden" });
+  await page.evaluate(() => { window.fixture.colorRows = true; });
+  await openChanges();
+  assert.equal(await color(option("Staged", /^added\.txt/).locator(".git-filename")), "rgb(102, 85, 17)");
+  assert.equal(await color(option("Unstaged", /^added\.txt/).locator(".git-filename")), "rgb(40, 81, 115)");
+  assert.equal(await color(removed), "rgb(18, 52, 86)");
+  await button(review, "Close Git Changes").click();
+  await openSettings();
+  await button(options, "Reset all status colors").click();
+  assert.equal(await button(options, "Clear Added color").isDisabled(), true);
+  assert.equal(await button(options, "Clear Modified color").isDisabled(), true);
+  await button(options, "Done").click();
+  await options.waitFor({ state: "hidden" });
+}
+
 try {
   for (const platform of ["Windows NT 10.0", "X11; Linux x86_64", "Macintosh; Intel Mac OS X 10_15_7"]) {
     const page = await browser.newPage({ viewport: { width: 1150, height: 800 }, locale: "en-US", userAgent: `Mozilla/5.0 (${platform})` });
@@ -99,6 +305,7 @@ try {
       const nested = root + (windows ? "\\folder" : "/folder");
       const other = windows ? "C:\\other" : "/other";
       const head = "a".repeat(40);
+      const snapshot = { headRef: "refs/heads/local-main", head, gitDir: root + "/.git", index: "index-fixture" };
       const entry = (name, directory = false) => ({ name, directory, link: false, hidden: false, size: 12, modified: null });
       const change = (group, status, path, previousPath = null) => ({ group, status, path, previousPath });
       const note = "note ł.txt";
@@ -106,7 +313,7 @@ try {
         change("unstaged", "D", "folder/deleted.txt"), change("staged", "A", "added.txt"),
         change("staged", "R", "renamed.txt", "before.txt"), change("unstaged", "U", "conflict.txt")];
       const content = (text) => ({ state: "available", text });
-      const entries = [entry(note), entry("folder", true), ...["ignored.txt", "fresh.txt", "added.txt", "renamed.txt", "conflict.txt"].map((name) => entry(name))];
+      const entries = [entry(note), entry("folder", true), ...["ignored.txt", "fresh.txt", "added.txt", "renamed.txt", "conflict.txt", "LICENSE"].map((name) => entry(name))];
       window.fixture = { root, nested, other, lastRead: null, fail: false, delay: false };
       const initialStatus = new Promise((resolve) => { window.fixture.releaseInitial = resolve; });
       if (sessionStorage.getItem("git-pane-status-loaded")) window.fixture.releaseInitial();
@@ -117,6 +324,15 @@ try {
           case "list_directory": return { path: args.path, parent: null,
             entries: args.path === nested ? [entry("nested.txt")] : entries, omitted: 0 };
           case "file_icons": return args.items.map(() => null);
+          case "read_text":
+            window.fixture.lastWorkingRead = args;
+            return { text: "Working file content", encoding: "utf8", revision: "working" };
+          case "copy_file_references": window.fixture.copiedReferences = args.items; return null;
+          case "git_index_state": return { snapshot, writeBlocked: false, submodules: [], changes };
+          case "git_bulk_plan": return { ...args, stamps: [] };
+          case "git_apply_bulk": window.fixture.appliedIndex = args.plan; return null;
+          case "git_hunk_plan": return { review: args, hunks: ["@@ -1 +1 @@\n-Staged line\n+Working line"] };
+          case "git_discard_plan": return { review: args, diff: { patch: "-Staged line\n+Working line" } };
           case "ssh_profiles": return [{ id: "ssh", label: "Linux fixture", host: "fixture", port: 22 }];
           case "ftp_profiles": return [];
           case "connect_ssh": return { kind: "connected", id: 37, address: "Linux fixture", origin: "sftp://fixture",
@@ -132,7 +348,8 @@ try {
             return { root: ssh ? "/remote" : root, prefix: args.source.directory === nested ? "folder/" : "",
               headRef: ssh ? "refs/heads/remote-topic" : "refs/heads/local-main",
               head: window.fixture.unborn ? null : head, metadata: null, changes: window.fixture.clean ? [] : window.fixture.reviewExtra
-                ? [...changes, change("untracked", "?", "elsewhere/added-after-refresh.txt")] : changes };
+                ? [...changes, change("untracked", "?", "elsewhere/added-after-refresh.txt")] : window.fixture.colorRows
+                  ? [...changes, change("untracked", "?", "LICENSE"), change("unstaged", "M", "added.txt")] : changes };
           }
           case "git_pane_read": {
             const { source, root: readRoot, request } = args;
@@ -175,6 +392,7 @@ try {
     }
     assert.equal(await leftFiles.getByRole("option", { name: /ignored.*Untracked/ }).count(), 0);
     await verifyRepositoryReview(page, leftFiles, rightFiles);
+    await verifyGitChangeActions(page, leftFiles, platform.startsWith("Macintosh"));
     await button(right, "Locations for right pane").click();
     await button(right, "NetBox").click();
     await rightFiles.getByRole("option", { name: /^Linux fixture/ }).dblclick();
@@ -246,6 +464,7 @@ try {
     await page.reload();
     await left.getByText("local-main", { exact: true }).waitFor();
     assert.equal(await left.locator(".file-columns .col-git").count(), 0);
+    await verifyGitColors(page, leftFiles);
     await page.close();
   }
   console.log("Verified local and SSH Git pane statuses, repository-wide review from both panes, shared comparisons, focus restoration, and unavailable states.");

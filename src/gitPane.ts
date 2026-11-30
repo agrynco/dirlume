@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, smbHost, watchDirectory, type Entry, type GitPaneSource, type GitPaneStatus, type GitWorkingChange, type Place } from "./api";
 import { t } from "./i18n";
+import { gitStatusName } from "./gitStatusColors";
 
 function gitSource(place: Place | null): GitPaneSource | null {
   if (place?.kind === "local" && !smbHost(place) && !place.smb) return { kind: "local", directory: place.path };
@@ -61,14 +62,14 @@ export function gitPanePath(listing: GitPaneListing, entry: Entry) {
 }
 
 export const gitChangeGroups = { staged: "Staged", unstaged: "Unstaged", untracked: "Untracked" } as const;
-const changeNames: Readonly<Record<string, string>> = { "?": "New", A: "Added", M: "Modified", R: "Renamed", D: "Deleted", C: "Copied", T: "Type changed", U: "Conflict" };
 
 export const gitChangeId = ({ group, path }: GitWorkingChange) => JSON.stringify([group, path]);
 export const gitChangePath = ({ path, previousPath }: GitWorkingChange) => previousPath ? previousPath + " → " + path : path;
-export const gitChangeStatus = ({ status }: GitWorkingChange) => t(changeNames[status] ?? status);
+export const gitChangeStatus = ({ status }: GitWorkingChange) => t(gitStatusName(status) ?? status);
+export const gitChangeMarker = ({ group, status }: GitWorkingChange) => (group === "staged" ? "S" : group === "unstaged" ? "W" : "") + status;
 
 export function gitChangeLabel({ group, status }: GitWorkingChange) {
-  const state = status === "?" ? undefined : changeNames[status];
+  const state = status === "?" ? undefined : gitStatusName(status);
   return state ? t("{0}: {1}", t(gitChangeGroups[group]), t(state)) : t(gitChangeGroups[group]);
 }
 

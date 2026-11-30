@@ -28,7 +28,7 @@ The Space Analyzer reads Windows UNC shares through Windows and OS-mounted SMB s
 
 In a file pane, Measure on the parent row totals the logical sizes of visible immediate child folders across local paths, SMB, FTP, SSH/SFTP, Dirlume shares, Google Drive, and archives. In Tree, expanded descendants contribute to their top-level totals. Google Drive totals include nested items using file sizes reported by Drive.
 
-Direct Dirlume pairing uses number matching and starts with read-only access. Opening the pane sources refreshes the host's current locations, including attached drives. The host can allow changes or revoke access by forgetting the pairing. Previous desktop pairing codes have been retired. Pair the computers again through **Pair nearby computers** to replace them.
+Direct Dirlume pairing uses number matching and starts with read-only access. Select **Find nearby computers** on both computers to start discovery for the first pairing. Opening the pane sources refreshes the host's current locations, including attached drives. The host can allow changes or revoke access by forgetting the pairing. Previous desktop pairing codes have been retired. Pair the computers again through **Pair nearby computers** to replace them.
 
 The session file operation history records Copy and Move results. Undo and Redo cover verified regular local files transferred to one destination without overwrites. Move reversal stays on the same volume.
 

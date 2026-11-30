@@ -57,7 +57,9 @@ try {
             case "remove_server_invitation":
               (window.removedServerCredentials ??= []).push(args.credential);
               return null;
-            case "list_directory": return { path: args.path, parent: null, ...listing };
+            case "list_directory": return { path: args.path, parent: null, ...listing,
+              entries: sessionStorage.getItem("collection-extension-fixture")
+                ? ["a.md", "longer-filename.md", ".editorconfig", "LICENSE"].map((name) => ({ ...file, name })) : listing.entries };
             case "disk_space": return { total: 10 * gib, available: 4 * gib };
             case "list_processes": return [];
             case "read_text": return { text: window.collectionEdit?.text ?? "Test", encoding: "utf8" };
@@ -74,7 +76,9 @@ try {
               args.output.onmessage({ kind: "finished" });
               return;
             case "git_repository": return { root: home, name: "Fixture", headRef: null, head: null, branches: [] };
-            case "git_pane_status": return { root: args.source.directory, prefix: "", head: null, headRef: null, metadata: null, changes: [] };
+            case "git_pane_status":
+              if (sessionStorage.getItem("collection-extension-fixture")) throw "notRepository";
+              return { root: args.source.directory, prefix: "", head: null, headRef: null, metadata: null, changes: [] };
             case "git_history": return { commits: [], nextOffset: null };
             case "ftp_profiles": return [{ id: "ftp", label: "FTP fixture", host: "fixture", port: 21 }];
             case "ssh_profiles": return [{ id: "ssh", label: "SSH creation fixture", host: "fixture", port: 22 }];
@@ -132,6 +136,7 @@ try {
             case "save_lan_text": window.savedLanText = args; return "remote-saved";
             case "list_server": return remoteListing(args.segments);
             case "transfer_item":
+              window.transferCalls = (window.transferCalls ?? 0) + 1;
               window.lastTransfer = args.request;
               return { kind: "completed" };
             case "prepare_collection_folders":
@@ -170,10 +175,51 @@ try {
     await page.goto("http://dirlume.test/");
     await waitForPath("left", home);
     assert.equal(await button(page.locator(".topbar"), "Connect").count(), 0);
+
+    async function waitForFocus(target) {
+      await page.waitForFunction((element) => document.activeElement === element && element.matches(":focus-visible"), await target.elementHandle());
+    }
+    const copy = page.getByRole("dialog", { name: "Copy", exact: true });
+    for (const side of ["left", "right"]) {
+      await waitForPath(side, initialPath(side));
+      await files(side).getByRole("option", { name: /^note\.txt/ }).click();
+      await files(side).press("F5");
+      const destination = copy.getByRole("combobox", { name: "Destination", exact: true });
+      assert.equal(await destination.inputValue(), initialPath(opposite(side)));
+      await waitForFocus(button(copy, "Copy"));
+      assert.equal(await page.evaluate(() => window.transferCalls ?? 0), 0);
+      await page.keyboard.press("Escape");
+      await copy.waitFor({ state: "hidden" });
+    }
+    await files("right").press(sourceKey("right"));
+    await button(sources("right"), "NetBox").click();
+    await files("right").getByRole("option", { name: /^FTP fixture/ }).waitFor();
+    await files("left").getByRole("option", { name: /^note\.txt/ }).click();
+    await files("left").press("F5");
+    const emptyDestination = copy.getByRole("combobox", { name: "Destination", exact: true });
+    await waitForFocus(emptyDestination);
+    assert.equal(await emptyDestination.inputValue(), "");
+    assert.equal(await button(copy, "Copy").isDisabled(), true);
+    await emptyDestination.fill(downloads);
+    await waitForFocus(emptyDestination);
+    await button(copy, "Cancel").click();
+    assert.equal(await page.evaluate(() => window.transferCalls ?? 0), 0);
+    await files("right").press(sourceKey("right"));
+    await pickSource(sources("right"), "Downloads");
+    await waitForPath("right", downloads);
+
     async function checkSourcePicker(side) {
       const menu = sources(side);
       await menu.getByRole("button", { name: "Collections", exact: true }).waitFor();
       await menu.locator('.location-source-group button[data-tooltip-action="NetBox"][data-tooltip-shortcut="2"]').waitFor();
+      const root = menu.locator(".pane-source-popup:not(.pane-source-submenu)");
+      const columns = (popup) => popup.locator(".source-columns > span").allTextContents();
+      const sizes = (row) => row.locator(".source-size");
+      assert.deepEqual(await columns(root), ["Name", "Free", "Total", "Key"]);
+      const remoteTrigger = button(root, "Remote computers");
+      assert.equal(await remoteTrigger.locator("kbd").textContent(), "4");
+      assert.equal(await remoteTrigger.locator(".source-chevron").count(), 1);
+      assert.deepEqual(await sizes(remoteTrigger).allTextContents(), ["", ""]);
       assert.deepEqual(await menu.getByRole("group", { name: "This computer", exact: true }).getByRole("button")
         .evaluateAll((buttons) => buttons.map((button) => button.querySelector("span").textContent)), ["User folders", "Recent", "Collections"]);
       const noScroll = async (target) => {
@@ -186,15 +232,34 @@ try {
         assert.ok(layout.top >= 0 && layout.bottom <= layout.viewportHeight && layout.left >= 0 && layout.right <= layout.viewportWidth &&
           layout.scrollHeight <= layout.height + 1 && layout.scrollWidth <= layout.width + 1 && layout.overflow === "clip", JSON.stringify(layout));
       };
-      await noScroll(menu.locator(".pane-source-popup:not(.pane-source-submenu)"));
+      await noScroll(root);
       const userFolders = button(menu, "User folders");
       await userFolders.press("ArrowRight");
-      await menu.getByRole("group", { name: "User folders", exact: true }).getByRole("button", { name: "Home", exact: true }).waitFor();
+      const folders = menu.getByRole("group", { name: "User folders", exact: true });
+      const homeRow = button(folders, "Home");
+      await homeRow.getByText("4 GiB", { exact: true }).waitFor();
+      assert.deepEqual(await columns(folders), ["Name", "Free", "Total", "Key"]);
+      assert.deepEqual(await sizes(homeRow).allTextContents(), ["4 GiB", "10 GiB"]);
+      assert.equal(await homeRow.evaluate((row) => row.matches(":focus-visible")), true);
       await page.keyboard.press("Escape");
       await page.waitForFunction(() => document.activeElement?.getAttribute("data-source-submenu") === "folders");
       await page.keyboard.press("4");
       const remote = menu.locator(".pane-source-submenu");
       await remote.getByRole("button", { name: /^Shared drive 1(?:\s|$)/ }).waitFor();
+      assert.deepEqual(await columns(remote), ["Name", "Free", "Total", "Key"]);
+      assert.deepEqual(await sizes(button(remote, "Full disk")).allTextContents(), ["0 B", "100 GiB"]);
+      assert.deepEqual(await sizes(button(remote, "Older disk")).allTextContents(), ["", ""]);
+      assert.ok(await remote.evaluate((popup) => {
+        const header = [...popup.querySelectorAll(".source-columns > span")];
+        return [...popup.querySelectorAll(".source-computer-drive")].every((row) => {
+          const cells = [...row.querySelectorAll(".source-size")];
+          return cells.every((cell, index) => {
+            const cellEnd = cell.getBoundingClientRect().right;
+            const headingEnd = header[index + 1].getBoundingClientRect().right;
+            return Math.abs(cellEnd - headingEnd) < 1 && getComputedStyle(cell).textAlign === "end";
+          });
+        });
+      }));
       await page.setViewportSize({ width: 990, height: 385 });
       const next = button(remote, "Next page");
       await next.waitFor();
@@ -297,8 +362,10 @@ try {
     await files("left").press("F5");
     const copyFolder = page.getByRole("dialog", { name: "Copy", exact: true });
     assert.equal(await copyFolder.getByRole("combobox", { name: "Destination", exact: true }).inputValue(), downloads);
-    await button(copyFolder, "Copy").click();
+    await waitForFocus(button(copyFolder, "Copy"));
+    await page.keyboard.press("Enter");
     await page.waitForFunction(() => window.lastTransfer);
+    assert.equal(await page.evaluate(() => window.transferCalls), 1);
     assert.deepEqual(await page.evaluate(() => window.lastTransfer.source), {
       kind: "server", connection: 8, segments: ["Full disk", "nested"], folder: true, writable_server: true,
     });
@@ -423,8 +490,11 @@ try {
     await files("right").press("F5");
     const uploadDialog = page.getByRole("dialog", { name: "Copy", exact: true });
     assert.equal(await uploadDialog.getByRole("textbox", { name: "Destination", exact: true }).inputValue(), "/Files/nested");
-    await button(uploadDialog, "Copy").click();
+    await waitForFocus(button(uploadDialog, "Copy"));
+    const beforeUpload = await page.evaluate(() => window.transferCalls);
+    await page.keyboard.press("Enter");
     await uploadDialog.waitFor({ state: "hidden" });
+    assert.equal(await page.evaluate(() => window.transferCalls), beforeUpload + 1);
     assert.equal(await page.evaluate(() => window.lastTransfer.serverDestination), 10);
     await files("left").getByRole("option", { name: /^note\.txt/ }).click();
     await files("left").press("F6");
@@ -627,6 +697,13 @@ try {
     await sources("left").press("Digit6");
     const collectionPane = page.locator("#left-pane");
     const collectionList = files("left");
+    await files("right").getByRole("option", { name: /^note\.txt/ }).click();
+    await files("right").press("F5");
+    const chooseFolder = copy.getByRole("combobox", { name: "Destination", exact: true });
+    await waitForFocus(chooseFolder);
+    assert.equal(await chooseFolder.inputValue(), "");
+    await page.keyboard.press("Escape");
+    await copy.waitFor({ state: "hidden" });
     async function nameCollectionItem(title, name) {
       const dialog = page.getByRole("dialog", { name: title, exact: true });
       await dialog.getByRole("textbox", { name: "Name", exact: true }).fill(name);
@@ -643,7 +720,17 @@ try {
       const dialog = page.getByRole("dialog", { name: "Copy", exact: true });
       const selectedDestination = dialog.getByRole("option", { name: "Collections / Delivery / Notes", exact: true });
       assert.equal(await selectedDestination.evaluate((option) => option.selected), true);
-      await button(dialog, confirm ? "Copy" : "Cancel").click();
+      await waitForFocus(button(dialog, "Copy"));
+      if (confirm) {
+        await page.keyboard.press("Enter");
+      } else {
+        await page.keyboard.press("Shift+Tab");
+        await page.keyboard.press("Shift+Tab");
+        await waitForFocus(chooseFolder);
+        await chooseFolder.selectOption({ label: "New collection…" });
+        await waitForFocus(chooseFolder);
+        await button(dialog, "Cancel").click();
+      }
       await dialog.waitFor({ state: "hidden" });
       assert.equal(await collectionList.getByRole("option", { name: /^note\.txt/ }).count(), confirm ? 1 : 0);
     }
@@ -805,6 +892,56 @@ try {
       assert.match(await list.getByRole("option").first().innerText(), /^Downloads folder/);
       assert.equal(await up.isDisabled(), true);
       assert.match(await up.getAttribute("data-tooltip"), /↑/);
+    }
+    const sampleNames = ["a.md", "longer-filename.md", ".editorconfig", "LICENSE"];
+    for (const alignFiles of [true, false]) {
+      await page.evaluate(({ alignFiles, home, sampleNames }) => {
+        sessionStorage.setItem("collection-extension-fixture", "true");
+        localStorage.setItem("dirlume.preferences.v1", JSON.stringify({ language: "en", theme: "light",
+          selectedPanelModes: { left: "full", right: "full" },
+          panelModes: { full: { name: "", list: [{ field: "name", width: "0" }], status: [{ field: "name", width: "0" }],
+            alignFiles, columnSizingVersion: 1 } },
+        }));
+        localStorage.setItem("dirlume.collections.v1", JSON.stringify([{ kind: "folder", id: "align", name: "Alignment samples",
+          children: sampleNames.map((name, index) => ({ kind: "reference", id: "align-" + index, name, directory: false,
+            origin: { kind: "local", path: index === 1 ? home : home + "/" + "long source path/".repeat(8) + "originals" } })),
+        }]));
+      }, { alignFiles, home, sampleNames });
+      await page.setViewportSize({ width: 1440, height: 760 });
+      await page.reload();
+      await waitForPath("left", home);
+      await files("right").press(sourceKey("right"));
+      await pickSource(sources("right"), "Collections");
+      await files("right").getByRole("option", { name: "Alignment samples", exact: true }).dblclick();
+      const names = (side) => files(side).locator(".file-row").filter({ has: page.locator(".file-name-text") });
+      await names("right").filter({ hasText: "longer-filename" }).waitFor();
+      for (const width of [1440, 820]) {
+        await page.setViewportSize({ width, height: 660 });
+        for (const name of sampleNames) {
+          const rightRow = files("right").locator(".file-row").filter({ has: page.locator(".collection-filename") })
+            .filter({ has: page.locator(".collection-base-name").and(page.getByText(alignFiles ? name.replace(/\.md$/, "") : name, { exact: true })) });
+          const rightName = rightRow.locator(".file-name");
+          await rightName.waitFor();
+          const hasExtension = name.endsWith(".md");
+          if (alignFiles && hasExtension) {
+            const position = (locator) => locator.evaluate((cell) => {
+              const extension = cell.querySelector(".file-name-aligned > span:last-child");
+              return { text: extension.textContent, offset: extension.getBoundingClientRect().left - cell.getBoundingClientRect().left };
+            });
+            const sameFile = files("left").locator(".file-row").filter({ has: page.locator(".file-name-aligned > span:first-child")
+              .and(page.getByText(name.slice(0, -3), { exact: true })) }).locator(".file-name");
+            const [left, right] = await Promise.all([position(sameFile), position(rightName)]);
+            assert.equal(right.text, "md");
+            assert.ok(Math.abs(left.offset - right.offset) <= 2, JSON.stringify({ left, right, name, width }));
+          } else {
+            assert.equal(await rightName.locator(".collection-base-name").textContent(), name);
+            assert.equal(await rightName.locator(".file-name-aligned").count(), 0);
+          }
+          assert.equal(await rightName.locator(".collection-base-name + .link-icon + .collection-origin").count(), 1);
+        }
+        const longOrigin = files("right").locator(".collection-filename").filter({ hasText: "long source path" });
+        assert.ok(await longOrigin.first().locator(".collection-origin").evaluate((node) => node.scrollWidth > node.clientWidth));
+      }
     }
     console.log(`Verified workspace sources and numbered bookmarks with ${client} bindings.`);
     console.log(`Verified one-row bookmark controls, localized labels, focus and remapped shortcuts with ${client} settings.`);
