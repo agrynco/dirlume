@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { FolderPlus, Minus, Pencil, Play, Plus } from "lucide-react";
+import { ClipboardPaste, Copy, FolderPlus, Minus, Pencil, Play, Plus } from "lucide-react";
 import { api, describeError, windowsClient } from "./api";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import { errorText, t } from "./i18n";
-import { changeMenuLevel, menuLevel, menuPreview, menuTokens, menuValues, menuVisible,
+import { changeMenuLevel, menuInsertionError, menuLevel, menuPreview, menuTokens, menuValues, menuVisible,
   type MenuContext, type MenuEntry, type MenuRun, type MenuSource, type MenuVisibility } from "./userMenu";
 
 type Command = Extract<MenuEntry, { kind: "command" }>;
@@ -30,9 +30,14 @@ export function UserMenuDialog({ context, onRun, onClose }: {
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [clipboard, setClipboard] = useState<{ path: string; text: string; entry: Editable }>();
+  const [dragIndex, setDragIndex] = useState<number>();
+  const [dropIndex, setDropIndex] = useState<number>();
+  const dragged = useRef(false);
   const list = useRef<HTMLDivElement>(null);
   const sourceField = useRef<HTMLSelectElement>(null);
   const hiddenField = useRef<HTMLInputElement>(null);
+  const parentButton = useRef<HTMLButtonElement>(null);
   const newCommandButton = useRef<HTMLButtonElement>(null);
   const firstField = useRef<HTMLInputElement>(null);
   const stepsField = useRef<HTMLTextAreaElement>(null);
@@ -64,6 +69,8 @@ export function UserMenuDialog({ context, onRun, onClose }: {
   const dirty = draft !== undefined;
   const sourceVersion = source ? { folder: context.folder, path: source.path, revision: source.revision } : undefined;
   const editable = !!source?.writable && !source.error;
+  const canArrange = managing && editable && !busy;
+  const moving = dragIndex === undefined ? undefined : items[dragIndex];
   const hasEntries = selectable.length > 0;
   const hasHiddenEntries = items.some((entry) => entry.kind !== "separator" && !menuVisible(entry, context, windowsClient));
   const empty = !!source && !source.error && items.length === 0;
@@ -71,7 +78,7 @@ export function UserMenuDialog({ context, onRun, onClose }: {
 
   useLayoutEffect(() => {
     if (editor || parameters) firstField.current?.focus();
-    else if (!review && !busy) (list.current ?? newCommandButton.current ?? hiddenField.current ?? sourceField.current)?.focus({ preventScroll: true });
+    else if (!review && !busy) (list.current ?? parentButton.current ?? newCommandButton.current ?? hiddenField.current ?? sourceField.current)?.focus({ preventScroll: true });
   }, [Boolean(editor), Boolean(parameters), review, path, busy, managing, level.length, hasEntries]);
   useLayoutEffect(() => {
     if (!editor && !parameters && !review && currentIndex !== undefined) {
@@ -88,6 +95,7 @@ export function UserMenuDialog({ context, onRun, onClose }: {
   }
 
   function goBack() {
+    if (busy) return;
     setSelected(level.at(-1));
     setLevel(level.slice(0, -1));
     setNotice("");
@@ -134,6 +142,54 @@ export function UserMenuDialog({ context, onRun, onClose }: {
   function change(change: (items: MenuEntry[]) => MenuEntry[]) {
     setDraft(changeMenuLevel(entries, level, change));
     setError("");
+  }
+
+  async function copyEntry() {
+    if (!canArrange || !current || current.entry.kind === "separator") return;
+    const entry = current.entry;
+    const text = JSON.stringify(entry);
+    setBusy(true);
+    setError("");
+    try {
+      await api.copyText(text);
+      setClipboard({ path, text, entry });
+    } catch (failure) { setError(describeError(failure)); }
+    finally { setBusy(false); }
+  }
+
+  async function pasteEntry() {
+    if (!canArrange || clipboard?.path !== path) return;
+    setBusy(true);
+    setError("");
+    try {
+      if (await api.clipboardText() !== clipboard.text) {
+        setError(t("Copy an entry from this menu first."));
+        return;
+      }
+      const error = menuInsertionError(clipboard.entry, items, level.length);
+      if (error) { setError(t(error)); return; }
+      change((items) => [...items, clipboard.entry]);
+      setSelected(items.length);
+    } catch (failure) { setError(describeError(failure)); }
+    finally { setBusy(false); }
+  }
+
+  function isDropTarget(row: NonNullable<typeof current>) {
+    return canArrange && !!moving && moving.kind !== "separator" && row.entry.kind === "submenu" && row.index !== dragIndex &&
+      !menuInsertionError(moving, row.entry.children, level.length + 1);
+  }
+
+  function stopDrag() {
+    setDragIndex(undefined);
+    setDropIndex(undefined);
+  }
+
+  function moveInto(row: NonNullable<typeof current>) {
+    if (!isDropTarget(row) || row.entry.kind !== "submenu" || !moving || dragIndex === undefined) return;
+    const target: MenuEntry = { ...row.entry, children: [...row.entry.children, moving] };
+    change((items) => items.flatMap((entry, index) => index === dragIndex ? [] : [index === row.index ? target : entry]));
+    setSelected(row.index - Number(dragIndex < row.index));
+    stopDrag();
   }
 
   function reorder(offset: -1 | 1) {
@@ -276,7 +332,12 @@ export function UserMenuDialog({ context, onRun, onClose }: {
       parameters ? <><Button onClick={() => setParameters(undefined)}>{t("Cancel")}</Button><Button className="primary" disabled={promptPreview?.some(({ missing }) => missing.length > 0)}
         onClick={() => begin(parameters.entry, parameters.index, parameters.inputs)}>{t("Run")}</Button></> :
       review ? <><Button onClick={() => setReview(false)}>{t("Cancel")}</Button><Button className="primary" disabled={busy || !source?.revision} onClick={() => void approve()}>{t("Approve this version")}</Button></> :
-      managing ? <><Button disabled={busy} onClick={() => { setDraft(undefined); setManaging(false); setError(""); }}>{t(dirty ? "Discard changes" : "Back")}</Button>
+      managing ? <><Button disabled={busy} onClick={() => {
+        if (dirty) { setLevel([]); setSelected(undefined); }
+        setDraft(undefined);
+        setManaging(false);
+        setError("");
+      }}>{t(dirty ? "Discard changes" : "Back")}</Button>
         <Button className="primary" disabled={!dirty || busy} onClick={() => void save()}>{t("Save menu")}</Button></> :
       <><Button className="user-menu-manage" disabled={busy || !source} onClick={() => { setManaging(true); setNotice(""); }}>{t("Manage menus")}</Button>
         {editable && <Button ref={empty ? newCommandButton : undefined} className={empty ? "primary" : undefined} disabled={busy}
@@ -310,17 +371,53 @@ export function UserMenuDialog({ context, onRun, onClose }: {
         {source?.error && <p role="alert">{errorText(source.error)}</p>}
         {source && !source.writable && <p>{t("Read only")}</p>}
         {source?.revision && !source.approved && !source.error && <Button onClick={() => setReview(true)}>{t("Review folder menu")}</Button>}
-        {level.length > 0 && <Button onClick={goBack}>{t("Back")}</Button>}
+        {level.length > 0 && <Button ref={parentButton} disabled={busy} onClick={goBack} onKeyDown={(event) => {
+          if (event.key === "ArrowLeft") { event.preventDefault(); goBack(); }
+        }}>{t("Back")}</Button>}
         {!managing && hasHiddenEntries && <label className="user-menu-check"><input ref={hiddenField} type="checkbox" checked={showHidden} onChange={(event) => setShowHidden(event.target.checked)} />{t("Show hidden entries")}</label>}
         {hasEntries ? <div ref={list} tabIndex={0} className="user-menu-list" role="listbox" aria-label={t("Menu entries")}
           aria-activedescendant={currentIndex === undefined ? undefined : `user-menu-entry-${currentIndex}`} onKeyDown={keyDown}>
-          {rows.map((row) => row.entry.kind === "separator" && !managing ? <hr key={row.index} /> :
-            <div key={row.index} id={`user-menu-entry-${row.index}`} role="option" aria-selected={currentIndex === row.index}
-              aria-disabled={!row.runnable && !managing} onClick={() => setSelected(row.index)}
-              onDoubleClick={() => { if (managing || row.entry.kind === "submenu") activate(row); }}>
+          {rows.map((row) => {
+            if (row.entry.kind === "separator" && !managing) return <hr key={row.index} />;
+            const draggable = canArrange && row.entry.kind !== "separator";
+            const target = isDropTarget(row);
+            return <div key={row.index} id={`user-menu-entry-${row.index}`} role="option" aria-selected={currentIndex === row.index}
+              aria-disabled={!row.runnable && !managing} draggable={draggable}
+              data-drop-target={target || undefined} data-drag-over={dropIndex === row.index || undefined}
+              onPointerDown={() => { dragged.current = false; }}
+              onDragStart={(event) => {
+                if (!draggable) return;
+                dragged.current = true;
+                event.dataTransfer.effectAllowed = "move";
+                event.dataTransfer.setData("application/x-dirlume-menu-entry", String(row.index));
+                setDragIndex(row.index);
+              }}
+              onDragEnd={stopDrag}
+              onDragOver={(event) => {
+                if (!target) return;
+                event.preventDefault();
+                event.dataTransfer.dropEffect = "move";
+                setDropIndex(row.index);
+              }}
+              onDragLeave={(event) => {
+                if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+                setDropIndex((current) => current === row.index ? undefined : current);
+              }}
+              onDrop={(event) => {
+                if (!target) return;
+                event.preventDefault();
+                moveInto(row);
+              }}
+              onClick={(event) => {
+                if ((dragged.current && event.detail !== 0) || busy) return;
+                if (row.entry.kind === "submenu") activate(row);
+                else setSelected(row.index);
+              }}
+              onDoubleClick={() => { if (!dragged.current && managing && row.entry.kind === "command") activate(row); }}>
               <span>{row.entry.kind === "separator" ? t("Separator") : menuPreview(row.entry.label, values).text}</span>
               {row.entry.kind !== "separator" && <span>{row.entry.hotkey}{row.entry.kind === "submenu" ? " ›" : ""}</span>}
-            </div>)}
+            </div>;
+          })}
         </div> : busy ? <p role="status">{t("Loading…")}</p> : source && !source.error && <div className="user-menu-empty">
           {items.length ? <p>{t("No commands match the current selection.")}</p> : <>
             <strong>{t("No saved commands")}</strong>
@@ -334,13 +431,17 @@ export function UserMenuDialog({ context, onRun, onClose }: {
               <FolderPlus aria-hidden="true" />{t("New submenu")}</Button>
             <Button className="user-menu-create" disabled={busy} onClick={() => { change((items) => [...items, separator]); setSelected(items.length); }}>
               <Minus aria-hidden="true" />{t("Add separator")}</Button>
-            {current && <><Button disabled={current.entry.kind === "separator"} onClick={() => {
+            <Button disabled={busy || !current || current.entry.kind === "separator"} onClick={() => void copyEntry()}>
+              <Copy aria-hidden="true" />{t("Copy")}</Button>
+            <Button disabled={busy || clipboard?.path !== path} onClick={() => void pasteEntry()}>
+              <ClipboardPaste aria-hidden="true" />{t("Paste")}</Button>
+            {current && <><Button disabled={busy || current.entry.kind === "separator"} onClick={() => {
               if (current.entry.kind !== "separator") edit(current);
             }}>{t("Edit")}</Button>
-            <Button disabled={current?.entry.kind !== "submenu"} onClick={() => activate(current)}>{t("Open submenu")}</Button>
-            <Button disabled={currentIndex === undefined} onClick={() => change((items) => items.filter((_, index) => index !== currentIndex))}>{t("Remove")}</Button>
-            <Button disabled={currentIndex === undefined || currentIndex === 0} onClick={() => reorder(-1)}>{t("Move up")}</Button>
-            <Button disabled={currentIndex === undefined || currentIndex >= items.length - 1} onClick={() => reorder(1)}>{t("Move down")}</Button></>}
+            <Button disabled={busy || current?.entry.kind !== "submenu"} onClick={() => activate(current)}>{t("Open submenu")}</Button>
+            <Button disabled={busy || currentIndex === undefined} onClick={() => change((items) => items.filter((_, index) => index !== currentIndex))}>{t("Remove")}</Button>
+            <Button disabled={busy || currentIndex === undefined || currentIndex === 0} onClick={() => reorder(-1)}>{t("Move up")}</Button>
+            <Button disabled={busy || currentIndex === undefined || currentIndex >= items.length - 1} onClick={() => reorder(1)}>{t("Move down")}</Button></>}
         </div>}
       </>}
     </div>
