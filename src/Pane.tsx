@@ -19,7 +19,7 @@ import { viewFontStyle } from "./viewFonts";
 import { columnGroupTrack, fieldClass, FileColumns, isSizeField, panelColumnTracks, readColumnLayout, saveColumnLayout, type ColumnSamples } from "./FileColumns";
 import { defaultPanelModes, displayPanelName, isNameField, panelColumnGroups, type PanelField, type PanelMode, type PanelModeId } from "./panelModes";
 import { usePanelMetadata } from "./usePanelMetadata";
-import { QuickSearch, useQuickSearch } from "./QuickSearch";
+import { markedQuickSearchName, QuickSearch, quickSearchFold, quickSearchRanges, useQuickSearch } from "./QuickSearch";
 import { SpaceControl } from "./SpaceControl";
 import { canAnalyze, type Metric, type SpacePlace } from "./spaceScan";
 import { useRightClickSelection } from "./useRightClickSelection";
@@ -175,6 +175,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
   const driveCatalog = pane.place?.kind === "connections" && pane.place.source === "googleDrive";
   const [filterOpen, setFilterOpen] = useState(false);
   const [quickSearch, setQuickSearch] = useQuickSearch(side, !processView);
+  const searchNeedle = !catalog && active && quickSearch ? quickSearchFold(quickSearch) : "";
   const list = useRef<HTMLDivElement>(null);
   const markedSet = new Set(pane.marked);
   const itemGestures = !catalog && !processView && !covered && !pane.loading;
@@ -376,6 +377,12 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
   const twin = layout === "twin";
   const current = selected >= 0 ? entries[selected] : undefined;
   const missing = "—";
+  const searchName = (entry: Entry) => matches?.get(entry.name)?.entry.name ?? entry.tree?.segments.at(-1) ?? entryLabel(entry);
+  function namePrefix(entry: Entry, original: string) {
+    return !entry.collection && !entry.googleDrive && entry.connection?.kind !== "googleDrive" &&
+      !entry.tree && original !== entry.name ? entry.name.slice(0, -original.length).normalize("NFC") : "";
+  }
+
   function itemValue(entry: Entry, field: PanelField, listing = false) {
     const requestsMetadata = field === "owner" || field === "links";
     const request = requestsMetadata ? metadataRequests.get(entry.name) : undefined;
@@ -408,11 +415,9 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
         return links == null ? missing : links.toLocaleString(locale());
       }
       default: {
-        const original = matches?.get(entry.name)?.entry.name ?? entry.tree?.segments.at(-1) ?? entryLabel(entry);
+        const original = searchName(entry);
         const display = displayPanelName(original, entry.directory, definition);
-        const prefix = listing && !entry.collection && !entry.googleDrive && entry.connection?.kind !== "googleDrive" &&
-          !entry.tree && original !== entry.name ? entry.name.slice(0, -original.length) : "";
-        return prefix.normalize("NFC") + display;
+        return (listing ? namePrefix(entry, original) : "") + display;
       }
     }
   }
@@ -441,14 +446,23 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
     if (listing && rename?.rowKey === entry.name) return <InlineRenameField {...rename} />;
     const dot = (entry.directory ? definition.alignFolders : definition.alignFiles) ? text.lastIndexOf(".") : -1;
     const aligned = field !== "rightName" && dot > text.lastIndexOf("/") + 1 && dot < text.length - 1;
-    const name = aligned ? text.slice(0, dot) : text;
+    let ranges: ReturnType<typeof quickSearchRanges> = [];
+    if (listing && searchNeedle && entry.name !== "..") {
+      const original = searchName(entry);
+      const normalized = original.normalize("NFC");
+      const prefix = namePrefix(entry, original).length;
+      const offset = text.length - prefix === normalized.length ? (index: number) => prefix + index :
+        (index: number) => prefix + displayPanelName(normalized, entry.directory, definition, index).length;
+      ranges = quickSearchRanges(normalized, searchNeedle).map(({ start, end }) => ({ start: offset(start), end: offset(end) }));
+    }
+    const name = markedQuickSearchName(text, ranges, 0, aligned ? dot : text.length);
     const reference = listing && entry.collection?.kind === "reference";
     return <span className={`file-name-text${field === "rightName" ? " file-name-end" : ""}${aligned ? " file-name-aligned" : ""}`}>
       {reference ? <span className="collection-filename">
         <span className="collection-base-name">{name}</span><Link2 className="link-icon" aria-hidden="true" />
         <small className="collection-origin" dir="auto">{entry.description}</small>
       </span> : aligned || field === "rightName" ? <span>{name}</span> : name}
-      {aligned && <span>{text.slice(entry.directory ? dot : dot + 1)}</span>}
+      {aligned && <span>{markedQuickSearchName(text, ranges, entry.directory ? dot : dot + 1)}</span>}
     </span>;
   }
   // The drive bar highlights the most specific quick location that contains the current folder.
@@ -746,7 +760,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
         )}
       </div>
       {quickSearch !== null && <QuickSearch side={side} query={quickSearch} current={pane.selected} fileNames={!catalog}
-        items={folderItems.map((entry) => ({ id: entry.name, name: matches?.get(entry.name)?.entry.name ?? entry.tree?.segments.at(-1) ?? entryLabel(entry) }))}
+        items={folderItems.map((entry) => ({ id: entry.name, name: searchName(entry) }))}
         onChange={setQuickSearch} onMatch={onQuickMatch}
         onAccept={(name) => { const entry = entries.find((item) => item.name === name); if (entry) onOpen(entry); }}
         onClose={() => setQuickSearch(null)} focusList={() => list.current?.focus({ preventScroll: true })} />}

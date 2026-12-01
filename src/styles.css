@@ -1972,6 +1972,7 @@ button.negative, button.negative:hover:not(:disabled) { color: var(--danger); ba
 }
 .quick-search input { min-width: 0; }
 .quick-search span { color: var(--muted); }
+.quick-search-match { color: var(--on-accent); background: var(--accent-fill); border-radius: 2px; }
 .quick-search-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .quick-search-results { width: 100%; border-collapse: collapse; table-layout: fixed; }
 .quick-search-results th { padding: 4px 8px; text-align: start; }

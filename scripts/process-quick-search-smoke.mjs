@@ -71,6 +71,9 @@ export async function testFilePaneQuickSearch(page, root) {
     const query = pane.getByRole("textbox", { name: "Quick search", exact: true });
     await query.fill("REP");
     await current(order[0]);
+    assert.deepEqual(await row("Reports").locator("mark.quick-search-match").allTextContents(), ["Rep"]);
+    assert.deepEqual(await row("report.txt").locator("mark.quick-search-match").allTextContents(), ["rep"]);
+    assert.deepEqual(await row("old-report.txt").locator("mark.quick-search-match").allTextContents(), ["rep"]);
     await query.press("ArrowDown");
     await current(order[1]);
     await query.press("ArrowDown");
@@ -88,6 +91,7 @@ export async function testFilePaneQuickSearch(page, root) {
     const results = page.getByRole("dialog", { name: "Quick search results", exact: true });
     await results.waitFor();
     assert.deepEqual(await results.locator("tbody tr").allTextContents(), order);
+    assert.deepEqual(await results.locator("tbody mark.quick-search-match").allTextContents(), order.map((name) => name.match(/rep/i)[0]));
     if (side === "left") {
       await page.keyboard.press("Escape");
       await results.waitFor({ state: "hidden" });
@@ -99,6 +103,7 @@ export async function testFilePaneQuickSearch(page, root) {
       await page.keyboard.press("Enter");
     }
     await query.waitFor({ state: "hidden" });
+    assert.equal(await files.locator("mark.quick-search-match").count(), 0);
     await page.waitForFunction((element) => element === document.activeElement, await files.elementHandle());
     await current("old-report.txt");
     assert.equal(await filter.inputValue(), "report");
@@ -110,6 +115,7 @@ export async function testFilePaneQuickSearch(page, root) {
     await pane.getByRole("button", { name: "1 match", exact: true }).waitFor();
     await query.fill("notes");
     await pane.getByRole("status").getByText("No match", { exact: true }).waitFor();
+    assert.equal(await files.locator("mark.quick-search-match").count(), 0);
     assert.equal(await pane.locator('.quick-search button[aria-haspopup="dialog"]').count(), 0);
     await query.press("Escape");
     assert.equal(await files.evaluate((element) => element === document.activeElement), true);

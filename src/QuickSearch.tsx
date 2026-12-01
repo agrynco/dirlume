@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { countText, t } from "./i18n";
 import { helpIsOpen } from "./contextHelp";
 import type { Side } from "./panes";
@@ -18,6 +18,56 @@ export function useQuickSearch(side: Side, enabled = true) {
 }
 
 type Match = { id: string; name: string };
+type NameRange = { start: number; end: number };
+
+export function quickSearchFold(text: string) {
+  return text.normalize("NFC").toLocaleLowerCase();
+}
+
+export function quickSearchRanges(text: string, needle: string): NameRange[] {
+  if (!needle) return [];
+  const folded = quickSearchFold(text);
+  let match = folded.indexOf(needle);
+  if (match < 0) return [];
+  const positions: NameRange[] = [];
+  if (folded.length !== text.length) {
+    // A composed accent or a case conversion can change the offsets in the matching text.
+    const source = typeof Intl.Segmenter === "function" ? new Intl.Segmenter().segment(text) :
+      Array.from(text.matchAll(/\P{M}\p{M}*|\p{M}+/gu), ([segment]) => segment);
+    let index = 0;
+    for (const part of source) {
+      const segment = typeof part === "string" ? part : part.segment;
+      const bounds = { start: index, end: index + segment.length };
+      for (let i = quickSearchFold(segment).length; i > 0; i--) positions.push(bounds);
+      index = bounds.end;
+    }
+  }
+  const ranges: NameRange[] = [];
+  while (match >= 0) {
+    const end = match + needle.length;
+    const range = { start: positions[match]?.start ?? match, end: positions[end - 1]?.end ?? end };
+    const previous = ranges.at(-1);
+    if (previous && previous.end > range.start) previous.end = Math.max(previous.end, range.end);
+    else ranges.push(range);
+    match = folded.indexOf(needle, end);
+  }
+  return ranges;
+}
+
+export function markedQuickSearchName(text: string, ranges: readonly NameRange[], start = 0, end = text.length): ReactNode {
+  if (!ranges.length) return text.slice(start, end);
+  const content: ReactNode[] = [];
+  let cursor = start;
+  for (const range of ranges) {
+    const from = Math.max(start, range.start);
+    const to = Math.min(end, range.end);
+    if (from >= to) continue;
+    content.push(text.slice(cursor, from), <mark key={from} className="quick-search-match">{text.slice(from, to)}</mark>);
+    cursor = to;
+  }
+  content.push(text.slice(cursor, end));
+  return content;
+}
 
 export function QuickSearch({ side, query, items, current, onChange, onMatch, onAccept, onClose, focusList, fileNames = false }: {
   side: Side;
@@ -35,18 +85,18 @@ export function QuickSearch({ side, query, items, current, onChange, onMatch, on
   const lastQuery = useRef<string>(null);
   const [resultsOpen, setResultsOpen] = useState(false);
   const id = `${side}-quick-search`;
+  const needle = quickSearchFold(query);
   const matches = useMemo(() => {
-    if (!query) return [];
-    const needle = query.normalize("NFC").toLocaleLowerCase();
+    if (!needle) return [];
     const prefixes: Match[] = [];
     const substrings: Match[] = [];
     for (const item of items) {
-      const name = item.name.normalize("NFC").toLocaleLowerCase();
+      const name = quickSearchFold(item.name);
       if (name.startsWith(needle)) prefixes.push(item);
       else if (fileNames && name.includes(needle)) substrings.push(item);
     }
     return prefixes.concat(substrings);
-  }, [fileNames, items, query]);
+  }, [fileNames, items, needle]);
   const currentIndex = matches.findIndex(({ id }) => id === current);
   const showResults = fileNames && matches.length > 0;
   const status = query ? (matches.length ? countText(matches.length, "match") : t("No match")) : "";
@@ -114,11 +164,11 @@ export function QuickSearch({ side, query, items, current, onChange, onMatch, on
         <thead><tr><th scope="col">{t("Name")}</th></tr></thead>
         <tbody>
           {matches.map((match) => <tr key={match.id}>
-            <td><Button type="button" dir="auto" data-initial-focus={match.id === current || undefined} onClick={() => {
+            <td><Button type="button" dir="auto" aria-label={match.name} data-initial-focus={match.id === current || undefined} onClick={() => {
               onMatch(match.id);
               onClose();
               requestAnimationFrame(focusList);
-            }}>{match.name}</Button></td>
+            }}>{markedQuickSearchName(match.name, quickSearchRanges(match.name, needle))}</Button></td>
           </tr>)}
         </tbody>
       </table>
