@@ -76,6 +76,7 @@ export function AppearanceSettings({ section, preferences, onChange, fontGroup, 
   selection?: AppearancePick;
 }) {
   const [managedId, setManagedId] = useState<string | null>(null);
+  const schemeNameId = useId();
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const system = useSystemTheme();
   const [palette, setPalette] = useState<Palette>({});
@@ -232,11 +233,10 @@ export function AppearanceSettings({ section, preferences, onChange, fontGroup, 
               {preferences.schemes.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
             </select>
           </label>
-          <div className="appearance-header">
-            <label className="field"><SettingSearchLabel label="Scheme name" />
-              <HistoryField historyKey="appearance-scheme-name" aria-label={t("Scheme name")} type="text" value={managed.name}
-                maxLength={maxSchemeNameLength} onValueChange={(name) => update({ ...managed, name })} />
-            </label>
+          <div className="scheme-name-setting">
+            <label htmlFor={schemeNameId}><SettingSearchLabel label="Scheme name" /></label>
+            <HistoryField id={schemeNameId} historyKey="appearance-scheme-name" type="text" value={managed.name}
+              maxLength={maxSchemeNameLength} onValueChange={(name) => update({ ...managed, name })} />
             <Button type="button" className="icon-button appearance-button" aria-label={t("Delete scheme")}
               tooltip={t("Delete scheme")} disabled={managed.id === applied?.id} onClick={() => setDeleteId(managed.id)}>
               <Trash2 aria-hidden="true" />
