@@ -19,13 +19,17 @@ async function verifyRepositoryReview(page, leftFiles, rightFiles) {
   assert.equal(await review.getAttribute("data-pane-side"), "right");
   assert.equal(await selection(leftFiles), "note ł.txt");
   assert.equal(await rightFiles.isVisible(), false);
-  const staged = review.getByRole("group", { name: "Staged", exact: true }).getByRole("option", { name: /^note ł\.txt/ });
-  const unstaged = review.getByRole("group", { name: "Unstaged", exact: true }).getByRole("option", { name: /^note ł\.txt/ });
-  const untracked = review.getByRole("group", { name: "Untracked", exact: true }).getByRole("option", { name: /^fresh\.txt/ });
+  const staged = review.getByRole("group", { name: "Staged", exact: true }).getByRole("treeitem", { name: /^note ł\.txt/ });
+  const unstaged = review.getByRole("group", { name: "Unstaged", exact: true }).getByRole("treeitem", { name: /^note ł\.txt/ });
+  const untracked = review.getByRole("group", { name: "Untracked", exact: true }).getByRole("treeitem", { name: /^fresh\.txt/ });
   await staged.waitFor();
   assert.equal(await focusIs(staged), true);
   await staged.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
+  const unstagedFolder = review.getByRole("treeitem", { name: /^folder 1 file/ });
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await focusIs(unstagedFolder), true);
+  await unstagedFolder.press("ArrowLeft");
   await page.keyboard.press("ArrowDown");
   assert.equal(await focusIs(unstaged), true);
   await unstaged.press("Control+d");
@@ -37,8 +41,9 @@ async function verifyRepositoryReview(page, leftFiles, rightFiles) {
   assert.equal(await focusIs(unstaged), true);
   await page.evaluate(() => { window.fixture.reviewExtra = true; });
   await button(review, "Refresh").click();
-  await review.getByRole("option", { name: /^elsewhere\/added-after-refresh\.txt/ }).waitFor();
+  await review.getByRole("treeitem", { name: /^elsewhere\/added-after-refresh\.txt/ }).waitFor();
   assert.equal(await unstaged.getAttribute("aria-selected"), "true");
+  await unstagedFolder.press("ArrowRight");
   await untracked.click({ button: "right" });
   await page.getByRole("menuitem", { name: "Show diff", exact: true }).click();
   await diff.getByText("Empty tree", { exact: true }).waitFor();
@@ -61,7 +66,7 @@ async function verifyRepositoryReview(page, leftFiles, rightFiles) {
   await fileMenu.getByRole("menuitem", { name: "Git Changes", exact: true }).click();
   assert.equal(await review.getAttribute("data-pane-side"), "left");
   await staged.waitFor();
-  await review.getByRole("option", { name: /^folder\/deleted\.txt/ }).waitFor();
+  await review.getByRole("treeitem", { name: /^folder\/deleted\.txt/ }).waitFor();
   assert.equal(await selection(rightFiles), "nested.txt");
   await button(review, "Show diff").click();
   await diff.locator(".diff-text").filter({ hasText: "Committed line" }).waitFor();
@@ -85,12 +90,83 @@ async function verifyRepositoryReview(page, leftFiles, rightFiles) {
   await page.evaluate(() => { window.fixture.reviewExtra = false; window.fixture.clean = false; });
 }
 
+async function verifyChangeTrees(page, leftFiles) {
+  await page.evaluate(() => { window.fixture.reviewTree = true; });
+  await leftFiles.press("Control+k");
+  const review = page.getByRole("region", { name: "Git Changes", exact: true });
+  const tree = review.getByRole("tree", { name: "Changed paths", exact: true });
+  const staged = tree.getByRole("group", { name: "Staged", exact: true });
+  const unstaged = tree.getByRole("group", { name: "Unstaged", exact: true });
+  const untracked = tree.getByRole("group", { name: "Untracked", exact: true });
+  const controller = staged.getByRole("treeitem", { name: /^src\/Api\/Controllers\/same\.txt/ });
+  const model = staged.getByRole("treeitem", { name: /^src\/Api\/Models\/same\.txt/ });
+  const stagedFolder = staged.getByRole("treeitem", { name: "src/Api 3 files", exact: true });
+  const unstagedFile = unstaged.getByRole("treeitem", { name: /^src\/Api\/Controllers\/same\.txt/ });
+  const renamed = staged.getByRole("treeitem", { name: /^old\/before\.txt → src\/Api\/renamed\.txt/ });
+  await stagedFolder.waitFor();
+  assert.equal(await stagedFolder.getAttribute("aria-level"), "1");
+  assert.equal(await staged.getByRole("treeitem", { name: "Controllers 1 file", exact: true }).getAttribute("aria-level"), "2");
+  assert.equal(await controller.getAttribute("aria-level"), "3");
+  const rootFile = staged.getByRole("treeitem", { name: /^note ł\.txt/ });
+  assert.equal(await rootFile.getAttribute("aria-level"), "1");
+  assert.equal(await controller.locator(".git-filename").textContent(), "same.txt");
+  assert.equal(await model.locator(".git-filename").textContent(), "same.txt");
+  assert.equal(await renamed.locator(".git-filename").getAttribute("title"), "old/before.txt → src/Api/renamed.txt");
+  await unstaged.getByRole("treeitem", { name: "src/Api/Controllers 1 file", exact: true }).waitFor();
+  await untracked.getByRole("treeitem", { name: "src/Api 1 file", exact: true }).waitFor();
+  await controller.click();
+  await controller.press("Shift+ArrowDown");
+  assert.equal(await controller.getAttribute("aria-selected"), "true");
+  assert.equal(await model.getAttribute("aria-selected"), "true");
+  await stagedFolder.click();
+  assert.equal(await stagedFolder.getAttribute("aria-expanded"), "false");
+  assert.equal(await controller.count(), 0);
+  assert.equal(await unstagedFile.isVisible(), true);
+  assert.equal(await button(review, "Show diff").isDisabled(), true);
+  await stagedFolder.press("ArrowRight");
+  assert.equal(await controller.getAttribute("aria-selected"), "true");
+  assert.equal(await model.getAttribute("aria-selected"), "true");
+  await page.keyboard.press("ArrowRight");
+  assert.equal(await staged.getByRole("treeitem", { name: "Controllers 1 file", exact: true })
+    .evaluate((node) => node === document.activeElement), true);
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ ...viewport, width: 700 });
+  const nestedName = await controller.locator(".git-filename").boundingBox();
+  assert.ok(nestedName.width > 30);
+  assert.ok(nestedName.x > (await rootFile.locator(".git-filename").boundingBox()).x + 6);
+  assert.equal(await controller.locator("[data-git-group=staged]").textContent(), "SM");
+  await page.setViewportSize(viewport);
+
+  const diff = page.getByRole("dialog", { name: "Show diff", exact: true });
+  for (const [row, path, group] of [[model, "src/Api/Models/same.txt", "staged"], [unstagedFile, "src/Api/Controllers/same.txt", "unstaged"]]) {
+    await row.dblclick();
+    await page.waitForFunction((expected) => window.fixture.lastRead?.request.path === expected, path);
+    await diff.locator(".diff-text").filter({ hasText: group === "staged" ? "Committed line" : "Working line" }).first().waitFor();
+    if (group === "unstaged") assert.equal(await diff.getByRole("combobox", { name: "Change to compare" }).inputValue(), group);
+    await button(diff, "Close").click();
+  }
+  await controller.click({ button: "right" });
+  const context = page.getByRole("menu", { name: /^Git actions for/ });
+  await context.getByRole("menuitem", { name: "Show diff", exact: true }).click();
+  assert.equal(await diff.getByRole("combobox", { name: "Change to compare" }).inputValue(), "staged");
+  await button(diff, "Close").click();
+  await model.click({ button: "right" });
+  await context.getByRole("menuitem", { name: "File actions", exact: true }).press("ArrowRight");
+  await page.getByRole("menu", { name: "File actions" }).getByRole("menuitem", { name: "Copy files to clipboard", exact: true }).click();
+  await page.waitForFunction(() => window.fixture.copiedReferences?.[0]?.name === "same.txt");
+  assert.match(await page.evaluate(() => window.fixture.copiedReferences[0].directory), /[\\/]src[\\/]Api[\\/]Models$/);
+  await page.evaluate(() => { delete window.fixture.copiedReferences; });
+  await controller.press("Escape");
+  await review.waitFor({ state: "hidden" });
+  await page.evaluate(() => { window.fixture.reviewTree = false; });
+}
+
 async function verifyGitChangeActions(page, leftFiles, mac) {
   const source = leftFiles.getByRole("option", { name: /^note ł\.txt/ });
   await source.click();
   await leftFiles.press("Control+k");
   const review = page.getByRole("region", { name: "Git Changes", exact: true });
-  const option = (group, name) => review.getByRole("group", { name: group, exact: true }).getByRole("option", { name });
+  const option = (group, name) => review.getByRole("group", { name: group, exact: true }).getByRole("treeitem", { name });
   const staged = option("Staged", /^note ł\.txt/);
   const added = option("Staged", /^added\.txt/);
   const unstaged = option("Unstaged", /^note ł\.txt/);
@@ -237,7 +313,7 @@ async function verifyGitColors(page, files) {
   await page.reload();
   await page.evaluate(() => { window.fixture.colorRows = true; });
   const review = page.getByRole("region", { name: "Git Changes", exact: true });
-  const option = (group, name) => review.getByRole("group", { name: group, exact: true }).getByRole("option", { name });
+  const option = (group, name) => review.getByRole("group", { name: group, exact: true }).getByRole("treeitem", { name });
   const regular = (name) => files.getByRole("option", { name }).locator(".file-name");
   const color = (locator) => locator.evaluate((node) => getComputedStyle(node).color);
   async function openChanges() {
@@ -375,6 +451,9 @@ try {
       const changes = [change("staged", "M", note), change("unstaged", "M", note), change("untracked", "?", "fresh.txt"),
         change("unstaged", "D", "folder/deleted.txt"), change("staged", "A", "added.txt"),
         change("staged", "R", "renamed.txt", "before.txt"), change("unstaged", "U", "conflict.txt")];
+      const treeChanges = [change("staged", "M", "src/Api/Controllers/same.txt"), change("staged", "M", "src/Api/Models/same.txt"),
+        change("staged", "R", "src/Api/renamed.txt", "old/before.txt"), change("unstaged", "M", "src/Api/Controllers/same.txt"),
+        change("untracked", "?", "src/Api/log.txt")];
       const content = (text) => ({ state: "available", text });
       const entries = [entry(note), entry("folder", true), ...["ignored.txt", "fresh.txt", "added.txt", "renamed.txt", "conflict.txt", "LICENSE"].map((name) => entry(name))];
       window.fixture = { root, nested, other, lastRead: null, fail: false, delay: false };
@@ -385,7 +464,8 @@ try {
         switch (command) {
           case "locations": return [{ label: "Home", path: root }, { label: "Downloads", path: other }];
           case "list_directory": return { path: args.path, parent: null,
-            entries: args.path === nested ? [entry("nested.txt")] : entries, omitted: 0 };
+            entries: window.fixture.reviewTree && /[\\/](Controllers|Models)$/.test(args.path) ? [entry("same.txt")] :
+              args.path === nested ? [entry("nested.txt")] : entries, omitted: 0 };
           case "file_icons": return args.items.map(() => null);
           case "read_text":
             window.fixture.lastWorkingRead = args;
@@ -412,7 +492,7 @@ try {
             if (!ssh && window.fixture.delay) await new Promise((resolve) => { window.fixture.release = resolve; });
             return { root: ssh ? "/remote" : root, prefix: args.source.directory === nested ? "folder/" : "",
               headRef: ssh ? "refs/heads/remote-topic" : "refs/heads/local-main",
-              head: window.fixture.unborn ? null : head, metadata: null, changes: window.fixture.clean ? [] : window.fixture.reviewExtra
+              head: window.fixture.unborn ? null : head, metadata: null, changes: window.fixture.clean ? [] : window.fixture.reviewTree ? [...changes, ...treeChanges] : window.fixture.reviewExtra
                 ? [...changes, change("untracked", "?", "elsewhere/added-after-refresh.txt")] : window.fixture.colorRows
                   ? [...changes, change("untracked", "?", "LICENSE"), change("unstaged", "M", "added.txt")] : changes };
           }
@@ -420,7 +500,8 @@ try {
             const { source, root: readRoot, request } = args;
             window.fixture.lastRead = args;
             if (readRoot !== (source.kind === "ssh" ? "/remote" : root)) throw "wrong root";
-            if (request.kind === "diff") return changes.filter(({ path }) => path === request.path).map((change) => ({ change,
+            if (request.kind === "diff") return (window.fixture.reviewTree ? [...changes, ...treeChanges] : changes)
+              .filter(({ path }) => path === request.path).map((change) => ({ change,
               versions: change.group === "staged" ? { left: content("Committed line"), right: content("Staged line") } :
                 { left: change.group === "untracked" ? { state: "missing" } : content("Staged line"), right: content("Working line") } }));
             if (request.kind === "compare") return { left: content("Committed line"), right: content("Working line") };
@@ -462,6 +543,7 @@ try {
     }
     assert.equal(await leftFiles.getByRole("option", { name: /ignored.*Untracked/ }).count(), 0);
     await verifyRepositoryReview(page, leftFiles, rightFiles);
+    await verifyChangeTrees(page, leftFiles);
     await verifyGitChangeActions(page, leftFiles, platform.startsWith("Macintosh"));
     await button(right, "Locations for right pane").click();
     await button(right, "NetBox").click();

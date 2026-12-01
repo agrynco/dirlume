@@ -75,7 +75,13 @@ export async function testNativeGitDiffWindow(main, root, processId, navigate) {
   await row.click();
   await left.press("Control+k");
   const review = main.getByRole("region", { name: "Git Changes", exact: true });
-  const unstaged = review.getByRole("group", { name: "Unstaged", exact: true }).getByRole("option", { name: new RegExp(file) });
+  const unstagedGroup = review.getByRole("group", { name: "Unstaged", exact: true });
+  const unstaged = unstagedGroup.getByRole("treeitem", { name: new RegExp(file) });
+  const unstagedFolder = unstagedGroup.getByRole("treeitem", { name: `${folder} 1 file`, exact: true });
+  await unstagedFolder.press("ArrowLeft");
+  await unstaged.waitFor({ state: "hidden" });
+  await unstagedFolder.click();
+  await unstaged.waitFor();
   const tool = await open(() => unstaged.press("Control+d"));
   const selector = tool.getByRole("combobox", { name: "Change to compare", exact: true });
   assert.equal(await selector.inputValue(), "unstaged");
@@ -164,7 +170,7 @@ export async function testNativeGitDiffWindow(main, root, processId, navigate) {
     assert.equal(main.context().pages().length, 1, "The closed preview WebView should be discarded.");
   }
   git("add", "--", path);
-  const staged = review.getByRole("group", { name: "Staged", exact: true }).getByRole("option", { name: new RegExp(file) });
+  const staged = review.getByRole("group", { name: "Staged", exact: true }).getByRole("treeitem", { name: new RegExp(file) });
   await staged.click();
   const showDiff = button(review, "Show diff");
   const stagedPreview = await open(() => showDiff.click()).catch((error) => {
@@ -172,7 +178,7 @@ export async function testNativeGitDiffWindow(main, root, processId, navigate) {
   });
   await containsLine(stagedPreview, "Working line 10");
   await closeToolWindow(stagedPreview, () => windowAction("close"));
-  const untracked = review.getByRole("group", { name: "Untracked", exact: true }).getByRole("option", { name: /other\.txt/ });
+  const untracked = review.getByRole("group", { name: "Untracked", exact: true }).getByRole("treeitem", { name: /other\.txt/ });
   await untracked.click();
   const otherTitle = "Show diff · other.txt";
   const untrackedPreview = await open(() => showDiff.click(), otherTitle).catch((error) => {

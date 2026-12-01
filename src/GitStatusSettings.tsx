@@ -14,16 +14,17 @@ const examples: Record<GitStatus, string> = {
   R: "docs/overview.md", C: "assets/preview.png", T: "config.json", U: "CHANGELOG.md",
 };
 
-export function GitFilename({ path, label = path, status, fileTypes, colors }: {
+export function GitFilename({ path, label = path, tooltip = label, status, fileTypes, colors }: {
   path: string;
   label?: string;
+  tooltip?: string;
   status: string;
   fileTypes: FileTypeIndex;
   colors: GitStatusColors;
 }) {
   const { tone, color, override } = gitFileColors(path, status, fileTypes, colors);
   const inherited = color ?? (tone && tone !== "custom" ? "var(--" + tone + ")" : undefined);
-  return <span className="git-filename" title={label}
+  return <span className="git-filename" title={tooltip}
     style={{ "--git-filename-color": override ?? inherited } as CSSProperties}>{label}</span>;
 }
 

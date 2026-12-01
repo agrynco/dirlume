@@ -38,3 +38,31 @@ export function toggleGitFolder(folders: ReadonlySet<string>, id: string): Set<s
   else next.add(id);
   return next;
 }
+
+export type GitPathRow<T> = {
+  name: string;
+  path: string;
+  parent: string;
+  depth: number;
+} & ({ kind: "folder"; count: number } | { kind: "file"; value: T });
+
+export function gitPathRows<T>(tree: GitPathFolder<T>, expanded: (path: string) => boolean): GitPathRow<T>[] {
+  const rows: GitPathRow<T>[] = [];
+  function append(folder: GitPathFolder<T>, parent: string, depth: number) {
+    const prefix = parent ? parent + "/" : "";
+    for (const child of folder.folders.values()) {
+      let group = child;
+      let name = child.name;
+      while (!group.files.length && group.folders.size === 1) {
+        group = group.folders.values().next().value!;
+        name += "/" + group.name;
+      }
+      const path = prefix + name;
+      rows.push({ kind: "folder", name, path, parent, depth, count: group.count });
+      if (expanded(path)) append(group, path, depth + 1);
+    }
+    for (const { name, value } of folder.files) rows.push({ kind: "file", name, path: prefix + name, parent, depth, value });
+  }
+  append(tree, "", 0);
+  return rows;
+}

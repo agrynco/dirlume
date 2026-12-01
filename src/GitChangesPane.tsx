@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDownToLine, ArrowUpFromLine, ClipboardCopy, Copy, Eye, FileDiff, FolderOutput, GitBranch, History,
+import { ArrowDownToLine, ArrowUpFromLine, ChevronDown, ChevronRight, ClipboardCopy, Copy, Eye, FileDiff, Folder, FolderOpen, FolderOutput, GitBranch, History,
   Pencil, RefreshCw, Scissors, Trash2, X } from "lucide-react";
 import { api, describeError, watchDirectory, type GitChangeGroup, type GitPaneSource, type GitPaneStatus, type GitWorkingChange,
   type GitWorkingIndex } from "./api";
@@ -12,9 +12,10 @@ import type { GitStatusColors } from "./gitStatusColors";
 import { gitChangeFileCommands, readGitChangeFiles, type GitChangeFile, type GitChangeFileCommand } from "./gitChangeFiles";
 import { gitPaneWriteError, GitPaneWriteReview, readGitPaneWriteReview, type GitPaneWriteAction } from "./GitPaneWriteReview";
 import { gitChangeGroups, gitChangeId, gitChangeMarker, gitChangePath, gitChangeStatus } from "./gitPane";
+import { gitPathRows, gitPathTree, toggleGitFolder } from "./GitPathTree";
 import type { GitPaneTarget } from "./GitPaneInspection";
 import { canEditImage, imageType } from "./ImageViewport";
-import { errorText, t } from "./i18n";
+import { countText, errorText, t } from "./i18n";
 import type { Side } from "./panes";
 import { bindingMatches, eventShortcut, showShortcut, showShortcuts, type Bindings } from "./preferences";
 
@@ -36,6 +37,7 @@ type Props = {
 };
 
 const groups = Object.keys(gitChangeGroups) as GitChangeGroup[];
+const folderId = (group: GitChangeGroup, path: string) => JSON.stringify([group, "folder", path]);
 const commands = {
   view: { label: "View", Icon: Eye },
   edit: { label: "Edit", Icon: Pencil },
@@ -84,6 +86,8 @@ export function GitChangesPane({ side, directory, active, actionbar, showActionI
   const [result, setResult] = useState<{ refresh: number; fileRevision: number; status: GitPaneStatus } |
     { refresh: number; fileRevision: number; error: string }>();
   const [selected, setSelected] = useState("");
+  const [focusedFolder, setFocusedFolder] = useState("");
+  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [marked, setMarked] = useState<string[]>([]);
   const [menu, setMenu] = useState<{ x: number; y: number; row: string }>();
   const [files, setFiles] = useState<{ key: string; items: GitChangeFile[] }>();
@@ -109,10 +113,21 @@ export function GitChangesPane({ side, directory, active, actionbar, showActionI
 
   const loading = result?.refresh !== refresh || result.fileRevision !== fileRevision;
   const status = result && "status" in result ? result.status : undefined;
-  const sections = groups.map((group) => ({ group, rows: status?.changes.filter((change) => change.group === group) ?? [] }));
-  const rows = sections.flatMap(({ rows }) => rows);
+  const trees = useMemo(() => groups.map((group) => {
+    const rows = status?.changes.filter((change) => change.group === group) ?? [];
+    return { group, rows, tree: gitPathTree(rows, ({ path }) => path) };
+  }), [status]);
+  const rows = trees.flatMap(({ rows }) => rows);
+  const sections = useMemo(() => trees.map(({ group, tree }) => ({ group, nodes:
+    gitPathRows(tree, (path) => !collapsed.has(folderId(group, path))).map((node) => ({
+      ...node, group, id: node.kind === "folder" ? folderId(group, node.path) : gitChangeId(node.value),
+    })),
+  })), [trees, collapsed]);
+  const visible = sections.flatMap(({ nodes }) => nodes);
   const current = rows.find((change) => gitChangeId(change) === selected) ?? rows[0];
   const currentId = current ? gitChangeId(current) : "";
+  const focusId = visible.find(({ id }) => id === focusedFolder)?.id ??
+    visible.find(({ id }) => id === currentId)?.id ?? visible[0]?.id;
   const markedRows = rows.filter((row) => marked.includes(gitChangeId(row)));
   const selection = markedRows.length ? markedRows : current ? [current] : [];
   const single = selection.length === 1 ? selection[0] : undefined;
@@ -143,10 +158,11 @@ export function GitChangesPane({ side, directory, active, actionbar, showActionI
     return () => { live = false; };
   }, [status, loading]);
 
-  function focusRow(id: string) {
-    const options = [...(list.current?.querySelectorAll<HTMLButtonElement>("[data-change-id]") ?? [])];
-    (options.find((option) => option.dataset.changeId === id) ?? options.find((option) => option.tabIndex === 0) ?? list.current)
-      ?.focus({ preventScroll: true });
+  function focusRow(id: string, scroll = false) {
+    const buttons = [...(list.current?.querySelectorAll<HTMLButtonElement>("[data-git-node]") ?? [])];
+    const target = buttons.find((button) => button.dataset.gitNode === id) ?? buttons.find((button) => button.tabIndex === 0) ?? list.current;
+    target?.focus({ preventScroll: true });
+    if (scroll) target?.scrollIntoView({ block: "nearest" });
   }
 
   useLayoutEffect(() => { list.current?.focus(); }, []);
@@ -195,9 +211,12 @@ export function GitChangesPane({ side, directory, active, actionbar, showActionI
   }
 
   function markRange(first: string, last: string) {
-    const a = rows.findIndex((row) => gitChangeId(row) === first);
-    const b = rows.findIndex((row) => gitChangeId(row) === last);
-    if (a >= 0 && b >= 0) setMarked(rows.slice(Math.min(a, b), Math.max(a, b) + 1).map(gitChangeId));
+    const files = visible.filter((node) => node.kind === "file");
+    const end = files.findIndex(({ id }) => id === last);
+    if (end < 0) return;
+    const anchor = files.findIndex(({ id }) => id === first);
+    const start = anchor < 0 ? end : anchor;
+    setMarked(files.slice(Math.min(start, end), Math.max(start, end) + 1).map(({ id }) => id));
   }
 
   function toggleMark(id: string) {
@@ -266,47 +285,60 @@ export function GitChangesPane({ side, directory, active, actionbar, showActionI
       if (!event.repeat) event.key === "Escape" ? onClose() : reload(true);
       return;
     }
-    if (!list.current?.contains(event.target as Node) || !current) return;
-    if (event.key === "ContextMenu" || bindingMatches(shortcuts.gitContextMenu, key)) {
+    const nodeId = (event.target as HTMLElement).dataset.gitNode;
+    const index = visible.findIndex(({ id }) => id === nodeId);
+    if (index < 0) return;
+    const node = visible[index];
+    if (node.kind === "file" && (event.key === "ContextMenu" || bindingMatches(shortcuts.gitContextMenu, key))) {
       event.preventDefault();
       const bounds = (event.target as HTMLElement).getBoundingClientRect();
-      if (!event.repeat) openMenu(currentId, bounds.left + 8, bounds.bottom);
+      if (!event.repeat) openMenu(node.id, bounds.left + 8, bounds.bottom);
       return;
     }
-    if (bindingMatches(shortcuts.gitChangesDiff, key)) {
+    if (node.kind === "file" && bindingMatches(shortcuts.gitChangesDiff, key)) {
       event.preventDefault();
       if (!event.repeat && single) inspect("diff", single);
       return;
     }
     const fileCommand = gitChangeFileCommands.find((command) => bindingMatches(shortcuts[command], key));
-    if (fileCommand) {
+    if (node.kind === "file" && fileCommand) {
       event.preventDefault();
       const singleOnly = fileCommand === "view" || fileCommand === "edit" || fileCommand === "rename";
       if (!event.repeat && (!singleOnly || single) && (files?.key !== workingKey ||
         availableFileAction(fileCommand, selection.length, workingFiles))) void fileAction(fileCommand);
       return;
     }
-    if (bindingMatches(shortcuts.mark, key)) {
+    if (node.kind === "file" && bindingMatches(shortcuts.mark, key)) {
       event.preventDefault();
-      if (!event.repeat) toggleMark(currentId);
+      if (!event.repeat) toggleMark(node.id);
       return;
     }
     const direction = bindingMatches(shortcuts.selectDownRow, key) ? 1 : bindingMatches(shortcuts.selectUpRow, key) ? -1 : 0;
     if (!direction && (event.ctrlKey || event.altKey || event.metaKey || event.shiftKey)) return;
-    const index = rows.indexOf(current);
+    if (event.key === "ArrowRight" && node.kind === "folder") {
+      event.preventDefault();
+      if (collapsed.has(node.id)) setCollapsed((old) => toggleGitFolder(old, node.id));
+      else if (visible[index + 1]) focusRow(visible[index + 1].id, true);
+      return;
+    }
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      if (node.kind === "folder" && !collapsed.has(node.id)) setCollapsed((old) => toggleGitFolder(old, node.id));
+      else if (node.parent) focusRow(folderId(node.group, node.parent), true);
+      return;
+    }
     const next = direction ? index + direction : event.key === "ArrowDown" ? index + 1 :
-      event.key === "ArrowUp" ? index - 1 : event.key === "Home" ? 0 : event.key === "End" ? rows.length - 1 : undefined;
+      event.key === "ArrowUp" ? index - 1 : event.key === "Home" ? 0 : event.key === "End" ? visible.length - 1 : undefined;
     if (next === undefined) return;
     event.preventDefault();
-    const offset = Math.max(0, Math.min(next, rows.length - 1));
-    const id = gitChangeId(rows[offset]);
+    let offset = Math.max(0, Math.min(next, visible.length - 1));
     if (direction) {
+      while (visible[offset]?.kind === "folder") offset += direction;
+      if (!visible[offset]) return;
       if (!rangeAnchor.current) rangeAnchor.current = currentId;
-      markRange(rangeAnchor.current, id);
-    } else rangeAnchor.current = id;
-    const button = list.current?.querySelectorAll<HTMLButtonElement>("[data-change-id]")[offset];
-    button?.focus({ preventScroll: true });
-    button?.scrollIntoView({ block: "nearest" });
+      markRange(rangeAnchor.current, visible[offset].id);
+    } else if (visible[offset].kind === "file") rangeAnchor.current = visible[offset].id;
+    focusRow(visible[offset].id, true);
   }
 
   const fileActions = gitChangeFileCommands.filter((command) => availableFileAction(command, selection.length, workingFiles));
@@ -354,21 +386,37 @@ export function GitChangesPane({ side, directory, active, actionbar, showActionI
     {loading && <p className="pane-empty" role="status">{t("Reading Git repository…")}</p>}
     {!loading && result && "error" in result && <p className="pane-empty git-error" role="alert">{t(result.error)}</p>}
     {!loading && status && !rows.length && <p className="pane-empty" role="status">{t("No changed paths.")}</p>}
-    <div id={side + "-git-changes"} className="git-scroll" ref={list} role="listbox" aria-label={t("Changed paths")}
-      aria-multiselectable="true" aria-busy={loading} tabIndex={current ? -1 : 0}>
-      {sections.map(({ group, rows }) => rows.length > 0 && <div className="git-branch-group" role="group"
+    <div id={side + "-git-changes"} className="git-scroll" ref={list} role="tree" aria-label={t("Changed paths")}
+      aria-multiselectable="true" aria-busy={loading} tabIndex={visible.length ? -1 : 0}>
+      {sections.map(({ group, nodes }) => nodes.length > 0 && <div className="git-branch-group" role="group"
         key={group} aria-label={t(gitChangeGroups[group])}>
         <h3>{t(gitChangeGroups[group])}</h3>
-        {rows.map((change) => {
-          const id = gitChangeId(change);
+        {nodes.map((node) => {
+          const { id, depth, name } = node;
+          const style = { "--git-tree-depth": depth } as CSSProperties;
+          const tabIndex = focusId === id ? 0 : -1;
+          if (node.kind === "folder") {
+            const expanded = !collapsed.has(id);
+            const Chevron = expanded ? ChevronDown : ChevronRight;
+            const FolderIcon = expanded ? FolderOpen : Folder;
+            return <Button key={id} className="git-change-folder" role="treeitem" aria-level={depth + 1}
+              aria-expanded={expanded} data-git-node={id} tabIndex={tabIndex} style={style}
+              title={node.path} onFocus={() => setFocusedFolder(id)}
+              onClick={(event) => { if (event.detail < 2) setCollapsed((old) => toggleGitFolder(old, id)); }}>
+              <Chevron aria-hidden="true" /><FolderIcon aria-hidden="true" />
+              <span className="git-tree-name">{name}</span><small>{countText(node.count, "file")}</small>
+            </Button>;
+          }
+          const change = node.value;
           const label = gitChangePath(change);
           const statusLabel = gitChangeStatus(change);
           const isCurrent = currentId === id;
           const isMarked = marked.includes(id);
-          return <Button key={id} type="button" role="option" aria-label={label + " · " + statusLabel}
-            aria-selected={markedRows.length ? isMarked : isCurrent} tabIndex={isCurrent ? 0 : -1}
+          return <Button key={id} className="git-change-file" type="button" role="treeitem" aria-level={depth + 1}
+            aria-label={label + " · " + statusLabel} tooltip={label} style={style}
+            aria-selected={markedRows.length ? isMarked : isCurrent} tabIndex={tabIndex} data-git-node={id}
             data-change-id={id} data-current={isCurrent} data-marked={isMarked || undefined}
-            onFocus={() => setSelected(id)} onClick={(event) => selectRow(event, id)}
+            onFocus={() => { setFocusedFolder(""); setSelected(id); }} onClick={(event) => selectRow(event, id)}
             onDoubleClick={(event) => {
               if (!event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) inspect("diff", change);
             }}
@@ -378,7 +426,7 @@ export function GitChangesPane({ side, directory, active, actionbar, showActionI
               event.stopPropagation();
               if (event.button >= 0) openMenu(id, event.clientX, event.clientY);
             }}>
-            <GitFilename path={change.path} label={label} status={change.status} fileTypes={fileTypes} colors={statusColors} />
+            <GitFilename path={change.path} label={name} tooltip={label} status={change.status} fileTypes={fileTypes} colors={statusColors} />
             <span className="file-git-status"><span data-git-group={group} aria-hidden="true" data-tooltip={statusLabel}>{gitChangeMarker(change)}</span></span>
           </Button>;
         })}
