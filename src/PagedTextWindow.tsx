@@ -274,7 +274,7 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
       </>}
     {!hex && <Button type="button" shortcut={showShortcut(shortcuts.documentSearch[0])} aria-expanded={searchOpen}
       onClick={() => { setSearchOpen(true); searchField.current?.focus(); }}>
-      <Search aria-hidden="true" />{t("Search")}
+      <Search aria-hidden="true" /><span className="viewer-compact-label">{t("Search")}</span>
     </Button>}
     {!hex && <Button type="button" aria-label={t("Syntax")} onClick={() => setSyntaxOpen(true)}>
       {syntax === "auto" ? t("Automatic ({0})", syntaxInfo?.detected ?? t("Plain text")) :

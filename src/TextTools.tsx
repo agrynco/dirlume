@@ -618,7 +618,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
       </Button>
     </>}
     {(markdownViewer || sourceVisible) && <Button type="button" shortcut={searchAction.shortcut} aria-expanded={searchOpen} onClick={searchAction.run}>
-      <Search aria-hidden="true" /> {t(searchAction.label)}
+      <Search aria-hidden="true" /><span className="viewer-compact-label">{t(searchAction.label)}</span>
     </Button>}
     {isMarkdown && document && !hex && <Button onClick={() => setPreview(!preview)}>{preview ? t("Source") : t("Preview")}</Button>}
     {diagnosticLog && document && !hex && <div className="diagnostic-view-controls" role="group" aria-label={t("Error log view")}>
