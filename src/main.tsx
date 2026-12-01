@@ -3,7 +3,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import App from "./App";
 import { ToolWindow } from "./ToolWindows";
-import type { GitPaneDiffTarget } from "./GitPaneInspection";
+import type { GitDiffTarget } from "./GitPaneInspection";
 import { NativeAppearancePicker } from "./AppearancePicker";
 import { IncomingLanPairing } from "./LanPairing";
 import { api, type NamedFile, windowsClient } from "./api";
@@ -21,7 +21,7 @@ installTooltips();
 const label = isTauri() ? getCurrentWindow().label : "main";
 const tool = window as Window & {
   __dirlumeComparison?: { left: NamedFile; right: NamedFile };
-  __dirlumeGitDiff?: GitPaneDiffTarget;
+  __dirlumeGitDiff?: GitDiffTarget;
   __dirlumeOptionsPage?: string;
 };
 const comparison = tool.__dirlumeComparison;

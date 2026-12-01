@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { api, type GitChangeGroup, type GitFileContent, type GitFileHistoryPage, type GitPaneFileDiff, type GitPaneSource, type GitTextVersions, type NamedFile } from "./api";
+import { api, type GitChangeGroup, type GitDetails, type GitFileContent, type GitFileHistoryPage, type GitPaneFileDiff, type GitPaneSource, type GitTextVersions, type NamedFile } from "./api";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import { DialogDisclosure } from "./DialogActions";
@@ -21,8 +21,35 @@ export interface GitPaneTarget {
 
 export type GitPaneDiffTarget = GitPaneTarget & { action: "diff" };
 
-export function gitDiffTitle(path: string) {
-  return `${t("Show diff")} · ${path.split("/").at(-1) ?? path}`;
+export type GitCommitDiffTarget = GitDetails["changes"][number] & {
+  kind: "commit";
+  root: string;
+  commit: string;
+  firstParent: string | null;
+  merge: boolean;
+};
+
+export type GitDiffTarget = GitPaneDiffTarget | GitCommitDiffTarget;
+
+export function gitDiffTitle(path: string, commit?: string) {
+  const label = `${t("Show diff")} · ${path.split("/").at(-1) ?? path}`;
+  return commit ? `${label} · ${commit.slice(0, 12)}` : label;
+}
+
+export function GitCommitDiff({ target, shortcuts, onClose }: {
+  target: GitCommitDiffTarget; shortcuts: ComparisonShortcuts; onClose?: () => void;
+}) {
+  const versions = <GitFileVersions root={target.root} shortcuts={shortcuts}
+    left={{ revision: target.firstParent, path: target.previousPath ?? target.path,
+      label: t(target.merge ? "First parent" : "Parent revision"), absent: target.status === "A" }}
+    right={{ revision: target.commit, path: target.path, label: t("Selected revision"), absent: target.status === "D" }} />;
+  if (onClose) return <Dialog title={gitDiffTitle(target.path, target.commit)} wide helpTopic="gitView" fontZoom="compare" onClose={onClose}
+    footer={<Button onClick={onClose}>{t("Close")}</Button>}>
+    <div className="dialog-body">{versions}</div>
+  </Dialog>;
+  return <main className="git-diff-window" aria-label={t("Show diff")} data-font-zoom="compare" data-help-topic="gitView">
+    {versions}
+  </main>;
 }
 
 const titles: Record<GitPaneAction, string> = { compare: "Compare with HEAD", diff: "Show diff", history: "File history" };

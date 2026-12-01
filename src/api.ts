@@ -892,7 +892,7 @@ export const api = {
   openToolWindow: (title: string, size?: { width: number; height: number }, comparison?: { left: NamedFile; right: NamedFile },
     initialPage?: import("./featureOptions").FeaturePage) =>
     invoke<void>("open_tool_window", { title, size, comparison, initialPage }),
-  openGitDiffWindow: (title: string, gitDiff: import("./GitPaneInspection").GitPaneDiffTarget) =>
+  openGitDiffWindow: (title: string, gitDiff: import("./GitPaneInspection").GitDiffTarget) =>
     invoke<void>("open_tool_window", { title, gitDiff }),
   setAppearancePicker: (picking: boolean) => invoke<void>("set_appearance_picker", { picking }),
   pickScreenColor: () => invoke<string | null>("pick_screen_color"),

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Bug, Check, Copy, Eye, FileClock, FolderGit2, GitBranch, GitBranchPlus, GitCommitHorizontal, GitCompareArrows,
   GitFork, GitMerge as MergeIcon, History as HistoryIcon, Network, Pencil, RotateCw, Search, Settings, Trash2, Undo2, Upload, X } from "lucide-react";
 import { api, type GitBranch as Branch, type GitBranchAction, type GitBranchRequest, type GitCommit, type GitDetails, type GitFileLaunch, type GitHistory, type GitMergeState, type GitRepository, type NamedFile } from "./api";
@@ -6,12 +6,15 @@ import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import { GitActionButtons, GitActionMenuProvider, useGitMenu, type GitAction } from "./GitActions";
 import { GitBlameViewer } from "./GitBlameViewer";
+import { GitBranchTree } from "./GitBranchTree";
+import { GitChangedPaths } from "./GitChangedPaths";
 import { GitChanges } from "./GitChanges";
 import { GitCommitGraph } from "./GitCommitGraph";
 import { GitFileHistory } from "./GitFileHistory";
 import { writeError } from "./gitWriteError";
 import { GitHistoryTools, type HistoryAction } from "./GitHistoryTools";
 import { GitMerge, gitOperationStatus } from "./GitMerge";
+import type { GitCommitDiffTarget } from "./GitPaneInspection";
 import { GitRepositoryTools } from "./GitRepositoryTools";
 import { GitRepositorySetup } from "./GitRepositorySetup";
 import { GitRevisionComparison, GitRevisionChange } from "./GitRevisionComparison";
@@ -31,10 +34,6 @@ function gitError(error: unknown) {
   }
 }
 
-const statusLabels: Readonly<Record<string, string>> = {
-  A: "Added", M: "Modified", D: "Deleted", R: "Renamed", C: "Copied", T: "Type changed",
-};
-
 const branchActions: Record<GitBranchAction, string> = {
   create: "Create branch", track: "Create tracking branch and switch", switch: "Switch branch",
   rename: "Rename branch", delete: "Delete branch",
@@ -53,6 +52,7 @@ type InspectCommit = {
   shortcuts: ComparisonShortcuts;
   actions: (commit: GitCommit, showDetails?: () => void) => GitAction[];
   openPath: (target: HistoricalPath) => void;
+  openDiff: (target: GitCommitDiffTarget) => void;
   copy: (value: string, message: string) => void;
 };
 
@@ -86,23 +86,21 @@ function ChangeDetails({ root, commit, onTarget, inspect, highlight }: {
     {error ? <p role="alert">{error}</p> : details ? <>
       <pre>{details.message || commit.subject}</pre>
       <h3>{t(details.merge ? "Changed paths relative to the first parent" : "Changed paths")}</h3>
-      {details.changes.length ? <ul>
-        {details.changes.map((change) => {
+      {details.changes.length ? <GitChangedPaths changes={details.changes} highlight={highlight}
+        onOpen={(change) => inspect.openDiff({ ...change, kind: "commit", root, commit: commit.hash,
+          firstParent: details.firstParent, merge: details.merge })}
+        actions={(change) => {
           const { status, path, previousPath } = change;
           const historicalTip = status === "D" ? details.firstParent : commit.hash;
           const historicalPath = status === "D" ? previousPath ?? path : path;
-          return <li key={path} tabIndex={0} data-highlight={path === highlight || previousPath === highlight || undefined} {...menu([
+          return [
             { label: "Show change", icon: GitCompareArrows, run: () => setDiff(change) },
             { label: "File history", icon: FileClock, run: () => inspect.openPath({ path, tip: commit.hash, mode: "history" }) },
             { label: "Show blame", icon: Search, disabled: !historicalTip,
               run: () => { if (historicalTip) inspect.openPath({ path: historicalPath, tip: historicalTip, mode: "blame" }); } },
             { label: "Copy path", icon: Copy, run: () => inspect.copy(path, "Path copied to the clipboard.") },
-          ], previousPath ? previousPath + " → " + path : path)}>
-            <span>{t(statusLabels[status] ?? status)}</span>
-            <span>{previousPath ? previousPath + " → " + path : path}</span>
-          </li>;
-        })}
-      </ul> : <p>{t("No changed paths.")}</p>}
+          ];
+        }} /> : <p>{t("No changed paths.")}</p>}
       {diff && <Dialog title={t("Change preview")} helpTopic="gitView" wide onClose={() => setDiff(undefined)}>
         <div className="dialog-body">
           <p>{diff.previousPath ? diff.previousPath + " → " + diff.path : diff.path}</p>
@@ -174,9 +172,10 @@ type GitViewProps = {
   canEdit: (file: NamedFile) => boolean;
   file?: GitFileLaunch;
   compareShortcuts: ComparisonShortcuts;
+  onOpenDiff: (target: GitCommitDiffTarget) => void;
 };
 
-function GitViewContent({ path, side, refresh, onRefresh, onClose, onOpen, onOpenWorktree, onTerminal, canEdit, file, compareShortcuts }: GitViewProps) {
+function GitViewContent({ path, side, refresh, onRefresh, onClose, onOpen, onOpenDiff, onOpenWorktree, onTerminal, canEdit, file, compareShortcuts }: GitViewProps) {
   const menu = useGitMenu();
   const [repository, setRepository] = useState<GitRepository | null>(null);
   const [error, setError] = useState("");
@@ -203,10 +202,9 @@ function GitViewContent({ path, side, refresh, onRefresh, onClose, onOpen, onOpe
   const [branchFailure, setBranchFailure] = useState("");
   const [branchFeedback, setBranchFeedback] = useState("");
   const filterField = useRef<HTMLInputElement>(null);
-  const branches = useRef<HTMLDivElement>(null);
   const knownRepository = useRef<{ path: string; root: string }>(null);
   const fileHistoryOpen = historyMode === "file";
-  useLayoutEffect(() => { if (!changes && !fileHistoryOpen) filterField.current?.focus(); }, [changes, fileHistoryOpen]);
+  useLayoutEffect(() => { if (!changes && !fileHistoryOpen) filterField.current?.focus(); }, [changes, fileHistoryOpen, repository?.root]);
   useEffect(() => {
     let canceled = false;
     setError("");
@@ -278,14 +276,9 @@ function GitViewContent({ path, side, refresh, onRefresh, onClose, onOpen, onOpe
       if (target.mode === "blame") setBlameTarget({ path: target.path, tip: target.tip });
       else { setBlameTarget(undefined); setFileTarget(target); setHistoryMode("file"); }
     },
+    openDiff: onOpenDiff,
     copy,
   };
-  const allBranches: Branch[] = repository ? [...repository.branches] : [];
-  if (repository && !allBranches.some(({ reference }) => reference === checkedOut)) {
-    allBranches.unshift({ reference: checkedOut, name: repository.headRef?.replace(/^refs\/heads\//, "") ?? t("Detached HEAD"),
-      tip: repository.head ?? "", remote: false });
-  }
-  const visible = allBranches.filter(({ name }) => name.toLocaleLowerCase().includes(filter.toLocaleLowerCase()));
   function reviewBranch(action: GitBranchAction, branch: Branch | undefined) {
     if (!repository || branchWorking) return;
     setBranchFailure("");
@@ -322,33 +315,6 @@ function GitViewContent({ path, side, refresh, onRefresh, onClose, onOpen, onOpe
       setBranchWorking(false);
     }
   }
-  function handleBranchKeys(event: KeyboardEvent) {
-    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return;
-    const current = visible.findIndex(({ reference }) => reference === selected);
-    const next = event.key === "ArrowDown" ? current + 1 : event.key === "ArrowUp" ? current - 1 :
-      event.key === "Home" ? 0 : event.key === "End" ? visible.length - 1 : null;
-    if (next === null || !visible.length) return;
-    const index = Math.max(0, Math.min(next, visible.length - 1));
-    event.preventDefault();
-    branches.current?.querySelectorAll<HTMLElement>("[role=option]")[index]?.focus();
-  }
-
-  function branchGroup(remote: boolean) {
-    const rows = visible.filter((branch) => branch.remote === remote);
-    const label = t(remote ? "Remote-tracking branches" : "Local branches");
-    return rows.length > 0 && <div className="git-branch-group" role="group" aria-label={label}>
-      <h3>{label}</h3>
-      {rows.map((row) => {
-        const { reference, name } = row;
-        return <Button role="option" key={reference} aria-selected={selected === reference}
-        tabIndex={selected === reference || !visible.some((branch) => branch.reference === selected) && reference === visible[0]?.reference ? 0 : -1}
-        onFocus={() => setSelected(reference)} onClick={() => setSelected(reference)}
-        {...menu(branchMenu(row), name)}>
-        <span>{name}</span>{reference === checkedOut && <small>{t("Checked out")}</small>}
-      </Button>; })}
-    </div>;
-  }
-
   function branchCommands(branch: Branch | undefined, reference: string): GitAction[] {
     const locked = branchWorking || !!mergeState;
     const commands: GitBranchAction[] = branch?.remote ? ["create", "track"] : ["create", "switch", "rename", "delete"];
@@ -422,7 +388,7 @@ function GitViewContent({ path, side, refresh, onRefresh, onClose, onOpen, onOpe
   </div>;
   const historyHeader = <header className="pane-heading git-history-heading" {...menu([refreshAction, ...historyActions])}>
     <span className="pane-title"><GitCommitHorizontal aria-hidden="true" />{t("Commit history")}</span>
-    {repository && <span className="git-ref">{branch?.name ?? allBranches.find(({ reference }) => reference === checkedOut)?.name}</span>}
+    {repository && <span className="git-ref">{branch?.name ?? repository.headRef?.replace(/^refs\/heads\//, "") ?? t("Detached HEAD")}</span>}
     <div className="git-history-actions"><GitActionButtons actions={historyActions} /></div>
   </header>;
   if (changes && repository && !error) return <GitChanges key={repository.root} root={repository.root} pathScope={fileDiff}
@@ -459,24 +425,14 @@ function GitViewContent({ path, side, refresh, onRefresh, onClose, onOpen, onOpe
       <div className="git-branch-actions">
         <GitActionButtons actions={[setupAction]} />
       </div>
-      {!changes && <input className="git-filter" ref={filterField} type="search" value={filter} aria-label={t("Filter branches")}
-        placeholder={t("Filter branches")} onChange={(event) => setFilter(event.target.value)}
-        onKeyDown={(event) => {
-          if (event.key !== "ArrowDown" || !visible.length) return;
-          event.preventDefault();
-          branches.current?.querySelector<HTMLElement>("[role=option][tabindex='0']")?.focus();
-        }} />}
       {repository && !error && <div className="git-branch-actions" role="group" aria-label={t("Branch actions")}>
         <GitActionButtons actions={branchCommands(branch, selected)} />
       </div>}
       {branchFailure && <p className="git-error" role="alert">{branchFailure}</p>}
       {branchFeedback && <p role="status">{branchFeedback}</p>}
       {error ? <p className="pane-empty git-error" role="alert">{error}</p> : repository ?
-        <div className="git-scroll" ref={branches} role="listbox" aria-label={t("Git branches")} onKeyDown={handleBranchKeys}>
-          {branchGroup(false)}
-          {branchGroup(true)}
-          {!visible.length && <p className="pane-empty">{t("No matching branches.")}</p>}
-        </div> : <p className="pane-empty" role="status">{t("Reading Git repository…")}</p>}
+        <GitBranchTree key={repository.root} repository={repository} filter={filter} onFilter={setFilter} filterField={filterField}
+          selected={selected} onSelect={setSelected} branchMenu={branchMenu} /> : <p className="pane-empty" role="status">{t("Reading Git repository…")}</p>}
     </section>
     <section className={"pane git-pane git-pane-" + opposite(side)} aria-label={t("Commit history")} data-help-topic="gitView" data-pane-side={opposite(side)}
       tabIndex={-1} {...menu([refreshAction, ...historyActions])}>
