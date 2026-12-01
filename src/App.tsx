@@ -458,6 +458,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const [commandLine, setCommandLine] = useState("");
   const [pendingCommands, setPendingCommands] = useState<Record<number, TerminalCommand[]>>({});
   const commandInput = useRef<HTMLTextAreaElement>(null);
+  const commandReturnSide = useRef<Side>(active);
   const [historyItems, setHistoryItems] = useState(readCommandHistory);
   const commandTexts = useMemo(() => historyItems.map(({ text }) => text), [historyItems]);
   const localTerminalHistory = useMemo(() => historyItems.filter(({ source }) => source === "local").map(({ text }) => text), [historyItems]);
@@ -1556,7 +1557,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         if (row) updatePane(source, (pane) => ({ ...pane, selected: row.name }));
       }
       requestAnimationFrame(() => {
-        if (gitView) (window.document.querySelector<HTMLElement>(".git-pane [role=option][aria-selected=true]") ??
+        if (gitView) (window.document.querySelector<HTMLElement>(".git-branch-tree [aria-selected=true], .git-pane [role=option][aria-selected=true]") ??
           window.document.querySelector<HTMLElement>(".git-pane .git-filter"))?.focus();
         else if (origin?.kind === "gitChange" && source === gitChangesSide) {
           const list = window.document.getElementById(source + "-git-changes");
@@ -1574,6 +1575,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (event.target instanceof Element && event.target.closest("dialog[open]")) return;
     const shortcut = eventShortcut(event);
     if (event.getModifierState("AltGraph") && /^Digit[0-9]$/.test(event.code)) return;
+    if (event.target === commandInput.current && bindingMatches(shortcuts.returnToFilePane, shortcut)) return;
     const settingsMatch = bindingMatches(shortcuts.settings, shortcut) ||
       (shortcuts.settings.includes(commands.settings.key) && event.code === "KeyS" &&
         !event.getModifierState("AltGraph") && eventShortcut(event, "S") === commands.settings.key);
@@ -1606,7 +1608,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       }
       if (inSources) return;
     }
-    if (!gitView && !environmentActive && bindingMatches(shortcuts.cancelMeasure, shortcut) && activeDocument === null &&
+    if (element !== commandInput.current && !gitView && !environmentActive && bindingMatches(shortcuts.cancelMeasure, shortcut) && activeDocument === null &&
         !panelsHidden && cancelFolderOperation(active)) {
       event.preventDefault();
       event.stopPropagation();
@@ -1759,6 +1761,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if ((event.target as HTMLElement).closest("dialog[open]")) return;
     const shortcut = eventShortcut(event);
     if (!shortcut) return;
+    if (event.target === commandInput.current && bindingMatches(shortcuts.returnToFilePane, shortcut)) return;
     const resize = bindingMatches(shortcuts.expandTerminal, shortcut) ? 1 : bindingMatches(shortcuts.collapseTerminal, shortcut) ? -1 : 0;
     if (resize && activeDocument === null) {
       event.preventDefault();
@@ -4075,6 +4078,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       return;
     }
     const inCommandLine = target === commandInput.current;
+    if (command === "cancelMeasure" && (inCommandLine || event.repeat)) return;
     const inField = target.closest("input, select, textarea, [contenteditable]");
     if (command === "userMenu" && (!canOpenUserMenu || !onFiles || inField || event.repeat)) return;
     if (command === "quickViewPrevious" || command === "quickViewNext") {
@@ -4095,9 +4099,19 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       const unavailable = processPanels[active] ? target !== onFiles || !onFiles?.classList.contains("process-table") : !pane.place;
       if (panelsHidden || unavailable || (inField && !inCommandLine)) return;
       const seed = quickSearchSeed(native, shortcuts.quickSearch);
-      if (seed === null) return;
-      event.preventDefault();
-      document.getElementById(active + "-pane")?.dispatchEvent(new CustomEvent("dirlume-quick-search", { detail: seed }));
+      if (seed !== null) {
+        event.preventDefault();
+        document.getElementById(active + "-pane")?.dispatchEvent(new CustomEvent("dirlume-quick-search", { detail: seed }));
+      } else if (!command && commandLineVisible && !catalog && !processPanels[active] && target.id === active + "-files" &&
+          !native.ctrlKey && !native.altKey && !native.metaKey && Array.from(native.key).length === 1 && !/[\p{Cc}\p{Cf}]/u.test(native.key)) {
+        const field = commandInput.current;
+        if (!field) return;
+        event.preventDefault();
+        field.focus({ preventScroll: true });
+        field.setSelectionRange(field.value.length, field.value.length);
+        historyIndex.current = -1;
+        setCommandLine((draft) => draft + native.key);
+      }
       return;
     }
     if (inField && (event.key === "Backspace" || event.key === "Delete" || command === "copyClipboard" || command === "pasteClipboard")) return;
@@ -4686,6 +4700,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           terminal={terminal ? terminalCompletion[terminal.id] : undefined}
           history={terminalPlace?.kind === "ssh" ? [] : commandLineHistory}
           refreshEnvironment={terminals.local?.refreshEnvironment ?? preferences.refreshEnvironment}
+          returnShortcut={shortcuts.returnToFilePane} onFocus={() => { commandReturnSide.current = active; }}
+          onReturn={() => focus(commandReturnSide.current)}
           onChange={(draft) => { historyIndex.current = -1; setCommandLine(draft); }} />
       </form>
       <div className="actionbar-row" hidden={!showFileActions && !showGitChangeActions}>

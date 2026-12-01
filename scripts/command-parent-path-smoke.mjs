@@ -38,6 +38,9 @@ async function fixture(browser, userAgent, directory, parent, bindings) {
         if (command === "connect_ssh") return { kind: "connected", id: 2, address: "fixture", origin: "sftp://fixture",
           segments: ["Remote space", "child"], listing: { entries, omitted: 0, elevated: false } };
         if (command === "list_ssh") return { entries, omitted: 0, elevated: false };
+        if (command === "complete_command" && args.request.line === "git status") return {
+          index: 0, length: "git status".length, matches: [{ label: "git status --short", text: "git status --short", directory: false }],
+        };
         if (command === "operate") {
           window.fixtureOpens.push(args);
           if (window.fileOpenFixture.delay && args.operation.kind === "open") return new Promise((resolve, reject) =>
@@ -101,6 +104,64 @@ async function expectSystemOpen(page, side, name, key, directory, operation) {
   assert.equal(await path.getAttribute("data-path"), location);
 }
 
+async function checkCommandFocus(page) {
+  const command = commandLine(page);
+  const completion = page.getByRole("listbox", { name: "Command suggestions", exact: true });
+  for (const side of ["left", "right"]) {
+    const files = list(page, side);
+    const panel = pane(page, side);
+    for (const view of ["List", "Tree"]) {
+      await command.fill("");
+      await panel.getByRole("button", { name: view, exact: true }).click();
+      await files.locator('[data-tooltip="ordinary.txt"]').click();
+      assert.equal(await files.getAttribute("role"), view === "List" ? "listbox" : "tree");
+      await files.press("ArrowDown");
+      assert.equal(await files.evaluate((element) => document.activeElement === element), true);
+      await files.locator('[data-tooltip="ordinary.txt"]').click();
+      const selected = await files.getAttribute("aria-activedescendant");
+      await page.keyboard.type("git status");
+      assert.equal(await command.inputValue(), "git status");
+      assert.deepEqual(await command.evaluate((input) => [document.activeElement === input, input.selectionStart, input.selectionEnd]),
+        [true, 10, 10]);
+      assert.deepEqual(await page.evaluate(() => window.fileOpenFixture.shellWrites), []);
+      await completion.getByRole("option", { name: "git status --short", exact: true }).waitFor();
+      await command.press("Escape");
+      await completion.waitFor({ state: "hidden" });
+      assert.equal(await command.evaluate((input) => document.activeElement === input), true);
+      await command.press("Escape");
+      assert.equal(await files.evaluate((element) => document.activeElement === element), true);
+      assert.equal(await files.getAttribute("aria-activedescendant"), selected);
+      await files.evaluate((element) => element.dispatchEvent(new KeyboardEvent("keydown", {
+        key: "Escape", repeat: true, bubbles: true, cancelable: true,
+      })));
+      assert.equal(await command.inputValue(), "git status");
+      await files.press("Shift+G");
+      await page.keyboard.press("Shift+Digit1");
+      assert.equal(await command.inputValue(), "git statusG!");
+      await command.press("Alt+ArrowDown");
+      await completion.waitFor();
+      await command.press("Escape");
+      await completion.waitFor({ state: "hidden" });
+      assert.equal(await command.evaluate((input) => document.activeElement === input), true);
+      await command.press("Escape");
+      assert.equal(await files.evaluate((element) => document.activeElement === element), true);
+      assert.equal(await files.getAttribute("aria-activedescendant"), selected);
+      await files.press("Alt+o");
+      const search = panel.getByRole("textbox", { name: "Quick search", exact: true });
+      assert.equal(await search.inputValue(), "o");
+      assert.equal(await search.evaluate((input) => document.activeElement === input), true);
+      await search.press("Escape");
+      assert.equal(await command.inputValue(), "git statusG!");
+      await files.evaluate((element) => element.dispatchEvent(new KeyboardEvent("keydown", {
+        key: "Ї", code: "BracketRight", shiftKey: true, bubbles: true, cancelable: true,
+      })));
+      assert.equal(await command.inputValue(), "git statusG!Ї");
+    }
+    await panel.getByRole("button", { name: "List", exact: true }).click();
+    await page.waitForFunction((side) => document.activeElement?.id === `${side}-files`, side);
+  }
+}
+
 async function checkOpenFeedback(page, directory, parent, separator) {
   const name = "Звіт дня.txt";
   const target = directory + separator + name;
@@ -158,6 +219,7 @@ try {
     const page = await fixture(browser, userAgent, directory, parent);
     const quote = (path) => path.includes(" ") ? `'${path}'` : path;
     const separator = userAgent === windows ? "\\" : "/";
+    if (userAgent === windows || userAgent === linux) await checkCommandFocus(page);
     for (const side of ["left", "right"]) await expectPath(page, side, "..", shortcut, inserted, directory);
     await expectPath(page, "left", "ordinary.txt", shortcut, quote(directory + separator + "ordinary.txt"), directory);
     await expectPath(page, "right", "subfolder", shortcut, quote(directory + separator + "subfolder"), directory);
@@ -185,8 +247,15 @@ try {
   }
 
   const page = await fixture(browser, windows, "C:\\fixture", "C:\\", {
-    commandPath: ["Ctrl+Shift+P"], openInSystem: ["Ctrl+Shift+F9"], open: ["Ctrl+Alt+F9"],
+    commandPath: ["Ctrl+Shift+P"], openInSystem: ["Ctrl+Shift+F9"], open: ["Ctrl+Alt+F9"], returnToFilePane: ["Alt+F1"],
   });
+  await row(page, "right", "ordinary.txt").click();
+  await page.keyboard.type("remember");
+  await commandLine(page).press("Escape");
+  assert.equal(await commandLine(page).evaluate((input) => document.activeElement === input), true);
+  await commandLine(page).press("Alt+F1");
+  assert.equal(await list(page, "right").evaluate((element) => document.activeElement === element), true);
+  assert.equal(await commandLine(page).inputValue(), "remember");
   await expectSystemOpen(page, "left", "subfolder", "Control+Shift+F9", "C:\\fixture\\subfolder", { kind: "open_directory" });
   await list(page, "left").press("Shift+Enter");
   assert.equal(await page.evaluate(() => window.fixtureOpens.length), 1);
@@ -206,8 +275,11 @@ try {
   await expectSystemOpen(page, "right", "ordinary.txt", "Control+Alt+F9", "C:\\fixture", { kind: "open", name: "ordinary.txt" });
   await page.close();
 
-  const disabled = await fixture(browser, windows, "C:\\fixture", "C:\\", { commandPath: [], openInSystem: [], open: [] });
+  const disabled = await fixture(browser, windows, "C:\\fixture", "C:\\", { commandPath: [], openInSystem: [], open: [], returnToFilePane: [] });
   await commandLine(disabled).fill("unchanged");
+  await commandLine(disabled).press("Escape");
+  assert.equal(await commandLine(disabled).inputValue(), "unchanged");
+  assert.equal(await commandLine(disabled).evaluate((input) => document.activeElement === input), true);
   await row(disabled, "left", "..").click();
   await list(disabled, "left").press("Control+f");
   assert.equal(await commandLine(disabled).inputValue(), "unchanged");
@@ -219,6 +291,7 @@ try {
   await row(disabled, "left", "ordinary.txt").dblclick();
   await disabled.waitForFunction(() => window.fixtureOpens.length === 1);
   console.log("Verified the current path from the parent row, ordinary paths, Enter navigation, selection replacement, focus, and configurable shortcuts.");
+  console.log("Verified typing from List and Tree, retained drafts and selections, popup Escape priority, Quick search, and remapped or disabled focus return.");
   console.log("Verified system opener destinations in both panes, archive handling, command-line submission, and shortcut scope.");
   console.log("Verified pending and failed opens, cross-pane deduplication, retained paths, reduced motion, and session-only Terminal history with an unavailable shell.");
 } finally {

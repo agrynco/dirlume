@@ -1,6 +1,7 @@
 {
   "version": "0.1.64",
   "highlights": [
-    "Browse Git branches and a commit's changed paths as expandable trees, and double-click a changed file to open its historical diff."
+    "Browse Git branches and a commit's changed paths as expandable trees, and double-click a changed file to open its historical diff.",
+    "Start typing in a file list or tree to enter a command. Press Escape to return to the same pane with the draft intact."
   ]
 }

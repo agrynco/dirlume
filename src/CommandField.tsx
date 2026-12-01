@@ -3,8 +3,9 @@ import { api, placePath, windowsClient, type CommandCompletion, type TerminalCom
 import { t } from "./i18n";
 import { EditableDropdown } from "./EditableDropdown";
 import { CommandSuggestions, commandSuggestions, moveSuggestion, type CommandSuggestion } from "./CommandSuggestions";
+import { bindingMatches, eventShortcut } from "./preferences";
 
-export function CommandField({ input, draft, directory, remote, terminal, history, refreshEnvironment, onChange }: {
+export function CommandField({ input, draft, directory, remote, terminal, history, refreshEnvironment, returnShortcut, onFocus, onReturn, onChange }: {
   input: RefObject<HTMLTextAreaElement | null>;
   draft: string;
   directory: string | null;
@@ -12,6 +13,9 @@ export function CommandField({ input, draft, directory, remote, terminal, histor
   terminal?: TerminalCompletionContext & { id: number };
   history: readonly string[];
   refreshEnvironment: boolean;
+  returnShortcut: readonly string[];
+  onFocus: () => void;
+  onReturn: () => void;
   onChange: (draft: string) => void;
 }) {
   const id = useId();
@@ -103,7 +107,15 @@ export function CommandField({ input, draft, directory, remote, terminal, histor
   }
 
   function keyDown(event: KeyboardEvent<HTMLTextAreaElement>) {
-    if (event.nativeEvent.isComposing || event.ctrlKey || event.metaKey) return;
+    if (event.nativeEvent.isComposing) return;
+    const dismissesPopup = open && event.key === "Escape" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+    if (!dismissesPopup && bindingMatches(returnShortcut, eventShortcut(event))) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) onReturn();
+      return;
+    }
+    if (event.ctrlKey || event.metaKey) return;
     if (event.altKey && event.key === "ArrowDown" && !event.shiftKey) {
       event.preventDefault();
       event.stopPropagation();
@@ -135,7 +147,7 @@ export function CommandField({ input, draft, directory, remote, terminal, histor
       <textarea ref={input} aria-label={t("Command line")} role="combobox" aria-autocomplete="list" aria-expanded={open}
         aria-controls={open ? id : undefined} aria-activedescendant={activeOption ? `${id}-${selected}` : undefined}
         rows={Math.min(4, draft.split("\n").length)} wrap="off" autoFocus autoComplete="off" spellCheck={false} value={draft} placeholder={t("Enter a command")}
-        onFocus={(event) => { setFocused(true); setDismissed(""); selectCaret(event.currentTarget); }}
+        onFocus={(event) => { onFocus(); setFocused(true); setDismissed(""); selectCaret(event.currentTarget); }}
         onBlur={() => { setFocused(false); setShowHistory(false); setSelected(-1); setNative(null); }}
         onSelect={(event) => selectCaret(event.currentTarget)}
         onKeyUp={(event) => selectCaret(event.currentTarget)}
