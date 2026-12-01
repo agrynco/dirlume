@@ -131,7 +131,7 @@ export function paneCursorIndex(pane: PaneState, entries: readonly Entry[]) {
       if (ancestor >= 0) return ancestor;
     }
   }
-  return entries[0].name === ".." && entries.length > 1 && !isFileServer(pane.place) ? 1 : 0;
+  return 0;
 }
 
 export function selectableRange(entries: readonly Entry[], first: number, last: number) {
