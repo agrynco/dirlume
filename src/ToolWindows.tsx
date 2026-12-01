@@ -50,11 +50,11 @@ export function ToolWindow({ initialPreferences, comparison, diagram, gitDiff, o
 
   useLayoutEffect(() => {
     const media = matchMedia("(prefers-color-scheme: dark)");
-    const apply = () => applyAppearance(theme, scheme, document.documentElement, preferences.retainedFonts);
+    const apply = () => applyAppearance(theme, scheme, document.documentElement, preferences.retainedFonts, preferences.alternatingRows);
     apply();
     media.addEventListener("change", apply);
     return () => media.removeEventListener("change", apply);
-  }, [theme, scheme, preferences.retainedFonts]);
+  }, [theme, scheme, preferences.retainedFonts, preferences.alternatingRows]);
 
   useEffect(() => {
     // Forcing a native Windows theme also overrides the system color query in WebView2.

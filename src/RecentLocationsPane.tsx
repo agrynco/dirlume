@@ -96,6 +96,7 @@ export function RecentLocationsPane({ side, active, locations, sourceMenu, error
         const source = recentSource(location);
         const path = recentPath(location);
         return <div className="recent-row" key={key} id={rowId(index)} role="option" aria-selected={index === selected}
+          data-alternate-row={index % 2 ? true : undefined}
           aria-label={location.name + " · " + path + " · " + source} data-tooltip={path + " · " + source}
           onClick={() => { setSelectedKey(key); list.current?.focus({ preventScroll: true }); }}
           onDoubleClick={() => { if (!loading) onOpen(location); }}>

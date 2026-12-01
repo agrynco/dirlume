@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { testDocumentHeaders } from "./appearance-picker-smoke.mjs";
+import { openMainMenu } from "./menu-header-smoke.mjs";
+import { openSourcePicker, pickSource } from "./pane-source-smoke-helpers.mjs";
 
 const legacy = {
   id: "legacy", base: "light", name: "Legacy light",
@@ -401,6 +403,97 @@ try {
   console.log("Verified seven text surfaces, live local and SSH terminal themes, inherited colors, font fallback, independent zoom, system schemes, and restart.");
   await testDocumentHeaders(browser);
   console.log("Verified Classic blue document headers, controls, legacy scheme overrides, and appearance picking.");
+
+  await openOptions();
+  await search.fill("Alternating row backgrounds");
+  await search.press("Enter");
+  const stripes = options.getByRole("checkbox", { name: "Alternating row backgrounds", exact: true });
+  const previewBand = options.locator(".preview-files [data-alternate-row]").first();
+  const background = (locator) => style(locator, "background-color");
+  assert.equal(await stripes.isChecked(), true);
+  assert.notEqual(await background(previewBand), "rgba(0, 0, 0, 0)");
+  await stripes.uncheck();
+  assert.equal(await background(previewBand), "rgba(0, 0, 0, 0)");
+  await done();
+  await page.reload();
+  const alternateFile = page.locator("#left-pane .file-row[data-alternate-row]:not([data-current=true])").last();
+  assert.equal(await background(alternateFile), "rgba(0, 0, 0, 0)");
+  await titlebar.selectOption("custom:legacy");
+  await openOptions();
+  await search.fill("Alternating row backgrounds");
+  await search.press("Enter");
+  assert.equal(await stripes.isChecked(), false);
+  await stripes.check();
+  await search.fill("Alternate file row background");
+  await search.press("Enter");
+  const fileColor = field("Alternate file row background");
+  const inheritedFileColor = await fileColor.inputValue();
+  await fileColor.fill("#e1ede6");
+  assert.equal(await background(previewBand), "rgb(225, 237, 230)");
+  await search.fill("Alternate dialog row background");
+  await search.press("Enter");
+  const dialogColor = field("Alternate dialog row background");
+  const inheritedDialogColor = await dialogColor.inputValue();
+  await dialogColor.fill("#dce5df");
+  const dialogBand = options.locator(".preview-dialog-rows [data-alternate-row]");
+  assert.equal(await background(dialogBand), "rgb(220, 229, 223)");
+  await done();
+  await options.waitFor({ state: "hidden" });
+  assert.equal((await preferences()).alternatingRows, true);
+  await page.reload();
+  await page.waitForFunction(() => document.documentElement.dataset.alternatingRows === "true");
+  assert.equal(await background(alternateFile), "rgb(225, 237, 230)");
+  assert.equal(await background(page.locator("#right-pane .file-row[data-alternate-row]:not([data-current=true])").last()),
+    "rgb(225, 237, 230)");
+
+  await page.evaluate(() => {
+    const base = /Windows/i.test(navigator.userAgent) ? "C:\\fixture\\" : "/fixture/";
+    const locations = ["Alpha", "Bravo", "Alpine"].map((name) => ({ kind: "local", name, source: "", path: base + name }));
+    localStorage.setItem("dirlume.recent-locations.v1", JSON.stringify(locations));
+    localStorage.setItem("dirlume.file-bookmarks.v1", JSON.stringify(locations.map(({ name }, index) => ({
+      path: base + "sample.rs", name, line: index + 1, fingerprint: "2:42",
+    }))));
+    const groups = Array.from({ length: 10 }, () => []);
+    groups[9] = locations.map(({ name, path }) => ({ title: name, path }));
+    localStorage.setItem("dirlume.folder-shortcuts.v1", JSON.stringify(groups));
+  });
+  await page.reload();
+  while (await documentWindow.count()) await closeDocument();
+  const openCommand = async (command) =>
+    (await openMainMenu(page, "Commands")).getByRole("menuitem", { name: command, exact: true }).click();
+  await openCommand("Folder shortcuts");
+  const folderShortcuts = page.getByRole("dialog", { name: "Folder shortcuts", exact: true });
+  await folderShortcuts.getByRole("button", { name: /^Group 9\b/ }).click();
+  const shortcutBand = folderShortcuts.locator(".folder-shortcut-row[data-alternate-row]");
+  assert.equal(await shortcutBand.locator("small").count(), 1);
+  assert.equal(await background(shortcutBand), "rgb(220, 229, 223)");
+  await folderShortcuts.getByRole("listbox").press("ArrowDown");
+  assert.notEqual(await background(shortcutBand), "rgb(220, 229, 223)");
+  await page.keyboard.press("Escape");
+  await openCommand("File bookmarks");
+  const bookmarks = page.getByRole("dialog", { name: "File bookmarks", exact: true });
+  assert.equal(await background(bookmarks.locator(".file-bookmark-row[data-alternate-row]")), "rgb(220, 229, 223)");
+  await exactButton(bookmarks, "Close").last().click();
+  await pickSource(await openSourcePicker(page, "left"), "Recent");
+  const recent = page.getByRole("listbox", { name: "Recent locations", exact: true });
+  await page.getByRole("searchbox", { name: "Filter recent locations", exact: true }).fill("Alp");
+  await page.mouse.move(2, 2);
+  const recentRows = recent.getByRole("option");
+  assert.equal(await recentRows.count(), 2);
+  assert.equal(await recentRows.first().getAttribute("data-alternate-row"), null);
+  assert.equal(await background(recentRows.last()), "rgb(225, 237, 230)");
+  await exactButton(page, "Back to files").click();
+
+  await openOptions();
+  for (const [name, inherited] of [["Alternate file row background", inheritedFileColor], ["Alternate dialog row background", inheritedDialogColor]]) {
+    await search.fill(name);
+    await search.press("Enter");
+    await exactButton(options, "Reset " + name.toLowerCase()).click();
+    await page.waitForFunction(({ label, inherited }) =>
+      document.querySelector(`input[aria-label="${label} hex"]`)?.value === inherited, { label: name, inherited });
+  }
+  await done();
+  console.log("Verified independent row colors, live preview, global switch, persistence, and inherited reset.");
 
   const longName = "Night shift color scheme";
   await page.evaluate((name) => {

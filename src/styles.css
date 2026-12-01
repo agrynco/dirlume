@@ -52,6 +52,7 @@
   --removed: #432831;
   --overlay: #060a10af;
   --panel-bg: var(--surface);
+  --panel-alternate-row: #1a2430;
   --panel-header: var(--raised);
   --panel-ink: var(--ink);
   --file-source: #a8c8ff;
@@ -75,6 +76,7 @@
   --dialog-header: var(--raised);
   --document-header: var(--dialog-header);
   --dialog-input: var(--canvas);
+  --dialog-alternate-row: #1b2633;
   --dialog-ink: var(--ink);
   --dialog-muted: var(--muted);
   --text-bg: var(--canvas);
@@ -127,6 +129,8 @@
 }
 
 [data-theme="light"] {
+  --panel-alternate-row: #f1f6f2;
+  --dialog-alternate-row: #e9f0eb;
   --mermaid-node-bg: #eeeeee;
   --mermaid-node-ink: #111111;
   --mermaid-node-border: #d5d5d5;
@@ -172,6 +176,8 @@
 }
 
 [data-theme="classic-blue"] {
+  --panel-alternate-row: #131a96;
+  --dialog-alternate-row: #b0c5c5;
   --dialog-bg: #bfbfbf;
   --dialog-header: #bfbfbf;
   --dialog-input: #008080;
@@ -221,6 +227,18 @@
   --overlay: #081847af;
   scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
 }
+
+[data-alternating-rows="true"] {
+  --panel-row-band: var(--panel-alternate-row);
+  --dialog-row-band: var(--dialog-alternate-row);
+}
+[data-alternating-rows="false"] { --panel-row-band: transparent; --dialog-row-band: transparent; }
+:where(.file-list, .recent-list, .environment-list, .git-scroll, .preview-files) { --row-band: var(--panel-row-band); }
+:where(.folder-shortcut-list, .file-bookmark-list, .user-menu-list, .preview-dialog-rows) { --row-band: var(--dialog-row-band); }
+:is([data-alternate-row], :where(.process-table tbody tr:nth-child(even),
+  .environment-list .environment-row:nth-child(even of .environment-row),
+  .git-scroll [role="option"]:nth-child(even of [role="option"]),
+  .user-menu-list [role="option"]:nth-child(even of [role="option"]))) { background-color: var(--row-band, transparent); }
 
 @supports not (scrollbar-color: red blue) {
   [data-theme="classic-blue"]::-webkit-scrollbar-thumb, [data-theme="classic-blue"] ::-webkit-scrollbar-thumb {
@@ -1778,11 +1796,13 @@ kbd { background: var(--raised); border-radius: 3px; color: var(--muted); paddin
   padding: 3px;
   background: var(--dialog-input);
 }
+[data-theme="classic-blue"] .folder-shortcut-list { background: #d1d9d9; }
 .folder-shortcut-row { display: grid; gap: 2px; padding: 4px 8px; border-radius: 4px; cursor: pointer; }
 .folder-shortcut-row > :is(span, small) { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .folder-shortcut-row small { color: var(--dialog-muted); font-size: inherit; }
 .folder-shortcut-row:hover { background: var(--hover); }
-.folder-shortcut-row[aria-selected="true"] { background: var(--panel-selection); color: var(--panel-selected-ink); }
+.folder-shortcut-row[aria-selected="true"] { background: var(--panel-selection); color: var(--panel-selected-ink); box-shadow: inset 2px 0 var(--accent); }
+.folder-shortcut-row[aria-selected="true"] small { color: inherit; }
 .file-bookmarks { display: flex; flex: 1; flex-direction: column; min-height: 0; gap: 8px; }
 .file-bookmark-list { min-height: 0; max-height: min(46vh, 420px); overflow: auto; padding: 3px; border: 1px solid var(--line); border-radius: var(--radius); }
 .file-bookmark-group + .file-bookmark-group { border-block-start: 1px solid var(--line); margin-block-start: 6px; }
@@ -2014,6 +2034,8 @@ html:has(.appearance-picker) #dirlume-tooltip { display: none; }
 .surface-preview-label { padding: 2px 10px; color: var(--muted); }
 .preview-dialogs { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr)); gap: 1px; background: var(--line); }
 .preview-dialog { min-width: 0; padding: 8px 10px; overflow-wrap: anywhere; background: var(--dialog-bg); color: var(--dialog-ink); font: var(--dialog-size)/1.35 var(--dialog-font); }
+.preview-dialog-rows { display: grid; margin-block: 6px; border: 1px solid var(--line); border-radius: 4px; }
+.preview-dialog-rows > span { padding: 3px 5px; }
 .preview-options { font: var(--options-size)/1.35 var(--options-font); }
 .preview-dialog-label { color: var(--dialog-muted); font-size: .86em; margin-bottom: 4px; }
 .preview-field { padding: 3px 6px; border: 1px solid var(--line); border-radius: 4px; background: var(--dialog-input); margin-top: 5px; }
@@ -2718,6 +2740,8 @@ button.color-swatch {
 
 /* Modern themes: Lavender, Emerald, Midnight blue, and Sunrise. */
 [data-theme="lavender"] {
+  --panel-alternate-row: #f3f2fd;
+  --dialog-alternate-row: #e9eafd;
   color-scheme: light;
   --canvas: #eef0fa;
   --surface: #f8f8fe;
@@ -2776,6 +2800,8 @@ button.color-swatch {
 }
 
 [data-theme="emerald"] {
+  --panel-alternate-row: #0b1d18;
+  --dialog-alternate-row: #0d211b;
   --canvas: #040b0a;
   --surface: #07120f;
   --raised: #0b1a17;
@@ -2827,6 +2853,8 @@ button.color-swatch {
 }
 
 [data-theme="midnight"] {
+  --panel-alternate-row: #0d1b32;
+  --dialog-alternate-row: #0e1c34;
   --canvas: #040b1a;
   --surface: #071328;
   --raised: #0b1a35;
@@ -2878,6 +2906,8 @@ button.color-swatch {
 }
 
 [data-theme="sunrise"] {
+  --panel-alternate-row: #fdf3ea;
+  --dialog-alternate-row: #f4eae0;
   color-scheme: light;
   --canvas: #f6f2ec;
   --surface: #fbf8f4;

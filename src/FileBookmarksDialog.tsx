@@ -79,7 +79,8 @@ export function FileBookmarksDialog({ bookmarks, addKey, onOpen, onRename, onRem
             return <div key={key} role="group" aria-labelledby={heading} className="file-bookmark-group">
               <h3 id={heading} data-tooltip={item.path}><strong>{bookmarkFile(item.path)?.name}</strong><small>{item.path}</small></h3>
               {rows.map(({ item, index }) => <div key={fileBookmarkKey(item)} id={`${id}-${index}`} role="option" aria-selected={index === selected}
-                className="file-bookmark-row" onClick={() => { setCursor(index); list.current?.focus({ preventScroll: true }); }}
+                className="file-bookmark-row" data-alternate-row={index % 2 ? true : undefined}
+                onClick={() => { setCursor(index); list.current?.focus({ preventScroll: true }); }}
                 onDoubleClick={() => onOpen(item)}>
                 <Bookmark aria-hidden="true" />
                 <strong>{bookmarkTitle(item)}</strong>

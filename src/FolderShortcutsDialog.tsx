@@ -198,6 +198,7 @@ function FolderShortcutPicker({ screen, shortcuts, currentFolder, bindings, onSc
           const key = folderShortcutKey(entry);
           return <div key={key} id={`${id}-${index}`} role="option"
             className="folder-shortcut-row" aria-selected={index === selection} data-tooltip={path}
+            data-alternate-row={index % 2 ? true : undefined}
             onClick={() => { select(index); list.current?.focus({ preventScroll: true }); }}
             onDoubleClick={() => open(entry)}>
             <span>{entry.title || path}</span>
