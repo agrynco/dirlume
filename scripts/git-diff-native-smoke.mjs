@@ -209,4 +209,59 @@ export async function testNativeGitDiffWindow(main, root, processId, navigate) {
   await closeToolWindow(unassigned, () => windowAction("close", otherTitle));
   await updateCloseShortcut(undefined, "Escape");
   console.log("Verified that Escape dismisses toolbar menus before closing Show diff and that Close Diff can be changed, disabled, and restored.");
+
+  await button(review, "Close Git Changes").click();
+  const originalName = "before-rename.txt";
+  const renamedName = "after-rename.txt";
+  const removedName = "deleted-history.txt";
+  const addedName = "added-history.txt";
+  const renamedText = "This content survives the rename.\n";
+  await write("Committed parent line");
+  await writeFile(join(repository, originalName), renamedText);
+  await writeFile(join(repository, removedName), "Deleted in the next commit\n");
+  git("add", "--", path, originalName, removedName);
+  git("commit", "-qm", "Historical parent");
+  const parent = git("rev-parse", "HEAD").toString().trim();
+  await write("Committed target line");
+  git("mv", "--", originalName, folder + "/" + renamedName);
+  git("rm", "--", removedName);
+  await writeFile(join(repository, addedName), "Added in this commit\n");
+  git("add", "--", path, addedName);
+  git("commit", "-qm", "Historical target");
+  const commit = git("rev-parse", "HEAD").toString().trim();
+  await write("Dirty line excluded from historical diff");
+
+  await left.click();
+  await button(main, "Git View").click();
+  const history = main.getByRole("region", { name: "Commit history", exact: true });
+  await history.getByRole("button", { name: /^Historical target/ }).click();
+  const changedPath = (name) => history.locator(".git-changed-file").getByText(name, { exact: true });
+  const openHistory = (name, revision = commit) =>
+    open(() => changedPath(name).dblclick(), `Show diff · ${name} · ${revision.slice(0, 12)}`);
+  const historical = await openHistory(file);
+  await containsLine(historical, "Committed parent line");
+  await containsLine(historical, "Committed target line");
+  assert.equal(await historical.getByText("Dirty line excluded from historical diff", { exact: false }).count(), 0);
+  await historical.locator(`code[title="${parent}"]`).waitFor();
+  await historical.locator(`code[title="${commit}"]`).waitFor();
+  await closeToolWindow(historical, () => historical.getByLabel("File differences", { exact: true }).press("Escape"));
+
+  for (const [name, content] of [[addedName, "Added in this commit"], [removedName, "Deleted in the next commit"]]) {
+    const change = await openHistory(name);
+    await change.getByText("File absent at this revision.", { exact: true }).waitFor();
+    await containsLine(change, content);
+    await closeToolWindow(change, () => change.getByLabel("File differences", { exact: true }).press("Escape"));
+  }
+  const renamed = await openHistory(renamedName);
+  await renamed.getByText(originalName, { exact: true }).waitFor();
+  await renamed.getByText(folder + "/" + renamedName, { exact: true }).waitFor();
+  await closeToolWindow(renamed, () => renamed.getByLabel("File differences", { exact: true }).press("Escape"));
+  await history.getByRole("button", { name: /^Fixture/ }).click();
+  const first = git("rev-list", "--max-parents=0", "HEAD").toString().trim();
+  const rootCommit = await openHistory(file, first);
+  await rootCommit.getByText("Empty tree", { exact: true }).waitFor();
+  await containsLine(rootCommit, "Committed line");
+  await closeToolWindow(rootCommit, () => rootCommit.getByLabel("File differences", { exact: true }).press("Escape"));
+  await button(main.getByRole("region", { name: "Branches", exact: true }), "Close Git View").click();
+  console.log("Verified independent historical diff windows, the recorded parent and commit, add/delete/rename, and the root baseline.");
 }

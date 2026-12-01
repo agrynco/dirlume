@@ -25,7 +25,7 @@ import { api, connectFtpLocation, describeError, folderLabel, isFileServer, isLo
 import { googleDriveSignInRequired, retiredKSwitcherLan, smbLocation, uncParts, type AdministratorWorkspace, type ConnectionSource, type FileLocation, type GoogleDrivePlace, type SavedConnection, type SshHostVerification } from "./api";
 import { isLanGroupPlace, isWritableServerPlace, supportsFileTree, type TreePlace, type WritableServerPlace } from "./api";
 import type { GitFileContext, GitFileLaunch } from "./api";
-import { GitPaneInspection, gitDiffTitle, type GitPaneDiffTarget, type GitPaneTarget } from "./GitPaneInspection";
+import { GitCommitDiff, GitPaneInspection, gitDiffTitle, type GitCommitDiffTarget, type GitDiffTarget, type GitPaneTarget } from "./GitPaneInspection";
 import { GitChangesPane } from "./GitChangesPane";
 import type { GitChangeFile, GitChangeFileCommand } from "./gitChangeFiles";
 import { gitPanePath, useGitPane, type GitPaneAction } from "./gitPane";
@@ -209,7 +209,7 @@ type Modal =
   | { kind: "verifyRemoteScript"; side: Side; place: FilePlace; name: string; route: RemoteScriptRoute;
       approvals: readonly SshHostVerification[]; verification: SshHostVerification }
   | { kind: "compare"; left: NamedFile; right: NamedFile }
-  | { kind: "gitPane"; side: Side; target: GitPaneTarget }
+  | { kind: "gitPane"; side: Side; target: GitPaneTarget | GitCommitDiffTarget }
   | { kind: "transfer"; side: Side; transfer: Transfer; temporary?: Resource[] }
   | { kind: "fileHistory"; direction?: "undo" | "redo" }
   | { kind: "userMenu"; side: Side; context: MenuContext }
@@ -3996,9 +3996,9 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     });
   }
 
-  function openGitDiff(side: Side, target: GitPaneDiffTarget) {
+  function openGitDiff(side: Side, target: GitDiffTarget) {
     if (!isTauri()) { setModal({ kind: "gitPane", side, target }); return; }
-    void api.openGitDiffWindow(gitDiffTitle(target.path), target)
+    void api.openGitDiffWindow(gitDiffTitle(target.path, "kind" in target ? target.commit : undefined), target)
       .catch((error: unknown) => setStatus({ text: describeError(error), error: true }));
   }
 
@@ -4473,6 +4473,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           <GitView key={gitView.path} side={gitView.side} path={gitView.path} file={gitView.file} refresh={gitRefresh} menuShortcut={shortcuts.gitContextMenu}
             compareShortcuts={{ previousShortcut: shortcuts.previousChange, nextShortcut: shortcuts.nextChange, swapShortcut: shortcuts.swap }}
             onOpen={openDocument} canEdit={(file) => imageType(file.name) ? canEditImage(file) : writableTextPlace(file.place)}
+            onOpenDiff={(target) => openGitDiff(opposite(gitView.side), target)}
             onOpenWorktree={(path) => setGitView((current) => current && { ...current, path, file: undefined })}
             onTerminal={openGitTerminal}
             onRefresh={() => setGitRefresh((revision) => revision + 1)} onClose={closeGitView} />
@@ -4865,9 +4866,11 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           await load(modal.side, place, action, reveal, password);
         }} />}
       {modal?.kind === "mcp" && <McpDialog onClose={() => setModal(null)} />}
-      {modal?.kind === "gitPane" && <GitPaneInspection target={modal.target}
+      {modal?.kind === "gitPane" && ("kind" in modal.target ? <GitCommitDiff target={modal.target}
         shortcuts={{ previousShortcut: shortcuts.previousChange, nextShortcut: shortcuts.nextChange, swapShortcut: shortcuts.swap }}
-        onClose={() => { setModal(null); requestAnimationFrame(() => focus(modal.side)); }} />}
+        onClose={() => setModal(null)} /> : <GitPaneInspection target={modal.target}
+        shortcuts={{ previousShortcut: shortcuts.previousChange, nextShortcut: shortcuts.nextChange, swapShortcut: shortcuts.swap }}
+        onClose={() => { setModal(null); requestAnimationFrame(() => focus(modal.side)); }} />)}
       {modal?.kind === "commandHistory" && <CommandHistory commands={historyItems} onClose={() => setModal(null)}
         onChoose={(line) => { historyIndex.current = -1; setCommandLine(line); setModal(null); showCommandLine(); }} />}
       {fileMenu && !modal && (() => {
