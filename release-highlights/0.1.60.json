@@ -1,0 +1,12 @@
+{
+  "version": "0.1.60",
+  "highlights": [
+    "Open unfamiliar files in F3 Viewer as raw byte characters, with Hex available when needed.",
+    "Keep Viewer controls together and reveal shortened title-bar scheme names in a tooltip.",
+    "Focus the first visible item when entering a file-pane location, including the parent row where available.",
+    "Resize Folder shortcuts groups and customize alternating row backgrounds for file panes and dialogs.",
+    "Open User Menu submenus with one click, rearrange entries by dragging or copying, and confirm removals before saving.",
+    "Restore the main window's size and maximized state after closing Dirlume.",
+    "Give space back to the file panes when Dirlume confirms the displayed SSH terminal has lost its connection."
+  ]
+}

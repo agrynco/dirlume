@@ -253,6 +253,7 @@ async function verifyConnectionLoss(browser) {
     await closeSshTerminal(page, "closed");
     assert.deepEqual(await page.evaluate(() => window.sshFixture.listings), []);
     await waitPath(page, "right", "/destination");
+    await page.locator(".terminal-divider").waitFor();
     await button(page, "Close terminal").click();
     await waitPath(page, "left", "/destination");
 
@@ -260,9 +261,12 @@ async function verifyConnectionLoss(browser) {
     await closeSshTerminal(page, "disconnected");
     await page.waitForFunction(() => window.sshFixture.listings.some(([id]) => id === 37));
     await waitPath(page, "right", "/destination");
+    await page.locator(".terminal-divider").waitFor();
     await button(page, "Close terminal").click();
 
     await startSshTerminal(page, "right");
+    const workspace = page.locator("main.workspace");
+    const beforeLoss = await workspace.boundingBox();
     await page.evaluate(() => { window.sshFixture.offline = 37; });
     await closeSshTerminal(page, "disconnected");
     await Promise.all([waitPath(page, "left", "NetBox"), waitPath(page, "right", "NetBox")]);
@@ -274,6 +278,8 @@ async function verifyConnectionLoss(browser) {
       assert.equal(await list(page, side).locator('[data-tooltip=".."]').count(), 0);
     }
     await page.getByRole("status").filter({ hasText: "SSH connection lost." }).waitFor();
+    await page.locator(".terminal-divider, .terminal-card:visible").waitFor({ state: "hidden" });
+    assert.ok((await workspace.boundingBox()).height > beforeLoss.height);
     await page.evaluate(() => { window.sshFixture.offline = null; });
     await list(page, "left").press("Enter");
     await waitPath(page, "left", "/destination");
@@ -321,7 +327,27 @@ async function verifyConnectionLoss(browser) {
     await delayed.waitForFunction(() => window.sshFixture.lossReleased);
     await waitPath(delayed, "right", home);
     assert.equal(await delayed.getByRole("status").filter({ hasText: "SSH connection lost." }).count(), 0);
+    await delayed.locator(".terminal-divider").waitFor();
   } finally { await delayed.close(); }
+
+  const other = await fixture(browser);
+  try {
+    await connect(other, "left");
+    await connect(other, "right", "Alternate fixture");
+    await startSshTerminal(other, "left");
+    await other.evaluate(() => Object.assign(window.sshFixture, { offline: 37, deferLoss: true }));
+    await closeSshTerminal(other, "disconnected");
+    await other.waitForFunction(() => window.sshFixture.releaseLoss);
+    await row(other, "right", "remote.txt").click();
+    await other.waitForFunction(() => window.sshFixture.terminal?.connection === 38);
+    await other.evaluate(() => window.sshFixture.releaseLoss());
+    await waitPath(other, "left", "NetBox");
+    await waitPath(other, "right", "/destination");
+    await other.locator(".terminal-divider").waitFor();
+    const { terminal, closedTerminals } = await other.evaluate(() => window.sshFixture);
+    assert.equal(terminal.connection, 38);
+    assert.equal(closedTerminals.includes(terminal.id), false);
+  } finally { await other.close(); }
 }
 
 async function upload(page, side, name, destination = "/destination") {

@@ -598,6 +598,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const terminalKey = terminalPlace ? terminalPlace.kind === "ssh" ? "ssh:" + terminalPlace.id : "local" : null;
   const terminal = terminalKey ? terminals[terminalKey] : undefined;
   const terminalViewKey = userMenuOutput && terminals.userMenu ? "userMenu" : terminalKey;
+  const visibleTerminalKey = useRef<string | null>(null);
+  visibleTerminalKey.current = terminalVisible && !fileOpensVisible && activeDocument === null ? terminalViewKey : null;
   const ftp = pane.place?.kind === "ftp" ? pane.place : undefined;
   const archive = pane.place?.kind === "archive" ? pane.place : undefined;
   const fileServer = isFileServer(pane.place) ? pane.place : undefined;
@@ -779,7 +781,13 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       (side === failingSide || pendingListings.current[side]?.background !== false));
     if (!current.length) return false;
     const focusedTerminal = document.activeElement?.closest(".terminal-card:not([hidden])");
-    dropTerminal("ssh:" + current[0].place.id);
+    const key = "ssh:" + current[0].place.id;
+    dropTerminal(key);
+    if (visibleTerminalKey.current === key) {
+      setTerminalInputFocused(false);
+      setTerminalShare(0);
+      setPanelsHidden(false);
+    }
     setStatus({ text: "SSH connection lost. Select a saved connection to reconnect." });
     for (const { side, place } of current) {
       const catalog = { kind: "connections", source: "netbox", from: null } as const;
