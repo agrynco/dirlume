@@ -4582,6 +4582,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           const documentActive = documentTabs.isVisible(id);
           const mount = (contents: React.ReactNode) => <DocumentTabSurface key={documentKey}
             id={id} visible={documentActive} owner={documentTabs.detached[id]?.content.ownerDocument} slot={() => documentTabs.mount(id)}
+            foreground={activeDocument === id}
             captureRef={documentTabs.captureRef}
             activate={() => { if (!documentTabs.detached[id] && activeDocument !== id) selectDocument(id); }}>{contents}</DocumentTabSurface>;
           if (imageType(file.name)) {

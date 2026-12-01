@@ -107,8 +107,8 @@ function closeDetached(id: number, window: Detached) {
   else window.popup.close();
 }
 
-export function DocumentTabSurface({ slot, owner, visible, id, captureRef, activate, children }: {
-  slot: () => HTMLElement | null; owner?: Document; visible: boolean; id: number;
+export function DocumentTabSurface({ slot, owner, visible, foreground, id, captureRef, activate, children }: {
+  slot: () => HTMLElement | null; owner?: Document; visible: boolean; foreground: boolean; id: number;
   captureRef: Map<number, () => void>; activate: () => void; children: ReactNode;
 }) {
   const [host] = useState(() => {
@@ -140,6 +140,7 @@ export function DocumentTabSurface({ slot, owner, visible, id, captureRef, activ
     const destination = slot();
     const moving = destination && host.parentNode !== destination;
     const changedOwner = moving && destination.ownerDocument !== host.ownerDocument;
+    const reveal = visible && host.hidden;
     if ((moving || !visible) && !saved.current && !host.hidden && host.getClientRects().length) saved.current = capture();
     host.hidden = !visible;
     if (moving) {
@@ -153,9 +154,12 @@ export function DocumentTabSurface({ slot, owner, visible, id, captureRef, activ
       saved.current = undefined;
       for (const { editor, scroll } of editors) if (editor.dom.isConnected) editor.dispatch({ effects: scroll });
       for (const { node, top, left } of scroll) { node.scrollTop = top; node.scrollLeft = left; }
-      focus?.focus({ preventScroll: true });
-      if (changedOwner && !focus) editors.find(({ editor }) => !editor.state.readOnly)?.editor.focus();
+      if (moving) {
+        focus?.focus({ preventScroll: true });
+        if (changedOwner && !focus) editors.find(({ editor }) => !editor.state.readOnly)?.editor.focus();
+      }
     }
+    if (reveal && foreground && !moving) host.querySelector<HTMLElement>(".text-window:not([hidden])")?.focus({ preventScroll: true });
   });
   useLayoutEffect(() => () => host.remove(), [host]);
   if (!mounted) return null;
