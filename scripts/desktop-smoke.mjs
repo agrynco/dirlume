@@ -8,6 +8,7 @@ import { close, fixture, port, withServer } from "./server-smoke.mjs";
 import { testFtp } from "./ftp-smoke.mjs";
 import { testNativeJumpHosts } from "./ssh-jump-native-smoke.mjs";
 import { testNativeGitDiffWindow } from "./git-diff-native-smoke.mjs";
+import { testMainWindowPlacement } from "./main-window-placement-smoke.mjs";
 import { testMountedSmbNavigation, testSmbNavigation } from "./smb-navigation-smoke.mjs";
 import { testSyntaxMenu } from "./syntax-menu-smoke.mjs";
 import { testSystemTheme } from "./system-theme-smoke.mjs";
@@ -273,9 +274,11 @@ async function testDirectComputerPairing(guest) {
   }
 }
 
-async function exitDesktop(page) {
+async function exitDesktop(page, closeViaTitlebar = false) {
   const exit = new Promise((complete) => child.once("exit", complete));
-  const closeKey = page.keyboard.press("F10").catch((error) => {
+  const closeKey = (closeViaTitlebar
+    ? page.getByRole("button", { name: "Close window", exact: true }).click()
+    : page.keyboard.press("F10")).catch((error) => {
     if (!page.isClosed()) throw error;
   });
   const status = await Promise.race([exit, setTimeout(8000, "timeout", { ref: false })]);
@@ -287,6 +290,9 @@ async function exitDesktop(page) {
 
 try {
   let page = await startDesktop();
+  if (process.env.DIRLUME_INTERNAL_CDP === "1") {
+    page = await testMainWindowPlacement({ page, startDesktop, exitDesktop, pid: () => child.pid, storage: temp });
+  }
   async function startTransfer(action, destination = dst) {
     const setup = page.getByRole("dialog", { name: action === "Move" ? "Rename or move" : action, exact: true });
     await setup.waitFor();
