@@ -71,6 +71,69 @@ export async function keepSuggestedColorSchemeName(page) {
   if (visible) await naming.getByRole("button", { name: "Save scheme", exact: true }).click();
 }
 
+export async function testOptionsTitlebar(page) {
+  const tool = await openOptionsWindow(page);
+  const options = tool.getByRole("dialog", { name: "Options", exact: true });
+  const titlebar = options.locator(".dialog-window-titlebar");
+  const controls = titlebar.getByRole("group", { name: "Window controls", exact: true });
+  const button = (scope, name) => scope.getByRole("button", { name, exact: true });
+  const search = options.getByRole("searchbox", { name: "Search settings" });
+  const maximize = button(controls, "Maximize window");
+  const restore = button(controls, "Restore window");
+  const close = button(controls, "Close window");
+  const heading = titlebar.getByRole("heading", { name: "Options", exact: true });
+  await heading.waitFor();
+  assert.equal(await tool.evaluate(() => window.__TAURI_INTERNALS__.invoke("plugin:window|is_decorated")), false);
+  assert.ok(await titlebar.locator("img").evaluate((image) => image.complete && image.naturalWidth > 0));
+  assert.equal(await titlebar.getAttribute("data-tauri-drag-region"), "deep");
+  await close.press("Shift+Tab");
+  assert.ok(await maximize.evaluate((element) => element.matches(":focus-visible") && getComputedStyle(element).outlineStyle !== "none"));
+  await maximize.press("Enter");
+  await restore.waitFor();
+  await restore.click();
+  await maximize.waitFor();
+  await heading.dispatchEvent("mousedown", { button: 0, detail: 2, bubbles: true, composed: true });
+  await restore.waitFor();
+  await restore.click();
+  await maximize.waitFor();
+  await button(controls, "Minimize window").click();
+  await tool.waitForFunction(() => window.__TAURI_INTERNALS__.invoke("plugin:window|is_minimized"), null, { polling: 100 });
+  await button(page, "Options").click();
+  await tool.waitForFunction(async () => !await window.__TAURI_INTERNALS__.invoke("plugin:window|is_minimized"), null, { polling: 100 });
+
+  await search.fill("Color scheme");
+  await search.press("Enter");
+  const scheme = options.getByRole("combobox", { name: "Color scheme", exact: true });
+  const apply = button(options, "Apply");
+  const background = () => titlebar.evaluate((element) => getComputedStyle(element).backgroundColor);
+  await scheme.selectOption("light");
+  if (await apply.isEnabled()) await apply.click();
+  await tool.locator('html[data-theme="light"]').waitFor();
+  const light = await background();
+  await scheme.selectOption("dark");
+  assert.equal(await background(), light);
+  await apply.click();
+  await tool.locator('html[data-theme="dark"]').waitFor();
+  assert.notEqual(await background(), light);
+
+  await search.fill("");
+  await button(options, "New scheme").click();
+  await options.getByLabel("Scheme name", { exact: true }).fill("Options title bar fixture");
+  await options.getByLabel("Main title bar background hex", { exact: true }).fill("#263d4a");
+  await apply.click();
+  await tool.waitForFunction(() => getComputedStyle(document.querySelector(".dialog-window-titlebar")).backgroundColor === "rgb(38, 61, 74)");
+  assert.equal(await titlebar.evaluate((element) => getComputedStyle(element).color),
+    await maximize.evaluate((element) => getComputedStyle(element).color));
+  const applied = await scheme.inputValue();
+  await scheme.selectOption("light");
+  await closeToolWindow(tool, () => close.click());
+
+  const reopened = await openOptionsWindow(page);
+  assert.equal(await reopened.getByRole("combobox", { name: "Color scheme", exact: true }).inputValue(), applied);
+  await closeToolWindow(reopened, () => button(reopened, "Close window").click());
+  console.log("Verified the Options title bar palette, icon, keyboard focus, window controls, live Apply, and unapplied close.");
+}
+
 export async function testMarkdownOptionsDismissal(page, source, settingsDirectory) {
   const name = "options-reader.md";
   await writeFile(join(source, name), "# Options dismissal fixture\n\nOriginal Markdown document.\n");

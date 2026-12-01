@@ -54,7 +54,7 @@ import { testNativeOptionalStatusBar } from "./status-bar-smoke.mjs";
 import { verifyFindResultsContext } from "./find-results-context-smoke.mjs";
 import { testContinuousLargeText } from "./large-text-navigation-smoke.mjs";
 import { appendDiagnosticFixture, checkDiagnosticLog } from "./diagnostic-log-smoke.mjs";
-import { checkResizeMarker, closeToolWindow, keepSuggestedColorSchemeName, openOptionsWindow, testMarkdownOptionsDismissal } from "./tool-window-smoke.mjs";
+import { checkResizeMarker, closeToolWindow, keepSuggestedColorSchemeName, openOptionsWindow, testMarkdownOptionsDismissal, testOptionsTitlebar } from "./tool-window-smoke.mjs";
 import { openSourcePicker, openSourceSubmenu, pickSource, selectSourceRow, sourcePicker } from "./pane-source-smoke-helpers.mjs";
 
 if (process.platform !== "win32") throw new Error("This smoke test uses Windows WebView2.");
@@ -2559,6 +2559,7 @@ try {
   await testNativeGitDiffWindow(page, temp, child.pid, navigate);
   await navigate("left", src);
   await testContinuousLargeText(page, src);
+  await testOptionsTitlebar(page);
   await exitDesktop(page);
   console.log("Verified the main menu, keyboard navigation, focus restoration, Help, About, and update action.");
   console.log("Verified copy progress, multiple selection, move, file creation, editing, deletion, appearance persistence, keyboard shortcuts, the command line, and remote transfers.");

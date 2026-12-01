@@ -66,6 +66,12 @@ function CodeSample({ style, surface }: { style?: CSSProperties; surface?: Surfa
 }
 
 function SurfacePreview({ surface, preferences }: { surface: Surface; preferences: Preferences }) {
+  if (surface === "terminal-empty") return <div className="surface-preview">
+    <div className="surface-preview-label">{t(fontGroups[surface].label)}</div>
+    <div className="pane-empty terminal-empty" style={{ background: "var(--terminal-bg)" }}>
+      {t("Choose a local or SSH folder to open a terminal.")}
+    </div>
+  </div>;
   const [background, ink] = colorKeysForSurface(surface);
   const view = viewFontKeys.find((key) => viewFonts[key].group === surface);
   const style = {

@@ -5,7 +5,7 @@ import { Button } from "./Button";
 import { reportFrontendError } from "./diagnostics";
 import { t } from "./i18n";
 
-export function WindowControls() {
+export function WindowControls({ onClose, closeDisabled = false }: { onClose?: () => void; closeDisabled?: boolean } = {}) {
   const window = getCurrentWindow();
   const [maximized, setMaximized] = useState(false);
 
@@ -33,6 +33,7 @@ export function WindowControls() {
     <Button type="button" aria-label={t(maximized ? "Restore window" : "Maximize window")} onClick={() => run(window.toggleMaximize())}>
       {maximized ? <Copy /> : <Square />}
     </Button>
-    <Button type="button" className="window-close" aria-label={t("Close window")} onClick={() => run(window.close())}><X /></Button>
+    <Button type="button" className="window-close" aria-label={t("Close window")} disabled={closeDisabled}
+      onClick={onClose ?? (() => run(window.close()))}><X /></Button>
   </div>;
 }

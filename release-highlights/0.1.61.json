@@ -1,0 +1,7 @@
+{
+  "version": "0.1.61",
+  "highlights": [
+    "Customize the empty Terminal message’s text color and font in each appearance scheme.",
+    "The Options title bar follows the active color scheme on Windows and Ubuntu."
+  ]
+}

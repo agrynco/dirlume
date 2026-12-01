@@ -5,6 +5,7 @@ import { X } from "lucide-react";
 import { ResizeMarker, WindowResizeMarker } from "./ResizeGrip";
 import { useDialogAccessKeys } from "./DialogAccessKeys";
 import type { HelpTopic } from "./helpTopics";
+import appIcon from "../src-tauri/icons/128x128.png";
 
 type Dimensions = { width: number; height: number };
 const sizePrefix = "dirlume.dialog-size.";
@@ -46,12 +47,13 @@ export function saveDialogSize(key: string, size: Dimensions) {
   try { localStorage.setItem(sizePrefix + key, JSON.stringify(size)); } catch { /* The current size still applies. */ }
 }
 
-export function Dialog({ title, children, footer, headingActions, onClose, onKeyDown, onKeyDownCapture,
+export function Dialog({ title, children, footer, headingActions, windowControls, onClose, onKeyDown, onKeyDownCapture,
   wide = false, resizeKey, dismissOnOutside = false, standalone = false, modeless = false, suspended = false, tone, font, fontZoom, helpTopic, contextHelp = false }: {
   title: string;
   children: ReactNode;
   footer?: ReactNode;
   headingActions?: ReactNode;
+  windowControls?: ReactNode;
   onClose?: () => void;
   onKeyDown?: KeyboardEventHandler<HTMLDialogElement>;
   onKeyDownCapture?: KeyboardEventHandler<HTMLDialogElement>;
@@ -212,9 +214,12 @@ export function Dialog({ title, children, footer, headingActions, onClose, onKey
       }}
       onLostPointerCapture={() => { moving.current = null; finishResize(); }}
       onCancel={(event) => { event.preventDefault(); event.stopPropagation(); onClose?.(); }}>
-      <header className="dialog-heading">
+      <header className={windowControls ? "dialog-heading dialog-window-titlebar" : "dialog-heading"}
+        data-tauri-drag-region={windowControls ? "deep" : undefined}>
+        {windowControls && <img className="dialog-window-icon" src={appIcon} alt="" />}
         <h2 id={heading}>{title}</h2>
         {headingActions && <div className="dialog-heading-actions">{headingActions}</div>}
+        {windowControls}
         {onClose && !standalone && <Button type="button" className="icon-button" aria-label={t("Close dialog")} onClick={onClose}><X /></Button>}
       </header>
       {children}

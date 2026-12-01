@@ -13,7 +13,7 @@ export type FeaturePage = keyof typeof featureOptions;
 export const optionSurfaces = {
   viewer: ["viewer", "hex", "markdown"],
   editor: ["editor"],
-  terminal: ["terminal", "command"],
+  terminal: ["terminal", "terminal-empty", "command"],
   text: ["compare"],
 } as const satisfies Record<string, readonly Surface[]>;
 

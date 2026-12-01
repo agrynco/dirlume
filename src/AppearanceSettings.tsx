@@ -555,7 +555,7 @@ function FontFields({ group, font, inherited, installed, disabled, surface, onCh
           </small>
         </>}
       </div>
-      <div className="font-size-controls">
+      {group !== "terminal-empty" && <div className="font-size-controls">
           <label className="field font-size-field"><SettingSearchLabel label="Size (px)" aliases={["Font size", label]} />
           <FontSizeInput label={label} size={font?.size} fallback={inherited.size} min={minFontSize} max={maxFontSize}
             onChange={(size) => onChange({ ...font, size })} />
@@ -566,7 +566,7 @@ function FontFields({ group, font, inherited, installed, disabled, surface, onCh
           <Button type="button" className="icon-button" aria-label={t("Reset {0} font", t(label).toLocaleLowerCase())}
           tooltip={t("Reset font")} disabled={disabled || (!font?.family && !font?.size)}
           onClick={() => onChange()}><RotateCcw /></Button>}
-      </div>
+      </div>}
       {children}
     </fieldset>
   );

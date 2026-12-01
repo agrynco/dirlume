@@ -27,6 +27,7 @@ type Control = {
 const windowPage = ["Appearance", "Window"];
 const panelPage = ["Main File Panels"];
 const viewerPage = ["Viewer"];
+const terminalEmptyPage = ["Terminal", "Terminal empty state"];
 const boolean = { type: "boolean" };
 const colorSchema = { type: "string", pattern: "^#[a-fA-F0-9]{6}$" };
 const integer = (minimum: number, maximum: number) => ({ type: "integer", minimum, maximum });
@@ -185,7 +186,8 @@ function catalog(preferences: Preferences) {
     });
     for (const [key, label] of Object.entries(colorLabels) as [Color, string][]) {
       const group = Object.values(colorGroups).find(({ colors }) => Object.hasOwn(colors, key));
-      const path = group ? ["Appearance", group.label] : Object.hasOwn(viewerColors, key) || Object.hasOwn(mermaidColors, key) ? viewerPage : ["Appearance", "Text tools"];
+      const path = key === "terminal-empty-ink" ? terminalEmptyPage : group ? ["Appearance", group.label] :
+        Object.hasOwn(viewerColors, key) || Object.hasOwn(mermaidColors, key) ? viewerPage : ["Appearance", "Text tools"];
       edit(`colors.${key}`, label, path, scheme.colors[key], colorSchema, (current, value) => {
         if (value !== null && (typeof value !== "string" || !isHexColor(value))) invalid(label);
         const colors = { ...current.colors };
@@ -196,12 +198,13 @@ function catalog(preferences: Preferences) {
     }
     for (const group of fontKeys) {
       const label = fontGroups[group].label;
-      const path = ["Appearance", "Fonts", label];
+      const path = group === "terminal-empty" ? terminalEmptyPage : ["Appearance", "Fonts", label];
       edit(`fonts.${group}.family`, "Font family", path, scheme.fonts[group]?.family, fontFamily, (current, value) => {
         const family = typeof value === "string" ? value.trim() : "";
         if (value !== null && (!family || family.length > maxFontFamilyLength)) invalid("Font family");
         return { ...current, fonts: { ...current.fonts, [group]: { ...current.fonts[group], family: family || undefined } } };
       }, "inherit");
+      if (group === "terminal-empty") continue;
       edit(`fonts.${group}.size`, "Size (px)", path, scheme.fonts[group]?.size, integer(minFontSize, maxFontSize), (current, value) => {
         if (value !== null && (typeof value !== "number" || !Number.isInteger(value) || value < minFontSize || value > maxFontSize)) invalid("Size (px)");
         return { ...current, fonts: { ...current.fonts, [group]: { ...current.fonts[group], size: value === null ? undefined : value as number } } };

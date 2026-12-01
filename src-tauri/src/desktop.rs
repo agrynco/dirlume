@@ -134,7 +134,9 @@ async fn open_tool_window(
         .unwrap_or(670.0)
         .clamp(380.0, max_height);
     config.center = true;
-    config.decorations = true;
+    let custom_options_titlebar =
+        config.label == "options" && cfg!(any(target_os = "windows", target_os = "linux"));
+    config.decorations = !custom_options_titlebar;
     config.resizable = true;
     config.maximizable = true;
     config.minimizable = true;
