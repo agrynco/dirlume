@@ -5,7 +5,7 @@ import { WindowControls } from "./WindowControls";
 import { WindowResizeMarker } from "./ResizeGrip";
 import { StatusFeedback, type WorkspaceStatus } from "./StatusFeedback";
 import { HistoryField } from "./HistoryField";
-import { SchemeOptions } from "./SchemeOptions";
+import { TitlebarScheme } from "./SchemeOptions";
 import { CommandField } from "./CommandField";
 import { clampSplit, SplitDivider } from "./SplitDivider";
 import { timestampSeconds, useTimestamps } from "./useTimestamps";
@@ -4345,15 +4345,9 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
               isLightTheme(theme) ? current.systemDarkScheme : current.systemLightScheme))}>
             {isLightTheme(theme) ? <Moon /> : <Sun />}
           </Button>
-          {preferences.showTitlebarScheme && <select className="topbar-scheme" aria-label={t("Color scheme")}
-            data-tooltip={scheme?.name}
-            value={preferences.activeScheme ? `custom:${preferences.activeScheme}` : preferences.theme}
-            onChange={(event) => {
-              const value = event.target.value;
-              setPreferences((current) => selectAppearance(current, value));
-            }}>
-            <SchemeOptions schemes={preferences.schemes} />
-          </select>}
+          {preferences.showTitlebarScheme && <TitlebarScheme schemes={preferences.schemes}
+            activeScheme={preferences.activeScheme} theme={preferences.theme}
+            onChange={(value) => setPreferences((current) => selectAppearance(current, value))} />}
           <Button className="icon-button" aria-label={t("Options")} shortcut={keyLabel("settings")} onClick={() => perform("settings")}><Settings2 /></Button>
         </div>
         {windowsClient && isTauri() && <WindowControls />}
