@@ -30,6 +30,11 @@ try {
       } }];
       groups[8] = [{ title: "Bookmark", path: bookmark }];
       groups[9] = [...groups[8], { title: "Downloads folder", path: downloads }];
+      groups[6] = Array.from({ length: 18 }, (_, index) => ({
+        title: `Saved location ${index + 1}`,
+        path: `/fixtures/${"a-long-folder-name/".repeat(5)}${index + 1}`,
+        remote: { kind: "ssh", id: "fixture-sftp", name: "Remote workspace" },
+      }));
       localStorage.setItem("dirlume.folder-shortcuts.v1", JSON.stringify(groups));
       localStorage.setItem("dirlume.remote-connections", JSON.stringify([
         { id: "legacy-pair", kind: "server", label: "Old desktop pairing", credential: "old-pairing-credential", lan: true },
@@ -632,6 +637,33 @@ try {
     await folderPicker.waitFor({ state: "hidden" });
     await pressBookmark(9);
     assert.equal(await folderPicker.evaluate((node) => Number.parseFloat(getComputedStyle(node).fontSize)), initialSize + 1);
+    await picker.press("Escape");
+    await folderPicker.waitFor({ state: "hidden" });
+    await pressBookmark(6);
+    const before = await folderPicker.boundingBox();
+    assert.equal(before.width, 700);
+    const beforeList = await picker.boundingBox();
+    const resize = await folderPicker.locator('[data-resize-edge="se"]').boundingBox();
+    await page.mouse.move(resize.x + resize.width - 5, resize.y + resize.height - 5);
+    await page.mouse.down();
+    await page.mouse.move(resize.x + resize.width + 75, resize.y + resize.height + 35);
+    await page.mouse.up();
+    const after = await folderPicker.boundingBox();
+    assert.ok(after.width > before.width + 100 && after.height > before.height + 60);
+    const afterList = await picker.boundingBox();
+    assert.ok(afterList.width > beforeList.width + 100 && afterList.height > beforeList.height + 60);
+    await picker.press("Escape");
+    await folderPicker.waitFor({ state: "hidden" });
+    await pressBookmark(6);
+    assert.equal((await folderPicker.boundingBox()).width, after.width);
+    assert.equal((await folderPicker.boundingBox()).height, after.height);
+    await page.setViewportSize({ width: 560, height: 450 });
+    assert.equal((await folderPicker.boundingBox()).width, 524);
+    assert.ok(await picker.evaluate((node) => node.scrollHeight > node.clientHeight && node.scrollWidth === node.clientWidth));
+    await picker.press("End");
+    assert.equal(await picker.getByRole("option", { selected: true }).locator("span").textContent(), "Saved location 18");
+    assert.ok(await button(folderPicker, "Remove").isVisible());
+    await page.setViewportSize({ width: 1400, height: 760 });
     await picker.press("Escape");
     await folderPicker.waitFor({ state: "hidden" });
     const mainFont = page.locator(".topbar");

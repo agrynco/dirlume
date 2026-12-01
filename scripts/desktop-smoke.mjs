@@ -8,6 +8,7 @@ import { close, fixture, port, withServer } from "./server-smoke.mjs";
 import { testFtp } from "./ftp-smoke.mjs";
 import { testNativeJumpHosts } from "./ssh-jump-native-smoke.mjs";
 import { testNativeGitDiffWindow } from "./git-diff-native-smoke.mjs";
+import { testMainWindowPlacement } from "./main-window-placement-smoke.mjs";
 import { testMountedSmbNavigation, testSmbNavigation } from "./smb-navigation-smoke.mjs";
 import { testSyntaxMenu } from "./syntax-menu-smoke.mjs";
 import { testSystemTheme } from "./system-theme-smoke.mjs";
@@ -273,9 +274,11 @@ async function testDirectComputerPairing(guest) {
   }
 }
 
-async function exitDesktop(page) {
+async function exitDesktop(page, closeViaTitlebar = false) {
   const exit = new Promise((complete) => child.once("exit", complete));
-  const closeKey = page.keyboard.press("F10").catch((error) => {
+  const closeKey = (closeViaTitlebar
+    ? page.getByRole("button", { name: "Close window", exact: true }).click()
+    : page.keyboard.press("F10")).catch((error) => {
     if (!page.isClosed()) throw error;
   });
   const status = await Promise.race([exit, setTimeout(8000, "timeout", { ref: false })]);
@@ -287,6 +290,9 @@ async function exitDesktop(page) {
 
 try {
   let page = await startDesktop();
+  if (process.env.DIRLUME_INTERNAL_CDP === "1") {
+    page = await testMainWindowPlacement({ page, startDesktop, exitDesktop, pid: () => child.pid, storage: temp });
+  }
   async function startTransfer(action, destination = dst) {
     const setup = page.getByRole("dialog", { name: action === "Move" ? "Rename or move" : action, exact: true });
     await setup.waitFor();
@@ -1616,6 +1622,8 @@ try {
   await page.keyboard.press("Escape");
   await left.getByRole("option", { name: /^control.bin/ }).click();
   await page.keyboard.press("F3");
+  await page.getByLabel("Binary contents").waitFor();
+  await page.keyboard.press("F4");
   const raw = page.getByLabel("Hexadecimal contents");
   await raw.locator('[data-byte-offset="0"]').filter({ hasText: "EF BB BF 41 00 09 0D 0A FF" }).waitFor();
   const hexSurface = ".text-window:not([hidden]) .hex-view";
@@ -2510,7 +2518,7 @@ try {
   await page.waitForFunction(() => document.querySelector("#right-path nav:not([data-connection-source])"));
   await navigate("right", dst);
   if (process.env.CI || process.env.DIRLUME_VERIFY_WINDOWS_ENVIRONMENT === "1") await testTerminalEnvironment(page);
-  await testCompareWorker(page, src, dst);
+  await testCompareWorker(page, temp);
   await testCompareLayouts(page, temp);
   await testCommandCompletion(page, temp, dockerCompletionFixture);
   page = await testNewFolder({ page, startDesktop, exitDesktop, root: temp });

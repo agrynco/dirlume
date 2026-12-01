@@ -37,6 +37,8 @@ try {
         if (command === "list_directory") return { path: args.path, parent: null, omitted: 0,
           entries: [{ name: "note.txt", directory: false, size: 5, hidden: false, modified: 0 }] };
         if (command === "user_menu_sources") return [local, parent, broken, personal];
+        if (command === "copy_path") { window.menuFixture.clipboard = args.path; return null; }
+        if (command === "clipboard_text") return window.menuFixture.clipboard ?? "";
         if (command === "approve_user_menu") {
           window.menuFixture.reviews.push(args.source);
           assertRevision(args.source, local);
@@ -123,7 +125,10 @@ try {
   await page.getByRole("dialog", { name: "Review folder menu" }).waitFor();
   assert.equal(await page.evaluate(() => window.menuFixture.runs.length), 1);
   await button("Cancel").click();
-  await page.getByRole("dialog", { name: "Tools", exact: true }).getByRole("button", { name: "Back", exact: true }).click();
+  const toolsParent = page.getByRole("dialog", { name: "Tools", exact: true }).getByRole("button", { name: "Go up one menu level", exact: true });
+  assert.equal(await toolsParent.textContent(), "..");
+  assert.notEqual(await toolsParent.evaluate((node) => getComputedStyle(node).backgroundColor), "rgba(0, 0, 0, 0)");
+  await toolsParent.click();
   await source.selectOption({ index: 1 });
   await launcher.getByText("Read only", { exact: true }).waitFor();
   assert.equal(await button("New command").count(), 0);
@@ -135,6 +140,33 @@ try {
   assert.equal(await list().count(), 0);
   assert.equal(await emptyMenu.getByRole("checkbox", { name: "Show hidden entries" }).count(), 0);
   assert.equal(await emptyMenu.getByText("/profile/user-menu.json", { exact: true }).count(), 0);
+  await button("Manage menus").click();
+  const manage = page.getByRole("dialog", { name: "Manage menus", exact: true });
+  const creation = manage.locator(".user-menu-create");
+  await page.setViewportSize({ width: 320, height: 410 });
+  await page.mouse.move(2, 2);
+  const controls = await creation.evaluateAll((buttons) => buttons.map((node) => {
+    const style = getComputedStyle(node);
+    return { top: node.getBoundingClientRect().top, border: style.borderTopColor,
+      background: style.backgroundColor, icon: node.querySelector("svg")?.getAttribute("class"),
+      clipped: node.scrollWidth > node.clientWidth };
+  }));
+  assert.equal(controls.length, 3);
+  assert.ok(controls.every(({ border, background, icon, clipped }) =>
+    border !== "rgba(0, 0, 0, 0)" && background !== "rgba(0, 0, 0, 0)" && icon && !clipped));
+  assert.equal(new Set(controls.map(({ icon }) => icon)).size, 3);
+  assert.notEqual(controls[0].background, controls[1].background);
+  assert.ok(controls[2].top > controls[0].top);
+  await manage.getByRole("button", { name: "New command", exact: true }).click();
+  await page.getByRole("dialog", { name: "New command", exact: true }).waitFor();
+  await button("Cancel").click();
+  await manage.getByRole("button", { name: "New submenu", exact: true }).press("Enter");
+  await name().fill("New group");
+  await button("Apply").click();
+  await manage.getByRole("button", { name: "Add separator", exact: true }).press("Space");
+  await manage.getByRole("option", { name: "Separator", exact: true }).waitFor();
+  assert.equal(await manage.getByRole("button", { name: "Save menu", exact: true }).isEnabled(), true);
+  await button("Discard changes").click();
   const create = button("New command");
   assert.equal(await create.evaluate((element) => document.activeElement === element && element.classList.contains("primary")), true);
   assert.ok(await emptyMenu.locator(".dialog-body").evaluate((element) => parseFloat(getComputedStyle(element).paddingInlineStart) >= 12));
@@ -220,6 +252,176 @@ try {
   await tools.getByRole("option", { name: "Hidden command", selected: true }).waitFor();
   assert.equal(await source.inputValue(), await page.evaluate(() => window.menuFixture.local.path));
   assert.equal(await page.evaluate(() => window.menuFixture.runs.length), 0);
+
+  await page.reload();
+  await note().click();
+  const hierarchy = await page.evaluate(() => {
+    const command = (label, hotkey) => ({
+      kind: "command", label, hotkey, visibility: "always", mask: "", steps: [`echo ${label}`, "pwd"], prompts: [],
+    });
+    const copy = command("Copy inside", "C");
+    const move = command("Move me", "M");
+    const bundle = { kind: "submenu", label: "Package", hotkey: "P", children: [
+      { kind: "submenu", label: "Nested", hotkey: "N", children: [copy, { kind: "separator" }, command("Other item", "O")] },
+    ] };
+    const destination = { kind: "submenu", label: "Destination", hotkey: "D", children: [] };
+    window.menuFixture.local.entries = [bundle, destination, move];
+    return { copy, move, bundle, destination };
+  });
+  const row = (text) => list().getByRole("option", { name: new RegExp(`^${text}(?: |$)`) });
+  const drag = (entry, target) => row(entry).dragTo(row(target));
+  const up = button("Go up one menu level");
+  await page.keyboard.press("F2");
+  assert.equal(await up.count(), 0);
+  await row("Destination").click();
+  assert.equal(await up.textContent(), "..");
+  assert.equal(await up.evaluate((node) => node === document.activeElement), true);
+  await up.press("Enter");
+  assert.equal(await row("Destination").getAttribute("aria-selected"), "true");
+  await row("Package").click();
+  await row("Nested").click();
+  await row("Copy inside").waitFor();
+  const upBounds = await up.boundingBox();
+  const listBounds = await list().boundingBox();
+  assert.ok(upBounds.width >= 42 && upBounds.height >= 30);
+  assert.ok(Math.abs(upBounds.x - listBounds.x) <= 1 && upBounds.y + upBounds.height < listBounds.y);
+  assert.ok(await up.evaluate((node) => {
+    const dialog = node.closest("dialog");
+    dialog.style.setProperty("--font-zoom-dialog", "10px");
+    const style = getComputedStyle(node);
+    const legible = parseFloat(style.fontSize) >= 16 && parseFloat(style.fontWeight) >= 700 &&
+      style.backgroundColor !== "rgba(0, 0, 0, 0)" && style.color !== style.backgroundColor;
+    dialog.style.removeProperty("--font-zoom-dialog");
+    return legible;
+  }));
+  await up.hover();
+  await page.getByRole("tooltip").filter({ hasText: "Go up one menu level" }).waitFor();
+  await up.click();
+  assert.equal(await row("Nested").getAttribute("aria-selected"), "true");
+  await list().press("Enter");
+  await row("Copy inside").waitFor();
+  await list().press("ArrowLeft");
+  await list().press("ArrowRight");
+  await row("Copy inside").waitFor();
+  await list().press("ArrowLeft");
+  await list().press("ArrowLeft");
+  await button("Manage menus").click();
+  await row("Destination").click();
+  assert.equal(await list().count(), 0);
+  await up.press("ArrowLeft");
+  assert.equal(await row("Destination").getAttribute("aria-selected"), "true");
+  assert.equal(await up.count(), 0);
+  assert.equal(await manage.getByRole("button", { name: "Back", exact: true }).isEnabled(), true);
+  await row("Package").click();
+  await row("Nested").waitFor();
+  await list().press("ArrowLeft");
+  await list().press("ArrowRight");
+  await row("Nested").waitFor();
+  await list().press("ArrowLeft");
+  const transfer = await page.evaluateHandle(() => new DataTransfer());
+  await row("Package").dispatchEvent("dragstart", { dataTransfer: transfer });
+  await row("Destination").locator("xpath=self::*[@data-drop-target]").waitFor();
+  assert.equal(await row("Package").getAttribute("data-drop-target"), null);
+  await row("Package").dispatchEvent("drop", { dataTransfer: transfer });
+  await row("Package").dispatchEvent("dragend", { dataTransfer: transfer });
+  await transfer.dispose();
+  await row("Package").waitFor();
+  assert.equal(await row("Nested").count(), 0);
+  assert.equal(await button("Save menu").isEnabled(), false);
+  assert.equal(await page.evaluate(() => window.menuFixture.runs.length), 0);
+
+  await drag("Move me", "Destination");
+  assert.equal(await row("Move me").count(), 0);
+  await drag("Package", "Destination");
+  assert.equal(await row("Package").count(), 0);
+  await row("Destination").click();
+  await row("Move me").waitFor();
+  await row("Package").click();
+  await row("Nested").click();
+  await row("Copy inside").waitFor();
+  await manage.getByRole("button", { name: "Copy", exact: true }).press("Enter");
+  assert.deepEqual(await page.evaluate(() => JSON.parse(window.menuFixture.clipboard)), hierarchy.copy);
+  await list().press("ArrowLeft");
+  await list().press("ArrowLeft");
+  await list().press("ArrowLeft");
+  await manage.getByRole("button", { name: "Paste", exact: true }).press("Enter");
+  await row("Copy inside").waitFor();
+  await row("Destination").click();
+  await row("Package").click();
+  await list().press("ArrowLeft");
+  await manage.getByRole("button", { name: "Copy", exact: true }).press("Enter");
+  assert.deepEqual(await page.evaluate(() => JSON.parse(window.menuFixture.clipboard)), hierarchy.bundle);
+  await list().press("ArrowLeft");
+  const paste = manage.getByRole("button", { name: "Paste", exact: true });
+  const copied = await page.evaluate(() => window.menuFixture.clipboard);
+  await page.evaluate(() => { window.menuFixture.clipboard = "Unrelated text"; });
+  await paste.click();
+  await manage.getByRole("alert").filter({ hasText: "Copy an entry from this menu first" }).waitFor();
+  assert.equal(await row("Package").count(), 0);
+  await page.evaluate((copied) => { window.menuFixture.clipboard = copied; }, copied);
+  await paste.click();
+  await row("Package").waitFor();
+  await button("Save menu").click();
+  await page.waitForFunction(() => window.menuFixture.saves.length > 0);
+  assert.deepEqual(await page.evaluate(() => window.menuFixture.local.entries), [
+    { ...hierarchy.destination, children: [hierarchy.move, hierarchy.bundle] }, hierarchy.copy, hierarchy.bundle,
+  ]);
+  await manage.getByRole("button", { name: "Back", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("F2");
+  await button("Manage menus").click();
+  await row("Package").waitFor();
+  await drag("Copy inside", "Destination");
+  assert.equal(await row("Copy inside").count(), 0);
+  await button("Discard changes").click();
+  await row("Copy inside").waitFor();
+  console.log("Verified submenu navigation, cancelled and successful drags, clipboard validation, and saved and discarded hierarchy changes.");
+
+  await button("Manage menus").click();
+  await manage.getByRole("button", { name: "Add separator", exact: true }).click();
+  const remove = manage.getByRole("button", { name: "Remove", exact: true });
+  const confirmRemoval = page.getByRole("dialog", { name: "Remove menu item?", exact: true });
+  const cancelRemoval = confirmRemoval.getByRole("button", { name: "Cancel", exact: true });
+  const acceptRemoval = confirmRemoval.getByRole("button", { name: "Remove", exact: true });
+  await row("Copy inside").click();
+  await remove.click();
+  await confirmRemoval.getByText("Copy inside", { exact: true }).waitFor();
+  assert.equal(await cancelRemoval.evaluate((element) => document.activeElement === element), true);
+  await cancelRemoval.press("Enter");
+  assert.equal(await remove.evaluate((element) => document.activeElement === element), true);
+  assert.equal(await row("Copy inside").getAttribute("aria-selected"), "true");
+  await list().press("ArrowDown");
+  assert.equal(await row("Package").getAttribute("aria-selected"), "true");
+  await remove.press("Enter");
+  await confirmRemoval.getByText("Package", { exact: true }).waitFor();
+  await confirmRemoval.getByText("All items inside this submenu will also be removed.", { exact: true }).waitFor();
+  await cancelRemoval.press("Escape");
+  assert.equal(await remove.evaluate((element) => document.activeElement === element), true);
+  assert.equal(await row("Package").getAttribute("aria-selected"), "true");
+  await row("Separator").waitFor();
+  await remove.click();
+  await acceptRemoval.click();
+  assert.equal(await row("Package").count(), 0);
+  await row("Destination").waitFor();
+  assert.equal(await page.evaluate(() => window.menuFixture.local.entries.length), 3);
+  await row("Separator").click();
+  await remove.click();
+  await confirmRemoval.getByText("Separator", { exact: true }).waitFor();
+  assert.equal(await confirmRemoval.getByText("All items inside this submenu will also be removed.", { exact: true }).count(), 0);
+  await acceptRemoval.press("Enter");
+  assert.equal(await row("Separator").count(), 0);
+  await button("Save menu").click();
+  await page.waitForFunction(() => window.menuFixture.saves.length === 2);
+  assert.deepEqual(await page.evaluate(() => window.menuFixture.local.entries), [
+    { ...hierarchy.destination, children: [hierarchy.move, hierarchy.bundle] }, hierarchy.copy,
+  ]);
+  await row("Copy inside").click();
+  await remove.click();
+  await acceptRemoval.click();
+  assert.equal(await row("Copy inside").count(), 0);
+  await button("Discard changes").click();
+  await row("Copy inside").waitFor();
+  console.log("Verified named removal confirmations, Cancel and Escape focus, and draft save and discard.");
 
   const bindingCases = [
     { version: 11, bindings: { rename: ["F2"], userMenu: [] }, menu: "F2" },

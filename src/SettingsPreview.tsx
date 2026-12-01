@@ -11,12 +11,16 @@ import { GitStatusPreview } from "./GitStatusSettings";
 
 type PreviewPage = AppearanceSection | FeaturePage | "viewFonts" | "general" | "shortcuts" | "gitColors" | "gitShortcuts";
 
-function DialogFontSamples() {
+function DialogFontSamples({ showRows = false }: { showRows?: boolean }) {
   return <div className="preview-dialogs">
     <div className="preview-dialog">
       <div className="preview-dialog-label">{t(fontGroups.dialog.label)}</div>
       <strong>{t("Copy report.pdf")}</strong>
       <div className="preview-field">{t("Downloads")}</div>
+      {showRows && <div className="preview-dialog-rows">
+        <span>{t("Home")}</span>
+        <span data-alternate-row>{t("Desktop")}</span>
+      </div>}
       <div className="preview-dialog-actions"><span className="preview-primary">{t("Copy")}</span></div>
     </div>
     <div className="preview-dialog preview-options">
@@ -44,7 +48,7 @@ function Samples({ hidden, all, groups, showMarkedCursor }: { hidden: boolean; a
         const { tone, color, family } = fileAppearance(entry, groups);
         const currentMarked = showMarkedCursor && index === 2;
         const selection = currentMarked ? " preview-file-current-marked" : !all && index === 1 ? " preview-file-selected" : "";
-        return <div className={`preview-file${selection}`} key={entry.name}>
+        return <div className={`preview-file${selection}`} key={entry.name} data-alternate-row={(index + Number(!all)) % 2 ? true : undefined}>
           {currentMarked ? <Check /> : entry.directory ? <Folder /> : <File />}
           <span style={{ color: selection ? undefined : color ?? (tone && tone !== "custom" ? `var(--${tone})` : undefined),
             fontFamily: family ? `${CSS.escape(family)}, var(--panel-font)` : undefined }}>{entry.name}</span>
@@ -109,15 +113,15 @@ export function SettingsPreview({ page, preferences, pick }: { page: PreviewPage
   const surface = pick && pickedSurface(pick);
   const surfaces = page === "viewer" || page === "editor" || page === "terminal" || page === "text" ? optionSurfaces[page] : [];
   useLayoutEffect(() => {
-    if (preview.current) applyAppearance(theme, scheme, preview.current, preferences.retainedFonts);
-  }, [theme, scheme, preferences.retainedFonts]);
+    if (preview.current) applyAppearance(theme, scheme, preview.current, preferences.retainedFonts, preferences.alternatingRows);
+  }, [theme, scheme, preferences.retainedFonts, preferences.alternatingRows]);
 
   return (
     <section className="settings-preview" aria-label={t("Settings preview")}>
       <h3>{t("Preview")}</h3>
       <div className="preview-frame" ref={preview}>
         {pick ? surface ? <SurfacePreview surface={surface} preferences={preferences} /> : <PickPreview pick={pick} preferences={preferences} /> : page === "dialogs" ? (
-          <DialogFontSamples />
+          <DialogFontSamples showRows />
         ) : fontViews ? (
           <dl className="preview-view-fonts">
             {fontViews.map((view) => {

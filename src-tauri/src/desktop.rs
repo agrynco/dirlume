@@ -44,10 +44,10 @@ mod lan_transfer;
 mod remote_provider_transfer;
 #[cfg(test)]
 pub(crate) use remote_provider_transfer::verify_file_server_relays;
-#[path = "git_diff_placement.rs"]
-mod git_diff_placement;
 #[path = "desktop_ssh_transfer.rs"]
 mod ssh_transfer;
+#[path = "window_placement.rs"]
+mod window_placement;
 
 #[derive(Deserialize, Serialize)]
 struct DiagramWindowData {
@@ -160,7 +160,7 @@ async fn open_tool_window(
     }
     let window = builder.build().map_err(message)?;
     if remember_placement {
-        git_diff_placement::restore_and_track(&main, &window);
+        window_placement::restore_and_track(&main, &window, window_placement::WindowKind::GitDiff);
         window.show().map_err(message)?;
         let _ = window.set_focus();
     }
@@ -4896,9 +4896,14 @@ pub fn run() {
     #[cfg(windows)]
     let builder = builder.manage(crate::windows_shell::ShellIcons::default());
     let builder = builder.setup(|app| {
-        #[cfg(windows)]
-        if let Some(window) = tauri::Manager::get_webview_window(app, "main") {
+        if let Some(window) = app.get_webview_window("main") {
+            #[cfg(windows)]
             window.set_decorations(false)?;
+            window_placement::restore_and_track(
+                &window,
+                &window,
+                window_placement::WindowKind::Main,
+            );
         }
         #[cfg(windows)]
         crate::windows_environment::attach(app.handle());

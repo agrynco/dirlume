@@ -187,7 +187,7 @@ function FolderShortcutPicker({ screen, shortcuts, currentFolder, bindings, onSc
     }
   }
 
-  return <Dialog title={t("Folder shortcuts")} onClose={onClose} dismissOnOutside>
+  return <Dialog title={t("Folder shortcuts")} onClose={onClose} dismissOnOutside resizeKey="folder-shortcut-group">
     <div className="dialog-body folder-shortcut-picker" onKeyDown={navigate}>
       <strong>{t("Group {0}", group)}</strong>
       <div ref={list} className="folder-shortcut-list" role="listbox" tabIndex={0} data-initial-focus
@@ -198,6 +198,7 @@ function FolderShortcutPicker({ screen, shortcuts, currentFolder, bindings, onSc
           const key = folderShortcutKey(entry);
           return <div key={key} id={`${id}-${index}`} role="option"
             className="folder-shortcut-row" aria-selected={index === selection} data-tooltip={path}
+            data-alternate-row={index % 2 ? true : undefined}
             onClick={() => { select(index); list.current?.focus({ preventScroll: true }); }}
             onDoubleClick={() => open(entry)}>
             <span>{entry.title || path}</span>

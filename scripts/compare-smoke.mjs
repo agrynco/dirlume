@@ -1,11 +1,14 @@
 import { editPaneAddress } from "./pane-address-smoke.mjs";
 import { closeToolWindow, hideComparisonOptions, openToolWindow, showComparisonOptions } from "./tool-window-smoke.mjs";
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export async function testCompareWorker(page, sameLeft, sameRight) {
+export async function testCompareWorker(page, root) {
+  const sameLeft = join(root, "compare-worker-original");
+  const sameRight = join(root, "compare-worker-revised");
   for (const [directory, prefix] of [[sameLeft, "before"], [sameRight, "after"]]) {
+    await mkdir(directory);
     await writeFile(join(directory, "large-diff.txt"),
       Array.from({ length: 5500 }, (_, index) => `${prefix} ${index}\n`).join(""));
     await writeFile(join(directory, "line-limit.txt"), "line\n".repeat(20_001));
@@ -21,11 +24,15 @@ export async function testCompareWorker(page, sameLeft, sameRight) {
     await page.locator(`#${side}-files`).getByRole("option", { name: /^large-diff.txt/ }).waitFor();
   }
 
+  const compareAction = page.getByRole("navigation", { name: "File actions", exact: true })
+    .getByRole("button", { name: "Compare", exact: true });
   async function compare(name) {
     for (const side of ["left", "right"]) {
-      await page.locator(`#${side}-files`).locator(`[role="option"][data-tooltip=${JSON.stringify(name)}]`).click();
+      const row = page.locator(`#${side}-files`).locator(`[role="option"][data-tooltip=${JSON.stringify(name)}]`);
+      await row.click();
+      await row.and(page.locator('[data-current="true"]')).waitFor();
     }
-    window = await openToolWindow(page, () => page.keyboard.press("Shift+F11"), "Compare files");
+    window = await openToolWindow(page, () => compareAction.click(), "Compare files");
     dialog = window.getByRole("dialog", { name: "Compare files", exact: true });
     busy = dialog.getByRole("status").filter({ hasText: "Comparing…" });
     whitespace = dialog.getByRole("checkbox", { name: "Show whitespace changes" });

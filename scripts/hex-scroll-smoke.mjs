@@ -8,6 +8,37 @@ const blockSize = 1024;
 const button = (page, name) => page.getByRole("button", { name, exact: true });
 const row = (hex, offset) => hex.locator(`[data-byte-offset="${offset}"]`);
 
+async function verifyViewerHeader(page, label, narrow) {
+  await page.setViewportSize({ width: narrow ? 560 : 1600, height: 740 });
+  const header = page.locator(".text-window:not([hidden]) .viewer-controls");
+  const copy = button(header, label.copyPath);
+  await copy.waitFor();
+  const layout = await header.evaluate((element) => {
+    const bounds = element.getBoundingClientRect();
+    const buttons = [...element.querySelectorAll("button, input, select")];
+    const controls = buttons.map((control) => control.getBoundingClientRect())
+      .filter(({ width, height }) => width && height);
+    const centers = controls.map(({ top, height }) => top + height / 2);
+    return {
+      inside: controls.every((rect) => rect.left >= bounds.left - 1 && rect.right <= bounds.right + 1),
+      separated: controls.every((a, index) => controls.slice(index + 1).every((b) =>
+        a.right <= b.left + 1 || b.right <= a.left + 1 || a.bottom <= b.top + 1 || b.bottom <= a.top + 1)),
+      rowSpread: Math.max(...centers) - Math.min(...centers),
+      width: bounds.width,
+      positions: buttons.map((button) => ({ text: button.textContent, label: button.getAttribute("aria-label"),
+        x: Math.round(button.getBoundingClientRect().left), y: Math.round(button.getBoundingClientRect().top),
+        width: Math.round(button.getBoundingClientRect().width) })).filter(({ width }) => width > 0),
+    };
+  });
+  assert.equal(layout.inside, true);
+  assert.equal(layout.separated, true);
+  assert.equal(layout.rowSpread > 10, narrow, JSON.stringify(layout));
+  const fullPath = await header.locator("h2").getAttribute("data-tooltip");
+  assert.match(fullPath, /417\.txt$/);
+  await copy.press("Enter");
+  await page.waitForFunction((path) => window.viewerCopiedPath === path, fullPath);
+}
+
 export async function verifyHexScroll(page, first = /41 41 41.*AAAAAAAAAAAAAAAA/) {
   const hex = page.getByLabel("Hexadecimal contents", { exact: true });
   await row(hex, 0).filter({ hasText: first }).waitFor();
@@ -55,7 +86,9 @@ async function browserSmoke() {
       return route.fulfill({ path: resolve("dist", path === "/" ? "index.html" : "." + path) });
     });
     await page.addInitScript(({ hexFixture, largeSize, blockSize }) => {
-      const home = /Windows/.test(navigator.userAgent) ? "C:\\fixture" : "/fixture";
+      const windows = /Windows/.test(navigator.userAgent);
+      const separator = windows ? "\\" : "/";
+      const home = (windows ? "C:\\fixture" : "/fixture") + separator + Array(5).fill("a-long-directory-name").join(separator);
       const files = { "417.txt": hexFixture, "fixture.png": hexFixture, "large.txt": "large", "empty.txt": "", "tiny.txt": "END" };
       const entries = Object.entries(files).map(([name, content]) => ({
         name, directory: false, hidden: false, size: name === "large.txt" ? largeSize : content.length, modified: null,
@@ -67,6 +100,7 @@ async function browserSmoke() {
           if (command === "locations") return [{ label: "Home", path: home }];
           if (command === "list_directory") return { path: args.path, entries, parent: null, omitted: 0 };
           if (command === "read_text") return { text: files[args.name], encoding: "utf8" };
+          if (command === "copy_path") { window.viewerCopiedPath = args.path; return null; }
           if (command === "ftp_profiles") return [];
           if (command === "ssh_profiles") return [{ id: "ssh", label: "Hex fixture", host: "fixture", port: 22 }];
           if (command === "connect_ssh") return { kind: "connected", id: 5, address: "Hex fixture", origin: "sftp://fixture",
@@ -97,7 +131,16 @@ async function browserSmoke() {
       await page.getByRole("region", { name, exact: true }).waitFor();
       await page.keyboard.press("F4");
     }
-    await open("417.txt");
+    await left.locator('[data-tooltip="417.txt"]').click();
+    await left.press("F3");
+    const textView = page.getByRole("region", { name: "417.txt", exact: true });
+    await textView.locator(".cm-content").waitFor();
+    await verifyViewerHeader(page, { copyPath: "Copy file path" }, false);
+    await textView.press("F4");
+    await page.getByLabel("Byte offset", { exact: true }).waitFor();
+    await verifyViewerHeader(page, { copyPath: "Copy file path" }, false);
+    await verifyViewerHeader(page, { copyPath: "Copy file path" }, true);
+    await page.setViewportSize({ width: 1140, height: 740 });
     await verifyHexScroll(page);
     await hex.press("Escape");
     await open("fixture.png");
@@ -140,8 +183,40 @@ async function browserSmoke() {
     assert.equal(await hex.getByText("End of file.").count(), 0);
     await hex.press("End");
     await row(hex, 0xc00).filter({ hasText: /45 4E 44.*END$/ }).waitFor();
+    await hex.press("Escape");
+
+    await page.evaluate(() => {
+      const key = "dirlume.preferences.v1";
+      const prefs = JSON.parse(localStorage.getItem(key) ?? "{}");
+      localStorage.setItem(key, JSON.stringify({ ...prefs, language: "uk" }));
+    });
+    await page.reload();
+    await left.locator('[data-tooltip="417.txt"]').click();
+    await page.evaluate(() => document.documentElement.style.setProperty("--ui-size", "16px"));
+    await left.press("F3");
+    await page.getByRole("region", { name: "417.txt", exact: true }).locator(".cm-content").waitFor();
+    await verifyViewerHeader(page, { copyPath: "Копіювати шлях файла" }, false);
+    const bookmarks = button(page.locator(".viewer-controls"), "Закладки файлів");
+    const caption = bookmarks.locator(".viewer-compact-label");
+    assert.ok((await caption.boundingBox()).width <= 1);
+    await bookmarks.hover();
+    await page.getByRole("tooltip").filter({ hasText: "Закладки файлів" }).waitFor();
+    await page.setViewportSize({ width: 2000, height: 740 });
+    assert.ok((await caption.boundingBox()).width > 1);
+    await page.setViewportSize({ width: 1600, height: 740 });
+    await button(page.locator(".text-window:not([hidden])"), "HEX").click();
+    const ukOffset = page.getByLabel("Зміщення в байтах", { exact: true });
+    await ukOffset.waitFor();
+    await verifyViewerHeader(page, { copyPath: "Копіювати шлях файла" }, false);
+    await verifyViewerHeader(page, { copyPath: "Копіювати шлях файла" }, true);
+    await ukOffset.fill("0x400");
+    await ukOffset.press("Tab");
+    const jump = button(page.locator(".text-window:not([hidden])"), "Перейти до зміщення");
+    assert.equal(await jump.evaluate((node) => node === document.activeElement), true);
+    await jump.press("Enter");
+    await row(page.locator(".hex-view"), 0x400).filter({ hasText: /42 42 42/ }).waitFor();
   } finally { await browser.close(); }
-  console.log("Verified Hex scrolling through page boundaries, Text and Image Viewer, direct offsets, short and empty files, bounded reads, and remote errors.");
+  console.log("Verified Viewer controls in wide and narrow English and Ukrainian layouts, path copying, keyboard offset navigation, Hex paging, and remote read errors.");
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) await browserSmoke();

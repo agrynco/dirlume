@@ -5,7 +5,7 @@ import { WindowControls } from "./WindowControls";
 import { WindowResizeMarker } from "./ResizeGrip";
 import { StatusFeedback, type WorkspaceStatus } from "./StatusFeedback";
 import { HistoryField } from "./HistoryField";
-import { SchemeOptions } from "./SchemeOptions";
+import { TitlebarScheme } from "./SchemeOptions";
 import { CommandField } from "./CommandField";
 import { clampSplit, SplitDivider } from "./SplitDivider";
 import { timestampSeconds, useTimestamps } from "./useTimestamps";
@@ -141,7 +141,6 @@ type ConnectionOpenOptions = {
   approvals?: readonly SshHostVerification[];
   segments?: string[];
   fromRecent?: boolean;
-  selectParent?: boolean;
 };
 type RenameLocation = Extract<Place, { kind: "local" | "ftp" }>;
 type RowRename = { side: Side; place: RenameLocation; name: string; treeKey?: string };
@@ -219,7 +218,7 @@ type Modal =
   | { kind: "mkdir"; side: Side; place: Extract<Place, { kind: "local" | "archive" | "kswitcher" | "ftp" | "ssh" }> |
       WritableServerPlace | GoogleDrivePlace | CollectionPlace }
   | { kind: "createArchive"; side: Side; directory: string; names: string[] }
-  | { kind: "archivePassword"; side: Side; path: string; segments?: string[]; selectParent?: boolean }
+  | { kind: "archivePassword"; side: Side; path: string; segments?: string[] }
   | { kind: "sudoBrowse"; side: Side; target: DeniedSshListing }
   | { kind: "attributes"; item: NonNullable<ReturnType<typeof paneItem>> }
   | { kind: "folderShortcuts"; side: Side; screen: FolderShortcutScreen }
@@ -599,6 +598,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const terminalKey = terminalPlace ? terminalPlace.kind === "ssh" ? "ssh:" + terminalPlace.id : "local" : null;
   const terminal = terminalKey ? terminals[terminalKey] : undefined;
   const terminalViewKey = userMenuOutput && terminals.userMenu ? "userMenu" : terminalKey;
+  const visibleTerminalKey = useRef<string | null>(null);
+  visibleTerminalKey.current = terminalVisible && !fileOpensVisible && activeDocument === null ? terminalViewKey : null;
   const ftp = pane.place?.kind === "ftp" ? pane.place : undefined;
   const archive = pane.place?.kind === "archive" ? pane.place : undefined;
   const fileServer = isFileServer(pane.place) ? pane.place : undefined;
@@ -780,7 +781,13 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       (side === failingSide || pendingListings.current[side]?.background !== false));
     if (!current.length) return false;
     const focusedTerminal = document.activeElement?.closest(".terminal-card:not([hidden])");
-    dropTerminal("ssh:" + current[0].place.id);
+    const key = "ssh:" + current[0].place.id;
+    dropTerminal(key);
+    if (visibleTerminalKey.current === key) {
+      setTerminalInputFocused(false);
+      setTerminalShare(0);
+      setPanelsHidden(false);
+    }
     setStatus({ text: "SSH connection lost. Select a saved connection to reconnect." });
     for (const { side, place } of current) {
       const catalog = { kind: "connections", source: "netbox", from: null } as const;
@@ -1116,8 +1123,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     saveCommandHistory(historyItems);
   }, [historyItems]);
 
-  useLayoutEffect(() => applyAppearance(theme, scheme, document.documentElement, preferences.retainedFonts),
-    [theme, scheme, preferences.retainedFonts]);
+  useLayoutEffect(() => applyAppearance(theme, scheme, document.documentElement, preferences.retainedFonts, preferences.alternatingRows),
+    [theme, scheme, preferences.retainedFonts, preferences.alternatingRows]);
 
   const [actionbar, setActionbar] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
@@ -1446,7 +1453,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         routeLocation(side, place, listing, entry.name);
         focusRevealedSide(side);
       } else if (action === "open") {
-        open(side, entry, false, true, { place, entry });
+        open(side, entry, true, { place, entry });
       } else {
         const link = action === "edit" ? driveEditorLink(entry) : undefined;
         const file = documentForItem({ place, entry });
@@ -1801,7 +1808,6 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       }
       const history = pane.history.slice(0, pane.position + 1).filter((location) => location.kind === "local" || location.kind === "collection");
       const opened = applyListing({ ...pane, history, position: history.length - 1 }, place, listing, "push");
-      if (reveal === ".." && parentPlace(place)) return { ...opened, selected: ".." };
       const revealed = reveal === undefined ? undefined : listing.entries.find((entry) => entry.name === reveal);
       return revealed ? { ...opened, selected: revealed.name, revealedHidden: revealed.hidden ? revealed.name : undefined, marked: [], filter: "" } : opened;
     });
@@ -1958,23 +1964,22 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     await revealSpace(side, localPath(path.slice(0, split + 1)), path.slice(split + 1));
   }
 
-  function open(side: Side, entry: Entry, selectParent = false, runRemote = true, original?: NonNullable<ReturnType<typeof paneItem>>) {
+  function open(side: Side, entry: Entry, runRemote = true, original?: NonNullable<ReturnType<typeof paneItem>>) {
     if (entry.name === "..") { parentAction(side)?.(); return; }
     const pane = panes[side];
     if (pane.loading) return;
-    const reveal = selectParent ? ".." : undefined;
     if (!original && pane.place?.kind === "collection" && entry.collection) {
       if (entry.collection.kind === "folder") {
-        void load(side, { kind: "collection", folders: [...pane.place.folders, { id: entry.collection.id, name: entry.collection.name }] }, "push", reveal);
+        void load(side, { kind: "collection", folders: [...pane.place.folders, { id: entry.collection.id, name: entry.collection.name }] });
       } else void openCollectionOriginal(side, entry.collection, "open");
       return;
     }
     if (pane.place?.kind === "connections" && entry.connection) {
-      void openSavedConnection(side, entry.connection, { selectParent });
+      void openSavedConnection(side, entry.connection);
       return;
     }
     if (pane.place?.kind === "smbRoot" && entry.directory) {
-      void load(side, childPlace(pane.place, entry.name), "push", reveal);
+      void load(side, childPlace(pane.place, entry.name));
       return;
     }
     const item = original ?? paneItem(pane, entry);
@@ -1989,7 +1994,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       if (!item) return;
       if (item.directory) {
         if (entry.tree) toggleTreeBranch(side, entry);
-        else void load(side, { ...place, folders: [...place.folders, { id: item.id, name: item.name }] }, "push", reveal);
+        else void load(side, { ...place, folders: [...place.folders, { id: item.id, name: item.name }] });
       } else if (item.webViewLink) {
         openGoogleDriveLink(item.webViewLink);
       } else {
@@ -1999,16 +2004,16 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     }
     if (file.directory) {
       if (entry.tree && !file.link) { toggleTreeBranch(side, entry); return; }
-      void load(side, childPlace(place, file.name), "push", reveal);
+      void load(side, childPlace(place, file.name));
     } else if ((isFileServer(place) || place.kind === "archive" ||
         place.kind === "kswitcher" && place.capabilities?.revisionRead) && !file.link) {
       openDocument({ place, name: file.name }, false, { fromPane: side });
     } else if (place.kind === "local") {
       if (!file.link && isArchiveName(file.name)) {
         const path = placePath(childPlace(place, file.name));
-        void openArchive(side, path, undefined, [], selectParent).catch((error: unknown) => {
+        void openArchive(side, path).catch((error: unknown) => {
           const text = describeError(error);
-          if (text === passwordError) setModal({ kind: "archivePassword", side, path, selectParent });
+          if (text === passwordError) setModal({ kind: "archivePassword", side, path });
           else setStatus({ text, error: true });
         });
         return;
@@ -2030,7 +2035,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (scriptOpenRequest.current !== ticket || current.active !== side || current.modal || current.gitView ||
         current.panes[side].place !== place || current.panes[side].selected !== selected || current.panes[side].loading) return;
     if (!executable) {
-      open(side, row, true, false);
+      open(side, row, false);
       return;
     }
     const session = openTerminal(true, directory);
@@ -2177,8 +2182,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   async function openSavedConnection(side: Side, profile: SavedConnectionTarget, options: ConnectionOpenOptions = {}) {
     if (profile.kind === "googleDrive") {
       if (profile.signInNeeded) editConnection(side, "googleDrive", profile);
-      else await load(side, { kind: "googleDrive", id: profile.id, address: profile.label, email: profile.email, folders: [] },
-        "push", options.selectParent ? ".." : undefined);
+      else await load(side, { kind: "googleDrive", id: profile.id, address: profile.label, email: profile.email, folders: [] });
       return;
     }
     const { approvals = [], segments, fromRecent } = options;
@@ -2190,7 +2194,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         if (place.kind === "server" || isFileServer(place)) disconnect(place);
         return false;
       }
-      routeLocation(side, place, listing, options.selectParent ? ".." : undefined);
+      routeLocation(side, place, listing);
       if (unavailable?.length && isFileServer(place)) {
         setStatus({ text: t("Could not open {0}. Opened {1} instead.", unavailable.join(", "), placePath(place)) });
       }
@@ -2304,7 +2308,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     }
   }
 
-  async function openArchive(side: Side, path: string, password?: string, segments: string[] = [], selectParent = false) {
+  async function openArchive(side: Side, path: string, password?: string, segments: string[] = []) {
     const { ticket, signal } = beginListing(side);
     updatePane(side, (pane) => ({ ...pane, loading: true, loadingPath: path }));
     try {
@@ -2316,10 +2320,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       if (signal.aborted || ticket !== request.current[side]) { await api.closeArchive(opened.id); return; }
       const place: ArchivePlace = { ...opened, kind: "archive", segments,
         address: opened.writable ? "Archive" : "Read-only archive" };
-      updatePane(side, (pane) => {
-        const opened = applyListing(pane, place, listing, "push");
-        return selectParent && parentPlace(place) ? { ...opened, selected: ".." } : opened;
-      });
+      updatePane(side, (pane) => applyListing(pane, place, listing, "push"));
     } catch (error) {
       if (!signal.aborted && ticket === request.current[side]) throw error;
     } finally {
@@ -3794,13 +3795,13 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         document.getElementById(`${active}-path`)?.dispatchEvent(new Event("dirlume-edit-path"));
         break;
       }
-      case "open": if (currentRow) open(active, currentRow, true); break;
+      case "open": if (currentRow) open(active, currentRow); break;
       case "openInSystem":
         if (!canOpenInSystem || !currentRow) break;
         if (systemFolderPath !== null) {
           void api.operate(systemFolderPath, { kind: "open_directory" }).catch((error: unknown) =>
             setStatus({ text: describeError(error), error: true }));
-        } else open(active, currentRow, true, false);
+        } else open(active, currentRow, false);
         break;
       case "attributes":
         if (currentItem && !pane.loading && !busy) setModal({ kind: "attributes", item: currentItem });
@@ -4345,15 +4346,9 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
               isLightTheme(theme) ? current.systemDarkScheme : current.systemLightScheme))}>
             {isLightTheme(theme) ? <Moon /> : <Sun />}
           </Button>
-          {preferences.showTitlebarScheme && <select className="topbar-scheme" aria-label={t("Color scheme")}
-            data-tooltip={scheme?.name}
-            value={preferences.activeScheme ? `custom:${preferences.activeScheme}` : preferences.theme}
-            onChange={(event) => {
-              const value = event.target.value;
-              setPreferences((current) => selectAppearance(current, value));
-            }}>
-            <SchemeOptions schemes={preferences.schemes} />
-          </select>}
+          {preferences.showTitlebarScheme && <TitlebarScheme schemes={preferences.schemes}
+            activeScheme={preferences.activeScheme} theme={preferences.theme}
+            onChange={(value) => setPreferences((current) => selectAppearance(current, value))} />}
           <Button className="icon-button" aria-label={t("Options")} shortcut={keyLabel("settings")} onClick={() => perform("settings")}><Settings2 /></Button>
         </div>
         {windowsClient && isTauri() && <WindowControls />}
@@ -5191,7 +5186,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       {modal?.kind === "createArchive" && <ArchiveDialog directory={modal.directory} names={modal.names}
         showHidden={preferences.hidden} onClose={() => setModal(null)} onCreated={() => { refresh("left"); refresh("right"); }} />}
       {modal?.kind === "archivePassword" && <ArchivePasswordDialog onClose={() => setModal(null)}
-        onOpen={async (password) => { await openArchive(modal.side, modal.path, password, modal.segments, modal.selectParent); setModal(null); }} />}
+        onOpen={async (password) => { await openArchive(modal.side, modal.path, password, modal.segments); setModal(null); }} />}
       {modal?.kind === "deletion" && <DeletionDialog deletion={modal.deletion} onClose={() => setModal(null)}
         onItemRemoved={(segments) => {
           if (modal.sourceSide) completeOperationItem(modal.sourceSide, segments.join("/"), true);

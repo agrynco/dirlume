@@ -85,6 +85,7 @@ function catalog(preferences: Preferences) {
   preference("mainMenuAlignment", "Main menu alignment", windowPage, choices(Object.keys(menuPositions)));
   preference("showMainMenu", "Always show the main menu", windowPage, boolean);
   preference("showTitlebarScheme", "Show color scheme switcher in the title bar", windowPage, boolean);
+  preference("alternatingRows", "Alternating row backgrounds", windowPage, boolean);
   preference("showStatusBar", "Show status bar", windowPage, boolean);
   preference("layout", "Panel layout", panelPage, choices(Object.keys(panelLayouts)));
   preference("actionButtonWidth", "Action button width", panelPage, choices(Object.keys(actionButtonWidths)));

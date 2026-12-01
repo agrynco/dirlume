@@ -654,6 +654,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
             return <Fragment key={entry.name}>
               {gap > 0 && <div className="file-row-spacer" aria-hidden="true" style={{ height: gap * viewport.rowHeight }} />}
               <div id={`${side}-file-${index}`} className={`file-row${marked ? " marked" : ""}`}
+                data-alternate-row={index % 2 ? true : undefined}
                 role={tree ? "treeitem" : "option"} aria-setsize={virtual && !tree ? entries.length : undefined}
                 aria-posinset={virtual && !tree ? index + 1 : undefined}
                 aria-level={entry.tree?.segments.length}
