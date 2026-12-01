@@ -346,6 +346,52 @@ try {
   await row("Copy inside").waitFor();
   console.log("Verified submenu navigation, cancelled and successful drags, clipboard validation, and saved and discarded hierarchy changes.");
 
+  await button("Manage menus").click();
+  await manage.getByRole("button", { name: "Add separator", exact: true }).click();
+  const remove = manage.getByRole("button", { name: "Remove", exact: true });
+  const confirmRemoval = page.getByRole("dialog", { name: "Remove menu item?", exact: true });
+  const cancelRemoval = confirmRemoval.getByRole("button", { name: "Cancel", exact: true });
+  const acceptRemoval = confirmRemoval.getByRole("button", { name: "Remove", exact: true });
+  await row("Copy inside").click();
+  await remove.click();
+  await confirmRemoval.getByText("Copy inside", { exact: true }).waitFor();
+  assert.equal(await cancelRemoval.evaluate((element) => document.activeElement === element), true);
+  await cancelRemoval.press("Enter");
+  assert.equal(await remove.evaluate((element) => document.activeElement === element), true);
+  assert.equal(await row("Copy inside").getAttribute("aria-selected"), "true");
+  await list().press("ArrowDown");
+  assert.equal(await row("Package").getAttribute("aria-selected"), "true");
+  await remove.press("Enter");
+  await confirmRemoval.getByText("Package", { exact: true }).waitFor();
+  await confirmRemoval.getByText("All items inside this submenu will also be removed.", { exact: true }).waitFor();
+  await cancelRemoval.press("Escape");
+  assert.equal(await remove.evaluate((element) => document.activeElement === element), true);
+  assert.equal(await row("Package").getAttribute("aria-selected"), "true");
+  await row("Separator").waitFor();
+  await remove.click();
+  await acceptRemoval.click();
+  assert.equal(await row("Package").count(), 0);
+  await row("Destination").waitFor();
+  assert.equal(await page.evaluate(() => window.menuFixture.local.entries.length), 3);
+  await row("Separator").click();
+  await remove.click();
+  await confirmRemoval.getByText("Separator", { exact: true }).waitFor();
+  assert.equal(await confirmRemoval.getByText("All items inside this submenu will also be removed.", { exact: true }).count(), 0);
+  await acceptRemoval.press("Enter");
+  assert.equal(await row("Separator").count(), 0);
+  await button("Save menu").click();
+  await page.waitForFunction(() => window.menuFixture.saves.length === 2);
+  assert.deepEqual(await page.evaluate(() => window.menuFixture.local.entries), [
+    { ...hierarchy.destination, children: [hierarchy.move, hierarchy.bundle] }, hierarchy.copy,
+  ]);
+  await row("Copy inside").click();
+  await remove.click();
+  await acceptRemoval.click();
+  assert.equal(await row("Copy inside").count(), 0);
+  await button("Discard changes").click();
+  await row("Copy inside").waitFor();
+  console.log("Verified named removal confirmations, Cancel and Escape focus, and draft save and discard.");
+
   const bindingCases = [
     { version: 11, bindings: { rename: ["F2"], userMenu: [] }, menu: "F2" },
     { version: 11, bindings: { rename: [], userMenu: ["Ctrl+Shift+M"] }, menu: "Ctrl+Shift+M" },
