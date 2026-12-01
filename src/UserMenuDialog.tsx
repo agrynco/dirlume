@@ -30,6 +30,7 @@ export function UserMenuDialog({ context, onRun, onClose }: {
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [removal, setRemoval] = useState<{ index: number; entry: MenuEntry }>();
   const [clipboard, setClipboard] = useState<{ path: string; text: string; entry: Editable }>();
   const [dragIndex, setDragIndex] = useState<number>();
   const [dropIndex, setDropIndex] = useState<number>();
@@ -321,8 +322,10 @@ export function UserMenuDialog({ context, onRun, onClose }: {
     editor.index === undefined ? "New submenu" : "Edit submenu") : parameters ? t("Command parameters") :
     review ? t("Review folder menu") : managing ? t("Manage menus") : currentTitle?.kind === "submenu" ? menuPreview(currentTitle.label, values).text : t("User Menu");
   const launch = current && current.entry.kind !== "separator" && (current.entry.kind === "submenu" || current.runnable);
+  const removalName = removal?.entry.kind === "separator" ? t("Separator") :
+    removal ? menuPreview(removal.entry.label, values).text : "";
 
-  return <Dialog title={title} wide={!editor && managing} helpTopic="terminal" onClose={close}
+  return <><Dialog title={title} wide={!editor && managing} helpTopic="terminal" onClose={close}
     headingActions={editor && source ? <span className="user-menu-source" title={source.path}>{sourceLabel(source)}</span> :
       !editor && !parameters && !review ? sourcePicker : undefined}
     footer={editor ? <><Button disabled={busy} onClick={cancelEditor}>{t("Cancel")}</Button>
@@ -425,7 +428,8 @@ export function UserMenuDialog({ context, onRun, onClose }: {
           </>}
         </div>}
         {editable && managing && <div className="user-menu-tools">
-            <Button className="user-menu-create user-menu-create-command" disabled={busy} onClick={() => add(newCommand())}>
+            <Button ref={!hasEntries ? newCommandButton : undefined}
+              className="user-menu-create user-menu-create-command" disabled={busy} onClick={() => add(newCommand())}>
               <Plus aria-hidden="true" />{t("New command")}</Button>
             <Button className="user-menu-create" disabled={busy} onClick={() => add({ kind: "submenu", label: "", hotkey: "", children: [] })}>
               <FolderPlus aria-hidden="true" />{t("New submenu")}</Button>
@@ -439,13 +443,27 @@ export function UserMenuDialog({ context, onRun, onClose }: {
               if (current.entry.kind !== "separator") edit(current);
             }}>{t("Edit")}</Button>
             <Button disabled={busy || current?.entry.kind !== "submenu"} onClick={() => activate(current)}>{t("Open submenu")}</Button>
-            <Button disabled={busy || currentIndex === undefined} onClick={() => change((items) => items.filter((_, index) => index !== currentIndex))}>{t("Remove")}</Button>
+            <Button disabled={busy} onClick={() => setRemoval(current)}>{t("Remove")}</Button>
             <Button disabled={busy || currentIndex === undefined || currentIndex === 0} onClick={() => reorder(-1)}>{t("Move up")}</Button>
             <Button disabled={busy || currentIndex === undefined || currentIndex >= items.length - 1} onClick={() => reorder(1)}>{t("Move down")}</Button></>}
         </div>}
       </>}
     </div>
-  </Dialog>;
+  </Dialog>
+  {removal && <Dialog title={t("Remove menu item?")} tone="warning" onClose={() => setRemoval(undefined)} footer={<>
+    <Button data-initial-focus onClick={() => setRemoval(undefined)}>{t("Cancel")}</Button>
+    <Button className="alert-confirm" onClick={() => {
+      change((items) => items.filter((_, index) => index !== removal.index));
+      setSelected(Math.min(removal.index, items.length - 2));
+      setRemoval(undefined);
+    }}>{t("Remove")}</Button>
+  </>}>
+    <div className="dialog-body">
+      <p>{t("Remove this item from the menu draft?")} <strong>{removalName}</strong></p>
+      {removal.entry.kind === "submenu" && removal.entry.children.length > 0 &&
+        <p>{t("All items inside this submenu will also be removed.")}</p>}
+    </div>
+  </Dialog>}</>;
 }
 
 const tokenLabels: Record<string, string> = {
