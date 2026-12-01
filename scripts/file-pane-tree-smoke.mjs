@@ -347,6 +347,7 @@ try {
     await address.press("Enter");
     await item(side, "A").waitFor({ state: "detached" });
     await item(side, "c.txt").waitFor();
+    assert.equal(await item(side, "..").getAttribute("data-current"), "true");
     await files(side).press("Control+Shift+m");
     assert.deepEqual(await markedNames(side), []);
     await button(pane(side), "Back").click();
