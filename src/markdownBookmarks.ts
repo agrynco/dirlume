@@ -6,7 +6,7 @@ const excluded = "button,[hidden],[aria-hidden=true],[data-markdown-control],[ro
 type Run = { node: Text; from: number; to: number; start: number; end: number };
 
 function indexText(content: HTMLElement) {
-  const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT);
+  const walker = content.ownerDocument.createTreeWalker(content, NodeFilter.SHOW_TEXT);
   const runs: Run[] = [];
   const parts: string[] = [];
   let length = 0;
@@ -34,7 +34,7 @@ function indexText(content: HTMLElement) {
 }
 
 export function markdownSelection(content: HTMLElement | null) {
-  const selection = window.getSelection();
+  const selection = content?.ownerDocument.getSelection();
   if (!content || !selection || selection.isCollapsed || selection.rangeCount !== 1) return null;
   const range = selection.getRangeAt(0);
   return content.contains(range.startContainer) && content.contains(range.endContainer) && range.toString().trim() ? range : null;
@@ -87,7 +87,7 @@ export function locateMarkdownAnchor(content: HTMLElement, anchor: MarkdownAncho
   const first = runs.find((run) => run.start <= best && run.end > best);
   const last = runs.find((run) => run.start < end && run.end >= end);
   if (!first || !last) return null;
-  const range = document.createRange();
+  const range = content.ownerDocument.createRange();
   range.setStart(first.node, first.from + best - first.start);
   range.setEnd(last.node, end === last.end ? last.to : last.from + end - last.start);
   return range;

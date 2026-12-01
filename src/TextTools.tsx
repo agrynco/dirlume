@@ -15,6 +15,7 @@ import { HexViewer } from "./HexViewer";
 import { isMarkdownFile, type MarkdownPosition } from "./markdown";
 import type { TaskMarker } from "./MarkdownPreview";
 import { useMarkdownSearch } from "./MarkdownSearch";
+import { useDocumentOwner } from "./documentOwner";
 import { MainMenu, type MenuAction, type MenuGroup } from "./MainMenu";
 import type { SourceActions, SourceStatus } from "./CodeSurface";
 import { bookmarkKey, bookmarkPath, lineFingerprint, type BookmarkJump, type BookmarkResult, type FileBookmark } from "./fileBookmarks";
@@ -154,6 +155,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   onEncodingChange: (encoding: string) => void;
   initialBinary?: BytePage;
 }) {
+  const owner = useDocumentOwner();
   const [document, setDocument] = useState<TextDocument | null>(null);
   const [text, setText] = useState("");
   const [preview, setPreview] = useState(!editing && (!bookmarkJump || "anchor" in bookmarkJump) && isMarkdownFile(file.name));
@@ -250,11 +252,11 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
       return;
     }
     const update = () => setHasBookmarkSelection(Boolean(markdownSelection(markdownContent) ||
-      (window.getSelection()?.isCollapsed && menuSelection.current)));
-    window.document.addEventListener("selectionchange", update);
+      (owner.getSelection()?.isCollapsed && menuSelection.current)));
+    owner.addEventListener("selectionchange", update);
     update();
-    return () => window.document.removeEventListener("selectionchange", update);
-  }, [active, markdownViewer, localBookmarkPath, markdownContent]);
+    return () => owner.removeEventListener("selectionchange", update);
+  }, [active, markdownViewer, localBookmarkPath, markdownContent, owner]);
 
   useLayoutEffect(() => {
     const viewport = markdownScroll.current;
@@ -264,15 +266,16 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
     if (!range) return;
     const bounds = range.getClientRects()[0];
     if (bounds) viewport.scrollTop += bounds.top - viewport.getBoundingClientRect().top - viewport.clientHeight / 3;
-    if (typeof Highlight === "function" && CSS.highlights) {
-      CSS.highlights.set("markdown-bookmark", new Highlight(range));
-      return () => { CSS.highlights.delete("markdown-bookmark"); };
+    const view = owner.defaultView as (Window & typeof globalThis) | null;
+    if (view && typeof view.Highlight === "function" && view.CSS.highlights) {
+      view.CSS.highlights.set("markdown-bookmark", new view.Highlight(range));
+      return () => { view.CSS.highlights.delete("markdown-bookmark"); };
     }
-    const selection = window.getSelection();
+    const selection = owner.getSelection();
     selection?.removeAllRanges();
     selection?.addRange(range);
     return () => { if (selection?.rangeCount && selection.getRangeAt(0) === range) selection.removeRange(range); };
-  }, [active, markdownViewer, markdownContent, markdownSource, htmlFormatting, bookmarkJump]);
+  }, [active, markdownViewer, markdownContent, markdownSource, htmlFormatting, bookmarkJump, owner]);
 
   useLayoutEffect(() => {
     if (active && (markdownViewer || sourceVisible) && searchOpen) searchField.current?.focus();
@@ -516,7 +519,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   }
 
   function copySelection() {
-    const selection = window.getSelection();
+    const selection = owner.getSelection();
     const selectionText = sourceVisible ? sourceActions.current?.selection() : "";
     const content = selectionText ||
       (selection?.anchorNode && section.current?.contains(selection.anchorNode) ? selection.toString() : "");
@@ -531,7 +534,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
       sourceActions.current?.selectAll();
     } else {
       const contents = markdownContent ?? section.current?.querySelector(".diagnostic-log:not([hidden]), .hex-view, .binary-preview");
-      if (contents) window.getSelection()?.selectAllChildren(contents);
+      if (contents) owner.getSelection()?.selectAllChildren(contents);
     }
   }
 
@@ -553,7 +556,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   });
   const bookmarkSelection = action("Bookmark selection", "bookmarkLine", () => {
     if (!markdownContent || !localBookmarkPath) return;
-    const range = markdownSelection(markdownContent) ?? (window.getSelection()?.isCollapsed ? menuSelection.current : null);
+    const range = markdownSelection(markdownContent) ?? (owner.getSelection()?.isCollapsed ? menuSelection.current : null);
     menuSelection.current = null;
     if (!range) return;
     const anchor = captureMarkdownAnchor(markdownContent, range);
@@ -699,7 +702,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
           {sourceVisible && <span>{t("Ln {0}, Col {1}", sourceStatus.line, sourceStatus.column)}</span>}
           {(saving || dirty) && <span className="document-modified">{t(saving ? "Saving…" : "Modified")}</span>}
         </div>
-        <Button className="icon-button" type="button" aria-label={t("Close document")} shortcut={closeAction.shortcut}
+        <Button className="icon-button" type="button" data-close-document aria-label={t("Close document")} shortcut={closeAction.shortcut}
           onClick={close} disabled={saving}><X /></Button>
       </header>
       {editing && toolbar}

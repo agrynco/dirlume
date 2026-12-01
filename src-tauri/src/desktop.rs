@@ -49,6 +49,88 @@ mod ssh_transfer;
 #[path = "window_placement.rs"]
 mod window_placement;
 
+fn allow_document_windows<R: tauri::Runtime>(
+    builder: WebviewWindowBuilder<'_, R, tauri::App<R>>,
+    app: AppHandle<R>,
+) -> WebviewWindowBuilder<'_, R, tauri::App<R>> {
+    builder.on_new_window(move |url, features| {
+        use tauri::webview::NewWindowResponse;
+
+        let Some(id) = url
+            .fragment()
+            .and_then(|fragment| fragment.strip_prefix("dirlume-document-"))
+            .and_then(|value| value.parse::<u32>().ok())
+        else {
+            return NewWindowResponse::Allow;
+        };
+        if url.scheme() != "about" || url.path() != "blank" {
+            return NewWindowResponse::Deny;
+        }
+        let label = format!("document-{id}");
+        let Ok(window) = WebviewWindowBuilder::new(
+            &app,
+            label.clone(),
+            tauri::WebviewUrl::External("about:blank".parse().expect("valid blank URL")),
+        )
+        .window_features(features)
+        .min_inner_size(420.0, 300.0)
+        .title("Dirlume")
+        .on_document_title_changed(|window, title| {
+            let _ = window.set_title(&title);
+        })
+        .build() else {
+            return NewWindowResponse::Deny;
+        };
+        let handle = app.clone();
+        window.on_window_event(move |event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = handle.emit_to("main", "dirlume:close-document", id);
+            }
+        });
+        let child = window.clone();
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            while app.get_webview_window(child.label()).is_some() {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                let Some(anchor) = app.get_webview_window("main") else {
+                    break;
+                };
+                window_placement::keep_document_reachable(&anchor, &child);
+            }
+        });
+        NewWindowResponse::Create { window }
+    })
+}
+
+#[tauri::command]
+fn dismiss_document_window(main: WebviewWindow, id: u32) -> Result<()> {
+    if main.label() != "main" {
+        return Err("Close this document from the main Dirlume window.".into());
+    }
+    if let Some(window) = main
+        .app_handle()
+        .get_webview_window(&format!("document-{id}"))
+    {
+        window.destroy().map_err(message)?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn document_drop_position(main: WebviewWindow) -> Result<[f64; 2]> {
+    if main.label() != "main" {
+        return Err("Dock the document in the main Dirlume window.".into());
+    }
+    let cursor = main.cursor_position().map_err(message)?;
+    let content = main.inner_position().map_err(message)?;
+    let scale = main.scale_factor().map_err(message)?;
+    Ok([
+        (cursor.x - f64::from(content.x)) / scale,
+        (cursor.y - f64::from(content.y)) / scale,
+    ])
+}
+
 #[derive(Deserialize, Serialize)]
 struct DiagramWindowData {
     image: String,
@@ -4879,6 +4961,17 @@ pub fn run() {
         }
         context
     };
+    let mut context = context;
+    if let Some(window) = context
+        .config_mut()
+        .app
+        .windows
+        .iter_mut()
+        .find(|window| window.label == "main")
+    {
+        // Attach the related-window handler before constructing the main webview.
+        window.create = false;
+    }
     let builder = tauri::Builder::default()
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
@@ -4886,6 +4979,7 @@ pub fn run() {
                     if label == "options"
                         || label.starts_with("compare-")
                         || label.starts_with("diagram-")
+                        || label.starts_with("document-")
                     {
                         let _ = tool.destroy();
                     }
@@ -4922,7 +5016,15 @@ pub fn run() {
     #[cfg(windows)]
     let builder = builder.manage(crate::windows_shell::ShellIcons::default());
     let builder = builder.setup(|app| {
-        if let Some(window) = app.get_webview_window("main") {
+        if let Some(config) = app
+            .config()
+            .app
+            .windows
+            .iter()
+            .find(|item| item.label == "main")
+        {
+            let builder = WebviewWindowBuilder::from_config(app, config)?;
+            let window = allow_document_windows(builder, app.handle().clone()).build()?;
             #[cfg(windows)]
             window.set_decorations(false)?;
             window_placement::restore_and_track(
@@ -4947,6 +5049,8 @@ pub fn run() {
         read_settings_archive,
         write_settings_archive,
         open_tool_window,
+        dismiss_document_window,
+        document_drop_position,
         crate::netbox_connection::begin_netbox_request,
         crate::netbox_connection::finish_netbox_request,
         set_appearance_picker,

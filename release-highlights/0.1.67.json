@@ -2,6 +2,7 @@
   "version": "0.1.67",
   "highlights": [
     "Set separate background colors for document search and the Editor shortcuts.",
-    "Source pickers size their columns and menus to the displayed drives, folders, and shortcuts."
+    "Source pickers size their columns and menus to the displayed drives, folders, and shortcuts.",
+    "Dock Viewer and Editor tabs side by side or move them into independent windows while keeping their state."
   ]
 }
