@@ -1666,6 +1666,15 @@ kbd { background: var(--raised); border-radius: 3px; color: var(--muted); paddin
 .dialog-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--raised); border-bottom: 1px solid var(--line); padding: 10px 12px 10px 16px; }
 .dialog-window { width: 100%; height: 100%; max-width: none; max-height: none; border: 0; border-radius: 0; }
 .dialog-window > .dialog-heading { display: none; }
+.dialog-window > .dialog-window-titlebar {
+  display: flex; flex: none; min-height: 34px; padding: 0 0 0 10px; user-select: none;
+  background: var(--titlebar-bg, var(--dialog-header)); color: var(--dialog-ink);
+}
+.dialog-window-icon { flex: none; width: 18px; height: 18px; }
+.dialog-window-titlebar h2 { flex: 1; font-size: 1em; }
+.dialog-window-titlebar .window-controls { align-self: stretch; }
+.dialog-window-titlebar .window-controls button { min-width: 34px; min-height: 34px; padding: 0; color: inherit; }
+.dialog-window-titlebar .window-controls .window-close:hover:not(:disabled) { color: var(--danger); }
 .dialog-window > .settings-layout { height: auto; }
 .dialog-window > .dialog-footer { flex: none; }
 .dialog-heading h2 { margin: 0; font-size: 1.15em; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
