@@ -2,6 +2,7 @@
   "version": "0.1.65",
   "highlights": [
     "Dropdown lists open when you click their visible controls, including the value and arrow.",
-    "Open Git diffs, blame, and revision previews in independent desktop windows."
+    "Open Git diffs, blame, and revision previews in independent desktop windows.",
+    "See the author of each commit in Git File history."
   ]
 }

@@ -577,6 +577,8 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Commit": ["Створити коміт", "Создать коммит"],
   "Committing…": ["Створення коміту…", "Создание коммита…"],
   "Commit message": ["Повідомлення коміту", "Сообщение коммита"],
+  "Author": ["Автор", "Автор"],
+  "Commit ID": ["ID коміту", "ID коммита"],
   "Commit staged changes": ["Коміт змін з індексу", "Коммит изменений из индекса"],
   "Created commit {0}.": ["Створено коміт {0}.", "Создан коммит {0}."],
   "Replace staged changes?": ["Замінити зміни в індексі?", "Заменить изменения в индексе?"],
