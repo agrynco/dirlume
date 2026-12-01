@@ -636,7 +636,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
       onEncodingChange(value);
     }} />}
     {!editing && <Button type="button" shortcut={bookmarksAction.shortcut} onClick={bookmarksAction.run}>
-      <Bookmark aria-hidden="true" /> {t(bookmarksAction.label)}
+      <Bookmark aria-hidden="true" /><span className="viewer-compact-label">{t(bookmarksAction.label)}</span>
     </Button>}
   </div>;
 
@@ -674,7 +674,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
           <MainMenu key={sourceVisible ? "source" : markdownViewer ? "markdown" : "other"}
             groups={menuGroups} label="Document menu" />
           <Button type="button" aria-label={t(editing ? "Editor options" : "Viewer options")} onClick={onOptions}>
-            <Settings2 aria-hidden="true" /> {t("Options")}
+            <Settings2 aria-hidden="true" /><span className="viewer-compact-label">{t("Options")}</span>
           </Button>
         </div>
         {!editing && toolbar}

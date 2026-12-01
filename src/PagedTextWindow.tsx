@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { cursorCharLeft, cursorCharRight, cursorLineDown, cursorLineUp, cursorPageDown, cursorPageUp,
   selectCharLeft, selectCharRight, selectLineDown, selectLineUp, selectPageDown, selectPageUp } from "@codemirror/commands";
 import { EditorView, type Command as EditorCommand } from "@codemirror/view";
-import { ArrowDown, Copy, Search, X } from "lucide-react";
+import { ArrowDown, Copy, Search, Settings2, X } from "lucide-react";
 import { api, describeError, documentPath, isPermissionError, textEncodingLabels, writableTextPlace, type NamedFile, type TextPages, type TextPoint } from "./api";
 import { Button } from "./Button";
 import CodeSurface from "./CodeSurface";
@@ -356,7 +356,9 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
           { label: "Plain text", run: () => setSyntax("plain") },
           { label: "Choose syntax…", run: () => setSyntaxOpen(true) },
         ] }]} />}
-        <Button type="button" onClick={onOptions}>{t("Options")}</Button>
+        <Button type="button" onClick={onOptions}>
+          {!editing && <Settings2 aria-hidden="true" />}<span className="viewer-compact-label">{t("Options")}</span>
+        </Button>
       </div>
       {!editing && toolbar}
       {!editing && <div className="viewer-hex-slot" ref={setHexControls} />}

@@ -1399,6 +1399,9 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .viewer-controls > :is(.document-status, .viewer-hex-slot):empty { display: none; }
 .viewer-controls .text-toolbar { padding: 0 6px; gap: 5px; border-inline-start: 1px solid var(--line); }
 .viewer-controls .hex-toolbar form { flex-wrap: wrap; max-width: 100%; gap: 5px; }
+@media (max-width: 110rem) {
+  .viewer-controls .viewer-compact-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
 @media (max-width: 800px) {
   .text-document-heading { grid-template-columns: fit-content(55%) minmax(0, 1fr) auto; }
   .text-document-heading > .document-status { grid-column: 1 / -1; grid-row: 2; }
