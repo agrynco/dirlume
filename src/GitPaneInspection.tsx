@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { api, type GitChangeGroup, type GitDetails, type GitFileContent, type GitFileHistoryPage, type GitPaneFileDiff, type GitPaneSource, type GitTextVersions, type NamedFile } from "./api";
+import { api, type GitChangeGroup, type GitDetails, type GitFileContent, type GitFileHistoryPage, type GitPaneFileDiff, type GitPaneSource, type GitTextVersions } from "./api";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import { DialogDisclosure } from "./DialogActions";
 import { GitFileVersions } from "./GitFileVersions";
-import { gitChangeLabel, type GitPaneAction } from "./gitPane";
+import { gitChangeLabel, gitComparisonFile, type GitPaneAction } from "./gitPane";
 import { t } from "./i18n";
 import { ReadOnlyFileComparison, type ComparisonShortcuts } from "./TextTools";
 import type { DiffResult } from "./compare.worker";
@@ -61,17 +61,12 @@ function ContentHeading({ label, path, content }: { label: string; path?: string
   </div>;
 }
 
-function comparisonFile(root: string, path: string): NamedFile {
-  const slash = path.lastIndexOf("/");
-  return { name: path.slice(slash + 1), place: { kind: "local", parent: null, path: slash < 0 ? root : root + "/" + path.slice(0, slash) } };
-}
-
 function Comparison({ versions, root, leftLabel, rightLabel, leftPath, rightPath, showPaths = true, shortcuts, toolbarExtra, gitDiff }: {
   versions: GitTextVersions; root: string; leftLabel: string; rightLabel: string; leftPath: string; rightPath: string;
   showPaths?: boolean; shortcuts: ComparisonShortcuts; toolbarExtra?: ReactNode; gitDiff?: { initial?: DiffResult };
 }) {
-  const leftFile = useMemo(() => comparisonFile(root, leftPath), [root, leftPath]);
-  const rightFile = useMemo(() => comparisonFile(root, rightPath), [root, rightPath]);
+  const leftFile = useMemo(() => gitComparisonFile(root, leftPath), [root, leftPath]);
+  const rightFile = useMemo(() => gitComparisonFile(root, rightPath), [root, rightPath]);
   const left = <ContentHeading label={leftLabel} path={showPaths ? leftPath : undefined} content={versions.left} />;
   const right = <ContentHeading label={rightLabel} path={showPaths ? rightPath : undefined} content={versions.right} />;
   const isText = (item: GitFileContent) => item.state === "available" || item.state === "missing";
