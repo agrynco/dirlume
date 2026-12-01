@@ -37,6 +37,8 @@ try {
         if (command === "list_directory") return { path: args.path, parent: null, omitted: 0,
           entries: [{ name: "note.txt", directory: false, size: 5, hidden: false, modified: 0 }] };
         if (command === "user_menu_sources") return [local, parent, broken, personal];
+        if (command === "copy_path") { window.menuFixture.clipboard = args.path; return null; }
+        if (command === "clipboard_text") return window.menuFixture.clipboard ?? "";
         if (command === "approve_user_menu") {
           window.menuFixture.reviews.push(args.source);
           assertRevision(args.source, local);
@@ -247,6 +249,102 @@ try {
   await tools.getByRole("option", { name: "Hidden command", selected: true }).waitFor();
   assert.equal(await source.inputValue(), await page.evaluate(() => window.menuFixture.local.path));
   assert.equal(await page.evaluate(() => window.menuFixture.runs.length), 0);
+
+  await page.reload();
+  await note().click();
+  const hierarchy = await page.evaluate(() => {
+    const command = (label, hotkey) => ({
+      kind: "command", label, hotkey, visibility: "always", mask: "", steps: [`echo ${label}`, "pwd"], prompts: [],
+    });
+    const copy = command("Copy inside", "C");
+    const move = command("Move me", "M");
+    const bundle = { kind: "submenu", label: "Package", hotkey: "P", children: [
+      { kind: "submenu", label: "Nested", hotkey: "N", children: [copy, { kind: "separator" }, command("Other item", "O")] },
+    ] };
+    const destination = { kind: "submenu", label: "Destination", hotkey: "D", children: [] };
+    window.menuFixture.local.entries = [bundle, destination, move];
+    return { copy, move, bundle, destination };
+  });
+  const row = (text) => list().getByRole("option", { name: new RegExp(`^${text}(?: |$)`) });
+  const drag = (entry, target) => row(entry).dragTo(row(target));
+  await page.keyboard.press("F2");
+  await row("Package").click();
+  await row("Nested").click();
+  await row("Copy inside").waitFor();
+  await list().press("ArrowLeft");
+  assert.equal(await row("Nested").getAttribute("aria-selected"), "true");
+  await list().press("Enter");
+  await row("Copy inside").waitFor();
+  await list().press("ArrowLeft");
+  await list().press("ArrowRight");
+  await row("Copy inside").waitFor();
+  await list().press("ArrowLeft");
+  await list().press("ArrowLeft");
+  await button("Manage menus").click();
+  await row("Package").click();
+  await row("Nested").waitFor();
+  await list().press("ArrowLeft");
+  await list().press("ArrowRight");
+  await row("Nested").waitFor();
+  await list().press("ArrowLeft");
+  const transfer = await page.evaluateHandle(() => new DataTransfer());
+  await row("Package").dispatchEvent("dragstart", { dataTransfer: transfer });
+  await row("Destination").locator("xpath=self::*[@data-drop-target]").waitFor();
+  assert.equal(await row("Package").getAttribute("data-drop-target"), null);
+  await row("Package").dispatchEvent("drop", { dataTransfer: transfer });
+  await row("Package").dispatchEvent("dragend", { dataTransfer: transfer });
+  await transfer.dispose();
+  await row("Package").waitFor();
+  assert.equal(await row("Nested").count(), 0);
+  assert.equal(await button("Save menu").isEnabled(), false);
+  assert.equal(await page.evaluate(() => window.menuFixture.runs.length), 0);
+
+  await drag("Move me", "Destination");
+  assert.equal(await row("Move me").count(), 0);
+  await drag("Package", "Destination");
+  assert.equal(await row("Package").count(), 0);
+  await row("Destination").click();
+  await row("Move me").waitFor();
+  await row("Package").click();
+  await row("Nested").click();
+  await row("Copy inside").waitFor();
+  await manage.getByRole("button", { name: "Copy", exact: true }).press("Enter");
+  assert.deepEqual(await page.evaluate(() => JSON.parse(window.menuFixture.clipboard)), hierarchy.copy);
+  await list().press("ArrowLeft");
+  await list().press("ArrowLeft");
+  await list().press("ArrowLeft");
+  await manage.getByRole("button", { name: "Paste", exact: true }).press("Enter");
+  await row("Copy inside").waitFor();
+  await row("Destination").click();
+  await row("Package").click();
+  await list().press("ArrowLeft");
+  await manage.getByRole("button", { name: "Copy", exact: true }).press("Enter");
+  assert.deepEqual(await page.evaluate(() => JSON.parse(window.menuFixture.clipboard)), hierarchy.bundle);
+  await list().press("ArrowLeft");
+  const paste = manage.getByRole("button", { name: "Paste", exact: true });
+  const copied = await page.evaluate(() => window.menuFixture.clipboard);
+  await page.evaluate(() => { window.menuFixture.clipboard = "Unrelated text"; });
+  await paste.click();
+  await manage.getByRole("alert").filter({ hasText: "Copy an entry from this menu first" }).waitFor();
+  assert.equal(await row("Package").count(), 0);
+  await page.evaluate((copied) => { window.menuFixture.clipboard = copied; }, copied);
+  await paste.click();
+  await row("Package").waitFor();
+  await button("Save menu").click();
+  await page.waitForFunction(() => window.menuFixture.saves.length > 0);
+  assert.deepEqual(await page.evaluate(() => window.menuFixture.local.entries), [
+    { ...hierarchy.destination, children: [hierarchy.move, hierarchy.bundle] }, hierarchy.copy, hierarchy.bundle,
+  ]);
+  await manage.getByRole("button", { name: "Back", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("F2");
+  await button("Manage menus").click();
+  await row("Package").waitFor();
+  await drag("Copy inside", "Destination");
+  assert.equal(await row("Copy inside").count(), 0);
+  await button("Discard changes").click();
+  await row("Copy inside").waitFor();
+  console.log("Verified submenu navigation, cancelled and successful drags, clipboard validation, and saved and discarded hierarchy changes.");
 
   const bindingCases = [
     { version: 11, bindings: { rename: ["F2"], userMenu: [] }, menu: "F2" },

@@ -78,3 +78,14 @@ export function changeMenuLevel(entries: MenuEntry[], path: number[], change: (l
   return entries.map((entry, index) => index === first && entry.kind === "submenu"
     ? { ...entry, children: changeMenuLevel(entry.children, rest, change) } : entry);
 }
+
+export function menuInsertionError(entry: Exclude<MenuEntry, { kind: "separator" }>, destination: MenuEntry[], depth: number) {
+  function fits(item: MenuEntry, depth: number): boolean {
+    return item.kind !== "submenu" || (depth < 16 && item.children.every((child) => fits(child, depth + 1)));
+  }
+
+  if (destination.length >= 200 || !fits(entry, depth)) return "Too many nested User Menu entries.";
+  if (entry.hotkey && destination.some((item) => item.kind !== "separator" && item.hotkey.toUpperCase() === entry.hotkey.toUpperCase())) {
+    return "This menu level already uses the item's shortcut.";
+  }
+}
