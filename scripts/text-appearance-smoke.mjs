@@ -69,7 +69,9 @@ try {
         if (command === "read_text") return { text: files[args.name], encoding: "utf8" };
         if (command === "read_bytes") return { length: files[args.name].length, data: [...new TextEncoder().encode(files[args.name])] };
         if (command === "installed_fonts") return ["Fixture Sans"];
-        if (command === "ftp_profiles") return [];
+        if (command === "ftp_profiles") return [{ id: "ftp", label: "FTP fixture", host: "fixture", port: 21 }];
+        if (command === "connect_ftp" || command === "list_ftp") return { id: 19, address: "fixture", origin: "ftp://fixture",
+          segments: [], listing: { entries, omitted: 0 } };
         if (command === "ssh_profiles") return [{ id: "ssh", label: "SSH fixture", host: "fixture", port: 22 }];
         if (command === "connect_ssh") return { kind: "connected", id: 17, address: "fixture", origin: "sftp://fixture",
           segments: ["home"], listing: { entries, omitted: 0, elevated: false } };
@@ -401,6 +403,7 @@ try {
   assert.equal((await preferences()).retainedFonts, undefined);
   assert.notDeepEqual(await typography(root), originalFonts);
   console.log("Verified seven text surfaces, live local and SSH terminal themes, inherited colors, font fallback, independent zoom, system schemes, and restart.");
+
   await testDocumentHeaders(browser);
   console.log("Verified Classic blue document headers, controls, legacy scheme overrides, and appearance picking.");
 
@@ -539,6 +542,70 @@ try {
   assert.equal(await titlebar.inputValue(), "system");
   assert.equal(await label.textContent(), await titlebar.locator("option:checked").textContent());
   console.log("Verified localized and custom scheme labels, hover tooltips, resizing, and mouse and keyboard selection.");
+
+  await page.setViewportSize({ width: 1100, height: 770 });
+  await page.evaluate(() => {
+    const key = "dirlume.preferences.v1";
+    localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)), language: "en" }));
+  });
+  await page.reload();
+  await titlebar.selectOption("custom:legacy");
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.locator('html[data-theme="light"]').waitFor();
+  const emptyMessage = "Choose a local or SSH folder to open a terminal.";
+  const emptyTerminal = terminal.getByRole("status").filter({ hasText: emptyMessage });
+  const terminalRows = terminal.locator(".xterm-rows");
+  async function showEmptyTerminal() {
+    if (await documentWindow.isVisible()) await closeDocument();
+    await pickSource(await openSourcePicker(page, "left"), "Home");
+    await file(left, "sample.rs").click();
+    await left.press("F12");
+    await terminalRows.waitFor();
+    const shell = await Promise.all([style(terminalRows, "font-family"), style(terminalRows, "color")]);
+    const sources = await openSourcePicker(page, "right");
+    await pickSource(sources, "NetBox");
+    await file(right, "FTP fixture").click();
+    await right.press("Enter");
+    await emptyTerminal.waitFor();
+    return shell;
+  }
+  const shell = await showEmptyTerminal();
+  const defaultColor = await style(emptyTerminal, "color");
+  const defaultFamily = await style(emptyTerminal, "font-family");
+  await openOptions();
+  await search.fill("");
+  await openPage("Terminal");
+  const emptyFont = options.getByRole("combobox", { name: "Terminal empty state font family", exact: true });
+  await emptyFont.fill("GoMono Nerd Font Mono");
+  await field("Empty-state text").fill("#2e5783");
+  const sample = options.getByRole("region", { name: "Settings preview", exact: true }).getByText(emptyMessage, { exact: true });
+  assert.equal(await style(sample, "color"), "rgb(46, 87, 131)");
+  assert.match(await style(sample, "font-family"), /GoMono Nerd Font Mono/);
+  await exactButton(options, "Apply").click();
+  await done();
+  assert.equal(await style(emptyTerminal, "color"), "rgb(46, 87, 131)");
+  assert.match(await style(emptyTerminal, "font-family"), /GoMono Nerd Font Mono/);
+  await file(left, "sample.rs").click();
+  await terminalRows.waitFor();
+  assert.deepEqual(await Promise.all([style(terminalRows, "font-family"), style(terminalRows, "color")]), shell);
+  await page.reload();
+  await showEmptyTerminal();
+  assert.equal(await style(emptyTerminal, "color"), "rgb(46, 87, 131)");
+  assert.match(await style(emptyTerminal, "font-family"), /GoMono Nerd Font Mono/);
+  await openOptions();
+  await openPage("Terminal");
+  await exactButton(options, "Reset empty-state text").click();
+  await done();
+  assert.equal(await style(emptyTerminal, "color"), defaultColor);
+  assert.match(await style(emptyTerminal, "font-family"), /GoMono Nerd Font Mono/);
+  await openOptions();
+  await openPage("Terminal");
+  await field("Empty-state text").fill("#2e5783");
+  await exactButton(options, "Reset terminal empty state font family").click();
+  await done();
+  assert.equal(await style(emptyTerminal, "color"), "rgb(46, 87, 131)");
+  assert.equal(await style(emptyTerminal, "font-family"), defaultFamily);
+  console.log("Verified Terminal empty-state preview, independent scheme overrides, reset, reload, and separate shell appearance.");
 } finally {
   await browser.close();
 }

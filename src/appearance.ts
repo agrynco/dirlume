@@ -249,6 +249,9 @@ export const surfaceColors = {
     "terminal-cursor": ["Terminal cursor", "var(--accent)"],
     "terminal-selection": ["Terminal selection", "var(--panel-selection)"],
   },
+  "terminal-empty": {
+    "terminal-empty-ink": ["Empty-state text", "var(--terminal-ink)"],
+  },
   command: {
     "command-bg": ["Command line input background", "var(--canvas)"],
     "command-ink": ["Command line text", "var(--ink)"],
@@ -286,6 +289,7 @@ export const fontGroups = {
   viewer: { label: "Viewer", fallback: "var(--mono)" },
   editor: { label: "Editor", fallback: "var(--mono)" },
   terminal: { label: "Terminal", fallback: "var(--mono)" },
+  "terminal-empty": { label: "Terminal empty state", fallback: "var(--ui-font)" },
   hex: { label: "Hex Viewer", fallback: "var(--viewer-font)" },
   markdown: { label: "Markdown preview", fallback: "var(--markdown-inherited-font)" },
   command: { label: "Command line", fallback: "var(--terminal-font)" },
@@ -312,7 +316,7 @@ export interface Scheme {
 export const fontKeys = Object.keys(fontGroups) as FontGroup[];
 const fontProperty = (group: FontGroup) => group === "mono" ? "--mono" : `--${group}-font` as const;
 const typographyProperties = [
-  ...fontKeys.flatMap((group) => [fontProperty(group), `--${group}-size`] as const),
+  ...fontKeys.flatMap((group) => group === "terminal-empty" ? [fontProperty(group)] : [fontProperty(group), `--${group}-size`] as const),
   "--markdown-inherited-font", "--markdown-code-font", "--compare-editor-font", "--compare-editor-size",
 ] as const;
 export type RetainedFonts = Record<typeof typographyProperties[number], string>;
@@ -324,6 +328,7 @@ export function readRetainedFonts(value: unknown): RetainedFonts | undefined {
     ...source,
     "--options-font": source["--options-font"] ?? source["--dialog-font"],
     "--options-size": source["--options-size"] ?? source["--dialog-size"],
+    "--terminal-empty-font": source["--terminal-empty-font"] ?? source["--ui-font"],
   };
   if (!typographyProperties.every((property) => {
     const setting = fonts[property];
@@ -340,7 +345,7 @@ export const maxSchemeNameLength = 48;
 export const isHexColor = (value: string) => /^#[a-f\d]{6}$/i.test(value);
 
 const fontParents: Partial<Record<FontGroup, FontGroup>> = {
-  dialog: "ui", options: "ui", viewer: "mono", editor: "mono", terminal: "mono",
+  dialog: "ui", options: "ui", viewer: "mono", editor: "mono", terminal: "mono", "terminal-empty": "ui",
   hex: "viewer", markdown: "viewer", command: "terminal", compare: "mono",
 };
 
@@ -435,7 +440,7 @@ export function readSchemes(value: unknown): Scheme[] {
       const size = font?.size;
       fonts[group] = {
         family: family || undefined,
-        size: typeof size === "number" && Number.isInteger(size) && size >= minFontSize && size <= maxFontSize ? size : undefined,
+        size: group !== "terminal-empty" && typeof size === "number" && Number.isInteger(size) && size >= minFontSize && size <= maxFontSize ? size : undefined,
       };
     }
     result.push({ id: scheme.id, name: scheme.name.slice(0, maxSchemeNameLength), base, colors: palette, fonts,

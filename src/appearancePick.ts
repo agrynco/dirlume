@@ -7,7 +7,7 @@ const targets = {
   window: "Window", toolbar: "Toolbar", menu: "Main menu", status: "Status bar",
   button: "Button", panel: "File panels", panelHeader: "Panel headers and footers",
   row: "File row", dialog: "Dialog", dialogHeader: "Dialog header or footer",
-  dialogField: "Dialog field", viewer: "Viewer", editor: "Editor", terminal: "Terminal",
+  dialogField: "Dialog field", viewer: "Viewer", editor: "Editor", terminal: "Terminal", terminalEmpty: "Terminal empty state",
   diagram: "Mermaid diagrams", comparison: "Compare files", hex: "Hex Viewer", markdown: "Markdown preview",
   command: "Command line",
   commandStrip: "Command line strip", fileActions: "File actions",
@@ -25,7 +25,7 @@ export type AppearancePick = {
 export type PickHistoryEntry = AppearancePick & { id: string; time: number };
 const historyKey = "dirlume.appearance-picks";
 const pickedSurfaces: Partial<Record<AppearancePick["target"], Surface>> = {
-  viewer: "viewer", editor: "editor", terminal: "terminal", comparison: "compare",
+  viewer: "viewer", editor: "editor", terminal: "terminal", terminalEmpty: "terminal-empty", comparison: "compare",
   hex: "hex", markdown: "markdown", command: "command",
 };
 
@@ -146,6 +146,7 @@ export function resolvePick(element: Element): Target | null {
 
   return match(".statusbar", { target: "status", colors: ["surface", "muted", "line", ...(element.closest(".statusbar.danger") ? ["danger"] as const : [])], font: "ui" }) ??
     match(".terminal-surface", surfacePick("terminal", "terminal")) ??
+    match(".terminal-empty", surfacePick("terminalEmpty", "terminal-empty")) ??
     match(".terminal-card header", { target: "terminal", colors: ["raised", "ink", "muted", "line"], font: "ui" }) ??
     match(".terminal-card", surfacePick("terminal", "terminal")) ??
     match(".command-bar .command-entry", surfacePick("command", "command")) ??

@@ -4297,7 +4297,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const terminalPlaceholder = terminalVisible && !fileOpensVisible && activeDocument === null ?
     <section className="terminal-card" data-font-zoom="terminal" data-help-topic="terminal" aria-label={t("Terminal")}>
       <header><h2>{t("Terminal")}</h2><Button type="button" data-file-opens onClick={showFileOpens}>{t("File opens")}</Button></header>
-      <div className="pane-empty" role="status">{t(terminalKey ? "Opening terminal…" : "Choose a local or SSH folder to open a terminal.")}</div>
+      <div className={terminalKey ? "pane-empty" : "pane-empty terminal-empty"} role="status">{t(terminalKey ? "Opening terminal…" : "Choose a local or SSH folder to open a terminal.")}</div>
     </section> : null;
 
   return (
