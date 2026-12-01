@@ -2287,6 +2287,7 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Command parameters": ["Параметри команди", "Параметры команды"],
   "Review folder menu": ["Переглянути меню папки", "Просмотреть меню папки"],
   "Manage menus": ["Керувати меню", "Управлять меню"],
+  "Go up one menu level": ["На один рівень меню вгору", "На один уровень меню вверх"],
   "Remove menu item?": ["Видалити пункт меню?", "Удалить пункт меню?"],
   "Remove this item from the menu draft?": ["Видалити цей пункт із чернетки меню?", "Удалить этот пункт из черновика меню?"],
   "All items inside this submenu will also be removed.": ["Усі пункти всередині цього підменю також буде видалено.", "Все пункты внутри этого подменю также будут удалены."],

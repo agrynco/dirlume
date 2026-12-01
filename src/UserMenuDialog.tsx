@@ -374,9 +374,10 @@ export function UserMenuDialog({ context, onRun, onClose }: {
         {source?.error && <p role="alert">{errorText(source.error)}</p>}
         {source && !source.writable && <p>{t("Read only")}</p>}
         {source?.revision && !source.approved && !source.error && <Button onClick={() => setReview(true)}>{t("Review folder menu")}</Button>}
-        {level.length > 0 && <Button ref={parentButton} disabled={busy} onClick={goBack} onKeyDown={(event) => {
+        {level.length > 0 && <Button ref={parentButton} className="user-menu-parent" aria-label={t("Go up one menu level")}
+          disabled={busy} onClick={goBack} onKeyDown={(event) => {
           if (event.key === "ArrowLeft") { event.preventDefault(); goBack(); }
-        }}>{t("Back")}</Button>}
+        }}>..</Button>}
         {!managing && hasHiddenEntries && <label className="user-menu-check"><input ref={hiddenField} type="checkbox" checked={showHidden} onChange={(event) => setShowHidden(event.target.checked)} />{t("Show hidden entries")}</label>}
         {hasEntries ? <div ref={list} tabIndex={0} className="user-menu-list" role="listbox" aria-label={t("Menu entries")}
           aria-activedescendant={currentIndex === undefined ? undefined : `user-menu-entry-${currentIndex}`} onKeyDown={keyDown}>
