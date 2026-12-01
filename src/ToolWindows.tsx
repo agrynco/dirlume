@@ -18,6 +18,8 @@ import { resizeViewFont } from "./viewFonts";
 import { DiagramViewer } from "./MermaidDiagram";
 import type { DiagramWindowData } from "./diagramWindow";
 import { GitCommitDiff, GitPaneInspection, gitDiffTitle, type GitDiffTarget } from "./GitPaneInspection";
+import { GitInspectionWindow } from "./GitInspectionWindow";
+import { gitInspectionTitle, type GitInspectionTarget } from "./gitInspection";
 
 const HelpDialog = lazy(() => import("./HelpDialog"));
 
@@ -25,7 +27,7 @@ export function ToolWindow({ initialPreferences, comparison, diagram, gitDiff, o
   initialPreferences: Preferences;
   comparison?: { left: NamedFile; right: NamedFile };
   diagram?: DiagramWindowData;
-  gitDiff?: GitDiffTarget;
+  gitDiff?: GitDiffTarget | GitInspectionTarget;
   optionsPage?: FeaturePage;
 }) {
   const [preferences, setPreferences] = useState(initialPreferences);
@@ -43,9 +45,12 @@ export function ToolWindow({ initialPreferences, comparison, diagram, gitDiff, o
       reportFrontendError("save_preferences", error);
     });
   });
-  const [help, setHelp] = useHelpShortcut(shortcuts.help, diagram ? "viewer" : gitDiff ? "gitView" : comparison ? "compare" : "general");
+  const inspection = gitDiff && "kind" in gitDiff && gitDiff.kind !== "commit" ? gitDiff : undefined;
+  const gitText = inspection?.kind === "blame" || inspection?.kind === "revision";
+  const [help, setHelp] = useHelpShortcut(shortcuts.help, diagram || gitText ? "viewer" : gitDiff ? "gitView" : comparison ? "compare" : "general");
   const { scheme, theme } = resolveAppearance(preferences, useSystemTheme());
-  const title = gitDiff ? gitDiffTitle(gitDiff.path, "kind" in gitDiff ? gitDiff.commit : undefined) :
+  const title = inspection ? gitInspectionTitle(inspection) : gitDiff ?
+    gitDiffTitle(gitDiff.path, "kind" in gitDiff && gitDiff.kind === "commit" ? gitDiff.commit : undefined) :
     t(diagram ? "Mermaid diagram" : comparison ? "Compare files" : "Options");
   const windowHandle = isTauri() ? getCurrentWindow() : null;
 
@@ -104,7 +109,11 @@ export function ToolWindow({ initialPreferences, comparison, diagram, gitDiff, o
     else window.close();
   };
   const closeGitDiff = useEffectEvent((event: KeyboardEvent) => {
-    if (event.defaultPrevented || event.isComposing || helpIsOpen() || !bindingMatches(shortcuts.gitCloseDiff, eventShortcut(event))) return;
+    if (event.defaultPrevented || event.isComposing || helpIsOpen()) return;
+    const shortcut = eventShortcut(event);
+    const closes = gitText ? bindingMatches(shortcuts.cancelText, shortcut) || bindingMatches(shortcuts.closeText, shortcut) :
+      bindingMatches(shortcuts.gitCloseDiff, shortcut);
+    if (!closes) return;
     event.preventDefault();
     if (!event.repeat) close();
   });
@@ -116,7 +125,8 @@ export function ToolWindow({ initialPreferences, comparison, diagram, gitDiff, o
   }, [gitDiff]);
   const diffShortcuts = { previousShortcut: shortcuts.previousChange, nextShortcut: shortcuts.nextChange, swapShortcut: shortcuts.swap };
   return <>
-    {gitDiff ? ("kind" in gitDiff ? <GitCommitDiff target={gitDiff} shortcuts={diffShortcuts} /> :
+    {gitDiff ? ("kind" in gitDiff ? (gitDiff.kind === "commit" ? <GitCommitDiff target={gitDiff} shortcuts={diffShortcuts} /> :
+      <GitInspectionWindow target={gitDiff} shortcuts={diffShortcuts} menuShortcut={shortcuts.gitContextMenu} backShortcut={shortcuts.cancelText} />) :
       <GitPaneInspection target={gitDiff} shortcuts={diffShortcuts} />) :
       diagram ? <DiagramViewer diagram={diagram} shortcuts={shortcuts} onClose={close} /> :
       comparison ? <CompareDialog {...comparison} standalone

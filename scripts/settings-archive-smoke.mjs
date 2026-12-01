@@ -87,11 +87,50 @@ try {
     assert.ok(bounds.gap >= 0 && bounds.gap <= 9 && bounds.verticalOffset <= 1 && bounds.fits, JSON.stringify(bounds));
   }
 
+  async function checkDropdownHitArea(control, name, width) {
+    await control.scrollIntoViewIfNeeded();
+    const points = await control.evaluate((select) => {
+      const label = select.labels[0];
+      const field = select.getBoundingClientRect();
+      const text = label.firstElementChild.getBoundingClientRect();
+      const row = label.getBoundingClientRect();
+      const centerY = (field.top + field.bottom) / 2;
+      const outside = [{ name: "label", x: (text.left + text.right) / 2, y: (text.top + text.bottom) / 2 }];
+      if (field.left - text.right >= 3 && centerY >= text.top && centerY <= text.bottom) {
+        outside.push({ name: "gap", x: (field.left + text.right) / 2, y: centerY });
+      }
+      if (row.right - field.right >= 3) outside.push({ name: "far side", x: (row.right + field.right) / 2, y: centerY });
+      return { outside, value: { x: field.left + 12, y: centerY }, arrow: { x: field.right - 10, y: centerY } };
+    });
+    const isOpen = () => control.evaluate((select) => select.matches(":open"));
+    const original = await control.inputValue();
+    for (const point of points.outside) {
+      await page.mouse.click(point.x, point.y);
+      assert.equal(await isOpen(), false, `${name}: clicking the ${point.name} opened the picker at ${width}px`);
+      assert.equal(await control.inputValue(), original);
+    }
+    if (name.startsWith("Favorite") && width === 1800) assert.ok(points.outside.some(({ name }) => name === "far side"));
+    for (const { x, y } of [points.value, points.arrow]) {
+      await page.mouse.click(x, y);
+      assert.equal(await isOpen(), true, `${name}: the visible control did not open`);
+      await page.mouse.click(points.outside[0].x, points.outside[0].y);
+      assert.equal(await isOpen(), false, `${name}: the outside click did not dismiss the picker`);
+    }
+    await control.press("Space");
+    assert.equal(await isOpen(), true, `${name}: Space did not open the picker`);
+    await page.mouse.click(points.outside[0].x, points.outside[0].y);
+    assert.equal(await isOpen(), false);
+    assert.equal(await control.inputValue(), original);
+  }
+
   await button(options, "Appearance").click();
   const menuAlignment = options.getByRole("combobox", { name: "Main menu alignment", exact: true });
   for (const width of [600, 1800]) {
     await page.setViewportSize({ width, height: 770 });
     await assertAdjacent(menuAlignment);
+    for (const name of ["Favorite dark scheme", "Favorite light scheme", "Color scheme", "Main menu alignment"]) {
+      await checkDropdownHitArea(options.getByRole("combobox", { name, exact: true }), name, width);
+    }
   }
   await button(options, "Panel modes").click();
   const modeSettings = options.locator(".panel-mode-settings");

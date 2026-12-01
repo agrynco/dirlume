@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, smbHost, watchDirectory, type Entry, type GitPaneSource, type GitPaneStatus, type GitWorkingChange, type Place } from "./api";
+import { api, smbHost, watchDirectory, type Entry, type GitPaneSource, type GitPaneStatus, type GitWorkingChange, type NamedFile, type Place } from "./api";
 import { t } from "./i18n";
 import { gitStatusName } from "./gitStatusColors";
 
@@ -7,6 +7,12 @@ function gitSource(place: Place | null): GitPaneSource | null {
   if (place?.kind === "local" && !smbHost(place) && !place.smb) return { kind: "local", directory: place.path };
   if (place?.kind === "ssh") return { kind: "ssh", id: place.id, segments: place.segments };
   return null;
+}
+
+export function gitComparisonFile(root: string, path: string): NamedFile {
+  const slash = path.lastIndexOf("/");
+  const directory = slash < 0 ? root : root + "/" + path.slice(0, slash);
+  return { name: path.slice(slash + 1), place: { kind: "local", parent: null, path: directory } };
 }
 
 export type GitPaneListing = {

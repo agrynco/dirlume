@@ -156,13 +156,17 @@ try {
               { ...commit("c", "Created a different file"), parent: hash("b"), merge: false,
                 change: { status: "A", path: "another.txt", previousPath: null } },
             ], nextOffset: null };
+            if (args.path === "sample.ts" && args.tip === hash("c")) return { commits: [
+              { ...commit("c", "Edited TypeScript fixture"), parent: hash("b"), merge: false,
+                change: { status: "M", path: "sample.ts", previousPath: null } },
+            ], nextOffset: null };
             if (args.path !== "note.txt" || args.tip !== hash("c")) throw "invalid file history";
-            if (args.offset) return { commits: [{ ...commit("d", "Added original note"), parent: null, merge: false,
+            if (args.offset) return { commits: [{ ...commit("d", "Added original note"), author: "Prior author", parent: null, merge: false,
               change: { status: "A", path: "old-note.txt", previousPath: null } }], nextOffset: null };
             return { commits: [
               { ...commit("c", "Edited tracked note"), parent: hash("b"), merge: false,
                 change: { status: "M", path: "note.txt", previousPath: null } },
-              { ...commit("b", "Renamed tracked note"), parent: hash("d"), merge: false,
+              { ...commit("b", "Renamed tracked note"), author: "A long fixture author name for the historical rename commit", parent: hash("d"), merge: false,
                 change: { status: "R100", path: "note.txt", previousPath: "old-note.txt" } },
             ], nextOffset: 2 };
           case "git_file_revision": {
@@ -173,8 +177,9 @@ try {
             if (args.path === "review-old.txt" && revision === hash("b")) return fixtureVersion("original review\n");
             if (args.path === "merge-review.txt") return fixtureVersion(revision === hash("a") ? "merge result\n" : `mainline ${revision[0]}\n`);
             if (args.path === "new ł.txt" && revision === hash("a")) return fixtureVersion("new in this commit\n");
-            if (args.path === "old/renamed.ts" && revision === hash("b")) return fixtureVersion("old committed name\n");
-            if (args.path === "src/Api/Controllers/new.ts" && revision === hash("a")) return fixtureVersion("new committed name\n");
+            if (args.path === "old/Dockerfile" && revision === hash("b")) return fixtureVersion("FROM alpine\nRUN echo old committed name\n");
+            if (args.path === "src/Api/Controllers/new.ts" && revision === hash("a")) return fixtureVersion('const image = "new committed name";\n');
+            if (args.path === "sample.ts") return fixtureVersion(`const message = "${revision === hash("c") ? "new" : "old"}";\nconst unchanged = 23;\n`);
             if (args.path === "review-image.png") return fixtureVersion(undefined, "binary");
             if (args.path === "compare.txt") return fixtureVersion(revision === hash("c") ? "new\n" : "old\n");
             if (args.path === "stashed.txt") return fixtureVersion(revision === hash("b") ? "saved stash diff\n" :
@@ -360,7 +365,7 @@ try {
             firstParent: null, changes: [{ status: "A", path: "old-note.txt", previousPath: null }] } :
             { message: "Merge feature\n\nFull commit body", merge: true, firstParent: hash("b"), changes: [
             { status: "A", path: "new ł.txt", previousPath: null }, { status: "D", path: "removed.txt", previousPath: null },
-            { status: "R", path: "src/Api/Controllers/new.ts", previousPath: "old/renamed.ts" },
+            { status: "R", path: "src/Api/Controllers/new.ts", previousPath: "old/Dockerfile" },
             { status: "M", path: "src/Api/Controllers/source.ts", previousPath: null },
             { status: "T", path: "src/Domain/Models/item.ts", previousPath: null },
           ] };
@@ -547,22 +552,27 @@ try {
   assert.equal(await controllers.getAttribute("aria-expanded"), "true");
   const renamedCommitPath = commitPaths.getByText("new.ts", { exact: true });
   await renamedCommitPath.click({ button: "right" });
-  await menuItem(gitMenu("old/renamed.ts → src/Api/Controllers/new.ts"), "Copy path").click();
+  await menuItem(gitMenu("old/Dockerfile → src/Api/Controllers/new.ts"), "Copy path").click();
   assert.equal(await page.evaluate(() => window.gitCopied), "src/Api/Controllers/new.ts");
   await renamedCommitPath.click();
   assert.equal(await page.getByRole("dialog").count(), 0);
   await renamedCommitPath.dblclick();
   const commitDiff = page.getByRole("dialog", { name: "Show diff · new.ts · aaaaaaaaaaaa", exact: true });
-  for (const content of ["First parent", "old/renamed.ts", "old committed name", "src/Api/Controllers/new.ts", "new committed name"]) {
+  for (const content of ["First parent", "old/Dockerfile", "src/Api/Controllers/new.ts"]) {
     await commitDiff.getByText(content, { exact: true }).waitFor();
   }
+  const renamedDiff = commitDiff.getByLabel("File differences", { exact: true });
+  await renamedDiff.locator(".syntax-keyword").filter({ hasText: /^FROM$/ }).waitFor();
+  await renamedDiff.locator(".syntax-keyword").filter({ hasText: /^const$/ }).waitFor();
+  assert.match(await renamedDiff.textContent(), /old committed name/);
+  assert.match(await renamedDiff.textContent(), /new committed name/);
   await button(commitDiff, "Close").click();
   await page.evaluate(() => { window.isTauri = true; });
   await renamedCommitPath.dblclick();
   await page.waitForFunction(() => Boolean(window.gitDiffRequest));
   assert.deepEqual(await page.evaluate(() => window.gitDiffRequest.gitDiff), {
     kind: "commit", root: await branches.locator(".git-repository > span").textContent(),
-    path: "src/Api/Controllers/new.ts", previousPath: "old/renamed.ts",
+    path: "src/Api/Controllers/new.ts", previousPath: "old/Dockerfile",
     status: "R", merge: true, commit: "a".repeat(40), firstParent: "b".repeat(40),
   });
   await page.evaluate(() => { delete window.gitDiffRequest; delete window.isTauri; });
@@ -734,12 +744,60 @@ try {
   await branches.and(page.locator(".git-pane-right")).waitFor();
   await branches.getByRole("treeitem", { name: "origin/topic", exact: true }).click();
   await button(history, "File history").click();
+  const revisionPreview = page.getByRole("region", { name: "File revision preview", exact: true });
+  await history.getByRole("textbox", { name: "Path relative to the repository", exact: true }).fill("sample.ts");
+  await button(history, "Show history").click();
+  await history.getByRole("option", { name: /Edited TypeScript fixture/ }).waitFor();
+  const syntaxDiff = revisionPreview.getByLabel("File differences", { exact: true });
+  const themeToggle = (theme) => button(page, `Switch to favorite ${theme} scheme`);
+  for (const theme of ["light", "dark"]) {
+    const switchTheme = themeToggle(theme);
+    if (await switchTheme.isVisible()) await switchTheme.click();
+    await page.locator(`html[data-theme="${theme}"]`).waitFor();
+    await button(revisionPreview, "Options").click();
+    for (const layout of ["unified", "side-by-side"]) {
+      await revisionPreview.getByRole("combobox", { name: "Layout", exact: true }).selectOption(layout);
+      assert.equal(await syntaxDiff.getAttribute("data-layout"), layout);
+      const oldText = syntaxDiff.locator("mark .syntax-string").filter({ hasText: "old" });
+      const newText = syntaxDiff.locator("mark .syntax-string").filter({ hasText: "new" });
+      await oldText.waitFor();
+      await newText.waitFor();
+      await syntaxDiff.locator(".syntax-number").filter({ hasText: "23" }).first().waitFor();
+      const [syntaxColor, markerColor] = await newText.evaluate((token) => [
+        getComputedStyle(token).color, getComputedStyle(token.closest("mark")).backgroundColor,
+      ]);
+      assert.notEqual(syntaxColor, markerColor);
+      assert.notEqual(markerColor, "rgba(0, 0, 0, 0)");
+    }
+    await button(revisionPreview, "Options").click();
+  }
+  await themeToggle("light").click();
   await history.getByRole("textbox", { name: "Path relative to the repository", exact: true }).fill("note.txt");
   await button(history, "Show history").click();
-  const revisionPreview = page.getByRole("region", { name: "File revision preview", exact: true });
   const editedRevision = history.getByRole("option", { name: /Edited tracked note/ });
   const renamed = history.getByRole("option", { name: /Renamed tracked note/ });
   await editedRevision.waitFor();
+  const renameAuthor = "A long fixture author name for the historical rename commit";
+  await editedRevision.getByText("Fixture Author", { exact: true }).waitFor();
+  await renamed.getByText(renameAuthor, { exact: true }).waitFor();
+  const originalViewport = page.viewportSize();
+  for (const width of [800, 1640]) {
+    await page.setViewportSize({ ...originalViewport, width });
+    const heading = history.locator(".git-file-commit-header > *");
+    assert.deepEqual(await heading.allTextContents(), ["Commit message", "Author", "Commit ID"]);
+    const columns = (cells) => cells.evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().x));
+    assert.deepEqual(await columns(renamed.locator(":scope > *")), await columns(heading));
+  }
+  await page.setViewportSize({ ...originalViewport, width: 800 });
+  const authorTooltip = page.getByRole("tooltip").filter({ hasText: renameAuthor });
+  await renamed.hover();
+  await authorTooltip.waitFor();
+  await history.getByRole("textbox", { name: "Path relative to the repository" }).hover();
+  await editedRevision.focus();
+  await editedRevision.press("ArrowDown");
+  await authorTooltip.waitFor();
+  await editedRevision.focus();
+  await page.setViewportSize(originalViewport);
   await revisionPreview.getByText("Parent revision", { exact: true }).waitFor();
   await revisionPreview.getByLabel("File differences", { exact: true }).waitFor();
   await editedRevision.press("ArrowDown");
@@ -766,7 +824,9 @@ try {
   await revisionPreview.getByLabel("File differences", { exact: true }).waitFor();
   await button(revisionPreview, "Show parent comparison").click();
   await button(history, "Load more").click();
-  await history.getByRole("option", { name: /Added original note/ }).click();
+  const originalRevision = history.getByRole("option", { name: /Added original note/ });
+  await originalRevision.getByText("Prior author", { exact: true }).waitFor();
+  await originalRevision.click();
   await revisionPreview.getByText("Empty tree", { exact: true }).waitFor();
   await revisionPreview.getByText("File absent at this revision.", { exact: true }).waitFor();
   await button(history, "Show blame").click();
@@ -1300,12 +1360,30 @@ try {
   assert.equal(await gitTrigger.evaluate((button) => button === document.activeElement), true);
   await gitTrigger.press("ArrowRight");
   await menuItem(gitActions, "Show blame").click();
+  await page.waitForFunction(() => window.gitDiffRequest?.gitDiff.kind === "blame");
+  assert.equal(await page.evaluate(() => window.gitDiffRequest.gitDiff.path), "note.txt");
+  assert.equal(await blame.count(), 0);
+  await right.press("Shift+F10");
+  await gitTrigger.press("ArrowRight");
+  await menuItem(gitActions, "Compare with revision…").click();
+  await page.waitForFunction(() => window.gitDiffRequest?.gitDiff.kind === "compareRevision");
+  assert.equal(await page.evaluate(() => window.gitDiffRequest.gitDiff.path), "note.txt");
+  assert.equal(await fileComparison.count(), 0);
+  await page.evaluate(() => { delete window.gitDiffRequest; });
+  await right.press("Shift+F10");
+  await gitTrigger.press("ArrowRight");
+  await menuItem(gitActions, "Show blame").waitFor();
+  await page.evaluate(() => { window.isTauri = false; });
+  await menuItem(gitActions, "Show blame").click();
   await blame.getByText("note.txt", { exact: true }).waitFor();
   await button(blame, "Close").click();
   await page.waitForFunction(() => document.activeElement?.id === "right-files");
   assert.equal(await noteRow.getAttribute("data-current"), "true");
+  await page.evaluate(() => { window.isTauri = true; });
   await right.press("Shift+F10");
   await gitTrigger.press("ArrowRight");
+  await menuItem(gitActions, "Compare with revision…").waitFor();
+  await page.evaluate(() => { window.isTauri = false; });
   await menuItem(gitActions, "Compare with revision…").click();
   await fileComparison.getByRole("combobox", { name: "Comparison revision", exact: true }).selectOption("refs/heads/main");
   await button(fileComparison, "Compare").click();
@@ -1325,6 +1403,7 @@ try {
   await fileComparison.getByText("File absent at this revision.", { exact: true }).waitFor();
   await button(fileComparison, "Close").click();
   await page.waitForFunction(() => document.activeElement?.id === "right-files");
+  await page.evaluate(() => { window.isTauri = true; });
   await noteRow.click({ button: "right" });
   await gitTrigger.click();
   await menuItem(gitActions, "Show diff").click();

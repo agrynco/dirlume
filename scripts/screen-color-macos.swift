@@ -1,7 +1,8 @@
 import AppKit
 import CoreGraphics
 
-switch CommandLine.arguments.dropFirst().first {
+let action = CommandLine.arguments.dropFirst().first
+switch action {
 case "preflight":
     exit(CGPreflightPostEventAccess() ? 0 : 78)
 case "escape":
@@ -11,19 +12,21 @@ case "escape":
     down.post(tap: .cgSessionEventTap)
     Thread.sleep(forTimeInterval: 0.08)
     up.post(tap: .cgSessionEventTap)
-case "click":
+case "click", "click-session":
     let point = CGPoint(x: 85, y: 105)
     guard let source = CGEventSource(stateID: .combinedSessionState),
           let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left),
           let down = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left),
           let up = CGEvent(mouseEventSource: source, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left) else { exit(1) }
-    // Place the real cursor over the swatch and deliver the click ahead of AppKit's sampler tap.
+    let tap: CGEventTapLocation = action == "click-session" ? .cgSessionEventTap : .cghidEventTap
+    down.setIntegerValueField(.mouseEventClickState, value: 1)
+    up.setIntegerValueField(.mouseEventClickState, value: 1)
     _ = CGWarpMouseCursorPosition(point)
-    move.post(tap: .cghidEventTap)
+    move.post(tap: tap)
     Thread.sleep(forTimeInterval: 0.08)
-    down.post(tap: .cghidEventTap)
+    down.post(tap: tap)
     Thread.sleep(forTimeInterval: 0.08)
-    up.post(tap: .cghidEventTap)
+    up.post(tap: tap)
 default:
     guard let screen = NSScreen.screens.first else { exit(1) }
     let app = NSApplication.shared

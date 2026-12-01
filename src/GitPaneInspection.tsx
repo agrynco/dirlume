@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { api, type GitChangeGroup, type GitDetails, type GitFileContent, type GitFileHistoryPage, type GitPaneFileDiff, type GitPaneSource, type GitTextVersions, type NamedFile } from "./api";
+import { api, type GitChangeGroup, type GitDetails, type GitFileContent, type GitFileHistoryPage, type GitPaneFileDiff, type GitPaneSource, type GitTextVersions } from "./api";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import { DialogDisclosure } from "./DialogActions";
 import { GitFileVersions } from "./GitFileVersions";
-import { gitChangeLabel, type GitPaneAction } from "./gitPane";
+import { gitChangeLabel, gitComparisonFile, type GitPaneAction } from "./gitPane";
 import { t } from "./i18n";
 import { ReadOnlyFileComparison, type ComparisonShortcuts } from "./TextTools";
 import type { DiffResult } from "./compare.worker";
@@ -61,17 +61,12 @@ function ContentHeading({ label, path, content }: { label: string; path?: string
   </div>;
 }
 
-function comparisonFile(root: string, path: string): NamedFile {
-  const slash = path.lastIndexOf("/");
-  return { name: path.slice(slash + 1), place: { kind: "local", parent: null, path: slash < 0 ? root : root + "/" + path.slice(0, slash) } };
-}
-
 function Comparison({ versions, root, leftLabel, rightLabel, leftPath, rightPath, showPaths = true, shortcuts, toolbarExtra, gitDiff }: {
   versions: GitTextVersions; root: string; leftLabel: string; rightLabel: string; leftPath: string; rightPath: string;
   showPaths?: boolean; shortcuts: ComparisonShortcuts; toolbarExtra?: ReactNode; gitDiff?: { initial?: DiffResult };
 }) {
-  const leftFile = useMemo(() => comparisonFile(root, leftPath), [root, leftPath]);
-  const rightFile = useMemo(() => comparisonFile(root, rightPath), [root, rightPath]);
+  const leftFile = useMemo(() => gitComparisonFile(root, leftPath), [root, leftPath]);
+  const rightFile = useMemo(() => gitComparisonFile(root, rightPath), [root, rightPath]);
   const left = <ContentHeading label={leftLabel} path={showPaths ? leftPath : undefined} content={versions.left} />;
   const right = <ContentHeading label={rightLabel} path={showPaths ? rightPath : undefined} content={versions.right} />;
   const isText = (item: GitFileContent) => item.state === "available" || item.state === "missing";
@@ -85,8 +80,9 @@ function Comparison({ versions, root, leftLabel, rightLabel, leftPath, rightPath
     right={{ text: versions.right.state === "available" ? versions.right.text : "", heading: right, file: rightFile }} />;
 }
 
-export function GitPaneInspection({ target, shortcuts, onClose }: { shortcuts: ComparisonShortcuts } &
-  ({ target: GitPaneTarget; onClose: () => void } | { target: GitPaneDiffTarget; onClose?: undefined })) {
+export function GitPaneInspection({ target, shortcuts, onClose }: {
+  target: GitPaneTarget; shortcuts: ComparisonShortcuts; onClose?: () => void;
+}) {
   const { source, root, path, previousPath, action, head, group } = target;
   const standalone = !onClose;
   const [diffs, setDiffs] = useState<GitPaneFileDiff[]>();
@@ -143,15 +139,13 @@ export function GitPaneInspection({ target, shortcuts, onClose }: { shortcuts: C
     {diffs?.length === 0 && <p>{t("No changes for this file.")}</p>}
   </>;
   const unavailable = diff && !diff.versions && <p>{t("A text diff is unavailable for this conflict.")}</p>;
-  if (standalone) return <main className="git-diff-window" aria-label={t("Show diff")}
+  if (standalone && action === "diff") return <main className="git-diff-window" aria-label={t("Show diff")}
     data-font-zoom="compare" data-help-topic="gitView">
     {!diffComparison && <div className="comparison-toolbar">{toolbar}</div>}
     {diffStatus}
     {diffComparison || unavailable}
   </main>;
-  return <Dialog title={t(titles[action])} wide resizeKey="git-pane-inspection" helpTopic="gitView" fontZoom="compare" onClose={onClose}
-    footer={<Button onClick={onClose}>{t("Close")}</Button>}>
-    <div className="dialog-body git-pane-inspection">
+  const content = <div className="dialog-body git-pane-inspection">
       <p className="git-file-history-target"><strong>{path}</strong><small>{root}</small></p>
       {!head && action !== "diff" ? <p role="status">{t("This repository has no commits yet.")}</p> : <>
         {diffStatus}
@@ -170,12 +164,13 @@ export function GitPaneInspection({ target, shortcuts, onClose }: { shortcuts: C
             </select>
           </label>
           {history.nextOffset !== null && <Button disabled={pending} onClick={() => setOffset(history.nextOffset!)}>{t("Load more")}</Button>}
-          {comparison && <div className="git-working-comparison-result"><GitFileVersions root={root} shortcuts={shortcuts} readContent={readContent}
+          {comparison && <div className="git-working-comparison-result"><GitFileVersions root={root} shortcuts={shortcuts} readContent={readContent} source={source}
             left={{ revision: comparison.parent, path: comparison.change.previousPath ?? comparison.change.path,
               label: t(comparison.merge ? "First parent" : "Parent revision"), absent: comparison.change.status === "A" }}
             right={{ revision: comparison.hash, path: comparison.change.path, label: t("Selected revision"), absent: comparison.change.status === "D" }} showRevision /></div>}
         </> : <p>{t("No file history at this revision.")}</p>)}
       </>}
-    </div>
-  </Dialog>;
+    </div>;
+  return onClose ? <Dialog title={t(titles[action])} wide resizeKey="git-pane-inspection" helpTopic="gitView" fontZoom="compare" onClose={onClose}
+    footer={<Button onClick={onClose}>{t("Close")}</Button>}>{content}</Dialog> : content;
 }

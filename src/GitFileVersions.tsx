@@ -1,9 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { isTauri } from "@tauri-apps/api/core";
 import { Eye } from "lucide-react";
-import { api, type GitFileContent } from "./api";
+import { api, type GitFileContent, type GitPaneSource } from "./api";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import { GitActionButtons } from "./GitActions";
+import { openGitInspection } from "./gitInspection";
+import { gitComparisonFile } from "./gitPane";
 import { t } from "./i18n";
 import { ReadOnlyFileComparison, type ComparisonShortcuts } from "./TextTools";
 
@@ -41,23 +44,30 @@ function VersionHeading({ side }: { side: FileVersion }) {
   </div>;
 }
 
-export function GitFileVersions({ root, left, right, shortcuts, showRevision = false, readContent }: {
+export function GitFileVersions({ root, left, right, shortcuts, showRevision = false, readContent, source }: {
   root: string;
   left: GitFileSide;
   right: GitFileSide;
   shortcuts: ComparisonShortcuts;
   showRevision?: boolean;
   readContent?: (revision: string, path: string) => Promise<GitFileContent>;
+  source?: GitPaneSource;
 }) {
   const [versions, setVersions] = useState<{ left: FileVersion; right: FileVersion }>();
   const [error, setError] = useState(false);
   const [document, setDocument] = useState(false);
+  const [viewerError, setViewerError] = useState(false);
   const { revision: leftRevision, path: leftPath, label: leftLabel, absent: leftAbsent } = left;
   const { revision: rightRevision, path: rightPath, label: rightLabel, absent: rightAbsent, working: rightWorking } = right;
+  const leftVersionPath = versions?.left.path ?? leftPath;
+  const rightVersionPath = versions?.right.path ?? rightPath;
+  const leftFile = useMemo(() => gitComparisonFile(root, leftVersionPath), [root, leftVersionPath]);
+  const rightFile = useMemo(() => gitComparisonFile(root, rightVersionPath), [root, rightVersionPath]);
   useEffect(() => {
     let active = true;
     setVersions(undefined);
     setError(false);
+    setViewerError(false);
     const read = async (side: GitFileSide): Promise<FileVersion> => readContent && side.revision && !side.absent && !side.working
       ? { ...side, content: await readContent(side.revision, side.path) } : readVersion(root, side);
     void Promise.all([
@@ -71,13 +81,20 @@ export function GitFileVersions({ root, left, right, shortcuts, showRevision = f
   const canCompare = [versions.left, versions.right].every(comparable);
   const canShow = versions.right.content.state === "available";
   const bothPresent = versions.left.content.state === "available" && canShow;
+  function showRevisionText() {
+    if (!isTauri() || !right.revision) { setDocument(true); return; }
+    setViewerError(false);
+    void openGitInspection({ kind: "revision", root, path: right.path, revision: right.revision, source })
+      .catch(() => setViewerError(true));
+  }
   return <div className="git-file-versions">
     {showRevision && <div className="git-branch-actions">
-      <GitActionButtons actions={[{ label: "Show revision", icon: Eye, disabled: !canShow, run: () => setDocument(true) }]} />
+      <GitActionButtons actions={[{ label: "Show revision", icon: Eye, disabled: !canShow, run: showRevisionText }]} />
     </div>}
+    {viewerError && <p role="alert" className="git-file-feedback">{t("Could not open this Git viewer.")}</p>}
     {canCompare ? <ReadOnlyFileComparison {...shortcuts} markIdentical={bothPresent}
-      left={{ text: versions.left.content.state === "available" ? versions.left.content.text : "", heading: <VersionHeading side={versions.left} /> }}
-      right={{ text: versions.right.content.state === "available" ? versions.right.content.text : "", heading: <VersionHeading side={versions.right} /> }}
+      left={{ text: versions.left.content.state === "available" ? versions.left.content.text : "", heading: <VersionHeading side={versions.left} />, file: leftFile }}
+      right={{ text: versions.right.content.state === "available" ? versions.right.content.text : "", heading: <VersionHeading side={versions.right} />, file: rightFile }}
     /> : <div className="git-file-version-headings" role="group" aria-label={t("Compared file revisions")}>
       <VersionHeading side={versions.left} />
       <VersionHeading side={versions.right} />

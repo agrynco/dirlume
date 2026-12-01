@@ -894,6 +894,8 @@ export const api = {
     invoke<void>("open_tool_window", { title, size, comparison, initialPage }),
   openGitDiffWindow: (title: string, gitDiff: import("./GitPaneInspection").GitDiffTarget) =>
     invoke<void>("open_tool_window", { title, gitDiff }),
+  openGitInspectionWindow: (title: string, gitDiff: import("./gitInspection").GitInspectionTarget) =>
+    invoke<void>("open_tool_window", { title, gitDiff }),
   setAppearancePicker: (picking: boolean) => invoke<void>("set_appearance_picker", { picking }),
   pickScreenColor: () => invoke<string | null>("pick_screen_color"),
   installUpdate: (version: string, onProgress: Channel<UpdateProgress>) =>

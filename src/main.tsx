@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import App from "./App";
 import { ToolWindow } from "./ToolWindows";
 import type { GitDiffTarget } from "./GitPaneInspection";
+import type { GitInspectionTarget } from "./gitInspection";
 import { NativeAppearancePicker } from "./AppearancePicker";
 import { IncomingLanPairing } from "./LanPairing";
 import { api, type NamedFile, windowsClient } from "./api";
@@ -18,10 +19,17 @@ import "./styles.css";
 installDiagnosticListeners();
 trackControlKeys();
 installTooltips();
+document.addEventListener("click", (event) => {
+  const target = event.target;
+  if (event.detail === 0 || !(target instanceof Element) || target.closest("select, button, input, textarea, a[href], summary, [contenteditable]")) return;
+  const control = target.closest("label")?.control;
+  // Keep the label as the accessible name without forwarding its pointer clicks to the picker.
+  if (control instanceof HTMLSelectElement && !control.multiple && control.size <= 1) event.preventDefault();
+}, true);
 const label = isTauri() ? getCurrentWindow().label : "main";
 const tool = window as Window & {
   __dirlumeComparison?: { left: NamedFile; right: NamedFile };
-  __dirlumeGitDiff?: GitDiffTarget;
+  __dirlumeGitDiff?: GitDiffTarget | GitInspectionTarget;
   __dirlumeOptionsPage?: string;
 };
 const comparison = tool.__dirlumeComparison;

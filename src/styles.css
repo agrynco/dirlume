@@ -1285,11 +1285,17 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .git-file-history .git-branch-actions { padding-inline: 0; }
 .git-file-history-target { display: grid; gap: 3px; margin: 3px 0 0; overflow-wrap: anywhere; }
 .git-file-history-target > span { color: var(--panel-muted); }
-.git-file-commits button {
-  display: flex; justify-content: space-between; width: 100%; border-radius: 0; text-align: start;
-  border-block-end: 1px solid var(--line);
+.git-file-commit-columns {
+  display: grid; grid-template-columns: minmax(0, 1fr) min(28%, 14rem) min(24%, 8rem);
+  align-items: center; gap: 8px; padding-inline: 7px; text-align: start;
 }
-.git-file-commits button strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.git-file-commit-columns > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git-file-commit-columns > :last-child { text-align: end; }
+.git-file-commit-header {
+  position: sticky; inset-block-start: 0; z-index: 1; padding-block: 5px; border: 1px solid transparent;
+  border-block-end-color: var(--line); background: var(--panel-bg); color: var(--panel-muted);
+}
+.git-file-commits button { width: 100%; border-radius: 0; border-block-end: 1px solid var(--line); }
 .git-file-commits button[aria-selected="true"] { background: var(--panel-selection); color: var(--panel-selected-ink); }
 .git-file-commits button:focus-visible { outline-offset: -2px; }
 .git-file-versions { display: flex; flex-direction: column; flex: 1; min-height: 0; }
@@ -1315,6 +1321,11 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .git-diff-window .comparison-toolbar { flex: none; gap: 6px; padding: 6px 10px; border-block-end: 1px solid var(--line); }
 .git-diff-window .comparison-toolbar > select { width: fit-content; max-width: min(100%, 17rem); }
 .git-diff-window > .git-working-comparison-result { flex: 1; border: 0; }
+.git-inspection-window { display: flex; flex-direction: column; height: 100%; min-width: 0; overflow: hidden; }
+.git-inspection-window > .git-pane-inspection { flex: 1; overflow: auto; }
+.git-inspection-window > .git-working-comparison-result { flex: 1; }
+.git-inspection-window > .git-file-version-heading { flex: none; border-block-end: 1px solid var(--line); }
+.git-revision-text { background: var(--document-bg); color: var(--document-ink); font-size: var(--font-zoom-viewer, var(--document-size)); }
 .git-diff-status { overflow-wrap: anywhere; }
 .git-diff-paths { margin-inline-start: auto; }
 .git-diff-paths .dialog-disclosure-panel:not([hidden]) { width: min(26rem, calc(100vw - 20px)); max-width: none; }
@@ -1855,6 +1866,16 @@ kbd { background: var(--raised); border-radius: 3px; color: var(--muted); paddin
 .folder-shortcut-picker { display: flex; flex: 1; flex-direction: column; min-height: 0; gap: var(--dialog-control-gap); }
 .folder-shortcut-picker > :not(.folder-shortcut-list) { flex: none; }
 .folder-shortcut-picker > .dialog-action-strip { flex-wrap: wrap; }
+.folder-shortcut-picker-heading { position: relative; }
+.folder-shortcut-search {
+  position: absolute; z-index: 1; inset-inline-end: 0; inset-block-start: 50%; translate: 0 -50%;
+  width: min(24rem, 65%); color: var(--dialog-muted);
+}
+.folder-shortcut-search > svg {
+  position: absolute; inset-inline-start: 8px; inset-block-start: 50%; translate: 0 -50%; pointer-events: none;
+}
+.folder-shortcut-search > input { width: 100%; padding-inline-start: 30px; }
+.folder-shortcut-search-empty { padding: 4px 8px; margin: 0; color: var(--dialog-muted); }
 .folder-shortcut-list {
   flex: 1;
   min-height: 3em;
