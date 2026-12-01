@@ -1866,6 +1866,16 @@ kbd { background: var(--raised); border-radius: 3px; color: var(--muted); paddin
 .folder-shortcut-picker { display: flex; flex: 1; flex-direction: column; min-height: 0; gap: var(--dialog-control-gap); }
 .folder-shortcut-picker > :not(.folder-shortcut-list) { flex: none; }
 .folder-shortcut-picker > .dialog-action-strip { flex-wrap: wrap; }
+.folder-shortcut-picker-heading { position: relative; }
+.folder-shortcut-search {
+  position: absolute; z-index: 1; inset-inline-end: 0; inset-block-start: 50%; translate: 0 -50%;
+  width: min(24rem, 65%); color: var(--dialog-muted);
+}
+.folder-shortcut-search > svg {
+  position: absolute; inset-inline-start: 8px; inset-block-start: 50%; translate: 0 -50%; pointer-events: none;
+}
+.folder-shortcut-search > input { width: 100%; padding-inline-start: 30px; }
+.folder-shortcut-search-empty { padding: 4px 8px; margin: 0; color: var(--dialog-muted); }
 .folder-shortcut-list {
   flex: 1;
   min-height: 3em;

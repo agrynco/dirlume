@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
-import { ArrowDown, ArrowUp, Pencil, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { Button } from "./Button";
 import { retiredKSwitcherLan } from "./api";
 import { Dialog } from "./Dialog";
@@ -117,10 +117,19 @@ function FolderShortcutEditor({ group, entry, onSubmit, onClose }: {
 function FolderShortcutPicker({ screen, shortcuts, currentFolder, bindings, onScreen, onSave, onOpen, onClose }: Props & { screen: Picker }) {
   const { group } = screen;
   const entries = shortcuts[group];
-  const selection = Math.max(0, Math.min(entries.length - 1, screen.selection));
   const list = useRef<HTMLDivElement>(null);
+  const search = useRef<HTMLInputElement>(null);
   const id = useId();
   const [error, setError] = useState("");
+  const [query, setQuery] = useState("");
+  const term = query.toLocaleLowerCase();
+  const rows = entries.map((entry, index) => {
+    const host = entry.remote?.name ?? entry.peer?.name;
+    return { entry, index, path: host ? `${host} · ${entry.path}` : entry.path };
+  }).filter(({ entry, path }) => entry.title.toLocaleLowerCase().includes(term) || path.toLocaleLowerCase().includes(term));
+  const position = Math.max(0, rows.findIndex(({ index }) => index === screen.selection));
+  const selected = rows[position];
+  const searching = query.length > 0;
   const select = (index: number) => { setError(""); onScreen({ ...screen, selection: index }); };
 
   function open(entry: FolderShortcut) {
@@ -129,8 +138,17 @@ function FolderShortcutPicker({ screen, shortcuts, currentFolder, bindings, onSc
   }
 
   useLayoutEffect(() => {
-    document.getElementById(`${id}-${selection}`)?.scrollIntoView({ block: "nearest" });
-  }, [id, selection]);
+    if (selected) document.getElementById(`${id}-${selected.index}`)?.scrollIntoView({ block: "nearest" });
+  }, [id, query, selected?.index]);
+
+  useLayoutEffect(() => {
+    if (searching) search.current?.focus({ preventScroll: true });
+  }, [searching]);
+
+  function clearSearch() {
+    setQuery("");
+    list.current?.focus({ preventScroll: true });
+  }
 
   function save(updated: FolderShortcut[], next: number) {
     try {
@@ -147,58 +165,82 @@ function FolderShortcutPicker({ screen, shortcuts, currentFolder, bindings, onSc
   }
 
   function move(offset: number) {
-    const index = selection + offset;
-    if (index < 0 || index >= entries.length) return;
+    const neighbor = rows[position + offset];
+    if (!selected || !neighbor) return;
     const updated = entries.slice();
-    [updated[selection], updated[index]] = [updated[index], updated[selection]];
-    save(updated, index);
+    updated[selected.index] = neighbor.entry;
+    updated[neighbor.index] = selected.entry;
+    save(updated, neighbor.index);
   }
 
   const actions = [
     { command: "pickerAddFolder", label: "Add", icon: Plus, disabled: !currentFolder, run: () => {
       if (currentFolder) onScreen({ kind: "edit", group, entry: currentFolder, returnTo: screen });
     } },
-    { command: "pickerEditFolder", label: "Edit", icon: Pencil, disabled: !entries[selection] || !!entries[selection].peer, run: () => {
-      onScreen({ kind: "edit", group, entry: entries[selection], index: selection, returnTo: screen });
+    { command: "pickerEditFolder", label: "Edit", icon: Pencil, disabled: !selected || !!selected.entry.peer, run: () => {
+      if (selected) onScreen({ kind: "edit", group, entry: selected.entry, index: selected.index, returnTo: screen });
     } },
-    { command: "pickerRemoveFolder", label: "Remove", icon: Trash2, disabled: !entries[selection], run: () => {
-      const updated = entries.filter((_, index) => index !== selection);
-      save(updated, Math.max(0, Math.min(selection, updated.length - 1)));
+    { command: "pickerRemoveFolder", label: "Remove", icon: Trash2, disabled: !selected, run: () => {
+      if (!selected) return;
+      const updated = entries.filter((_, index) => index !== selected.index);
+      const next = rows[position + 1]?.index ?? rows[position - 1]?.index ?? selected.index;
+      save(updated, Math.min(next > selected.index ? next - 1 : next, updated.length - 1));
     } },
-    { command: "pickerFolderUp", label: "Move up", icon: ArrowUp, disabled: selection === 0, run: () => move(-1) },
-    { command: "pickerFolderDown", label: "Move down", icon: ArrowDown, disabled: selection >= entries.length - 1, run: () => move(1) },
+    { command: "pickerFolderUp", label: "Move up", icon: ArrowUp, disabled: !rows[position - 1], run: () => move(-1) },
+    { command: "pickerFolderDown", label: "Move down", icon: ArrowDown, disabled: !rows[position + 1], run: () => move(1) },
   ] as const;
 
   function navigate(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.nativeEvent.isComposing) return;
+    const fromSearch = event.target === search.current;
+    const fromList = event.target === list.current;
+    if (searching && event.key === "Escape") {
+      event.preventDefault();
+      clearSearch();
+      return;
+    }
     const shortcut = eventShortcut(event);
-    const action = actions.find(({ command }) => bindingMatches(bindings[command], shortcut));
+    const action = !fromSearch && actions.find(({ command }) => bindingMatches(bindings[command], shortcut));
     if (action) {
       event.preventDefault();
       if (!action.disabled && !event.repeat) action.run();
-    } else if (event.target !== list.current) return;
+    } else if (!fromList && !fromSearch) return;
     else if (shortcut === "Enter") {
       event.preventDefault();
-      if (entries[selection]) open(entries[selection]);
-    } else if (["ArrowUp", "ArrowDown", "Home", "End"].includes(shortcut)) {
+      if (selected) open(selected.entry);
+    } else if (shortcut === "ArrowUp" || shortcut === "ArrowDown" || fromList && (shortcut === "Home" || shortcut === "End")) {
       event.preventDefault();
-      if (shortcut === "Home") select(0);
-      else if (shortcut === "End") select(entries.length - 1);
-      else select(Math.max(0, Math.min(entries.length - 1, selection + (shortcut === "ArrowDown" ? 1 : -1))));
+      const next = shortcut === "Home" ? 0 : shortcut === "End" ? rows.length - 1 :
+        Math.max(0, Math.min(rows.length - 1, position + (shortcut === "ArrowDown" ? 1 : -1)));
+      if (rows[next]) select(rows[next].index);
+    } else if (fromList && entries.length && !event.ctrlKey && !event.metaKey && !event.altKey && /^[\p{L}\p{N}]$/u.test(event.key)) {
+      event.preventDefault();
+      setQuery(query + event.key);
+      search.current?.focus({ preventScroll: true });
     }
   }
 
   return <Dialog title={t("Folder shortcuts")} onClose={onClose} dismissOnOutside resizeKey="folder-shortcut-group">
     <div className="dialog-body folder-shortcut-picker" onKeyDown={navigate}>
-      <strong>{t("Group {0}", group)}</strong>
+      <div className="folder-shortcut-picker-heading">
+        <strong>{t("Group {0}", group)}</strong>
+        {searching && <div className="folder-shortcut-search">
+          <Search size={15} aria-hidden="true" />
+          <input ref={search} type="search" value={query} placeholder={t("Search shortcuts")} aria-label={t("Search shortcuts")}
+            aria-controls={id} spellCheck={false} autoComplete="off" onChange={(event) => {
+              if (event.target.value) { setError(""); setQuery(event.target.value); }
+              else clearSearch();
+            }} />
+        </div>}
+      </div>
       <div ref={list} className="folder-shortcut-list" role="listbox" tabIndex={0} data-initial-focus
-        aria-label={t("Folder shortcuts in group {0}", group)} aria-activedescendant={entries.length ? `${id}-${selection}` : undefined}>
-        {entries.map((entry, index) => {
-          const host = entry.remote?.name ?? entry.peer?.name;
-          const path = host ? host + " · " + entry.path : entry.path;
+        id={id} aria-label={t("Folder shortcuts in group {0}", group)} aria-activedescendant={selected ? `${id}-${selected.index}` : undefined}>
+        {searching && !rows.length && <p role="status" className="folder-shortcut-search-empty">{t("No matching shortcuts.")}</p>}
+        {rows.map(({ entry, index, path }, visibleIndex) => {
           const key = folderShortcutKey(entry);
           return <div key={key} id={`${id}-${index}`} role="option"
-            className="folder-shortcut-row" aria-selected={index === selection} data-tooltip={path}
-            data-alternate-row={index % 2 ? true : undefined}
+            className="folder-shortcut-row" aria-selected={index === selected?.index} data-tooltip={path}
+            data-alternate-row={visibleIndex % 2 ? true : undefined}
             onClick={() => { select(index); list.current?.focus({ preventScroll: true }); }}
             onDoubleClick={() => open(entry)}>
             <span>{entry.title || path}</span>

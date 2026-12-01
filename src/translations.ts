@@ -904,6 +904,8 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Folder shortcuts in group {0}": ["Закладки папок у групі {0}", "Закладки папок в группе {0}"],
   "No folder shortcuts saved.": ["Збережених закладок папок немає.", "Сохранённых закладок папок нет."],
   "No folder shortcuts in group {0}.": ["У групі {0} немає закладок папок.", "В группе {0} нет закладок папок."],
+  "Search shortcuts": ["Пошук закладок", "Поиск закладок"],
+  "No matching shortcuts.": ["Закладок за цим запитом немає.", "Закладки по этому запросу не найдены."],
   "Folder shortcut saved in group {0}.": ["Закладку папки збережено в групі {0}.", "Закладка папки сохранена в группе {0}."],
   "This folder is already assigned to this group.": ["Ця папка вже є в цій групі.", "Эта папка уже есть в этой группе."],
   "Could not save folder shortcuts.": ["Не вдалося зберегти закладки папок.", "Не удалось сохранить закладки папок."],
