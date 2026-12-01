@@ -1,10 +1,11 @@
 import { Button } from "./Button";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauri } from "@tauri-apps/api/core";
 import { ChevronDown, ChevronRight, Crosshair, Pencil, Plus, RotateCcw, Search, Trash2, X } from "lucide-react";
 import { Dialog } from "./Dialog";
 import { WindowControls } from "./WindowControls";
+import { clampSplit, SplitDivider } from "./SplitDivider";
 import { DialogDisclosure, DialogIconButton } from "./DialogActions";
 import { AppearanceSettings, OptionalNumberInput, ViewFontSettings, type AppearanceSection } from "./AppearanceSettings";
 import { HistoryField } from "./HistoryField";
@@ -41,6 +42,8 @@ type OptionsLocation = { page: Page; query: string; expanded: boolean; scrollTop
 type ShortcutCapture = { command: Command; replacing?: string };
 type ShortcutSchemeDialog = { kind: "new" | "rename"; name: string } | { kind: "delete" };
 const optionsLocationKey = "dirlume.options-location";
+const sidebarWidthKey = "dirlume.options-sidebar-width";
+const sidebarGutter = 6;
 const profileShortcutOption = ":profile";
 const featurePages = Object.keys(featureOptions) as FeaturePage[];
 const isGitPage = (page: Page) => page === "gitColors" || page === "gitShortcuts";
@@ -76,6 +79,13 @@ function readOptionsLocation(): OptionsLocation {
   } catch { return defaults; }
 }
 
+function readSidebarWidth() {
+  try {
+    const width = Number(localStorage.getItem(sidebarWidthKey));
+    if (Number.isFinite(width) && width > 0) return width;
+  } catch { /* Use the default width. */ }
+}
+
 export function Settings({ preferences: saved, onChange: applyPreferences, onClose, onPick, initialPage, standalone = false }: {
   preferences: Preferences;
   onChange: (value: Preferences) => Promise<Preferences>;
@@ -93,6 +103,16 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
   const [expanded, setExpanded] = useState(initialLocation.expanded);
   const [modesExpanded, setModesExpanded] = useState(isPanelMode(initialLocation.page));
   const [gitExpanded, setGitExpanded] = useState(isGitPage(initialLocation.page));
+  const sidebarId = useId();
+  const layout = useRef<HTMLDivElement>(null);
+  const [layoutWidth, setLayoutWidth] = useState(0);
+  const [preferredSidebarWidth, setPreferredSidebarWidth] = useState(readSidebarWidth);
+  const availableWidth = Math.max(1, layoutWidth - sidebarGutter);
+  const maxSidebarWidth = Math.min(availableWidth * .48, availableWidth - Math.min(320, availableWidth * .58));
+  const minSidebarWidth = Math.min(176, maxSidebarWidth);
+  const defaultSidebarWidth = clampSplit(availableWidth * .28, minSidebarWidth, Math.min(280, maxSidebarWidth));
+  const sidebarWidth = clampSplit(preferredSidebarWidth ?? defaultSidebarWidth, minSidebarWidth, maxSidebarWidth);
+  const percentage = (width: number) => width / availableWidth * 100;
   const pageBody = useRef<HTMLDivElement>(null);
   const schemeSelect = useRef<HTMLSelectElement>(null);
   const [preferences, onChange] = useState(saved);
@@ -121,6 +141,15 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
   const [saving, setSaving] = useState(false);
   const [schemeNaming, setSchemeNaming] = useState<{ id: string; closeAfter: boolean } | null>(null);
   const [buildVersion, setBuildVersion] = useState("");
+  useLayoutEffect(() => {
+    const element = layout.current;
+    if (!element) return;
+    const measure = () => setLayoutWidth(element.getBoundingClientRect().width);
+    const observer = new ResizeObserver(measure);
+    measure();
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
   const { shortcutSchemes, activeShortcutScheme, profileBindings } = preferences;
   const activeScheme = profileBindings ? undefined : shortcutSchemes.find(({ id }) => id === activeShortcutScheme);
   const shortcuts = shortcutBindings(preferences);
@@ -289,6 +318,14 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
     try { localStorage.setItem(optionsLocationKey, JSON.stringify(location)); } catch { /* Options can still close. */ }
   }
 
+  function resizeSidebar(width?: number) {
+    setPreferredSidebarWidth(width);
+    try {
+      if (width === undefined) localStorage.removeItem(sidebarWidthKey);
+      else localStorage.setItem(sidebarWidthKey, String(width));
+    } catch { /* Keep the current width. */ }
+  }
+
   const saveLocationRef = useRef(saveLocation);
   saveLocationRef.current = saveLocation;
   useEffect(() => {
@@ -394,8 +431,11 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
       <Button type="button" disabled={saving || !hasChanges || invalidModes.length > 0 || invalidSettings} onClick={() => void apply(false)}>{t("Apply")}</Button>
       <Button type="button" className="primary" disabled={saving || invalidModes.length > 0 || invalidSettings} onClick={() => void apply(true)}>{t("Done")}</Button>
     </>}>
-      <div className="settings-layout" inert={saving}>
-        <aside className="settings-sidebar">
+      <div className="settings-layout" ref={layout} inert={saving} style={{
+        "--options-sidebar-width": layoutWidth ? `${sidebarWidth}px` : undefined,
+        "--options-sidebar-gutter": `${sidebarGutter}px`,
+      } as CSSProperties}>
+        <aside className="settings-sidebar" id={sidebarId}>
           <div className="settings-search-actions">
           <label className="settings-search"><Search aria-hidden="true" />
             <HistoryField historyKey="settings-search" type="search" aria-label={t("Search settings")} placeholder={t("Search settings")} value={query}
@@ -493,6 +533,9 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
               !showShortcuts && !showGitShortcuts && !showGitColors && <p role="status">{t("No settings match.")}</p>}
           </nav>
         </aside>
+        <SplitDivider label={t("Options sidebar divider")} className="settings-divider" controls={sidebarId} helpTopic="general"
+          value={percentage(sidebarWidth)} min={percentage(minSidebarWidth)} max={percentage(maxSidebarWidth)}
+          onResize={(value) => resizeSidebar(Math.round(value / 100 * availableWidth))} onReset={() => resizeSidebar()} />
         <div className="settings-main">
           <header className="settings-page-heading">
             {(isAppearance || selection) && <><span>{t("Appearance")}</span><ChevronRight aria-hidden="true" /></>}

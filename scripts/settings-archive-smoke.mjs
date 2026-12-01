@@ -434,6 +434,81 @@ try {
   await page.keyboard.press("Escape");
   assert.deepEqual(await readPreferences(), afterDeletion);
   console.log("Verified settings archive round trips and independent color scheme management, deletion protection, and favorite fallback.");
+
+  const large = { id: "large-options", name: "Large Options", base: "light", colors: {}, fonts: { options: { size: 24 } } };
+  await page.evaluate((scheme) => {
+    const key = "dirlume.preferences.v1";
+    const data = JSON.parse(localStorage.getItem(key));
+    localStorage.setItem(key, JSON.stringify({ ...data, schemes: [...data.schemes, scheme] }));
+  }, large);
+  await page.setViewportSize({ width: 1100, height: 770 });
+  await page.reload();
+  await openOptions();
+  const divider = options.getByRole("separator", { name: "Options sidebar divider", exact: true });
+  const sidebar = options.locator(".settings-sidebar");
+  const sidebarWidth = () => sidebar.evaluate((element) => element.getBoundingClientRect().width);
+  const settingsSearch = options.getByRole("searchbox", { name: "Search settings" });
+  const initialWidth = await sidebarWidth();
+  assert.ok(initialWidth > 235);
+  const grip = await divider.boundingBox();
+  const tree = await sidebar.boundingBox();
+  assert.equal(grip.x, tree.x + tree.width);
+  assert.equal(grip.y, tree.y);
+  assert.equal(grip.height, tree.height);
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + grip.width / 2 + 65, grip.y + grip.height / 2, { steps: 4 });
+  await page.mouse.up();
+  const draggedWidth = await sidebarWidth();
+  assert.ok(draggedWidth > initialWidth + 50);
+  await divider.press("ArrowLeft");
+  assert.ok(await sidebarWidth() < draggedWidth);
+  await divider.press("ArrowRight");
+  assert.ok(Math.abs(await sidebarWidth() - draggedWidth) <= 1);
+  assert.ok(await divider.evaluate((element) => element.matches(":focus-visible")));
+  await settingsSearch.fill("");
+  await button(options, "General").click();
+  const preferredWidth = await sidebarWidth();
+  await openManagement();
+  assert.equal(await sidebarWidth(), preferredWidth);
+
+  async function checkSchemeRow(active, inactive) {
+    const deleteButton = button(options, "Delete scheme");
+    for (const [id, disabled] of [[active, true], [inactive, false]]) {
+      await managed.selectOption(id);
+      assert.equal(await deleteButton.isDisabled(), disabled);
+      const [input, remove] = await Promise.all([name.boundingBox(), deleteButton.boundingBox()]);
+      assert.ok(Math.abs(input.y + input.height / 2 - remove.y - remove.height / 2) <= 1);
+      assert.ok(input.x + input.width <= remove.x);
+    }
+  }
+
+  await checkSchemeRow(local.id, large.id);
+  await scheme.selectOption(`custom:${large.id}`);
+  await button(options, "Apply").click();
+  assert.equal(await options.evaluate((element) => getComputedStyle(element).fontSize), "24px");
+  await checkSchemeRow(large.id, local.id);
+  await divider.press("Escape");
+  await openOptions();
+  assert.equal(await sidebarWidth(), preferredWidth);
+
+  await divider.press("Escape");
+  await page.setViewportSize({ width: 600, height: 540 });
+  await openOptions();
+  const constrainedWidth = await sidebarWidth();
+  assert.ok(constrainedWidth < preferredWidth && constrainedWidth >= 176);
+  assert.ok(await options.locator(".settings-main").evaluate((element) => element.clientWidth >= 310));
+  await settingsSearch.fill("Scheme to manage");
+  await settingsSearch.press("Enter");
+  await checkSchemeRow(large.id, local.id);
+
+  await page.setViewportSize({ width: 1100, height: 770 });
+  await page.reload();
+  await openOptions();
+  assert.equal(await sidebarWidth(), preferredWidth);
+  await divider.dblclick();
+  assert.equal(await sidebarWidth(), initialWidth);
+  console.log("Verified the Options sidebar drag, keyboard resize, bounds, persistence, reset, and scheme control alignment.");
 } finally {
   await browser.close();
 }
