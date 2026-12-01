@@ -92,6 +92,7 @@ export const commands = {
   lockingProcesses: { label: "Find locking processes", key: "" },
   processContextMenu: { label: "Open process context menu", key: "Shift+F10" },
   fileContextMenu: { label: "Open file context menu", key: "Shift+F10" },
+  documentTabMenu: { label: "Open document tab menu", key: "Shift+F10" },
   view: { label: "View text or measure folder", key: "F3" },
   quickView: { label: "Quick View", key: "Ctrl+Q" },
   quickViewPrevious: { label: "Quick View: Previous File", key: "Alt+PageUp" },
@@ -259,6 +260,7 @@ export function commandScope(command: Command) {
   if (command === "returnToFilePane") return "commandLine";
   if (command === "processContextMenu") return "processPane";
   if (command === "fileContextMenu") return "filePane";
+  if (command === "documentTabMenu") return "documentTabs";
   if (command === "gitContextMenu" || command === "gitChangesDiff") return "gitPane";
   if (command === "gitCloseDiff") return "gitDiffWindow";
   if (command.endsWith("Sources")) return "sources";

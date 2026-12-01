@@ -3,8 +3,9 @@ import { wheelShortcut } from "./preferences";
 import { sharedViewFonts, viewFonts, type ViewFont, type ViewFontSizes, type ZoomViewFont } from "./viewFonts";
 
 const pixelsPerStep = 60;
+const noOtherDocuments: readonly Document[] = [];
 
-export function useFontZoom(bindings: readonly string[], sizes: ViewFontSizes, onZoom: ZoomViewFont) {
+export function useFontZoom(bindings: readonly string[], sizes: ViewFontSizes, onZoom: ZoomViewFont, otherDocuments = noOtherDocuments) {
   const resize = useEffectEvent(onZoom);
   useLayoutEffect(() => {
     const style = document.documentElement.style;
@@ -36,11 +37,12 @@ export function useFontZoom(bindings: readonly string[], sizes: ViewFontSizes, o
       pending += event.deltaMode === WheelEvent.DOM_DELTA_PIXEL ? event.deltaY : direction * pixelsPerStep;
       if (Math.abs(pending) < pixelsPerStep) return;
       pending = 0;
-      const base = parseFloat(getComputedStyle(area).getPropertyValue(`--${viewFonts[view].group}-size`));
+      const base = parseFloat(area.ownerDocument.defaultView?.getComputedStyle(area).getPropertyValue(`--${viewFonts[view].group}-size`) ?? "");
       if (Number.isFinite(base)) resize(view, -direction, base);
     };
 
-    document.addEventListener("wheel", zoom, { capture: true, passive: false });
-    return () => document.removeEventListener("wheel", zoom, true);
-  }, [bindings]);
+    const targets = [document, ...otherDocuments];
+    for (const target of targets) target.addEventListener("wheel", zoom, { capture: true, passive: false });
+    return () => { for (const target of targets) target.removeEventListener("wheel", zoom, true); };
+  }, [bindings, otherDocuments]);
 }

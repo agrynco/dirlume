@@ -55,6 +55,8 @@ export const colorGroups = {
       "file-actions-bg": "File actions bar background",
       raised: "Raised surfaces",
       "document-header": "Document header",
+      "document-search-bg": "Document search toolbar background",
+      "editor-shortcuts-bg": "Editor shortcuts background",
       ink: "Window text",
       muted: "Secondary window text",
       line: "Borders",
@@ -511,6 +513,10 @@ function applyColors(root: HTMLElement, scheme?: Scheme | null) {
     const value = palette?.[color];
     const fallback = color === "markdown-search" ? "var(--on-accent)" : "HighlightText";
     root.style.setProperty(`--${color}-ink`, value ? contrastingText(value) : fallback);
+  }
+  for (const color of ["document-search-bg", "editor-shortcuts-bg"] as const) {
+    const value = palette?.[color];
+    root.style.setProperty(`--${color}-ink`, value ? contrastingText(value) : "var(--ink)");
   }
 }
 

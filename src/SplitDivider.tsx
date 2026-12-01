@@ -6,7 +6,7 @@ export function clampSplit(value: number, min = 20, max = 80) {
 }
 
 export function SplitDivider({ label, className, value, onResize, min = 20, max = 80, onReset,
-  controls, helpTopic = "workspace" }: {
+  controls, helpTopic = "workspace", orientation = "vertical" }: {
   label: string;
   className: string;
   value: number;
@@ -16,25 +16,33 @@ export function SplitDivider({ label, className, value, onResize, min = 20, max 
   onReset?: () => void;
   controls?: string;
   helpTopic?: HelpTopic;
+  orientation?: "vertical" | "horizontal";
 }) {
+  const across = orientation === "vertical";
   function drag(event: PointerEvent<HTMLDivElement>) {
     const grip = event.currentTarget;
     if (!grip.hasPointerCapture(event.pointerId)) return;
     const bounds = grip.parentElement?.getBoundingClientRect();
-    const gutter = grip.getBoundingClientRect().width;
-    if (bounds && bounds.width > gutter) onResize(clampSplit((event.clientX - bounds.left - gutter / 2) / (bounds.width - gutter) * 100, min, max));
+    if (!bounds) return;
+    const rect = grip.getBoundingClientRect();
+    const gutter = across ? rect.width : rect.height;
+    const extent = across ? bounds.width : bounds.height;
+    const point = across ? event.clientX - bounds.left : event.clientY - bounds.top;
+    if (extent > gutter) onResize(clampSplit((point - gutter / 2) / (extent - gutter) * 100, min, max));
   }
 
-  return <div className={className} role="separator" data-help-topic={helpTopic} aria-label={label} aria-orientation="vertical"
+  return <div className={className} role="separator" data-help-topic={helpTopic} aria-label={label} aria-orientation={orientation}
     aria-controls={controls} aria-valuemin={Math.round(min)} aria-valuemax={Math.round(max)} aria-valuenow={Math.round(value)} tabIndex={0}
     onDoubleClick={onReset ?? (() => onResize(clampSplit(50, min, max)))}
     onPointerDown={(event) => {
       if (event.button === 0) event.currentTarget.setPointerCapture(event.pointerId);
     }}
     onPointerMove={drag} onKeyDown={(event) => {
-      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+      const previous = across ? "ArrowLeft" : "ArrowUp";
+      const next = across ? "ArrowRight" : "ArrowDown";
+      if (event.key !== previous && event.key !== next) return;
       event.preventDefault();
       event.stopPropagation();
-      onResize(clampSplit(value + (event.key === "ArrowLeft" ? -1 : 1), min, max));
+      onResize(clampSplit(value + (event.key === previous ? -1 : 1), min, max));
     }} />;
 }

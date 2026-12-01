@@ -6,6 +6,7 @@ import { ResizeMarker, WindowResizeMarker } from "./ResizeGrip";
 import { useDialogAccessKeys } from "./DialogAccessKeys";
 import type { HelpTopic } from "./helpTopics";
 import appIcon from "../src-tauri/icons/128x128.png";
+import { useDocumentOwner } from "./documentOwner";
 
 type Dimensions = { width: number; height: number };
 const sizePrefix = "dirlume.dialog-size.";
@@ -69,6 +70,7 @@ export function Dialog({ title, children, footer, headingActions, windowControls
   helpTopic?: HelpTopic;
   contextHelp?: boolean;
 }) {
+  const document = useDocumentOwner();
   const ref = useRef<HTMLDialogElement>(null);
   const { handleAccessKey, accessKeyHints } = useDialogAccessKeys(ref, suspended);
   const heading = useId();
@@ -102,7 +104,7 @@ export function Dialog({ title, children, footer, headingActions, windowControls
         target?.focus({ preventScroll: true });
       });
     };
-  }, [contextHelp]);
+  }, [contextHelp, document]);
   useLayoutEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;

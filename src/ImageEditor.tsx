@@ -174,7 +174,7 @@ export function ImageEditor({ ref, directory, name, active, shortcuts, revision,
           {dirty && <span className="document-modified">{t("Unsaved changes")}</span>}
           {size && <><span>{t("{0} × {1} px", size.width, size.height)}</span><span role="status">{Math.round(view.scale * 100)}%</span></>}
         </div>
-        <Button className="icon-button" aria-label={t("Close document")} {...button("closeText")}><X /></Button>
+        <Button className="icon-button" data-close-document aria-label={t("Close document")} {...button("closeText")}><X /></Button>
       </header>
       <div className="text-toolbar image-editor-toolbar">
         <div className="image-controls" role="group" aria-label={t("Edit image")}>
@@ -230,6 +230,6 @@ export function ImageEditor({ ref, directory, name, active, shortcuts, revision,
         </form>}
         {saveError && <p className="dialog-error" role="alert">{errorText(saveError)}</p>}
       </div>
-    </Dialog>, document.body)}
+    </Dialog>, section.current?.ownerDocument.body ?? document.body)}
   </>;
 }

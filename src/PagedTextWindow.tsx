@@ -186,7 +186,7 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
     if (start === buffer.start) return false;
     const caret = selection();
     const top = replay ? undefined : visiblePosition(view, buffer);
-    const focus = view.hasFocus || document.activeElement === view.scrollDOM;
+    const focus = view.hasFocus || view.dom.ownerDocument.activeElement === view.scrollDOM;
     if (top && !compareTextPoints(caret.anchor, caret.head) &&
         (caret.head.page < start || caret.head.page >= start + bufferPages)) {
       caret.anchor = top.point;
@@ -201,7 +201,7 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
 
   function checkScroll(direction: number) {
     const scroll = editor.current?.scrollDOM;
-    if (!scroll || direction === 0 || viewport.current || searchOpen && document.activeElement === searchField.current) return;
+    if (!scroll || direction === 0 || viewport.current || searchOpen && scroll.ownerDocument.activeElement === searchField.current) return;
     const gap = direction < 0 ? scroll.scrollTop : scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop;
     if (gap <= scroll.clientHeight && scroll.clientHeight > 0) shiftWindow(direction);
   }
@@ -263,7 +263,7 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
     if (!busy && writable) onSwitchMode();
   }
 
-  const toolbar = <div className="text-toolbar">
+  const toolbar = <div className="text-toolbar document-search-toolbar">
     <Button type="button" onClick={switchMode} disabled={busy || !writable}>
       {t(editing ? "Open in Viewer" : "Open in Editor")}
     </Button>
@@ -375,12 +375,12 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
         </>}
         {(busy || dirty) && <span className="document-modified" role="status">{t(busy ? "Working…" : "Modified")}</span>}
       </div>
-      <Button type="button" className="icon-button" aria-label={t("Close document")} onClick={close} disabled={busy}>
+      <Button type="button" className="icon-button" data-close-document aria-label={t("Close document")} onClick={close} disabled={busy}>
         <X aria-hidden="true" />
       </Button>
     </header>
     {editing && toolbar}
-    {!hex && searchOpen && <form className="markdown-search" onSubmit={(event) => { event.preventDefault(); nextMatch(); }}>
+    {!hex && searchOpen && <form className="markdown-search document-search-toolbar" onSubmit={(event) => { event.preventDefault(); nextMatch(); }}>
       <input ref={searchField} type="search" aria-label={t("Search text")} value={query} maxLength={1024}
         onChange={(event) => { setQuery(event.target.value); setMissing(false); }} />
       <Button type="submit" className="icon-button" aria-label={t("Find next")} tooltip={t("Find next")} disabled={busy || !query}>

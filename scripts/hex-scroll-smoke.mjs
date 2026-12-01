@@ -129,6 +129,11 @@ async function browserSmoke() {
       await files.locator(`[data-tooltip="${name}"]`).click();
       await files.press("F3");
       await page.getByRole("region", { name, exact: true }).waitFor();
+      if (name === "fixture.png") {
+        await page.waitForFunction((name) =>
+          document.activeElement?.matches(".image-document:not([hidden])") &&
+          document.activeElement.getAttribute("aria-label") === name, name);
+      }
       await page.keyboard.press("F4");
     }
     await left.locator('[data-tooltip="417.txt"]').click();

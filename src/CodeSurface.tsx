@@ -9,6 +9,7 @@ import type { NamedFile } from "./api";
 import { detectLanguage, languageChoices } from "./syntaxCatalog";
 import { sourceFolding } from "./syntaxFolding";
 import { syntaxPalette } from "./syntaxPalette";
+import { documentEditors } from "./documentOwner";
 import { lineFingerprint, type LineBookmarkJump, type BookmarkResult } from "./fileBookmarks";
 import { bindingMatches, defaultTextTabWidth, eventShortcut, type Bindings } from "./preferences";
 
@@ -196,8 +197,14 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
     if (!editing) view.scrollDOM.tabIndex = 0;
     jumped.current = undefined;
     editor.current = view;
+    documentEditors.set(view.dom, view);
     latest.current.onEditorView?.(view);
-    return () => { latest.current.onEditorView?.(null); editor.current = null; view.destroy(); };
+    return () => {
+      documentEditors.delete(view.dom);
+      latest.current.onEditorView?.(null);
+      editor.current = null;
+      view.destroy();
+    };
   }, [editing, fileName, languageSlot, editSlot, labelSlot, bookmarkSlot, lineNumberSlot, searchSelectionSlot, whitespaceSlot, managed]);
 
   useEffect(() => {
@@ -285,7 +292,7 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
     const view = editor.current;
     if (!active || !view) return;
     if (editing) view.focus();
-    else if (document.activeElement === view.dom.closest(".text-window")) view.scrollDOM.focus({ preventScroll: true });
+    else if (view.dom.ownerDocument.activeElement === view.dom.closest(".text-window")) view.scrollDOM.focus({ preventScroll: true });
   }, [active, editing]);
 
   useEffect(() => {

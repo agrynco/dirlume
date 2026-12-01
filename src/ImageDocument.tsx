@@ -92,7 +92,7 @@ export function ImageDocument({ file, active, shortcuts, previous, next, revisio
           {!hex && <span role="status">{Math.round(view.scale * 100)}%</span>}
         </>}
       </div>
-      <Button className="icon-button" aria-label={t("Close document")} shortcut={key("closeText")} onClick={onClose}><X /></Button>
+      <Button className="icon-button" data-close-document aria-label={t("Close document")} shortcut={key("closeText")} onClick={onClose}><X /></Button>
     </header>
     {hex && <HexViewer file={file} revision={revision} controlsTarget={hexControls} />}
     {!hex && binary && <BinaryFilePreview file={file} revision={revision} />}
