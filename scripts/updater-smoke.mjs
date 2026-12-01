@@ -137,6 +137,7 @@ async function reportedVersion() {
   const inputs = new Set();
   let previousScreenInput;
   let nextScreenInput = 0;
+  let screenInputAttempts = 0;
   for (let attempt = 0; attempt < 180; attempt++) {
     try {
       const result = JSON.parse(await readFile(resultFile, "utf8"));
@@ -165,10 +166,14 @@ async function reportedVersion() {
       if (input !== previousScreenInput) {
         previousScreenInput = input;
         nextScreenInput = Date.now() + 600;
+        screenInputAttempts = 0;
       }
       // The WebView records the checkpoint before AppKit accepts input.
       if (input && Date.now() >= nextScreenInput) {
-        run(macInput, [input]);
+        // Hosted runners can accept injected mouse input at either event tap.
+        const action = input === "click" && screenInputAttempts % 2 === 1 ? "click-session" : input;
+        run(macInput, [action]);
+        screenInputAttempts++;
         nextScreenInput = Date.now() + 2000;
       }
     }
