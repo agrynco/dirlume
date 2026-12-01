@@ -401,6 +401,51 @@ try {
   console.log("Verified seven text surfaces, live local and SSH terminal themes, inherited colors, font fallback, independent zoom, system schemes, and restart.");
   await testDocumentHeaders(browser);
   console.log("Verified Classic blue document headers, controls, legacy scheme overrides, and appearance picking.");
+
+  const longName = "Night shift color scheme";
+  await page.evaluate((name) => {
+    const key = "dirlume.preferences.v1";
+    const value = JSON.parse(localStorage.getItem(key));
+    value.language = "uk";
+    value.schemes[0].name = name;
+    value.theme = "midnight";
+    value.activeScheme = null;
+    localStorage.setItem(key, JSON.stringify(value));
+  }, longName);
+  await page.setViewportSize({ width: 900, height: 770 });
+  await page.reload();
+  const label = page.locator(".topbar-scheme-label");
+  const tooltip = page.getByRole("tooltip");
+  const isTruncated = () => label.evaluate((element) =>
+    element.scrollWidth > element.clientWidth && getComputedStyle(element).textOverflow === "ellipsis");
+  for (const [option, name] of [["midnight", "Опівнічна синя"], ["custom:legacy", longName]]) {
+    await titlebar.selectOption(option);
+    assert.equal(await label.textContent(), name);
+    assert.equal(await titlebar.locator("option:checked").textContent(), name);
+    assert.equal(await isTruncated(), true);
+    await page.mouse.move(2, 2);
+    await titlebar.hover();
+    await tooltip.waitFor();
+    assert.equal(await tooltip.textContent(), name);
+  }
+  await page.setViewportSize({ width: 1600, height: 770 });
+  await page.waitForFunction(() => !document.querySelector(".topbar-scheme").hasAttribute("data-tooltip"));
+  assert.equal(await isTruncated(), false);
+  assert.equal(await label.textContent(), longName);
+  await titlebar.click();
+  await page.waitForFunction(() => document.querySelector(".topbar-scheme").matches(":open"));
+  await titlebar.locator('option[value="light"]').click();
+  assert.equal(await titlebar.inputValue(), "light");
+  await page.setViewportSize({ width: 900, height: 770 });
+  assert.equal(await isTruncated(), false);
+  await titlebar.focus();
+  await page.keyboard.press("Space");
+  await page.waitForFunction(() => document.querySelector(".topbar-scheme").matches(":open"));
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Enter");
+  assert.equal(await titlebar.inputValue(), "system");
+  assert.equal(await label.textContent(), await titlebar.locator("option:checked").textContent());
+  console.log("Verified localized and custom scheme labels, hover tooltips, resizing, and mouse and keyboard selection.");
 } finally {
   await browser.close();
 }

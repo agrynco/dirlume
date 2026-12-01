@@ -328,7 +328,20 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
   gap: 4px 10px; min-height: 38px; border-bottom: 1px solid var(--line); padding: 3px 16px; background: var(--titlebar-bg, var(--surface));
 }
 .topbar button { padding-block: 2px; }
-.topbar-scheme { width: clamp(105px, 13vw, 154px); padding-block: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.topbar-scheme-control { position: relative; width: clamp(105px, 15vw, 240px); min-width: 0; }
+.topbar-scheme { position: absolute; inset: 0; width: 100%; height: 100%; padding-block: 3px; appearance: none; color: transparent; }
+.topbar-scheme-label {
+  position: relative; display: block; border: 1px solid transparent; padding: 3px 25px 3px 9px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; pointer-events: none;
+}
+.topbar-scheme-chevron {
+  position: absolute; inset-inline-end: 7px; top: 50%; transform: translateY(-50%);
+  width: 14px; height: 14px; pointer-events: none;
+}
+@supports (appearance: base-select) and selector(select::picker(select)) {
+  .topbar-scheme::picker-icon { display: none; }
+  select.topbar-scheme::picker(select) { min-width: anchor-size(width); width: max-content; max-width: calc(100vw - 16px); }
+}
 .window-titlebar { grid-template-columns: auto minmax(0, 1fr) auto auto; padding-inline-end: 0; user-select: none; }
 .window-titlebar .brand > * { pointer-events: none; }
 .window-controls { display: flex; align-self: start; min-height: 31px; border-inline-start: 1px solid var(--line); }
@@ -2520,12 +2533,12 @@ button.color-swatch {
   .topbar .main-menu-group > button { padding-inline: 4px; }
   .topbar .top-actions { gap: 2px; }
   .window-titlebar .top-actions { margin-inline-end: 12px; }
-  .topbar-scheme { width: 104px; }
+  .topbar-scheme-control { width: 104px; }
 }
 @media (max-width: 950px) {
   .topbar .brand h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .topbar .main-menu-group > button { font-size: .9em; }
-  .topbar-scheme { width: 88px; }
+  .topbar-scheme-control { width: 88px; }
   .topbar .separator { margin-inline: 2px; }
   .window-controls button { width: 28px; padding-inline: 4px; }
 }
