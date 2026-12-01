@@ -26,6 +26,7 @@ import { googleDriveSignInRequired, retiredKSwitcherLan, smbLocation, uncParts, 
 import { isLanGroupPlace, isWritableServerPlace, supportsFileTree, type TreePlace, type WritableServerPlace } from "./api";
 import type { GitFileContext, GitFileLaunch } from "./api";
 import { GitCommitDiff, GitPaneInspection, gitDiffTitle, type GitCommitDiffTarget, type GitDiffTarget, type GitPaneTarget } from "./GitPaneInspection";
+import { openGitInspection, type GitInspectionTarget } from "./gitInspection";
 import { GitChangesPane } from "./GitChangesPane";
 import type { GitChangeFile, GitChangeFileCommand } from "./gitChangeFiles";
 import { gitPanePath, useGitPane, type GitPaneAction } from "./gitPane";
@@ -4005,6 +4006,10 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       .catch((error: unknown) => setStatus({ text: describeError(error), error: true }));
   }
 
+  function showGitInspection(target: GitInspectionTarget) {
+    void openGitInspection(target).catch((error: unknown) => setStatus({ text: describeError(error), error: true }));
+  }
+
   function keyDown(event: KeyboardEvent) {
     const native = event.nativeEvent;
     if ((event.target as HTMLElement).closest(".inline-rename")) return;
@@ -4488,6 +4493,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             compareShortcuts={{ previousShortcut: shortcuts.previousChange, nextShortcut: shortcuts.nextChange, swapShortcut: shortcuts.swap }}
             onOpen={openDocument} canEdit={(file) => imageType(file.name) ? canEditImage(file) : writableTextPlace(file.place)}
             onOpenDiff={(target) => openGitDiff(opposite(gitView.side), target)}
+            onOpenInspection={showGitInspection}
             onOpenWorktree={(path) => setGitView((current) => current && { ...current, path, file: undefined })}
             onTerminal={openGitTerminal}
             onRefresh={() => setGitRefresh((revision) => revision + 1)} onClose={closeGitView} />
@@ -4918,13 +4924,18 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             git.head ? { action, path: git.path, head: git.head } : undefined;
           if (file) {
             setFileMenu(null);
-            openGitView(side, git.root, file);
+            if (isTauri() && file.action === "blame") showGitInspection({ kind: "blame", root: git.root, path: file.path, revision: file.head });
+            else if (isTauri() && file.action === "compare") showGitInspection({ kind: "compareRevision", root: git.root, path: file.path,
+              initial: file.head, right: { revision: null, path: file.path, label: t("Working file"), working: true } });
+            else openGitView(side, git.root, file);
           }
         }
-        function inspectGitPane(action: GitPaneAction) {
+        function inspectGitPane(action: Exclude<GitPaneAction, "diff">) {
           if (!paneGit) return;
           setFileMenu(null);
-          setModal({ kind: "gitPane", side, target: { ...paneGit, action } });
+          const file = { ...paneGit, action };
+          if (isTauri()) showGitInspection({ kind: "paneRead", root: file.root, path: file.path, file });
+          else setModal({ kind: "gitPane", side, target: file });
         }
         function showGitFileDiff() {
           setFileMenu(null);

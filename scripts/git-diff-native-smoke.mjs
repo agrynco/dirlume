@@ -262,6 +262,70 @@ export async function testNativeGitDiffWindow(main, root, processId, navigate) {
   await rootCommit.getByText("Empty tree", { exact: true }).waitFor();
   await containsLine(rootCommit, "Committed line");
   await closeToolWindow(rootCommit, () => rootCommit.getByLabel("File differences", { exact: true }).press("Escape"));
-  await button(main.getByRole("region", { name: "Branches", exact: true }), "Close Git View").click();
+
+  await history.getByRole("button", { name: /^Historical target/ }).click();
+  const commitRow = history.locator(".git-changed-file button").filter({ hasText: file });
+  const rowMenu = (page) => page.getByRole("menu", { name: `Git actions for ${path}`, exact: true });
+  await commitRow.press("Shift+F10");
+  const contextDiff = await open(() => rowMenu(main).getByRole("menuitem", { name: "Show change", exact: true }).click(),
+    `Show diff · ${file} · ${commit.slice(0, 12)}`);
+  await containsLine(contextDiff, "Committed target line");
+  assert.equal(await main.getByRole("dialog", { name: "Change preview", exact: true }).count(), 0);
+
+  async function inspector(trigger, windowTitle) {
+    const [tool] = await Promise.all([main.context().waitForEvent("page", { timeout: 20000 }), trigger()]);
+    tool.setDefaultTimeout(8000);
+    await tool.locator("main.git-inspection-window").waitFor();
+    assert.equal(await tool.title(), windowTitle);
+    return tool;
+  }
+  await main.bringToFront();
+  await commitRow.press("Shift+F10");
+  const blameTitle = `Git blame · Text Viewer · ${file}`;
+  const blame = await inspector(() => rowMenu(main).getByRole("menuitem", { name: "Show blame", exact: true }).click(), blameTitle);
+  const attributed = blame.getByRole("button", { name: /^Show commit details for line 1:/ });
+  await attributed.waitFor();
+  await windowAction("resize", blameTitle);
+  await blame.waitForFunction(() => innerWidth < 700);
+  assert.equal(main.context().pages().length, 3);
+  await attributed.click();
+  const originatingRow = blame.locator(".git-changed-file button").filter({ hasText: file });
+  await originatingRow.press("Shift+F10");
+  const nested = await open(() => rowMenu(blame).getByRole("menuitem", { name: "Show change", exact: true }).click(),
+    `Show diff · ${file} · ${commit.slice(0, 12)}`);
+  await containsLine(nested, "Committed target line");
+  await closeToolWindow(nested, () => nested.getByLabel("File differences", { exact: true }).press("Escape"));
+  await blame.bringToFront();
+  await button(blame, "Back to line 1").press("Escape");
+  assert.equal(await attributed.evaluate((row) => document.activeElement === row), true);
+
+  await main.bringToFront();
+  await button(history, "File history").click();
+  await history.getByRole("textbox", { name: "Path relative to the repository", exact: true }).fill(path);
+  await button(history, "Show history").click();
+  const previewPane = main.getByRole("region", { name: "File revision preview", exact: true });
+  await previewPane.getByLabel("File differences", { exact: true }).waitFor();
+  assert.equal(contextDiff.isClosed(), false);
+  assert.equal(blame.isClosed(), false);
+  const snapshot = await inspector(() => button(previewPane, "Show revision").click(), `Show revision · ${file} · ${commit.slice(0, 12)}`);
+  const revisionText = snapshot.getByLabel("File revision text", { exact: true });
+  assert.match(await revisionText.textContent(), /Committed target line/);
+  await closeToolWindow(snapshot, () => revisionText.press("F10"));
+  await main.bringToFront();
+  const compare = await inspector(() => button(previewPane, "Compare with revision…").click(), `Compare with revision… · ${file}`);
+  await compare.getByRole("combobox", { name: "Comparison revision", exact: true }).selectOption("");
+  await compare.getByRole("textbox", { name: "Full commit ID", exact: true }).fill(parent);
+  await button(compare, "Compare").click();
+  await containsLine(compare, "Committed parent line");
+  await containsLine(compare, "Committed target line");
+  await closeToolWindow(compare, () => compare.getByLabel("File differences", { exact: true }).press("Escape"));
+  assert.equal(blame.isClosed(), false);
+  await closeToolWindow(blame, () => attributed.press("F10"));
+  assert.equal(contextDiff.isClosed(), false);
+  await closeToolWindow(contextDiff, () => contextDiff.getByLabel("File differences", { exact: true }).press("Escape"));
+  assert.equal(main.isClosed(), false);
+  await main.bringToFront();
+  await button(previewPane, "Close Git View").click();
   console.log("Verified independent historical diff windows, the recorded parent and commit, add/delete/rename, and the root baseline.");
+  console.log("Verified independent Git context diff, blame, revision text, and comparison windows with simultaneous use of the main window.");
 }

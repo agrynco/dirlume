@@ -188,6 +188,7 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Side-by-side revision diff": ["Зміни між ревізіями поруч", "Изменения между ревизиями рядом"],
   "Select a file revision to preview its changes.": ["Виберіть ревізію файлу, щоб переглянути її зміни.", "Выберите ревизию файла, чтобы просмотреть её изменения."],
   "Could not read the file history.": ["Не вдалося зчитати історію файлу.", "Не удалось прочитать историю файла."],
+  "Could not open this Git viewer.": ["Не вдалося відкрити це вікно перегляду Git.", "Не удалось открыть это окно просмотра Git."],
   "Could not read the file revision. Check that the revision is available locally.": ["Не вдалося зчитати ревізію файлу. Перевірте, чи вона доступна локально.", "Не удалось прочитать ревизию файла. Проверьте, доступна ли она локально."],
   "File absent at this revision.": ["Файл відсутній у цій ревізії.", "Файл отсутствует в этой ревизии."],
   "This revision contains binary data.": ["Ця ревізія містить двійкові дані.", "Эта ревизия содержит двоичные данные."],
