@@ -111,6 +111,7 @@
   --editor-size: var(--mono-size);
   --terminal-font: var(--mono);
   --terminal-size: var(--mono-size);
+  --terminal-empty-font: var(--ui-font);
   --hex-font: var(--viewer-font);
   --hex-size: var(--viewer-size);
   --markdown-inherited-font: var(--ui-font);
@@ -897,6 +898,7 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .file-git-status button { min-width: 0; min-height: 20px; padding: 0 3px; gap: 3px; font: inherit; }
 .file-git-status [data-git-group="staged"] { font-weight: 700; }
 .pane-empty { padding: 22px 10px; color: var(--muted); text-align: center; }
+.terminal-empty { color: var(--terminal-empty-ink, var(--terminal-ink)); font-family: var(--terminal-empty-font); }
 .pane-error { display: flex; align-items: center; gap: 6px; padding: 4px 8px 4px 10px; background: var(--danger-bg); color: var(--danger); }
 .pane-error > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .pane-error > button { flex: none; }

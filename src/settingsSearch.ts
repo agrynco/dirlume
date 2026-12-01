@@ -16,13 +16,14 @@ type SettingsMatch = { label: string; path: string[] };
 const setting = (label: string, ...aliases: string[]): Setting => ({ label, aliases });
 const settings = (labels: readonly string[]) => labels.map((label) => setting(label));
 
-function fontControls(label: string) {
-  return [setting("Font family", label, "Installed fonts"), setting("Size (px)", label, "Font size")];
+function fontControls(label: string, familyOnly = false) {
+  const family = setting("Font family", label, "Installed fonts");
+  return familyOnly ? [family] : [family, setting("Size (px)", label, "Font size")];
 }
 
 function surfaceControls(surfaces: readonly Surface[]) {
   return surfaces.flatMap((surface) => [
-    ...fontControls(fontGroups[surface].label),
+    ...fontControls(fontGroups[surface].label, surface === "terminal-empty"),
     ...colorKeysForSurface(surface).map((color) => setting(colorLabels[color], fontGroups[surface].label)),
   ]);
 }

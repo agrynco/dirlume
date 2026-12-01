@@ -2237,6 +2237,8 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Terminal text": ["Текст термінала", "Текст терминала"],
   "Terminal cursor": ["Курсор термінала", "Курсор терминала"],
   "Terminal selection": ["Виділення в терміналі", "Выделение в терминале"],
+  "Terminal empty state": ["Порожній стан термінала", "Пустое состояние терминала"],
+  "Empty-state text": ["Текст порожнього стану", "Текст пустого состояния"],
   "Command line input background": ["Тло поля командного рядка", "Фон поля командной строки"],
   "Command line text": ["Текст командного рядка", "Текст командной строки"],
   "Command line caret": ["Курсор командного рядка", "Курсор командной строки"],
