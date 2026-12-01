@@ -224,8 +224,11 @@ pub async fn updater_fixture_options_window(app: AppHandle) -> DesktopResult<()>
     let options = app
         .get_webview_window("options")
         .ok_or("Missing Options window")?;
-    if !options.is_decorated().map_err(message)? || !options.is_resizable().map_err(message)? {
-        return Err("Expected a decorated, resizable Options window.".to_owned());
+    if options.is_decorated().map_err(message)? != cfg!(target_os = "macos") {
+        return Err("Options uses the wrong title bar for this platform.".to_owned());
+    }
+    if !options.is_resizable().map_err(message)? {
+        return Err("Expected the Options window to be resizable.".to_owned());
     }
 
     let monitor = main
