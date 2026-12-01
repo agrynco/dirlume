@@ -2518,7 +2518,7 @@ try {
   await page.waitForFunction(() => document.querySelector("#right-path nav:not([data-connection-source])"));
   await navigate("right", dst);
   if (process.env.CI || process.env.DIRLUME_VERIFY_WINDOWS_ENVIRONMENT === "1") await testTerminalEnvironment(page);
-  await testCompareWorker(page, src, dst);
+  await testCompareWorker(page, temp);
   await testCompareLayouts(page, temp);
   await testCommandCompletion(page, temp, dockerCompletionFixture);
   page = await testNewFolder({ page, startDesktop, exitDesktop, root: temp });
