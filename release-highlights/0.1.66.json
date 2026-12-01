@@ -1,6 +1,7 @@
 {
   "version": "0.1.66",
   "highlights": [
-    "Browse staged, unstaged, and untracked changes in collapsible folder trees."
+    "Browse staged, unstaged, and untracked changes in collapsible folder trees.",
+    "See matching text highlighted in file-pane Quick search and its results table."
   ]
 }
