@@ -2105,10 +2105,11 @@ html:has(.appearance-picker) #dirlume-tooltip { display: none; }
 .appearance-settings { display: grid; gap: 12px; min-height: 0; }
 .appearance-header { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .appearance-header .appearance-button, .scheme-name-setting .appearance-button { min-height: 34px; border-color: var(--line); }
-.scheme-name-setting { display: grid; grid-template-columns: minmax(0, 220px) auto; gap: 5px 8px; align-items: center; justify-content: start; }
+.scheme-name-setting { display: grid; grid-template-columns: minmax(0, 440px) auto; gap: 5px 8px; align-items: center; justify-content: start; }
 .scheme-name-setting > label { grid-column: 1 / -1; overflow-wrap: anywhere; }
 .favorite-schemes { display: grid; gap: 8px; }
 .scheme-management { min-width: 0; }
+.scheme-management > .appearance-hint { margin: 0; }
 .scheme-management :is(select, input) { min-width: 0; max-width: 100%; }
 .appearance-hint { color: var(--muted); }
 .color-settings h4 { margin: 2px 0; }

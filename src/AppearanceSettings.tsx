@@ -77,6 +77,7 @@ export function AppearanceSettings({ section, preferences, onChange, fontGroup, 
 }) {
   const [managedId, setManagedId] = useState<string | null>(null);
   const schemeNameId = useId();
+  const manageSchemeHint = useId();
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const system = useSystemTheme();
   const [palette, setPalette] = useState<Palette>({});
@@ -229,10 +230,14 @@ export function AppearanceSettings({ section, preferences, onChange, fontGroup, 
         {managed && <fieldset className="view-font-group scheme-management">
           <legend><SettingSearchLabel label="Manage custom color schemes" /></legend>
           <label className="field"><SettingSearchLabel label="Scheme to manage" aliases={preferences.schemes.map(({ name }) => name)} />
-            <select aria-label={t("Scheme to manage")} value={managed.id} onChange={(event) => setManagedId(event.target.value)}>
+            <select aria-label={t("Scheme to manage")} aria-describedby={manageSchemeHint}
+              value={managed.id} onChange={(event) => setManagedId(event.target.value)}>
               {preferences.schemes.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
             </select>
           </label>
+          <p className="appearance-hint" id={manageSchemeHint}>
+            {t("Choose a scheme here to edit it. To activate a scheme, select it in Color scheme above, then choose Apply.")}
+          </p>
           <div className="scheme-name-setting">
             <label htmlFor={schemeNameId}><SettingSearchLabel label="Scheme name" /></label>
             <HistoryField id={schemeNameId} historyKey="appearance-scheme-name" type="text" value={managed.name}

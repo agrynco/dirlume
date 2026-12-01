@@ -1,0 +1,7 @@
+{
+  "version": "0.1.63",
+  "highlights": [
+    "Read and edit longer color scheme names in Options.",
+    "Options shows how to activate an imported color scheme separately from editing it."
+  ]
+}

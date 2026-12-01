@@ -225,10 +225,53 @@ try {
   assert.equal(await retired(darkFavorite).count(), 0);
   const importedScheme = scheme.getByRole("option", { name: standalone.name, exact: true });
   assert.equal(await importedScheme.getAttribute("value"), "custom:single");
+  const applyScheme = button(options, "Apply");
+  const schemePreview = options.locator(".preview-frame");
+  const managedScheme = options.getByRole("combobox", { name: "Scheme to manage", exact: true });
+  await scheme.selectOption("light");
+  if (await applyScheme.isEnabled()) await applyScheme.click();
+  await page.locator('html[data-theme="light"]').waitFor();
+  await managedScheme.selectOption(standalone.id);
+  assert.equal(await scheme.inputValue(), "light");
+  assert.equal(await schemePreview.getAttribute("data-theme"), "light");
+  assert.equal(await applyScheme.isDisabled(), true);
+  const cue = "Choose a scheme here to edit it. To activate a scheme, select it in Color scheme above, then choose Apply.";
+  await options.getByText(cue, { exact: true }).waitFor();
+  assert.equal(await managedScheme.evaluate((select) => document.getElementById(select.getAttribute("aria-describedby")).textContent.trim()), cue);
+
+  await scheme.selectOption("midnight");
+  assert.equal(await schemePreview.getAttribute("data-theme"), "midnight");
+  assert.ok(await applyScheme.isEnabled());
+  await scheme.selectOption("light");
+  assert.equal(await schemePreview.getAttribute("data-theme"), "light");
+  assert.ok(await applyScheme.isDisabled());
   await scheme.selectOption("custom:single");
-  await button(options, "Apply").click();
+  assert.equal(await schemePreview.getAttribute("data-theme"), "sunrise");
+  assert.equal(await page.locator("html").getAttribute("data-theme"), "light");
+  assert.ok(await applyScheme.isEnabled());
+  await applyScheme.click();
   await page.locator('html[data-theme="sunrise"]').waitFor();
   assert.equal((await readPreferences()).activeScheme, standalone.id);
+  assert.ok(await options.isVisible());
+  assert.ok(await applyScheme.isDisabled());
+  await button(options, "Done").click();
+  await page.reload();
+  await page.locator('html[data-theme="sunrise"]').waitFor();
+  assert.equal((await readPreferences()).activeScheme, standalone.id);
+  const schemeSwitcher = page.locator(".topbar-scheme");
+  await schemeSwitcher.selectOption("light");
+  await page.locator('html[data-theme="light"]').waitFor();
+  await schemeSwitcher.selectOption("custom:single");
+  await page.locator('html[data-theme="sunrise"]').waitFor();
+  await schemeSwitcher.selectOption("light");
+  await page.locator('html[data-theme="light"]').waitFor();
+  await openOptions();
+  assert.equal(await scheme.inputValue(), "light");
+  await scheme.selectOption("custom:single");
+  await applyScheme.click();
+  await page.locator('html[data-theme="sunrise"]').waitFor();
+  assert.equal(await schemeSwitcher.inputValue(), "custom:single");
+  console.log("Verified that imported and built-in palette previews, Apply, and the title-bar switcher share the active scheme.");
   const base = options.getByRole("combobox", { name: "Base theme", exact: true });
   await base.waitFor();
   assert.equal(await retired(base).count(), 0);
@@ -435,7 +478,7 @@ try {
   assert.deepEqual(await readPreferences(), afterDeletion);
   console.log("Verified settings archive round trips and independent color scheme management, deletion protection, and favorite fallback.");
 
-  const large = { id: "large-options", name: "Large Options", base: "light", colors: {}, fonts: { options: { size: 24 } } };
+  const large = { id: "large-options", name: "Light — Sage Contrast", base: "light", colors: {}, fonts: { options: { size: 24 } } };
   await page.evaluate((scheme) => {
     const key = "dirlume.preferences.v1";
     const data = JSON.parse(localStorage.getItem(key));
@@ -483,11 +526,26 @@ try {
     }
   }
 
+  async function checkWideSchemeName() {
+    await managed.selectOption(large.id);
+    assert.equal(await name.inputValue(), large.name);
+    assert.ok(await name.evaluate((input) => {
+      const style = getComputedStyle(input);
+      const canvas = document.createElement("canvas").getContext("2d");
+      canvas.font = style.font;
+      const contentWidth = input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      const rowWidth = input.parentElement.getBoundingClientRect().width;
+      return Math.abs(rowWidth - 440) <= 1 && canvas.measureText(input.value).width <= contentWidth;
+    }));
+  }
+
   await checkSchemeRow(local.id, large.id);
+  await checkWideSchemeName();
   await scheme.selectOption(`custom:${large.id}`);
   await button(options, "Apply").click();
   assert.equal(await options.evaluate((element) => getComputedStyle(element).fontSize), "24px");
   await checkSchemeRow(large.id, local.id);
+  await checkWideSchemeName();
   await divider.press("Escape");
   await openOptions();
   assert.equal(await sidebarWidth(), preferredWidth);
@@ -501,6 +559,19 @@ try {
   await settingsSearch.fill("Scheme to manage");
   await settingsSearch.press("Enter");
   await checkSchemeRow(large.id, local.id);
+  await managed.selectOption(large.id);
+  assert.ok(await name.evaluate((input) => {
+    const row = input.closest(".scheme-name-setting");
+    return input.clientWidth > 0 && input.clientWidth < 400 && row.scrollWidth <= row.clientWidth + 1;
+  }));
+  await name.fill("Saved scheme name fixture");
+  await name.press("Tab");
+  await name.fill(large.name);
+  await name.press("Tab");
+  const history = name.locator("..").getByRole("button", { name: "Show entry history", exact: true });
+  await history.click();
+  await options.getByRole("option", { name: "Saved scheme name fixture", exact: true }).click();
+  assert.equal(await name.inputValue(), "Saved scheme name fixture");
 
   await page.setViewportSize({ width: 1100, height: 770 });
   await page.reload();
