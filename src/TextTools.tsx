@@ -159,6 +159,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   const [preview, setPreview] = useState(!editing && (!bookmarkJump || "anchor" in bookmarkJump) && isMarkdownFile(file.name));
   const [htmlFormatting, setHtmlFormatting] = useState(true);
   const [hex, setHex] = useState(false);
+  const [hexControls, setHexControls] = useState<HTMLDivElement | null>(null);
   const [binary, setBinary] = useState(initialBinary);
   const firstBinary = useRef(initialBinary);
   const [alternateText, setAlternateText] = useState<{ encoding: string; bytes: number }>();
@@ -176,7 +177,6 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   const [missingAnchor, setMissingAnchor] = useState<number>();
   const [hasBookmarkSelection, setHasBookmarkSelection] = useState(false);
   const menuSelection = useRef<Range | null>(null);
-  const [hexSize, setHexSize] = useState<number>();
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [missingText, setMissingText] = useState(false);
@@ -221,8 +221,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
     return encoding.startsWith("utf16") ? text.length * 2 + 2 :
       new TextEncoder().encode(text).length + (encoding === "utf8_bom" ? 3 : 0);
   }, [document]);
-  const contentSize = binary?.length ?? alternateText?.bytes ?? byteSize;
-  const fileSize = hex ? hexSize ?? contentSize : contentSize;
+  const fileSize = binary?.length ?? alternateText?.bytes ?? byteSize;
   const fontView = hex ? "hex" : preview && !binary ? "markdown" : editing ? "editor" : "viewer";
   const fontSize = fontSizes[fontView];
   const light = isLightTheme(theme);
@@ -430,7 +429,6 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
       replaceDocument({ text: "", encoding: "utf8" });
       setDiagnosticSource(false);
       setHex(false);
-      setHexSize(undefined);
       setClearRevision((revision) => revision + 1);
       setClearLog(null);
     } catch (error) {
@@ -610,6 +608,38 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
     });
   }
 
+  const toolbar = <div className="text-toolbar">
+    {markdownViewer && <>
+      <Button type="button" shortcut={back.shortcut} disabled={back.disabled} onClick={back.run}>
+        <ArrowLeft aria-hidden="true" /> {t(back.label)}
+      </Button>
+      <Button type="button" shortcut={forward.shortcut} disabled={forward.disabled} onClick={forward.run}>
+        <ArrowRight aria-hidden="true" /> {t(forward.label)}
+      </Button>
+    </>}
+    {(markdownViewer || sourceVisible) && <Button type="button" shortcut={searchAction.shortcut} aria-expanded={searchOpen} onClick={searchAction.run}>
+      <Search aria-hidden="true" /> {t(searchAction.label)}
+    </Button>}
+    {isMarkdown && document && !hex && <Button onClick={() => setPreview(!preview)}>{preview ? t("Source") : t("Preview")}</Button>}
+    {diagnosticLog && document && !hex && <div className="diagnostic-view-controls" role="group" aria-label={t("Error log view")}>
+      <Button type="button" aria-pressed={!diagnosticSource} onClick={() => setDiagnosticSource(false)}>{t("Entries")}</Button>
+      <Button type="button" aria-pressed={diagnosticSource} onClick={() => setDiagnosticSource(true)}>{t("Source")}</Button>
+    </div>}
+    {isMarkdown && document && preview && !hex && (
+      <Button type="button" aria-pressed={htmlFormatting} onClick={() => setHtmlFormatting((enabled) => !enabled)}>
+        {t("HTML formatting")}
+      </Button>
+    )}
+    {!editing && <Button shortcut={hexAction.shortcut} aria-pressed={hex} disabled={hexAction.disabled} onClick={hexAction.run}>{t(hexAction.label)}</Button>}
+    {!editing && !diagnosticLog && <ViewerEncoding value={encodingSelection} onChange={(value) => {
+      setHex(false);
+      onEncodingChange(value);
+    }} />}
+    {!editing && <Button type="button" shortcut={bookmarksAction.shortcut} onClick={bookmarksAction.run}>
+      <Bookmark aria-hidden="true" /> {t(bookmarksAction.label)}
+    </Button>}
+  </div>;
+
   return (
     <section ref={section} style={{ ...viewFontStyle(fontSize),
       "--viewer-content-width": typeof contentWidth === "number" ? `${contentWidth}px` : undefined,
@@ -639,7 +669,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
       if (cancel) (searchOpen && (markdownViewer || sourceVisible) ? closeSearch : close)();
       else if (action && !action.disabled && !(action === switchMode && event.repeat)) action.run();
     }}>
-      <header className="document-heading text-document-heading">
+      <header className={editing ? "document-heading text-document-heading" : "document-heading viewer-controls"}>
         <div className="document-menu">
           <MainMenu key={sourceVisible ? "source" : markdownViewer ? "markdown" : "other"}
             groups={menuGroups} label="Document menu" />
@@ -647,6 +677,8 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
             <Settings2 aria-hidden="true" /> {t("Options")}
           </Button>
         </div>
+        {!editing && toolbar}
+        {!editing && <div className="viewer-hex-slot" ref={setHexControls} />}
         <div className="document-path">
           <h2 data-tooltip={path}><span className="document-directory">{path.slice(0, filenameStart)}</span><span className="document-filename">{path.slice(filenameStart)}</span></h2>
           <Button type="button" className="icon-button" aria-label={t("Copy file path")} onClick={() => onCopyPath(path)}>
@@ -654,8 +686,8 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
           </Button>
         </div>
         <div className="document-status">
-          <span>{t(editing ? "Edit" : "View")}</span>
-          {document && <span className="document-encoding">{alternateText?.encoding ?? textEncodingLabels[document.encoding]}</span>}
+          {!hex && <span>{t(editing ? "Edit" : "View")}</span>}
+          {document && !hex && <span className="document-encoding">{alternateText?.encoding ?? textEncodingLabels[document.encoding]}</span>}
           {sourceVisible && <div className="syntax-toolbar">
             <Button ref={syntaxButton} aria-label={t("Syntax")} aria-haspopup="dialog" onClick={(event) => openSyntax(event.currentTarget)}>
               {syntax === "auto" ? t("Automatic ({0})", syntaxInfo?.detected ?? t("Plain text")) :
@@ -663,44 +695,14 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
             </Button>
             {syntaxInfo?.unavailable && <span role="status">{t("Syntax unavailable.")}</span>}
           </div>}
-          {fileSize !== undefined && <span>{t("{0} bytes", fileSize.toLocaleString(locale()))}</span>}
+          {!hex && fileSize !== undefined && <span>{t("{0} bytes", fileSize.toLocaleString(locale()))}</span>}
           {sourceVisible && <span>{t("Ln {0}, Col {1}", sourceStatus.line, sourceStatus.column)}</span>}
           {(saving || dirty) && <span className="document-modified">{t(saving ? "Saving…" : "Modified")}</span>}
         </div>
         <Button className="icon-button" type="button" aria-label={t("Close document")} shortcut={closeAction.shortcut}
           onClick={close} disabled={saving}><X /></Button>
       </header>
-      <div className="text-toolbar">
-        {markdownViewer && <>
-          <Button type="button" shortcut={back.shortcut} disabled={back.disabled} onClick={back.run}>
-            <ArrowLeft aria-hidden="true" /> {t(back.label)}
-          </Button>
-          <Button type="button" shortcut={forward.shortcut} disabled={forward.disabled} onClick={forward.run}>
-            <ArrowRight aria-hidden="true" /> {t(forward.label)}
-          </Button>
-        </>}
-        {(markdownViewer || sourceVisible) && <Button type="button" shortcut={searchAction.shortcut} aria-expanded={searchOpen} onClick={searchAction.run}>
-          <Search aria-hidden="true" /> {t(searchAction.label)}
-        </Button>}
-        {isMarkdown && document && !hex && <Button onClick={() => setPreview(!preview)}>{preview ? t("Source") : t("Preview")}</Button>}
-        {diagnosticLog && document && !hex && <div className="diagnostic-view-controls" role="group" aria-label={t("Error log view")}>
-          <Button type="button" aria-pressed={!diagnosticSource} onClick={() => setDiagnosticSource(false)}>{t("Entries")}</Button>
-          <Button type="button" aria-pressed={diagnosticSource} onClick={() => setDiagnosticSource(true)}>{t("Source")}</Button>
-        </div>}
-        {isMarkdown && document && preview && !hex && (
-          <Button type="button" aria-pressed={htmlFormatting} onClick={() => setHtmlFormatting((enabled) => !enabled)}>
-            {t("HTML formatting")}
-          </Button>
-        )}
-        {!editing && <Button shortcut={hexAction.shortcut} aria-pressed={hex} disabled={hexAction.disabled} onClick={hexAction.run}>{t(hexAction.label)}</Button>}
-        {!editing && !diagnosticLog && <ViewerEncoding value={encodingSelection} onChange={(value) => {
-          setHex(false);
-          onEncodingChange(value);
-        }} />}
-        {!editing && <Button type="button" shortcut={bookmarksAction.shortcut} onClick={bookmarksAction.run}>
-          <Bookmark aria-hidden="true" /> {t(bookmarksAction.label)}
-        </Button>}
-      </div>
+      {editing && toolbar}
       {markdownViewer && searchOpen && <form className="markdown-search" onSubmit={(event) => { event.preventDefault(); search.move(1); }}>
         <input ref={searchField} type="search" aria-label={t("Search rendered Markdown")} placeholder={t("Search rendered Markdown")}
           value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)}
@@ -739,7 +741,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
           t("Bookmark line {0} is past the end of the file. Showing line {1}.", bookmarkResult.requested, bookmarkResult.shown)}</p>}
       {markdownViewer && missingAnchor !== undefined && missingAnchor === bookmarkJump?.request &&
         <p role="status" className="bookmark-position-status">{t("Could not locate the bookmarked passage.")}</p>}
-      {hex ? <HexViewer file={file} revision={hexRevision} onSize={setHexSize} /> :
+      {hex ? <HexViewer file={file} revision={hexRevision} controlsTarget={hexControls} /> :
         binary ? binary.length ? <BinaryPreview file={file} initial={binary} /> :
           <p className="text-view" role="status">{t("This file is empty.")}</p> :
         workbook ? <Suspense fallback={<div className="dialog-body">{t("Loading…")}</div>}><WorkbookView sheets={workbook} /></Suspense> :

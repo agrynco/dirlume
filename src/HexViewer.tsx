@@ -3,6 +3,7 @@ import { errorText, locale, t } from "./i18n";
 import { Button } from "./Button";
 import { SudoDialog } from "./SudoDialog";
 import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { createPortal } from "react-dom";
 import { describeError, fileBytePageSize, readPlaceBytes, type BytePage, type NamedFile } from "./api";
 
 const bytesPerRow = 16;
@@ -10,7 +11,7 @@ const maximumScrollHeight = 8_000_000;
 const hex = (value: number, length = 2) => value.toString(16).toUpperCase().padStart(length, "0");
 const columns = Array.from({ length: bytesPerRow }, (_, index) => hex(index)).join(" ");
 
-export function HexViewer({ file, revision, onSize }: { file: NamedFile; revision: number; onSize?: (size: number) => void }) {
+export function HexViewer({ file, revision, controlsTarget }: { file: NamedFile; revision: number; controlsTarget: HTMLElement | null }) {
   const [address, setAddress] = useState("");
   const [length, setLength] = useState<number | null>(null);
   const [pages, setPages] = useState(() => new Map<number, BytePage>());
@@ -53,7 +54,6 @@ export function HexViewer({ file, revision, onSize }: { file: NamedFile; revisio
         if (canceled) return;
         setPages(new Map([[0, result]]));
         setLength(result.length);
-        onSize?.(result.length);
       },
       (failure: unknown) => {
         if (canceled) return;
@@ -63,7 +63,7 @@ export function HexViewer({ file, revision, onSize }: { file: NamedFile; revisio
       },
     );
     return () => { canceled = true; };
-  }, [file, onSize, revision]);
+  }, [file, revision]);
 
   useLayoutEffect(() => {
     const element = viewport.current;
@@ -130,7 +130,7 @@ export function HexViewer({ file, revision, onSize }: { file: NamedFile; revisio
     if (document.activeElement === document.body && !controls.current?.closest("[hidden]")) {
       controls.current?.focus({ preventScroll: true });
     }
-  }, [length]);
+  }, [length, controlsTarget]);
 
   function moveTo(top: number) {
     const element = viewport.current;
@@ -174,7 +174,7 @@ export function HexViewer({ file, revision, onSize }: { file: NamedFile; revisio
   }
   return (
     <>
-      <div ref={controls} tabIndex={-1} className="text-toolbar hex-toolbar">
+      {controlsTarget && createPortal(<div ref={controls} tabIndex={-1} className="text-toolbar hex-toolbar">
         <Button onClick={() => jumpTo(Math.max(0, offset - fileBytePageSize))} disabled={!scrollTop}>{t("Previous page")}</Button>
         <Button onClick={() => jumpTo(offset + fileBytePageSize)}
           disabled={!length || scrollTop >= scrollRange || offset + fileBytePageSize >= length}>{t("Next page")}</Button>
@@ -183,7 +183,7 @@ export function HexViewer({ file, revision, onSize }: { file: NamedFile; revisio
           <Button type="submit" disabled={!Number.isSafeInteger(addressValue) || length === null || addressValue >= length}>{t("Go to offset")}</Button>
         </form>
         {length !== null && <span>{t("{0} bytes", length.toLocaleString(locale()))}</span>}
-      </div>
+      </div>, controlsTarget)}
       {deniedPage !== null && (initialError || rangeError) && <Button onClick={() => setSudo(true)}>{t("Open with sudo…")}</Button>}
       {initialError ? <p role="alert" className="dialog-error">{errorText(initialError)}</p> :
         length === null ? <p role="status" className="text-view">{t("Reading bytes…")}</p> :
@@ -223,7 +223,6 @@ export function HexViewer({ file, revision, onSize }: { file: NamedFile; revisio
           setDeniedPage(null);
           setInitialError("");
           setRangeError("");
-          onSize?.(result.length);
         }} />}
     </>
   );

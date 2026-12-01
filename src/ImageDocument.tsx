@@ -24,6 +24,7 @@ export function ImageDocument({ file, active, shortcuts, previous, next, revisio
   const { content, authorize } = useImageSource(file, revision);
   const view = useImageViewport(shortcuts.zoomFont);
   const [hex, setHex] = useState(false);
+  const [hexControls, setHexControls] = useState<HTMLDivElement | null>(null);
   const [sudo, setSudo] = useState(false);
   const permissionDenied = file.place.kind === "ssh" && content && "error" in content && content.error === "SSH permission denied.";
   const binary = view.failed || Boolean(content && "error" in content && !permissionDenied);
@@ -63,7 +64,28 @@ export function ImageDocument({ file, active, shortcuts, previous, next, revisio
       event.stopPropagation();
       if (!action.disabled && !event.repeat) action.run();
     }}>
-    <header className="document-heading">
+    <header className="document-heading viewer-controls">
+      <div className="text-toolbar image-document-toolbar">
+        <div className="image-controls" role="group" aria-label={t("Image navigation")}>
+          <Button aria-label={t("Previous image")} aria-keyshortcuts={shortcut("imagePrevious")} shortcut={key("imagePrevious")}
+            disabled={!previous} onClick={() => { if (previous) onNavigate(previous); }}><ArrowLeft />{t("Previous image")}</Button>
+          <Button aria-label={t("Next image")} aria-keyshortcuts={shortcut("imageNext")} shortcut={key("imageNext")}
+            disabled={!next} onClick={() => { if (next) onNavigate(next); }}>{t("Next image")}<ArrowRight /></Button>
+        </div>
+        <div className="image-controls" role="group" aria-label={t("Image controls")}>
+          <Button className="icon-button" aria-label={t("Zoom out")} shortcut={key("imageZoomOut")}
+            disabled={!canZoom} onClick={() => view.zoomBy(0.8)}><ZoomOut /></Button>
+          <Button className="icon-button" aria-label={t("Zoom in")} shortcut={key("imageZoomIn")}
+            disabled={!canZoom} onClick={() => view.zoomBy(1.25)}><ZoomIn /></Button>
+          <Button aria-label={t("Actual size")} shortcut={key("imageActualSize")} disabled={!canZoom} onClick={view.actualSize}>100%</Button>
+          <Button shortcut={key("imageFit")} disabled={!canZoom} onClick={view.fitToWindow}><Maximize />{t("Fit")}</Button>
+        </div>
+        <Button shortcut={key("viewAsHex")} aria-pressed={hex} onClick={() => setHex((value) => !value)}>{t("Hex")}</Button>
+        {editable ? <Button shortcut={key("switchDocumentMode")} onClick={onEdit}><Pencil />{t("Open in Editor")}</Button> :
+          <span className="image-view-only">{t("View only")}</span>}
+      </div>
+      <div className="viewer-hex-slot" ref={setHexControls} />
+      <h2 data-tooltip={path}>{file.name}</h2>
       <div className="document-status">
         {view.natural && !view.failed && <>
           <span>{t("{0} × {1} px", view.width, view.height)}</span>
@@ -71,28 +93,8 @@ export function ImageDocument({ file, active, shortcuts, previous, next, revisio
         </>}
       </div>
       <Button className="icon-button" aria-label={t("Close document")} shortcut={key("closeText")} onClick={onClose}><X /></Button>
-      <h2 data-tooltip={path}>{file.name}</h2>
     </header>
-    <div className="text-toolbar image-document-toolbar">
-      <div className="image-controls" role="group" aria-label={t("Image navigation")}>
-        <Button aria-label={t("Previous image")} aria-keyshortcuts={shortcut("imagePrevious")} shortcut={key("imagePrevious")}
-          disabled={!previous} onClick={() => { if (previous) onNavigate(previous); }}><ArrowLeft />{t("Previous image")}</Button>
-        <Button aria-label={t("Next image")} aria-keyshortcuts={shortcut("imageNext")} shortcut={key("imageNext")}
-          disabled={!next} onClick={() => { if (next) onNavigate(next); }}>{t("Next image")}<ArrowRight /></Button>
-      </div>
-      <div className="image-controls" role="group" aria-label={t("Image controls")}>
-        <Button className="icon-button" aria-label={t("Zoom out")} shortcut={key("imageZoomOut")}
-          disabled={!canZoom} onClick={() => view.zoomBy(0.8)}><ZoomOut /></Button>
-        <Button className="icon-button" aria-label={t("Zoom in")} shortcut={key("imageZoomIn")}
-          disabled={!canZoom} onClick={() => view.zoomBy(1.25)}><ZoomIn /></Button>
-        <Button aria-label={t("Actual size")} shortcut={key("imageActualSize")} disabled={!canZoom} onClick={view.actualSize}>100%</Button>
-        <Button shortcut={key("imageFit")} disabled={!canZoom} onClick={view.fitToWindow}><Maximize />{t("Fit")}</Button>
-      </div>
-      <Button shortcut={key("viewAsHex")} aria-pressed={hex} onClick={() => setHex((value) => !value)}>{t("Hex")}</Button>
-      {editable ? <Button shortcut={key("switchDocumentMode")} onClick={onEdit}><Pencil />{t("Open in Editor")}</Button> :
-        <span className="image-view-only">{t("View only")}</span>}
-    </div>
-    {hex && <HexViewer file={file} revision={revision} />}
+    {hex && <HexViewer file={file} revision={revision} controlsTarget={hexControls} />}
     {!hex && binary && <BinaryFilePreview file={file} revision={revision} />}
     {!hex && !binary && content && "error" in content && <p className="dialog-error" role="alert">{errorText(content.error)}</p>}
     {!hex && permissionDenied &&

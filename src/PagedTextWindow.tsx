@@ -59,6 +59,7 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
   const [error, setError] = useState("");
   const [confirm, setConfirm] = useState(false);
   const [hex, setHex] = useState(false);
+  const [hexControls, setHexControls] = useState<HTMLDivElement | null>(null);
   const [sudo, setSudo] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [syntax, setSyntax] = useState("auto");
@@ -262,6 +263,25 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
     if (!busy && writable) onSwitchMode();
   }
 
+  const toolbar = <div className="text-toolbar">
+    <Button type="button" onClick={switchMode} disabled={busy || !writable}>
+      {t(editing ? "Open in Viewer" : "Open in Editor")}
+    </Button>
+    {editing ? <Button type="button" shortcut={showShortcut(shortcuts.saveText[0])} onClick={() => void save()} disabled={busy || !writable || !dirty}>{t("Save")}</Button> :
+      <>
+        <Button type="button" aria-pressed={hex} onClick={() => setHex(!hex)}>{t("Hex")}</Button>
+        <ViewerEncoding onChange={onEncodingChange} />
+      </>}
+    {!hex && <Button type="button" shortcut={showShortcut(shortcuts.documentSearch[0])} aria-expanded={searchOpen}
+      onClick={() => { setSearchOpen(true); searchField.current?.focus(); }}>
+      <Search aria-hidden="true" />{t("Search")}
+    </Button>}
+    {!hex && <Button type="button" aria-label={t("Syntax")} onClick={() => setSyntaxOpen(true)}>
+      {syntax === "auto" ? t("Automatic ({0})", syntaxInfo?.detected ?? t("Plain text")) :
+        t(syntax === "plain" ? "Plain text" : syntax)}
+    </Button>}
+  </div>;
+
   return <section ref={section} hidden={!active} style={viewFontStyle(fontSize)}
     className="text-window" aria-label={file.name} tabIndex={-1}
     data-editing={editing} data-text-surface={fontView} data-font-zoom={fontView} data-help-topic={editing ? "editor" : "viewer"}
@@ -327,7 +347,7 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
         event.stopPropagation();
       }
     }}>
-    <header className="document-heading text-document-heading">
+    <header className={editing ? "document-heading text-document-heading" : "document-heading viewer-controls"}>
       <div className="document-menu">
         {!hex && <MainMenu label="Document menu" groups={[{ label: "Display", items: [
           { label: "Show whitespace", checked: showTextWhitespace, checkbox: true, run: onToggleTextWhitespace },
@@ -338,6 +358,8 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
         ] }]} />}
         <Button type="button" onClick={onOptions}>{t("Options")}</Button>
       </div>
+      {!editing && toolbar}
+      {!editing && <div className="viewer-hex-slot" ref={setHexControls} />}
       <div className="document-path">
         <h2 data-tooltip={path}>{path}</h2>
         <Button type="button" className="icon-button" aria-label={t("Copy file path")} onClick={() => onCopyPath(path)}>
@@ -345,32 +367,17 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
         </Button>
       </div>
       <div className="document-status">
-        <span>{textEncodingLabels[info.encoding]}</span>
-        <span>{t("{0} bytes", info.length.toLocaleString(locale()))}</span>
+        {!hex && <>
+          <span>{textEncodingLabels[info.encoding]}</span>
+          <span>{t("{0} bytes", info.length.toLocaleString(locale()))}</span>
+        </>}
         {(busy || dirty) && <span className="document-modified" role="status">{t(busy ? "Working…" : "Modified")}</span>}
       </div>
       <Button type="button" className="icon-button" aria-label={t("Close document")} onClick={close} disabled={busy}>
         <X aria-hidden="true" />
       </Button>
     </header>
-    <div className="text-toolbar">
-      <Button type="button" onClick={switchMode} disabled={busy || !writable}>
-        {t(editing ? "Open in Viewer" : "Open in Editor")}
-      </Button>
-      {editing ? <Button type="button" shortcut={showShortcut(shortcuts.saveText[0])} onClick={() => void save()} disabled={busy || !writable || !dirty}>{t("Save")}</Button> :
-        <>
-          <Button type="button" aria-pressed={hex} onClick={() => setHex(!hex)}>{t("Hex")}</Button>
-          <ViewerEncoding onChange={onEncodingChange} />
-        </>}
-      {!hex && <Button type="button" shortcut={showShortcut(shortcuts.documentSearch[0])} aria-expanded={searchOpen}
-        onClick={() => { setSearchOpen(true); searchField.current?.focus(); }}>
-        <Search aria-hidden="true" />{t("Search")}
-      </Button>}
-      {!hex && <Button type="button" aria-label={t("Syntax")} onClick={() => setSyntaxOpen(true)}>
-        {syntax === "auto" ? t("Automatic ({0})", syntaxInfo?.detected ?? t("Plain text")) :
-          t(syntax === "plain" ? "Plain text" : syntax)}
-      </Button>}
-    </div>
+    {editing && toolbar}
     {!hex && searchOpen && <form className="markdown-search" onSubmit={(event) => { event.preventDefault(); nextMatch(); }}>
       <input ref={searchField} type="search" aria-label={t("Search text")} value={query} maxLength={1024}
         onChange={(event) => { setQuery(event.target.value); setMissing(false); }} />
@@ -386,7 +393,7 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
       {file.place.kind === "ssh" && editing && dirty && isPermissionError(error) &&
         <Button type="button" onClick={() => setSudo(true)}>{t("Save with sudo…")}</Button>}
     </div>}
-    {hex ? <HexViewer file={file} revision={0} /> :
+    {hex ? <HexViewer file={file} revision={0} controlsTarget={hexControls} /> :
       buffer && <div className="source-surface">
         <CodeSurface file={file} editing={editing} locked={busy || editing && !writable} active={active} firstLine={buffer.firstLine}
           allowFolding pageStart={buffer.start} partialEnd={buffer.start + buffer.parts.length < info.pageCount}
