@@ -1,0 +1,7 @@
+{
+  "version": "0.1.62",
+  "highlights": [
+    "Resize the Options sidebar with the mouse or arrow keys and keep its width after restarting.",
+    "The Delete scheme button aligns with the scheme name field."
+  ]
+}

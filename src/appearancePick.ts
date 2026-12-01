@@ -91,7 +91,7 @@ export function resolvePick(element: Element): Target | null {
     return target ? { element: target, pick } : null;
   }
 
-  if (element.closest("[data-appearance-picker], .window-controls, .window-resize-marker, .dialog-resize-edge, .pane-divider, .terminal-divider, video, audio, .file-list > [aria-hidden=true]")) return null;
+  if (element.closest("[data-appearance-picker], .window-controls, .window-resize-marker, .dialog-resize-edge, .pane-divider, .settings-divider, .terminal-divider, video, audio, .file-list > [aria-hidden=true]")) return null;
   const comparison = match(".comparison, .comparison-editor", surfacePick("comparison", "compare"));
   if (comparison) return comparison;
   const dialog = element.closest<HTMLDialogElement>("dialog[open]");

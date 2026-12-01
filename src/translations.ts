@@ -982,6 +982,7 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Entry history": ["Історія введення", "История ввода"],
   "No previous entries.": ["Ще немає записів.", "Пока нет записей."],
   "Pane divider": ["Межа між панелями", "Разделитель панелей"],
+  "Options sidebar divider": ["Роздільник бічної панелі налаштувань", "Разделитель боковой панели настроек"],
   "Opening terminal…": ["Відкриття термінала…", "Открытие терминала…"],
   "File opens": ["Відкриття файлів", "Открытия файлов"],
   "Back to terminal": ["Назад до термінала", "Назад к терминалу"],
