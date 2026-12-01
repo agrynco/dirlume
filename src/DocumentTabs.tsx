@@ -117,6 +117,7 @@ export function DocumentTabSurface({ slot, owner, visible, id, captureRef, activ
     element.dataset.documentId = String(id);
     return element;
   });
+  const [mounted, setMounted] = useState(false);
   function capture() {
     const scroll = [...host.querySelectorAll<HTMLElement>("*")]
       .filter((node) => node.scrollTop || node.scrollLeft)
@@ -145,6 +146,8 @@ export function DocumentTabSurface({ slot, owner, visible, id, captureRef, activ
       destination.append(host);
       for (const element of host.querySelectorAll<HTMLElement>(".cm-editor")) documentEditors.get(element)?.setRoot(host.ownerDocument);
     }
+    // Child layout effects can focus and measure their DOM only after the host is connected.
+    if (!mounted && host.isConnected) setMounted(true);
     if (visible && saved.current) {
       const { scroll, editors, focus } = saved.current;
       saved.current = undefined;
@@ -155,6 +158,7 @@ export function DocumentTabSurface({ slot, owner, visible, id, captureRef, activ
     }
   });
   useLayoutEffect(() => () => host.remove(), [host]);
+  if (!mounted) return null;
   return createPortal(<DocumentOwner.Provider value={owner ?? null}>
     <div className="document-tab-body" onFocusCapture={activate} onPointerDownCapture={activate}>{children}</div>
   </DocumentOwner.Provider>, host);
