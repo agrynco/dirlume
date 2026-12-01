@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { Pencil, Play, Plus } from "lucide-react";
+import { FolderPlus, Minus, Pencil, Play, Plus } from "lucide-react";
 import { api, describeError, windowsClient } from "./api";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
@@ -328,9 +328,12 @@ export function UserMenuDialog({ context, onRun, onClose }: {
           </>}
         </div>}
         {editable && managing && <div className="user-menu-tools">
-            <Button onClick={() => add(newCommand())}>{t("New command")}</Button>
-            <Button onClick={() => add({ kind: "submenu", label: "", hotkey: "", children: [] })}>{t("New submenu")}</Button>
-            <Button onClick={() => { change((items) => [...items, separator]); setSelected(items.length); }}>{t("Add separator")}</Button>
+            <Button className="user-menu-create user-menu-create-command" disabled={busy} onClick={() => add(newCommand())}>
+              <Plus aria-hidden="true" />{t("New command")}</Button>
+            <Button className="user-menu-create" disabled={busy} onClick={() => add({ kind: "submenu", label: "", hotkey: "", children: [] })}>
+              <FolderPlus aria-hidden="true" />{t("New submenu")}</Button>
+            <Button className="user-menu-create" disabled={busy} onClick={() => { change((items) => [...items, separator]); setSelected(items.length); }}>
+              <Minus aria-hidden="true" />{t("Add separator")}</Button>
             {current && <><Button disabled={current.entry.kind === "separator"} onClick={() => {
               if (current.entry.kind !== "separator") edit(current);
             }}>{t("Edit")}</Button>
