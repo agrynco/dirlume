@@ -92,7 +92,7 @@ try {
             case "list_google_drive":
               state.called.push([args.id, args.folder]);
               if (state.denied && args.id === "a") throw new Error("Sign in to this Google Drive account again.");
-              if (args.id === "b") return [item("work", "work.txt")];
+              if (args.id === "b") return state.emptyWork ? [] : [item("work", "work.txt")];
               if (args.folder === "root") return [
                 item("first", "Duplicate", { directory: true, download: false }),
                 item("second", "Duplicate", { directory: true, download: false }),
@@ -142,6 +142,8 @@ try {
     const dialog = () => page.getByRole("dialog");
     const button = (scope, name) => scope.getByRole("button", { name, exact: true });
     const pane = (side) => page.locator("#" + side + "-pane");
+    const crumbs = (side) => pane(side).getByRole("navigation", { name: `${side} path breadcrumbs`, exact: true });
+    const accountCrumb = (side, name) => button(crumbs(side), name);
     const chooseDrive = async (side) => {
       await list(side).press(side === "left" ? "Alt+F1" : "Alt+F2");
       await button(pane(side), "Google Drive").click();
@@ -190,7 +192,10 @@ try {
     await row("left", "Renamed").waitFor();
 
     await row("left", "Renamed").dblclick();
+    await accountCrumb("left", "Renamed").waitFor();
     const duplicates = row("left", "Duplicate");
+    await row("left", "..").waitFor();
+    assert.equal(await list("left").getByRole("option").first().getAttribute("data-tooltip"), "..");
     await duplicates.nth(1).click();
     await list("left").press("F3");
     assert.deepEqual(await page.evaluate(() => window.driveFixture.measure), {
@@ -379,7 +384,7 @@ try {
     }
     await page.evaluate(() => { window.driveFixture.viewerFiles = false; });
 
-    await button(pane("left"), "Open Google Drive connection list").click();
+    await accountCrumb("left", "Renamed").click();
     await row("left", "Renamed").waitFor();
     assert.equal(await row("left", "Renamed").getAttribute("data-current"), "true");
     await button(pane("left"), "Back").click();
@@ -404,6 +409,47 @@ try {
     await row("right", "Work").dblclick();
     await row("right", "work.txt").waitFor();
     await row("left", "download.txt").waitFor();
+
+    await accountCrumb("left", "Renamed").waitFor();
+    await button(crumbs("left"), "My Drive").waitFor();
+    await accountCrumb("right", "Work").waitFor();
+    await crumbs("right").locator('[aria-current="location"]').getByText("My Drive", { exact: true }).waitFor();
+    const addressSegments = ".address-source button, .address-crumbs > .address-ancestor button, .address-current";
+    assert.deepEqual(await crumbs("left").locator(addressSegments).allTextContents(), ["Renamed", "My Drive", "Duplicate"]);
+    assert.deepEqual(await crumbs("right").locator(addressSegments).allTextContents(), ["Work", "My Drive"]);
+
+    await row("left", "..").click();
+    await list("left").press("Enter");
+    await duplicates.nth(1).waitFor();
+    assert.equal(await duplicates.nth(1).getAttribute("data-current"), "true");
+    assert.equal(await list("left").getByRole("option").first().getAttribute("data-tooltip"), "..");
+    await row("right", "work.txt").waitFor();
+    await duplicates.nth(1).dblclick();
+    await row("left", "download.txt").waitFor();
+
+    async function checkWorkCatalog() {
+      await row("right", "Work").waitFor();
+      assert.equal(await row("right", "Work").getAttribute("data-current"), "true");
+      assert.equal(await row("right", "..").count(), 0);
+      assert.equal(await button(pane("right"), "Parent folder").isDisabled(), true);
+      await row("left", "download.txt").waitFor();
+    }
+    await row("right", "..").click();
+    await list("right").press("Enter");
+    await checkWorkCatalog();
+    await page.evaluate(() => { window.driveFixture.emptyWork = true; });
+    await list("right").press("Enter");
+    await row("right", "..").waitFor();
+    assert.equal(await list("right").getByRole("option").count(), 1);
+    await button(pane("right"), "Parent folder").click();
+    await checkWorkCatalog();
+    await page.evaluate(() => { window.driveFixture.emptyWork = false; });
+    await list("right").press("Enter");
+    await row("right", "work.txt").waitFor();
+    await accountCrumb("right", "Work").click();
+    await checkWorkCatalog();
+    await list("right").press("Enter");
+    await row("right", "work.txt").waitFor();
 
     await page.evaluate(() => { window.driveFixture.denied = true; });
     await button(pane("left"), "Refresh folder").click();
@@ -504,7 +550,7 @@ try {
     await openGroup("left", 7);
     await row("left", "work.txt").waitFor();
 
-    await button(pane("right"), "Open Google Drive connection list").click();
+    await accountCrumb("right", "Renamed").click();
     await row("right", "Renamed").click();
     await list("right").press("F4");
     await button(dialog(), "Remove connection").click();

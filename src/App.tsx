@@ -101,7 +101,7 @@ import { CollectionTransferDialog, TransferDialog, nextTransferId, TransferSudoP
 import type { TransferEvent, TransferSudoRequest } from "./api";
 import { useArchiveChange } from "./useArchiveChange";
 import {
-  applyListing, breadcrumbTrail, childPlace, closeSearchResults, connectionSource, filesystemPlace, formatSize, localPath, opposite,
+  applyListing, breadcrumbTrail, childPlace, closeSearchResults, connectionSource, filesystemPlace, formatSize, hasParentRow, localPath, opposite,
   paneCursorIndex, paneItem, parentPath, parentPlace, placeKey, previousPath,
   readPlace, replaceSearchMatches, selectableRange, showSearchResults, SmbCredentialsRequired, toggleMarkAndMoveCursor,
   updateSearchMatches, visibleEntries, type DeniedSshListing, type FilePaneView, type ListingAction, type PaneState, type SearchMatch,
@@ -831,7 +831,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       if (ticket !== request.current[side]) return false;
       if (action === "push" || typeof action === "number") delete failedFtp.current[side];
       const revealed = reveal !== undefined ? openedListing.entries.find((entry) => entry.name === reveal) : undefined;
-      const found = reveal === ".." ? parentPlace(openedPlace) !== null : !!revealed;
+      const found = reveal === ".." ? hasParentRow(openedPlace) : !!revealed;
       if (reveal !== undefined && reveal !== ".." && !found) setStatus({ text: t("Item no longer found: {0}", reveal), error: true });
       updatePane(side, (pane) => {
         if (background && pane.place !== place) return pane;
@@ -2177,7 +2177,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   async function openSavedConnection(side: Side, profile: SavedConnectionTarget, options: ConnectionOpenOptions = {}) {
     if (profile.kind === "googleDrive") {
       if (profile.signInNeeded) editConnection(side, "googleDrive", profile);
-      else await load(side, { kind: "googleDrive", id: profile.id, address: profile.label, email: profile.email, folders: [] });
+      else await load(side, { kind: "googleDrive", id: profile.id, address: profile.label, email: profile.email, folders: [] },
+        "push", options.selectParent ? ".." : undefined);
       return;
     }
     const { approvals = [], segments, fromRecent } = options;
@@ -2335,7 +2336,10 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     const place = panes[side].place;
     const target = parentPlace(place);
     if ((place?.kind === "server" || place?.kind === "kswitcher") && !target) return () => openConnections(side, "remote");
-    if (place?.kind === "googleDrive" && !target) return () => openConnections(side, "googleDrive");
+    if (place?.kind === "googleDrive" && !target) return () => {
+      openConnections(side, "googleDrive");
+      focus(side);
+    };
     if (!place || !target) return undefined;
     return () => {
       const reveal = place.kind === "googleDrive" ? place.folders.at(-1)?.id : target.kind === "smbRoot" || (place.kind === "archive" && !place.segments.length) ? folderLabel(place) : undefined;
