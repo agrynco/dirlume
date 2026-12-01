@@ -205,15 +205,28 @@ async function checkViews(page) {
   await firstRow.waitFor();
   assert.deepEqual(await firstRow.locator("span").allTextContents(), ["M", "Z", " ", "☺", "○", "♪", "◙", "│", ".", "t", "e", "x", "t"]);
   assert.equal(await list(page, "left").evaluate((node) => node === document.activeElement), true);
+  const quickGlyphs = await firstRow.locator("span").allTextContents();
+  const viewer = page.locator('.text-window[aria-label="06-binary.bin"]:not([hidden])');
+  await list(page, "left").press("F3");
+  const viewerFirstRow = viewer.getByLabel("Binary contents", { exact: true }).locator('[data-byte-offset="0"]');
+  await viewerFirstRow.waitFor();
+  assert.deepEqual(await viewerFirstRow.locator("span").allTextContents(), quickGlyphs);
+  await viewer.press("F4");
+  await viewer.getByLabel("Hexadecimal contents").locator('[data-byte-offset="0"]').filter({ hasText: "4D 5A 00 01" }).waitFor();
+  await viewer.press("F4");
+  await viewerFirstRow.waitFor();
+  await control(viewer, "Close document").click();
+  await firstRow.waitFor();
   await row(page, "left", "09-large.exe").click();
   await firstRow.getByText("M", { exact: true }).waitFor();
-  await dump.evaluate((element, { size, position }) => {
+  const jumpToByte = (viewport, position) => viewport.evaluate((element, { size, position }) => {
     const row = element.querySelector(".binary-preview-row");
     const rows = Math.ceil(size / row.children.length);
     const rowHeight = row.getBoundingClientRect().height;
     const logical = Math.floor(position / row.children.length) * rowHeight;
     element.scrollTop = logical / (rows * rowHeight - element.clientHeight) * (element.scrollHeight - element.clientHeight);
-  }, { size: largeBytes, position: middleByte });
+  }, { size: largeBytes, position });
+  await jumpToByte(dump, middleByte);
   const readAt = (start, text) => page.waitForFunction(({ start, text }) => {
     const cells = [...document.querySelectorAll(".binary-preview-row")].flatMap((row) => {
       const first = Number(row.dataset.byteOffset);
@@ -232,6 +245,17 @@ async function checkViews(page) {
   assert.equal(await dump.count(), 0);
   await page.keyboard.press("Control+q");
   await right.waitFor({ state: "hidden" });
+
+  await row(page, "left", "09-large.exe").click();
+  await list(page, "left").press("F3");
+  const largeView = page.locator('.text-window[aria-label="09-large.exe"]:not([hidden])');
+  const raw = largeView.getByLabel("Binary contents", { exact: true });
+  await raw.locator('[data-byte-offset="0"]').getByText("M", { exact: true }).waitFor();
+  await jumpToByte(raw, middleByte);
+  await readAt(middleByte, middleMarker);
+  await raw.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  await readAt(largeBytes - endMarker.length, endMarker);
+  await control(largeView, "Close document").click();
 }
 
 async function checkImageDocuments(page) {
@@ -295,9 +319,9 @@ async function checkImageDocuments(page) {
     await document.press("ArrowRight");
     await heading(name).waitFor();
   }
-  await document.getByLabel("Hexadecimal contents").waitFor();
+  await document.getByLabel("Binary contents").waitFor();
   assert.equal(await image("13-last.png").count(), 0);
-  assert.equal(await nav("Hex").getAttribute("aria-pressed"), "true");
+  assert.equal(await nav("Hex").getAttribute("aria-pressed"), "false");
   await document.press("ArrowRight");
   await image("05-image.png").waitFor();
   assert.equal(await nav("Next image").isDisabled(), true);
