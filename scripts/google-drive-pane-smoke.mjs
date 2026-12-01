@@ -139,6 +139,11 @@ try {
     }, { home, files, names });
     const list = (side) => page.locator("#" + side + "-files");
     const row = (side, name) => list(side).locator('[data-tooltip=' + JSON.stringify(name) + "]");
+    async function checkParentCursor(side) {
+      const parent = row(side, "..").and(list(side).locator('[data-current="true"]'));
+      await parent.waitFor();
+      assert.equal(await list(side).getAttribute("aria-activedescendant"), await parent.getAttribute("id"));
+    }
     const dialog = () => page.getByRole("dialog");
     const button = (scope, name) => scope.getByRole("button", { name, exact: true });
     const pane = (side) => page.locator("#" + side + "-pane");
@@ -196,6 +201,7 @@ try {
     const duplicates = row("left", "Duplicate");
     await row("left", "..").waitFor();
     assert.equal(await list("left").getByRole("option").first().getAttribute("data-tooltip"), "..");
+    await checkParentCursor("left");
     await duplicates.nth(1).click();
     await list("left").press("F3");
     assert.deepEqual(await page.evaluate(() => window.driveFixture.measure), {
@@ -408,6 +414,7 @@ try {
     await add("right");
     await row("right", "Work").dblclick();
     await row("right", "work.txt").waitFor();
+    await checkParentCursor("right");
     await row("left", "download.txt").waitFor();
 
     await accountCrumb("left", "Renamed").waitFor();
@@ -424,8 +431,9 @@ try {
     assert.equal(await duplicates.nth(1).getAttribute("data-current"), "true");
     assert.equal(await list("left").getByRole("option").first().getAttribute("data-tooltip"), "..");
     await row("right", "work.txt").waitFor();
-    await duplicates.nth(1).dblclick();
+    await button(crumbs("left").locator(".address-forward"), "Duplicate").click();
     await row("left", "download.txt").waitFor();
+    await checkParentCursor("left");
 
     async function checkWorkCatalog() {
       await row("right", "Work").waitFor();
@@ -533,15 +541,20 @@ try {
     await row("left", "work.txt").waitFor();
 
     for (const side of ["left", "right"]) {
+      await page.evaluate(() => { window.driveFixture.emptyFirst = false; });
       await chooseDrive(side);
       await row(side, "Renamed").dblclick();
+      await checkParentCursor(side);
+      await row(side, "Duplicate").first().dblclick();
+      await row(side, "first.txt").waitFor();
+      await checkParentCursor(side);
+      await list(side).press("Enter");
+      await row(side, "Duplicate").first().waitFor();
       for (const empty of [false, true]) {
         await page.evaluate((value) => { window.driveFixture.emptyFirst = value; }, empty);
         await row(side, "Duplicate").first().click();
         await page.keyboard.press("Enter");
-        const parent = row(side, "..").and(list(side).locator('[data-current="true"]'));
-        await parent.waitFor();
-        assert.equal(await list(side).getAttribute("aria-activedescendant"), await parent.getAttribute("id"));
+        await checkParentCursor(side);
         assert.equal(await row(side, "first.txt").count(), empty ? 0 : 1);
         await page.keyboard.press("Enter");
         await row(side, "Duplicate").first().waitFor();
