@@ -192,9 +192,18 @@ async function browserSmoke() {
     });
     await page.reload();
     await left.locator('[data-tooltip="417.txt"]').click();
+    await page.evaluate(() => document.documentElement.style.setProperty("--ui-size", "16px"));
     await left.press("F3");
     await page.getByRole("region", { name: "417.txt", exact: true }).locator(".cm-content").waitFor();
     await verifyViewerHeader(page, { copyPath: "Копіювати шлях файла" }, false);
+    const bookmarks = button(page.locator(".viewer-controls"), "Закладки файлів");
+    const caption = bookmarks.locator(".viewer-compact-label");
+    assert.ok((await caption.boundingBox()).width <= 1);
+    await bookmarks.hover();
+    await page.getByRole("tooltip").filter({ hasText: "Закладки файлів" }).waitFor();
+    await page.setViewportSize({ width: 2000, height: 740 });
+    assert.ok((await caption.boundingBox()).width > 1);
+    await page.setViewportSize({ width: 1600, height: 740 });
     await button(page.locator(".text-window:not([hidden])"), "HEX").click();
     const ukOffset = page.getByLabel("Зміщення в байтах", { exact: true });
     await ukOffset.waitFor();

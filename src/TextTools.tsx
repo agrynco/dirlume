@@ -618,7 +618,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
       </Button>
     </>}
     {(markdownViewer || sourceVisible) && <Button type="button" shortcut={searchAction.shortcut} aria-expanded={searchOpen} onClick={searchAction.run}>
-      <Search aria-hidden="true" /> {t(searchAction.label)}
+      <Search aria-hidden="true" /><span className="viewer-compact-label">{t(searchAction.label)}</span>
     </Button>}
     {isMarkdown && document && !hex && <Button onClick={() => setPreview(!preview)}>{preview ? t("Source") : t("Preview")}</Button>}
     {diagnosticLog && document && !hex && <div className="diagnostic-view-controls" role="group" aria-label={t("Error log view")}>
@@ -636,7 +636,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
       onEncodingChange(value);
     }} />}
     {!editing && <Button type="button" shortcut={bookmarksAction.shortcut} onClick={bookmarksAction.run}>
-      <Bookmark aria-hidden="true" /> {t(bookmarksAction.label)}
+      <Bookmark aria-hidden="true" /><span className="viewer-compact-label">{t(bookmarksAction.label)}</span>
     </Button>}
   </div>;
 
@@ -674,7 +674,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
           <MainMenu key={sourceVisible ? "source" : markdownViewer ? "markdown" : "other"}
             groups={menuGroups} label="Document menu" />
           <Button type="button" aria-label={t(editing ? "Editor options" : "Viewer options")} onClick={onOptions}>
-            <Settings2 aria-hidden="true" /> {t("Options")}
+            <Settings2 aria-hidden="true" /><span className="viewer-compact-label">{t("Options")}</span>
           </Button>
         </div>
         {!editing && toolbar}
