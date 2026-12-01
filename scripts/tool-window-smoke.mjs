@@ -83,6 +83,7 @@ export async function testOptionsTitlebar(page) {
   const close = button(controls, "Close window");
   const heading = titlebar.getByRole("heading", { name: "Options", exact: true });
   await heading.waitFor();
+  assert.equal(await tool.evaluate(() => window.__TAURI_INTERNALS__.invoke("plugin:window|is_decorated")), false);
   assert.ok(await titlebar.locator("img").evaluate((image) => image.complete && image.naturalWidth > 0));
   assert.equal(await titlebar.getAttribute("data-tauri-drag-region"), "deep");
   await close.press("Shift+Tab");
