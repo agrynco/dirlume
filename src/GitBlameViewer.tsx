@@ -4,6 +4,7 @@ import { api, type GitBlameLine, type GitFileBlame } from "./api";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import { t } from "./i18n";
+import { bindingMatches, eventShortcut } from "./preferences";
 import { useTimestamps } from "./useTimestamps";
 
 const messages = {
@@ -13,11 +14,12 @@ const messages = {
   oversized: "This file revision exceeds the preview limit.",
 };
 
-export function GitBlameViewer({ root, revision, path, onClose, renderDetails }: {
+export function GitBlameViewer({ root, revision, path, onClose, renderDetails, backShortcut }: {
   root: string;
   revision: string;
   path: string;
-  onClose: () => void;
+  onClose?: () => void;
+  backShortcut?: readonly string[];
   renderDetails: (line: GitBlameLine) => ReactNode;
 }) {
   const [blame, setBlame] = useState<GitFileBlame>();
@@ -53,11 +55,13 @@ export function GitBlameViewer({ root, revision, path, onClose, renderDetails }:
     event.preventDefault();
     scroll.current?.querySelector<HTMLElement>(`[data-blame-line="${next}"] button`)?.focus();
   }
-  return <Dialog title={t("Git blame · Text Viewer")} wide resizeKey="git-blame" helpTopic="viewer"
-    onClose={origin ? () => setOrigin(undefined) : onClose}
-    footer={<Button onClick={onClose}>{t("Close")}</Button>}>
-    <section className="text-window git-blame-viewer" data-editing="false" data-text-surface="viewer" data-help-topic="viewer"
-      aria-label={t("Blame")}>
+  const content = <section className="text-window git-blame-viewer" data-editing="false" data-text-surface="viewer" data-help-topic="viewer"
+      aria-label={t("Blame")} onKeyDown={(event) => {
+        if (!origin || event.defaultPrevented || event.nativeEvent.isComposing || !backShortcut ||
+            !bindingMatches(backShortcut, eventShortcut(event))) return;
+        event.preventDefault();
+        if (!event.repeat) setOrigin(undefined);
+      }}>
       <header className="git-blame-heading document-heading">
         <strong>{blame?.path ?? path}</strong>
         <span><code title={blame?.revision ?? revision}>{(blame?.revision ?? revision).slice(0, 12)}</code> · {t("Committed revision")}</span>
@@ -90,6 +94,8 @@ export function GitBlameViewer({ root, revision, path, onClose, renderDetails }:
         <p className="git-blame-origin"><code>{origin.path}</code> · {t("Line {0}", origin.original)}</p>
         {renderDetails(origin)}
       </div>}
-    </section>
-  </Dialog>;
+    </section>;
+  return onClose ? <Dialog title={t("Git blame · Text Viewer")} wide resizeKey="git-blame" helpTopic="viewer"
+    onClose={origin ? () => setOrigin(undefined) : onClose}
+    footer={<Button onClick={onClose}>{t("Close")}</Button>}>{content}</Dialog> : content;
 }

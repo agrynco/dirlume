@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { isTauri } from "@tauri-apps/api/core";
 import { ArrowLeft, FileClock, FileDiff, GitCompareArrows, Search } from "lucide-react";
 import { api, type GitCommit, type GitFileCommit, type GitRepository } from "./api";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import { GitActionButtons, useGitMenu, type GitAction } from "./GitActions";
 import { GitFileVersions, type GitFileSide } from "./GitFileVersions";
+import type { GitInspectionTarget } from "./gitInspection";
 import { RevisionInput } from "./GitRevisionComparison";
 import type { ComparisonShortcuts } from "./TextTools";
 import { t } from "./i18n";
@@ -12,7 +14,7 @@ import { opposite, type Side } from "./panes";
 
 type HistoryPage = { commits: GitFileCommit[]; nextOffset: number | null };
 
-export function GitFileHistory({ repository, tip, side, initial, refresh, historyHeader, previewControls, commitActions, onBlame, compareShortcuts }: {
+export function GitFileHistory({ repository, tip, side, initial, refresh, historyHeader, previewControls, commitActions, onBlame, onOpenInspection, compareShortcuts }: {
   repository: GitRepository;
   tip: string;
   side: Side;
@@ -22,6 +24,7 @@ export function GitFileHistory({ repository, tip, side, initial, refresh, histor
   previewControls: ReactNode;
   commitActions: (commit: GitCommit) => GitAction[];
   onBlame: (path: string, revision: string) => void;
+  onOpenInspection: (target: GitInspectionTarget) => void;
   compareShortcuts: ComparisonShortcuts;
 }) {
   const menu = useGitMenu();
@@ -96,7 +99,11 @@ export function GitFileHistory({ repository, tip, side, initial, refresh, histor
     { label: "Show blame", icon: Search, disabled: !path.trim(), run: () => onBlame(path, tip) },
   ];
   const revisionActions: GitAction[] = row ? [
-    { label: "Compare with revision…", icon: GitCompareArrows, run: () => setComparing(true) },
+    { label: "Compare with revision…", icon: GitCompareArrows, run: () => {
+      if (isTauri() && after) onOpenInspection({ kind: "compareRevision", root, path: after.path,
+        initial: repository.head, right: after });
+      else setComparing(true);
+    } },
     { label: "Show blame", icon: Search, run: () => onBlame(row.change.path, row.hash) },
     ...(selectedComparison ? [{ label: "Show parent comparison", icon: ArrowLeft, run: () => setComparison(undefined) }] : []),
   ] : [];

@@ -7,6 +7,7 @@ use tauri::{LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewWindow,
 pub(super) enum WindowKind {
     Main,
     GitDiff,
+    GitInspection,
 }
 
 impl WindowKind {
@@ -14,13 +15,14 @@ impl WindowKind {
         match self {
             Self::Main => "main-window-placement.json",
             Self::GitDiff => "git-diff-placement.json",
+            Self::GitInspection => "git-inspection-placement.json",
         }
     }
 
     fn minimum(self) -> LogicalSize<f64> {
         match self {
             Self::Main => LogicalSize::new(760.0, 460.0),
-            Self::GitDiff => LogicalSize::new(600.0, 380.0),
+            Self::GitDiff | Self::GitInspection => LogicalSize::new(600.0, 380.0),
         }
     }
 }

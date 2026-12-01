@@ -4,6 +4,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import App from "./App";
 import { ToolWindow } from "./ToolWindows";
 import type { GitDiffTarget } from "./GitPaneInspection";
+import type { GitInspectionTarget } from "./gitInspection";
 import { NativeAppearancePicker } from "./AppearancePicker";
 import { IncomingLanPairing } from "./LanPairing";
 import { api, type NamedFile, windowsClient } from "./api";
@@ -28,7 +29,7 @@ document.addEventListener("click", (event) => {
 const label = isTauri() ? getCurrentWindow().label : "main";
 const tool = window as Window & {
   __dirlumeComparison?: { left: NamedFile; right: NamedFile };
-  __dirlumeGitDiff?: GitDiffTarget;
+  __dirlumeGitDiff?: GitDiffTarget | GitInspectionTarget;
   __dirlumeOptionsPage?: string;
 };
 const comparison = tool.__dirlumeComparison;

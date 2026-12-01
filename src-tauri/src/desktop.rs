@@ -73,16 +73,40 @@ async fn open_tool_window(
     diagram: Option<DiagramWindowData>,
     git_diff: Option<serde_json::Value>,
 ) -> Result<()> {
-    if main.label() != "main" {
+    let git_inspection = git_diff.as_ref().is_some_and(|data| {
+        matches!(
+            data.get("kind").and_then(serde_json::Value::as_str),
+            Some("blame" | "compareRevision" | "revision" | "paneRead")
+        )
+    });
+    let from_git_inspection = main.label().starts_with("git-inspection-")
+        && git_diff.is_some()
+        && comparison.is_none()
+        && diagram.is_none()
+        && initial_page.is_none();
+    if main.label() != "main" && !from_git_inspection {
         return Err("Open this window from the main Dirlume window.".into());
     }
     let app = main.app_handle();
-    let remember_placement = git_diff.is_some();
+    let placement = git_diff.as_ref().map(|_| {
+        if git_inspection {
+            window_placement::WindowKind::GitInspection
+        } else {
+            window_placement::WindowKind::GitDiff
+        }
+    });
     static NEXT_WINDOW: AtomicU32 = AtomicU32::new(1);
     let label = match (&comparison, &diagram, &git_diff) {
         (Some(_), _, _) => format!("compare-{}", NEXT_WINDOW.fetch_add(1, Ordering::Relaxed)),
         (_, Some(_), _) => format!("diagram-{}", NEXT_WINDOW.fetch_add(1, Ordering::Relaxed)),
-        (_, _, Some(_)) => format!("git-diff-{}", NEXT_WINDOW.fetch_add(1, Ordering::Relaxed)),
+        (_, _, Some(_)) => {
+            let prefix = if git_inspection {
+                "git-inspection"
+            } else {
+                "git-diff"
+            };
+            format!("{prefix}-{}", NEXT_WINDOW.fetch_add(1, Ordering::Relaxed))
+        }
         _ => "options".to_owned(),
     };
     if let Some(window) = app.get_webview_window(&label) {
@@ -141,7 +165,7 @@ async fn open_tool_window(
     config.maximizable = true;
     config.minimizable = true;
     config.closable = true;
-    if remember_placement {
+    if placement.is_some() {
         config.visible = false;
     }
     let mut builder = WebviewWindowBuilder::from_config(app, &config).map_err(message)?;
@@ -161,8 +185,8 @@ async fn open_tool_window(
         builder = builder.initialization_script(format!("window.__dirlumeOptionsPage = {page};"));
     }
     let window = builder.build().map_err(message)?;
-    if remember_placement {
-        window_placement::restore_and_track(&main, &window, window_placement::WindowKind::GitDiff);
+    if let Some(placement) = placement {
+        window_placement::restore_and_track(&main, &window, placement);
         window.show().map_err(message)?;
         let _ = window.set_focus();
     }

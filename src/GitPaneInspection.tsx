@@ -85,8 +85,9 @@ function Comparison({ versions, root, leftLabel, rightLabel, leftPath, rightPath
     right={{ text: versions.right.state === "available" ? versions.right.text : "", heading: right, file: rightFile }} />;
 }
 
-export function GitPaneInspection({ target, shortcuts, onClose }: { shortcuts: ComparisonShortcuts } &
-  ({ target: GitPaneTarget; onClose: () => void } | { target: GitPaneDiffTarget; onClose?: undefined })) {
+export function GitPaneInspection({ target, shortcuts, onClose }: {
+  target: GitPaneTarget; shortcuts: ComparisonShortcuts; onClose?: () => void;
+}) {
   const { source, root, path, previousPath, action, head, group } = target;
   const standalone = !onClose;
   const [diffs, setDiffs] = useState<GitPaneFileDiff[]>();
@@ -143,15 +144,13 @@ export function GitPaneInspection({ target, shortcuts, onClose }: { shortcuts: C
     {diffs?.length === 0 && <p>{t("No changes for this file.")}</p>}
   </>;
   const unavailable = diff && !diff.versions && <p>{t("A text diff is unavailable for this conflict.")}</p>;
-  if (standalone) return <main className="git-diff-window" aria-label={t("Show diff")}
+  if (standalone && action === "diff") return <main className="git-diff-window" aria-label={t("Show diff")}
     data-font-zoom="compare" data-help-topic="gitView">
     {!diffComparison && <div className="comparison-toolbar">{toolbar}</div>}
     {diffStatus}
     {diffComparison || unavailable}
   </main>;
-  return <Dialog title={t(titles[action])} wide resizeKey="git-pane-inspection" helpTopic="gitView" fontZoom="compare" onClose={onClose}
-    footer={<Button onClick={onClose}>{t("Close")}</Button>}>
-    <div className="dialog-body git-pane-inspection">
+  const content = <div className="dialog-body git-pane-inspection">
       <p className="git-file-history-target"><strong>{path}</strong><small>{root}</small></p>
       {!head && action !== "diff" ? <p role="status">{t("This repository has no commits yet.")}</p> : <>
         {diffStatus}
@@ -170,12 +169,13 @@ export function GitPaneInspection({ target, shortcuts, onClose }: { shortcuts: C
             </select>
           </label>
           {history.nextOffset !== null && <Button disabled={pending} onClick={() => setOffset(history.nextOffset!)}>{t("Load more")}</Button>}
-          {comparison && <div className="git-working-comparison-result"><GitFileVersions root={root} shortcuts={shortcuts} readContent={readContent}
+          {comparison && <div className="git-working-comparison-result"><GitFileVersions root={root} shortcuts={shortcuts} readContent={readContent} source={source}
             left={{ revision: comparison.parent, path: comparison.change.previousPath ?? comparison.change.path,
               label: t(comparison.merge ? "First parent" : "Parent revision"), absent: comparison.change.status === "A" }}
             right={{ revision: comparison.hash, path: comparison.change.path, label: t("Selected revision"), absent: comparison.change.status === "D" }} showRevision /></div>}
         </> : <p>{t("No file history at this revision.")}</p>)}
       </>}
-    </div>
-  </Dialog>;
+    </div>;
+  return onClose ? <Dialog title={t(titles[action])} wide resizeKey="git-pane-inspection" helpTopic="gitView" fontZoom="compare" onClose={onClose}
+    footer={<Button onClick={onClose}>{t("Close")}</Button>}>{content}</Dialog> : content;
 }
