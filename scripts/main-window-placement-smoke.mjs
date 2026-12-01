@@ -4,25 +4,45 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 const inspectWindow = String.raw`
-Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase,System.Windows.Forms
-$ui = [System.Windows.Automation.AutomationElement]
-$condition = [System.Windows.Automation.AndCondition]::new(
-  [System.Windows.Automation.PropertyCondition]::new($ui::NameProperty, 'Dirlume'),
-  [System.Windows.Automation.PropertyCondition]::new($ui::ProcessIdProperty, [int]$env:DIRLUME_PLACEMENT_TEST_PID)
-)
-$element = $ui::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Children, $condition)
-if (!$element) { throw 'The test main window was not found.' }
+Add-Type -AssemblyName System.Drawing,System.Windows.Forms
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+public static class PlacementWindow {
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Rect {
+        public int Left, Top, Right, Bottom;
+    }
+    [DllImport("user32.dll")]
+    public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool GetWindowRect(IntPtr window, out Rect bounds);
+    [DllImport("user32.dll", SetLastError = true)]
+    public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
+}
+'@
+[void][PlacementWindow]::SetThreadDpiAwarenessContext([IntPtr](-4))
+$process = Get-Process -Id ([int]$env:DIRLUME_PLACEMENT_TEST_PID) -ErrorAction Stop
+$handle = [IntPtr]::Zero
+for ($attempt = 0; $attempt -lt 50 -and $handle -eq [IntPtr]::Zero; $attempt++) {
+  $process.Refresh()
+  $handle = $process.MainWindowHandle
+  if ($handle -eq [IntPtr]::Zero) { Start-Sleep -Milliseconds 100 }
+}
+if ($handle -eq [IntPtr]::Zero) { throw 'The test process has no main window handle.' }
 if ($env:DIRLUME_PLACEMENT_TEST_BOUNDS) {
   $target = $env:DIRLUME_PLACEMENT_TEST_BOUNDS | ConvertFrom-Json
-  $transform = $element.GetCurrentPattern([System.Windows.Automation.TransformPattern]::Pattern)
-  $transform.Resize($target.width, $target.height)
-  $transform.Move($target.x, $target.y)
+  if (![PlacementWindow]::SetWindowPos($handle,[IntPtr]::Zero,$target.x,$target.y,$target.width,$target.height,0x14)) {
+    throw 'Could not set the test main window bounds.'
+  }
 }
-$bounds = $element.Current.BoundingRectangle
-$rect = [Drawing.Rectangle]::new($bounds.X, $bounds.Y, $bounds.Width, $bounds.Height)
+$bounds = New-Object PlacementWindow+Rect
+if (![PlacementWindow]::GetWindowRect($handle,[ref]$bounds)) { throw 'Could not read the test main window bounds.' }
+$rect = [Drawing.Rectangle]::FromLTRB($bounds.Left,$bounds.Top,$bounds.Right,$bounds.Bottom)
 $work = [Windows.Forms.Screen]::FromRectangle($rect).WorkingArea
 @{
-  x=$bounds.X; y=$bounds.Y; width=$bounds.Width; height=$bounds.Height;
+  x=$rect.X; y=$rect.Y; width=$rect.Width; height=$rect.Height;
   area=@{x=$work.X;y=$work.Y;width=$work.Width;height=$work.Height}
 } | ConvertTo-Json -Compress
 `;
