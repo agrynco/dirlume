@@ -244,7 +244,17 @@ export async function testNativeGitDiffWindow(main, root, processId, navigate) {
   assert.equal(await historical.getByText("Dirty line excluded from historical diff", { exact: false }).count(), 0);
   await historical.locator(`code[title="${parent}"]`).waitFor();
   await historical.locator(`code[title="${commit}"]`).waitFor();
-  await closeToolWindow(historical, () => historical.getByLabel("File differences", { exact: true }).press("Escape"));
+  const historicalDiff = historical.getByLabel("File differences", { exact: true });
+  await button(historical, "Options").click();
+  for (const layout of ["unified", "side-by-side"]) {
+    await historical.getByRole("combobox", { name: "Layout", exact: true }).selectOption(layout);
+    assert.equal(await historicalDiff.getAttribute("data-layout"), layout);
+    await historicalDiff.locator(".removed mark .syntax-string").first().waitFor();
+    await historicalDiff.locator(".added mark .syntax-string").first().waitFor();
+    await historicalDiff.locator(".syntax-number").filter({ hasText: "23" }).first().waitFor();
+  }
+  await button(historical, "Options").click();
+  await closeToolWindow(historical, () => historicalDiff.press("Escape"));
 
   for (const [name, content] of [[addedName, "Added in this commit"], [removedName, "Deleted in the next commit"]]) {
     const change = await openHistory(name);
