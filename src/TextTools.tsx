@@ -608,7 +608,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
     });
   }
 
-  const toolbar = <div className="text-toolbar">
+  const toolbar = <div className="text-toolbar document-search-toolbar">
     {markdownViewer && <>
       <Button type="button" shortcut={back.shortcut} disabled={back.disabled} onClick={back.run}>
         <ArrowLeft aria-hidden="true" /> {t(back.label)}
@@ -703,7 +703,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
           onClick={close} disabled={saving}><X /></Button>
       </header>
       {editing && toolbar}
-      {markdownViewer && searchOpen && <form className="markdown-search" onSubmit={(event) => { event.preventDefault(); search.move(1); }}>
+      {markdownViewer && searchOpen && <form className="markdown-search document-search-toolbar" onSubmit={(event) => { event.preventDefault(); search.move(1); }}>
         <input ref={searchField} type="search" aria-label={t("Search rendered Markdown")} placeholder={t("Search rendered Markdown")}
           value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)}
           onKeyDown={(event) => {
@@ -715,7 +715,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
         <Button type="submit" className="icon-button" aria-label={t("Next match")} disabled={!search.count}><ArrowDown aria-hidden="true" /></Button>
         <Button type="button" className="icon-button" aria-label={t("Close search")} onClick={closeSearch}><X aria-hidden="true" /></Button>
       </form>}
-      {sourceVisible && searchOpen && <form className="markdown-search" onSubmit={(event) => {
+      {sourceVisible && searchOpen && <form className="markdown-search document-search-toolbar" onSubmit={(event) => {
         event.preventDefault();
         if (searchQuery) setMissingText(!sourceActions.current?.find(searchQuery));
       }}>

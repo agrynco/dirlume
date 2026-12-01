@@ -6,11 +6,18 @@ import { settingsArchiveAction } from "./tool-window-smoke.mjs";
 const local = { id: "local", name: "Local palette", base: "light", colors: { canvas: "#f0f0f0" }, fonts: {} };
 const evening = {
   id: "evening", name: "Evening palette", base: "dark",
-  colors: { canvas: "#121824", "terminal-cursor": "#abcdef", "editor-syntax-keyword": "#ffee22", "viewer-outside-bg": "#670456" },
+  colors: {
+    canvas: "#121824", "terminal-cursor": "#abcdef", "editor-syntax-keyword": "#ffee22",
+    "viewer-outside-bg": "#670456", "document-search-bg": "#18202a", "editor-shortcuts-bg": "#ffefad",
+  },
   fonts: { panel: { family: "Fixture Sans", size: 17 }, markdown: { family: "An unavailable font", size: 22 } },
   fileTypes: [{ id: "vector", name: "Vector images", extensions: ["svg"], color: "#853579", family: "Fixture Sans" }],
 };
-const standalone = { id: "single", name: "Standalone palette", base: "sunrise", colors: { canvas: "#fef2dd" }, fonts: {} };
+const standalone = {
+  id: "single", name: "Standalone palette", base: "sunrise",
+  colors: { canvas: "#fef2dd", "document-search-bg": "#ffefad", "editor-shortcuts-bg": "#18202a" },
+  fonts: {},
+};
 const archive = (groups, schemes) => JSON.stringify({ format: "dirlume-settings", version: 1, groups, schemes });
 
 const browser = await chromium.launch({ channel: "chrome" });
@@ -264,6 +271,7 @@ try {
   assert.equal(await retired(darkFavorite).count(), 0);
   const importedScheme = scheme.getByRole("option", { name: standalone.name, exact: true });
   assert.equal(await importedScheme.getAttribute("value"), "custom:single");
+  assert.deepEqual((await readPreferences()).schemes.find(({ id }) => id === standalone.id).colors, standalone.colors);
   const applyScheme = button(options, "Apply");
   const schemePreview = options.locator(".preview-frame");
   const managedScheme = options.getByRole("combobox", { name: "Scheme to manage", exact: true });
