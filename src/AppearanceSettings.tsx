@@ -208,6 +208,11 @@ export function AppearanceSettings({ section, preferences, onChange, fontGroup, 
             onChange={(event) => onChange({ ...preferences, showStatusBar: event.target.checked })} />
           <SettingSearchLabel label="Show status bar" />
         </label>
+        <label className="field-checkbox">
+          <input type="checkbox" checked={preferences.alternatingRows}
+            onChange={(event) => onChange({ ...preferences, alternatingRows: event.target.checked })} />
+          <SettingSearchLabel label="Alternating row backgrounds" />
+        </label>
         <div className="favorite-schemes">
           <label className="field"><SettingSearchLabel label="Favorite light scheme" />
             <select value={preferences.systemLightScheme} onChange={(event) => onChange({ ...preferences, systemLightScheme: event.target.value })}>

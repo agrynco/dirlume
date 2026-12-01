@@ -349,6 +349,7 @@ export interface Preferences {
   systemLightScheme: string;
   systemDarkScheme: string;
   showTitlebarScheme: boolean;
+  alternatingRows: boolean;
   showStatusBar: boolean;
   activeScheme: string | null;
   schemes: Scheme[];
@@ -595,6 +596,7 @@ export const preferenceDefinitions: { [K in keyof Preferences]-?: PreferenceDefi
   systemDarkScheme: { group: "appearance", portable: true,
     read: (value, get) => readSystemScheme(value, get("schemes"), "dark"), acceptsReference: customSchemeReference },
   showTitlebarScheme: { group: "appearance", portable: true, read: (value) => value === true },
+  alternatingRows: { group: "appearance", portable: true, read: (value) => value !== false },
   showStatusBar: { group: "appearance", portable: true, read: (value) => value !== false },
   viewFontSizes: { group: "appearance", portable: true, read: readViewFontSizes },
   shortcutSchemes: { group: "shortcuts", portable: true, read: (value, _get, version) => readShortcutSchemes(value, version) },

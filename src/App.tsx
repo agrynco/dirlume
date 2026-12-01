@@ -1115,8 +1115,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     saveCommandHistory(historyItems);
   }, [historyItems]);
 
-  useLayoutEffect(() => applyAppearance(theme, scheme, document.documentElement, preferences.retainedFonts),
-    [theme, scheme, preferences.retainedFonts]);
+  useLayoutEffect(() => applyAppearance(theme, scheme, document.documentElement, preferences.retainedFonts, preferences.alternatingRows),
+    [theme, scheme, preferences.retainedFonts, preferences.alternatingRows]);
 
   const [actionbar, setActionbar] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {

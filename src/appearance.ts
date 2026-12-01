@@ -67,6 +67,7 @@ export const colorGroups = {
     label: "Panels",
     colors: {
       "panel-bg": "Panel background",
+      "panel-alternate-row": "Alternate file row background",
       "panel-header": "Panel headers and footers",
       "panel-ink": "File and folder names",
       "panel-muted": "Panel details",
@@ -100,6 +101,7 @@ export const colorGroups = {
       "dialog-bg": "Dialog background",
       "dialog-header": "Dialog headers and footers",
       "dialog-input": "Dialog fields",
+      "dialog-alternate-row": "Alternate dialog row background",
       "dialog-ink": "Dialog text",
       "dialog-muted": "Secondary dialog text",
       "danger-bg": "Warning background",
@@ -443,9 +445,10 @@ export function readSchemes(value: unknown): Scheme[] {
   return result;
 }
 
-export function applyAppearance(theme: BaseTheme, scheme: Scheme | null, root = document.documentElement, retainedFonts?: RetainedFonts) {
+export function applyAppearance(theme: BaseTheme, scheme: Scheme | null, root = document.documentElement, retainedFonts?: RetainedFonts, alternatingRows = true) {
   const base = scheme?.base ?? theme;
   root.dataset.theme = base;
+  root.dataset.alternatingRows = String(alternatingRows);
   if (modernThemes.has(base)) root.dataset.look = "modern";
   else delete root.dataset.look;
   applyColors(root, scheme);

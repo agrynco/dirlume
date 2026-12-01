@@ -53,7 +53,7 @@ const appearanceWindow = [
   setting("Scheme to manage", "Manage custom color schemes"),
   setting("Main menu alignment", ...menuAlignmentTerms),
   ...settings(["New scheme", "Keep current fonts", "Scheme name", "Delete scheme", "Favorite light scheme",
-    "Favorite dark scheme", "Show color scheme switcher in the title bar", "Show status bar", "Always show the main menu"]),
+    "Favorite dark scheme", "Show color scheme switcher in the title bar", "Show status bar", "Always show the main menu", "Alternating row backgrounds"]),
 ];
 
 const panelModeControls = [
