@@ -1,6 +1,7 @@
 import { workspaceResources, type Resource } from "./workspaceResources";
 import appIcon from "../src-tauri/icons/128x128.png";
 import { Button } from "./Button";
+import { DocumentTabSurface, useDocumentTabs } from "./DocumentTabs";
 import { WindowControls } from "./WindowControls";
 import { WindowResizeMarker } from "./ResizeGrip";
 import { StatusFeedback, type WorkspaceStatus } from "./StatusFeedback";
@@ -613,6 +614,10 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const selectionActions = fileSourceActions(collectionActive ? pane.place : currentItem?.place ?? null);
   const canTransfer = selectionActions.copy && (currentItem?.place.kind !== "kswitcher" || !currentItem.entry.link);
   const shortcuts = shortcutBindings(preferences);
+  const documentTabs = useDocumentTabs(documents, activeDocument, setActiveDocument, shortcuts, () => {
+    setStatus({ text: "Could not open the document window.", error: true });
+  });
+  const detachedDocuments = useMemo(() => Object.values(documentTabs.detached).map(({ content }) => content.ownerDocument), [documentTabs.detached]);
   const editingDocument = documents.find(({ id }) => id === activeDocument)?.editing;
   const [helpRequest, setHelpTopic] = useHelpShortcut(shortcuts.help, contextHelpTopic(modal?.kind, editingDocument));
   const helpTopic = helpRequest?.topic;
@@ -1119,7 +1124,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       const sizes = resizeViewFont(current.viewFontSizes, view, change, base);
       return sizes === current.viewFontSizes ? current : { ...current, viewFontSizes: sizes };
     });
-  });
+  }, detachedDocuments);
 
   useEffect(() => {
     saveCommandHistory(historyItems);
@@ -1545,7 +1550,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   }
 
   function selectDocument(id: number | null, origin?: PaneDocumentOrigin | GitChangeDocumentOrigin) {
-    setActiveDocument(id);
+    if (id !== null) { documentTabs.select(id); return; }
+    setActiveDocument(null);
     if (id === null && !panelsHidden) {
       const document = documents.find((tab) => tab.id === activeDocument);
       const source = origin?.side ?? document?.imageOrigin ?? active;
@@ -1616,10 +1622,10 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       return;
     }
     const direction = bindingMatches(shortcuts.nextDocument, shortcut) ? 1 : bindingMatches(shortcuts.previousDocument, shortcut) ? -1 : 0;
-    if (shortcut && direction && documents.length) {
+    if (shortcut && direction && documentTabs.local.length) {
       event.preventDefault();
       event.stopPropagation();
-      const ids = [null, ...documents.map(({ id }) => id)];
+      const ids = [null, ...documentTabs.local.map(({ id }) => id)];
       const index = ids.indexOf(activeDocument);
       selectDocument(ids[(index + direction + ids.length) % ids.length]);
       return;
@@ -1630,7 +1636,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     const hasModifier = event.ctrlKey || event.altKey || event.metaKey || /^F\d+$/.test(event.key);
     if ((!noControl && (!inTitlebar || !hasModifier)) ||
         !shortcut || !commandNames.some((command) => bindingMatches(shortcuts[command], shortcut))) return;
-    const selector = activeDocument !== null ? ".text-window:not([hidden])" : panelsHidden ? ".terminal-card:not([hidden])" :
+    const selector = activeDocument !== null ? `[data-document-id="${activeDocument}"] .text-window:not([hidden])` : panelsHidden ? ".terminal-card:not([hidden])" :
       gitView ? ".git-pane" : environmentActive ? "#" + active + "-environment" : recentActive ? `#${active}-recent` : `#${active}-files`;
     const target = document.querySelector(selector);
     if (target && !target.dispatchEvent(new globalThis.KeyboardEvent("keydown", {
@@ -1666,6 +1672,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     const canEdit = editing && (!image || canEditImage(file));
     if (!existing) {
       setDocuments((current) => [...current, { id, file, editing: canEdit, position, imageOrigin, imageIndex, diagnosticLog, bookmarkJump, returnTo }]);
+      documentTabs.register(id);
     } else {
       setDocuments((current) => current.map((tab) => tab.id === id
         ? { ...tab, position: bookmarkJump ? undefined : position ?? tab.position,
@@ -1673,8 +1680,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           imageOrigin: imageOrigin ?? tab.imageOrigin, imageIndex: imageIndex ?? tab.imageIndex,
           editing: canEdit, imageEditorOpened: image && (tab.imageEditorOpened || tab.editing) }
         : tab));
+      selectDocument(id);
     }
-    selectDocument(id);
   }
 
   function updateFileBookmark(bookmark: FileBookmark, change: (current: FileBookmark) => FileBookmark | null) {
@@ -1732,11 +1739,13 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     const index = documents.findIndex((document) => document.id === id);
     if (index < 0) return;
     const remaining = documents.filter((document) => document.id !== id);
+    const neighbor = documentTabs.remove(id);
     setDocuments(remaining);
     dirtyDocuments.current.delete(id);
     if (activeDocument === id) {
       const origin = documents[index].returnTo;
       if (origin?.kind === "document" && remaining.some((tab) => tab.id === origin.id)) selectDocument(origin.id);
+      else if (neighbor !== undefined) selectDocument(neighbor);
       else selectDocument(null, origin?.kind !== "document" ? origin : undefined);
     }
   }
@@ -4568,14 +4577,17 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           }} />}
         <SplitDivider label={t("Pane divider")} className="pane-divider" value={split} onResize={setSplit} />
       </main>
-      <div className="document-workspace" hidden={activeDocument === null}>
-        {documents.map(({ id, file, editing, position, bookmarkJump, back, forward, imageOrigin, imageIndex, imageEditorOpened, imageRevision = 0, diagnosticLog, returnTo }) => {
+      {documentTabs.render(documents.map(({ id, file, editing, position, bookmarkJump, back, forward, imageOrigin, imageIndex, imageEditorOpened, imageRevision = 0, diagnosticLog, returnTo }) => {
           const documentKey = JSON.stringify([id, placePath(file.place), file.name]);
+          const documentActive = documentTabs.isVisible(id);
+          const mount = (contents: React.ReactNode) => <DocumentTabSurface key={documentKey}
+            id={id} visible={documentActive} owner={documentTabs.detached[id]?.content.ownerDocument} slot={() => documentTabs.mount(id)}
+            captureRef={documentTabs.captureRef}
+            activate={() => { if (!documentTabs.detached[id] && activeDocument !== id) selectDocument(id); }}>{contents}</DocumentTabSurface>;
           if (imageType(file.name)) {
-            const candidates = activeDocument === id ? imagesInPane(imageOrigin ?? active, file) : [];
+            const candidates = documentActive ? imagesInPane(imageOrigin ?? active, file) : [];
             const index = candidates.findIndex((image) => sameDocumentFile(file, image));
             const current = index >= 0 ? index : Math.max(0, imageIndex ?? 0);
-            const documentActive = activeDocument === id;
             const editable = file.place.kind === "local" && canEditImage(file);
             const mode = (editing: boolean) => {
               const existing = editing && documents.find((tab) => tab.id !== id &&
@@ -4590,7 +4602,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
               else void editor.confirmClose().then((confirmed) => { if (confirmed) run(); });
             }
             const close = () => afterConfirmation(() => closeDocument(id));
-            return <Fragment key={documentKey}>
+            return mount(<>
               {!editing && <ImageDocument key={imageRevision} file={file} active={documentActive} shortcuts={shortcuts} revision={imageRevision}
                 previous={candidates[current - 1]} next={candidates[index >= 0 ? current + 1 : current]}
                 onNavigate={(image) => afterConfirmation(() => {
@@ -4611,11 +4623,11 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
                   for (const side of ["left", "right"] as const) if (!latest.current[side].sudoListing) refresh(side);
                   setStatus({ text: replaced ? t("The original image was replaced.") : t("Image copy saved."), error: false });
                 }} />}
-            </Fragment>;
+            </>);
           }
-          return (
-          <TextWindow key={documentKey}
-            file={file} editing={editing} active={activeDocument === id} theme={theme}
+          return mount(
+          <TextWindow
+            file={file} editing={editing} active={documentActive} theme={theme}
             diagnosticLog={diagnosticLog}
             fileBookmarks={fileBookmarks} bookmarkJump={bookmarkJump} onBookmark={addFileBookmark}
             onFileBookmarks={showFileBookmarks}
@@ -4651,8 +4663,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
               for (const side of ["left", "right"] as const) if (!latest.current[side].sudoListing) refresh(side);
             }} onClose={() => closeDocument(id)} />
           );
-        })}
-      </div>
+        }))}
       <Suspense fallback={terminalPlaceholder}>
         {Object.entries(terminals).map(([key, session]) => (
           <TerminalPanel key={session.id} session={session}
@@ -4731,20 +4742,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         </nav>
         {resizeInFileActions && <WindowResizeMarker />}
       </div>
-      <div className="document-bar-row" data-populated={documents.length > 0 || undefined}>
-        <nav className="document-bar" aria-label={t("Open documents")} aria-hidden={!documents.length}>
-          {documents.length > 0 && <>
-            <Button type="button" aria-pressed={activeDocument === null} onClick={() => selectDocument(null)}><FolderTree /> {t("Files")}</Button>
-            {documents.map(({ id, file, editing }) => (
-              <Button key={id} type="button" aria-label={t(editing ? "Edit {0}" : "View {0}", file.name)}
-                tooltip={placePath(file.place)} aria-pressed={activeDocument === id} onClick={() => selectDocument(id)}>
-                {editing ? <Pencil /> : <Eye />}<span>{file.name}</span>
-              </Button>
-            ))}
-          </>}
-        </nav>
-        {resizeInDocuments && <WindowResizeMarker />}
-      </div>
+      {documentTabs.bar(resizeInDocuments && <WindowResizeMarker />, () => selectDocument(null))}
       {preferences.showStatusBar ? <footer data-help-topic="workspace" className={`statusbar${status.error ? " danger" : ""}`}>
         <span className="statusbar-message" role={status.error ? "alert" : "status"} data-tooltip={errorText(status.text)}>
           {errorText(status.text)}

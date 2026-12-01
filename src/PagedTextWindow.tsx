@@ -186,7 +186,7 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
     if (start === buffer.start) return false;
     const caret = selection();
     const top = replay ? undefined : visiblePosition(view, buffer);
-    const focus = view.hasFocus || document.activeElement === view.scrollDOM;
+    const focus = view.hasFocus || view.dom.ownerDocument.activeElement === view.scrollDOM;
     if (top && !compareTextPoints(caret.anchor, caret.head) &&
         (caret.head.page < start || caret.head.page >= start + bufferPages)) {
       caret.anchor = top.point;
@@ -201,7 +201,7 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
 
   function checkScroll(direction: number) {
     const scroll = editor.current?.scrollDOM;
-    if (!scroll || direction === 0 || viewport.current || searchOpen && document.activeElement === searchField.current) return;
+    if (!scroll || direction === 0 || viewport.current || searchOpen && scroll.ownerDocument.activeElement === searchField.current) return;
     const gap = direction < 0 ? scroll.scrollTop : scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop;
     if (gap <= scroll.clientHeight && scroll.clientHeight > 0) shiftWindow(direction);
   }
@@ -375,7 +375,7 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
         </>}
         {(busy || dirty) && <span className="document-modified" role="status">{t(busy ? "Working…" : "Modified")}</span>}
       </div>
-      <Button type="button" className="icon-button" aria-label={t("Close document")} onClick={close} disabled={busy}>
+      <Button type="button" className="icon-button" data-close-document aria-label={t("Close document")} onClick={close} disabled={busy}>
         <X aria-hidden="true" />
       </Button>
     </header>

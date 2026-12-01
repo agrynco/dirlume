@@ -194,6 +194,51 @@ fn save(path: &std::path::Path, placement: &Placement) -> io::Result<()> {
     Ok(())
 }
 
+pub(super) fn keep_document_reachable<R: tauri::Runtime>(
+    anchor: &WebviewWindow<R>,
+    window: &WebviewWindow<R>,
+) {
+    use tauri::Position;
+
+    if window.is_minimized().unwrap_or(false) {
+        return;
+    }
+    let (Ok(origin), Ok(size), Ok(monitors)) = (
+        window.outer_position(),
+        window.outer_size(),
+        anchor.available_monitors(),
+    ) else {
+        return;
+    };
+    let title_x = i64::from(origin.x) + i64::from(size.width) / 2;
+    let title_y = i64::from(origin.y) + 12;
+    let on_screen = monitors.iter().any(|monitor| {
+        let area = monitor.work_area();
+        let left = i64::from(area.position.x);
+        let top = i64::from(area.position.y);
+        title_x >= left
+            && title_x < left + i64::from(area.size.width)
+            && title_y >= top
+            && title_y < top + i64::from(area.size.height)
+    });
+    if on_screen {
+        return;
+    }
+    if let Some(monitor) = anchor
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| anchor.primary_monitor().ok().flatten())
+    {
+        let area = monitor.work_area();
+        let position = PhysicalPosition::new(
+            fit_axis(area.position.x, area.size.width, size.width, None),
+            fit_axis(area.position.y, area.size.height, size.height, None),
+        );
+        let _ = window.set_position(Position::Physical(position));
+    }
+}
+
 pub(super) fn restore_and_track(anchor: &WebviewWindow, window: &WebviewWindow, kind: WindowKind) {
     let Some(path) = path(window, kind.file_name()) else {
         return;

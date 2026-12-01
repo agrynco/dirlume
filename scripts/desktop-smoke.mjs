@@ -38,6 +38,7 @@ import { testInlineRename } from "./inline-rename-smoke.mjs";
 import { testAlertDialogStyles, testBatchDeletion, testPermanentDelete } from "./permanent-delete-smoke.mjs";
 import { testScreenColor } from "./screen-color-smoke.mjs";
 import { testDocumentMode } from "./document-mode-smoke.mjs";
+import { testDocumentTabs } from "./document-tabs-smoke.mjs";
 import { testDocumentWatch } from "./document-watch-smoke.mjs";
 import { openMainMenu, revealMainMenu, testCommandIcons, testHeaderMenus } from "./menu-header-smoke.mjs";
 import { testMcp } from "./mcp-smoke.mjs";
@@ -1422,6 +1423,15 @@ try {
   await navigate("left", encodedFiles);
   await testNewFileEncoding(page, encodedFiles);
   await testDocumentMode(page, temp);
+  const dockFixture = join(temp, "document-docking");
+  await mkdir(dockFixture);
+  await testDocumentTabs(page, dockFixture, async (side, path) => {
+    const address = await editPaneAddress(page, side);
+    await address.fill(path);
+    await address.press("Enter");
+    await page.waitForFunction(({ side, path }) => document.getElementById(side + "-path")?.dataset.path === path &&
+      document.getElementById(side + "-files")?.getAttribute("aria-busy") === "false", { side, path });
+  });
   await testDocumentWatch(page, temp);
   await navigate("left", src);
   await left.focus();

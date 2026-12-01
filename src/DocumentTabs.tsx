@@ -1,0 +1,442 @@
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { Eye, FolderTree, Maximize2, Minimize2, MoveRight, Pencil, SquareArrowOutUpRight } from "lucide-react";
+import { placePath, type NamedFile } from "./api";
+import { Button } from "./Button";
+import { ContextMenuAction, FileContextMenu } from "./FileContextMenu";
+import { t } from "./i18n";
+import { bindingMatches, eventShortcut, type Bindings } from "./preferences";
+import { SplitDivider } from "./SplitDivider";
+import { DocumentOwner, documentEditors } from "./documentOwner";
+
+type Tab = { id: number; file: NamedFile; editing: boolean };
+type Group = 0 | 1;
+type Edge = "left" | "right" | "top" | "bottom";
+type Drop = { group: Group; edge?: Edge };
+type Detached = { popup: Window; content: HTMLElement; heading: HTMLElement; dispose: () => void };
+type Drag = { id: number; pointer: number; x: number; y: number; dragging: boolean; sampling?: boolean };
+const groups = [0, 1] as const;
+const other = (group: Group): Group => group === 0 ? 1 : 0;
+const splitLabels = { left: "Split Left", right: "Split Right", top: "Split Above", bottom: "Split Below" } as const;
+
+function getDropTarget(root: HTMLElement, x: number, y: number): Drop | undefined {
+  for (const group of groups) {
+    const panel = root.querySelector<HTMLElement>(`[data-document-group="${group}"]`);
+    if (!panel || panel.hidden) continue;
+    const bounds = panel.getBoundingClientRect();
+    if (x < bounds.left || x >= bounds.right || y < bounds.top || y >= bounds.bottom) continue;
+    const tabs = panel.querySelector(".document-group-tabs")?.getBoundingClientRect();
+    if (tabs && y < tabs.bottom) return { group };
+    const left = (x - bounds.left) / bounds.width;
+    const top = (y - bounds.top) / bounds.height;
+    const edges: [Edge, number][] = [["left", left], ["right", 1 - left], ["top", top], ["bottom", 1 - top]];
+    const [edge, distance] = edges.reduce((nearest, candidate) => candidate[1] < nearest[1] ? candidate : nearest);
+    return distance < .22 ? { group, edge } : { group };
+  }
+}
+
+function mirrorAppearance(target: Document) {
+  const source = document.documentElement;
+  const copy = () => {
+    for (const attribute of ["style", "data-theme", "data-look", "lang", "dir"]) {
+      const value = source.getAttribute(attribute);
+      if (value === null) target.documentElement.removeAttribute(attribute);
+      else target.documentElement.setAttribute(attribute, value);
+    }
+  };
+  const base = target.createElement("base");
+  base.href = document.baseURI;
+  target.head.append(base);
+  for (const sheet of document.styleSheets) {
+    try {
+      const style = target.createElement("style");
+      style.textContent = [...sheet.cssRules].map((rule) => rule.cssText).join("\n");
+      target.head.append(style);
+    } catch {
+      // A stylesheet can be fetched from its origin even if its rules are hidden.
+      if (sheet.href) {
+        const link = target.createElement("link");
+        link.rel = "stylesheet";
+        link.href = sheet.href;
+        target.head.append(link);
+      }
+    }
+  }
+  copy();
+  const observer = new MutationObserver(copy);
+  observer.observe(source, { attributes: true });
+  return () => observer.disconnect();
+}
+
+async function openDetached(tab: Tab): Promise<Detached> {
+  const url = "about:blank#dirlume-document-" + tab.id;
+  const popup = window.open(url, "_blank", "popup,width=980,height=700");
+  if (!popup) throw new Error("Document window did not open");
+  for (let attempt = 0; attempt < 80; attempt++) {
+    if (popup.closed) break;
+    try {
+      const target = popup.document;
+      if (popup.location.href === url && target.body) {
+        const dispose = mirrorAppearance(target);
+        target.title = tab.file.name + " · Dirlume";
+        const shell = target.createElement("main");
+        shell.className = "detached-document";
+        const heading = target.createElement("nav");
+        heading.className = "document-group-tabs document-bar";
+        const content = target.createElement("div");
+        content.className = "document-group-body";
+        shell.append(heading, content);
+        target.body.replaceChildren(shell);
+        return { popup, content, heading, dispose };
+      }
+    } catch {
+      // The native window can still be initializing.
+    }
+    await new Promise<void>((resolve) => setTimeout(resolve, 25));
+  }
+  if (isTauri()) await invoke("dismiss_document_window", { id: tab.id });
+  else popup.close();
+  throw new Error("Document window is unavailable");
+}
+
+function closeDetached(id: number, window: Detached) {
+  window.dispose();
+  if (isTauri()) void invoke("dismiss_document_window", { id }).catch(() => {});
+  else window.popup.close();
+}
+
+export function DocumentTabSurface({ slot, owner, visible, id, captureRef, activate, children }: {
+  slot: () => HTMLElement | null; owner?: Document; visible: boolean; id: number;
+  captureRef: Map<number, () => void>; activate: () => void; children: ReactNode;
+}) {
+  const [host] = useState(() => {
+    const element = document.createElement("div");
+    element.className = "document-tab-surface";
+    element.dataset.documentId = String(id);
+    return element;
+  });
+  function capture() {
+    const scroll = [...host.querySelectorAll<HTMLElement>("*")]
+      .filter((node) => node.scrollTop || node.scrollLeft)
+      .map((node) => ({ node, top: node.scrollTop, left: node.scrollLeft }));
+    const editors = [...host.querySelectorAll<HTMLElement>(".cm-editor")].flatMap((element) => {
+      const editor = documentEditors.get(element);
+      return editor ? [{ editor, scroll: editor.scrollSnapshot() }] : [];
+    });
+    const active = host.ownerDocument.activeElement;
+    return { scroll, editors, focus: host.contains(active) ? active as HTMLElement : undefined };
+  }
+  const saved = useRef<ReturnType<typeof capture> | undefined>(undefined);
+  useLayoutEffect(() => {
+    captureRef.set(id, () => {
+      if (!host.hidden && host.getClientRects().length) saved.current = capture();
+    });
+    return () => { captureRef.delete(id); };
+  }, [host, id, captureRef]);
+  useLayoutEffect(() => {
+    const destination = slot();
+    const moving = destination && host.parentNode !== destination;
+    const changedOwner = moving && destination.ownerDocument !== host.ownerDocument;
+    if ((moving || !visible) && !saved.current && !host.hidden && host.getClientRects().length) saved.current = capture();
+    host.hidden = !visible;
+    if (moving) {
+      destination.append(host);
+      for (const element of host.querySelectorAll<HTMLElement>(".cm-editor")) documentEditors.get(element)?.setRoot(host.ownerDocument);
+    }
+    if (visible && saved.current) {
+      const { scroll, editors, focus } = saved.current;
+      saved.current = undefined;
+      for (const { editor, scroll } of editors) if (editor.dom.isConnected) editor.dispatch({ effects: scroll });
+      for (const { node, top, left } of scroll) { node.scrollTop = top; node.scrollLeft = left; }
+      focus?.focus({ preventScroll: true });
+      if (changedOwner && !focus) editors.find(({ editor }) => !editor.state.readOnly)?.editor.focus();
+    }
+  });
+  useLayoutEffect(() => () => host.remove(), [host]);
+  return createPortal(<DocumentOwner.Provider value={owner ?? null}>
+    <div className="document-tab-body" onFocusCapture={activate} onPointerDownCapture={activate}>{children}</div>
+  </DocumentOwner.Provider>, host);
+}
+
+export function useDocumentTabs(tabs: readonly Tab[], active: number | null, updateActive: (id: number | null) => void,
+  shortcuts: Bindings, fail: () => void) {
+  const workspace = useRef<HTMLDivElement>(null);
+  const captureRef = useRef(new Map<number, () => void>()).current;
+  const [locations, setLocations] = useState<Record<number, Group>>({});
+  const [selected, setSelected] = useState<Partial<Record<Group, number>>>({});
+  const [edge, setEdge] = useState<Edge>("right");
+  const [size, setSize] = useState(50);
+  const [maximized, setMaximized] = useState<Group | null>(null);
+  const [detached, setDetached] = useState<Record<number, Detached>>({});
+  const opening = useRef(new Set<number>());
+  const liveTabs = useRef(tabs);
+  liveTabs.current = tabs;
+  const pendingClose = useRef(new Map<number, Detached>());
+  const [preview, setPreview] = useState<Drop>();
+  const drag = useRef<Drag | null>(null);
+  const [menu, setMenu] = useState<{ tab: Tab; anchor: HTMLButtonElement; x: number; y: number }>();
+  const groupOf = (id: number): Group => locations[id] ?? 0;
+  const local = tabs.filter(({ id }) => !detached[id]);
+  const members = (group: Group) => local.filter(({ id }) => groupOf(id) === group);
+  const split = groups.every((group) => members(group).length > 0);
+  const horizontal = edge === "left" || edge === "right";
+  const reversed = edge === "left" || edge === "top";
+  const captureLayout = () => { for (const capture of captureRef.values()) capture(); };
+
+  function select(id: number) {
+    const child = detached[id];
+    if (child) { child.popup.focus(); return; }
+    if (active !== id) captureLayout();
+    const group = groupOf(id);
+    if (maximized !== null && group !== maximized) setMaximized(null);
+    if (active !== id) updateActive(id);
+    if (selected[group] !== id) setSelected((current) => ({ ...current, [group]: id }));
+  }
+
+  function register(id: number) {
+    captureLayout();
+    const group = active === null ? members(0).length || !members(1).length ? 0 : 1 : groupOf(active);
+    setLocations((current) => ({ ...current, [id]: group }));
+    setSelected((current) => ({ ...current, [group]: id }));
+    updateActive(id);
+  }
+
+  function visible(group: Group) {
+    if (!split && members(group).length === 0) return false;
+    return !split || maximized === null || group === maximized;
+  }
+
+  function selectedTab(group: Group) {
+    const list = members(group);
+    return list.find(({ id }) => id === active)?.id ?? list.find(({ id }) => id === selected[group])?.id ?? list[0]?.id;
+  }
+
+  function mount(id: number) {
+    return detached[id]?.content ?? workspace.current?.querySelector<HTMLElement>(`[data-document-slot="${groupOf(id)}"]`) ?? null;
+  }
+
+  function canSplit(id: number, group: Group) {
+    const opposite = members(other(group));
+    return members(group).some((tab) => tab.id !== id) && opposite.every((tab) => tab.id === id);
+  }
+
+  function move(id: number, target: Drop) {
+    captureLayout();
+    const child = detached[id];
+    if (child) {
+      pendingClose.current.set(id, child);
+      setDetached((current) => Object.fromEntries(Object.entries(current).filter(([key]) => Number(key) !== id)));
+    }
+    const direction = target.edge && canSplit(id, target.group) ? target.edge : undefined;
+    const group = direction ? other(target.group) : target.group;
+    if (direction) {
+      setEdge(group === 1 ? direction : ({ left: "right", right: "left", top: "bottom", bottom: "top" } as const)[direction]);
+      setSize(50);
+    }
+    setMaximized(null);
+    setLocations((current) => ({ ...current, [id]: group }));
+    setSelected((current) => ({ ...current, [group]: id }));
+    updateActive(id);
+    if (child) window.focus();
+  }
+
+  useLayoutEffect(() => {
+    // Run after the tab surfaces have been adopted by their main-window slot.
+    for (const [id, child] of pendingClose.current) {
+      if (child.content.childElementCount === 0) {
+        pendingClose.current.delete(id);
+        closeDetached(id, child);
+      }
+    }
+  });
+
+  function remove(id: number) {
+    captureLayout();
+    const child = detached[id];
+    if (child) {
+      pendingClose.current.set(id, child);
+      setDetached((current) => Object.fromEntries(Object.entries(current).filter(([key]) => Number(key) !== id)));
+    }
+    if (members(groupOf(id)).length === 1) setMaximized(null);
+    return split ? (members(groupOf(id)).find((tab) => tab.id !== id) ?? members(other(groupOf(id)))[0])?.id : undefined;
+  }
+
+  const requestClose = useEffectEvent((id: number) => {
+    detached[id]?.content.querySelector<HTMLButtonElement>(".text-window:not([hidden]) .document-heading [data-close-document]")?.click();
+  });
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    const registered = listen<number>("dirlume:close-document", ({ payload }) => requestClose(payload));
+    return () => { void registered.then((dispose) => dispose(), () => {}); };
+  }, []);
+
+  async function detach(tab: Tab) {
+    if (detached[tab.id] || opening.current.has(tab.id)) return;
+    opening.current.add(tab.id);
+    try {
+      const child = await openDetached(tab);
+      if (!liveTabs.current.some(({ id }) => id === tab.id)) { closeDetached(tab.id, child); return; }
+      captureLayout();
+      setDetached((current) => ({ ...current, [tab.id]: child }));
+      if (active === tab.id) updateActive((members(groupOf(tab.id)).find(({ id }) => id !== tab.id) ??
+        members(other(groupOf(tab.id)))[0])?.id ?? null);
+      if (members(groupOf(tab.id)).length === 1) setMaximized(null);
+      child.popup.focus();
+    } catch { fail(); }
+    finally { opening.current.delete(tab.id); }
+  }
+
+  function toggleMaximize(group: Group) {
+    if (!split) return;
+    captureLayout();
+    setMaximized((current) => current === group ? null : group);
+  }
+
+  function mainPoint(event: PointerEvent<HTMLButtonElement>, child: Detached | undefined) {
+    if (!child) return { x: event.clientX, y: event.clientY };
+    return {
+      x: event.screenX - window.screenX - (window.outerWidth - window.innerWidth) / 2,
+      y: event.screenY - window.screenY - (window.outerHeight - window.innerHeight) + (window.outerWidth - window.innerWidth) / 2,
+    };
+  }
+
+  function dropTarget({ x, y }: { x: number; y: number }, id: number) {
+    const target = workspace.current && getDropTarget(workspace.current, x, y);
+    if (target) return target.edge && !canSplit(id, target.group) ? { group: target.group } : target;
+    const strip = document.querySelector(".document-bar-row")?.getBoundingClientRect();
+    if (strip && x >= strip.left && x < strip.right && y >= strip.top && y < strip.bottom) return { group: members(0).length ? 0 : 1 } as const;
+    return undefined;
+  }
+
+  function previewDrop(event: PointerEvent<HTMLButtonElement>, current: Drag, child?: Detached) {
+    if (!child || !isTauri()) { setPreview(dropTarget(mainPoint(event, child), current.id)); return; }
+    if (current.sampling) return;
+    current.sampling = true;
+    void invoke<[number, number]>("document_drop_position").then(([x, y]) => {
+      if (drag.current === current && current.dragging) setPreview(dropTarget({ x, y }, current.id));
+    }, () => {}).finally(() => { current.sampling = false; });
+  }
+
+  function tabButton(tab: Tab, compact = false) {
+    const { id, file, editing } = tab;
+    const child = detached[id];
+    const openMenu = (anchor: HTMLButtonElement, x: number, y: number) => setMenu({ tab, anchor, x, y });
+    return <Button key={id} type="button" aria-label={t(editing ? "Edit {0}" : "View {0}", file.name)}
+      aria-pressed={compact ? child ? true : selectedTab(groupOf(id)) === id : active === id}
+      tooltip={placePath(file.place)} onClick={() => {
+        if (drag.current?.dragging) return;
+        select(id);
+      }} onDoubleClick={() => !child && toggleMaximize(groupOf(id))}
+      onContextMenu={(event) => {
+        if (child) return;
+        event.preventDefault();
+        openMenu(event.currentTarget, event.clientX, event.clientY);
+      }} onKeyDown={(event) => {
+        if (event.key === "Escape" && drag.current) {
+          drag.current = null;
+          setPreview(undefined);
+          return;
+        }
+        if (!child && (bindingMatches(shortcuts.documentTabMenu, eventShortcut(event)) || event.key === "ContextMenu")) {
+          event.preventDefault();
+          event.stopPropagation();
+          const bounds = event.currentTarget.getBoundingClientRect();
+          openMenu(event.currentTarget, bounds.left, bounds.bottom);
+        }
+      }} onPointerDown={(event) => {
+        if (event.button !== 0) return;
+        drag.current = { id, pointer: event.pointerId, x: event.clientX, y: event.clientY, dragging: false };
+        event.currentTarget.setPointerCapture(event.pointerId);
+      }} onPointerMove={(event) => {
+        const current = drag.current;
+        if (!current || current.id !== id || current.pointer !== event.pointerId) return;
+        if (!current.dragging && Math.hypot(event.clientX - current.x, event.clientY - current.y) < 7) return;
+        current.dragging = true;
+        previewDrop(event, current, child);
+      }} onPointerUp={(event) => {
+        const current = drag.current;
+        if (!current || current.id !== id || current.pointer !== event.pointerId) return;
+        setPreview(undefined);
+        if (current.dragging) {
+          event.preventDefault();
+          if (child && isTauri()) {
+            void invoke<[number, number]>("document_drop_position").then(([x, y]) => {
+              const target = dropTarget({ x, y }, id);
+              if (target) move(id, target);
+              setPreview(undefined);
+            }, fail);
+          } else {
+            const target = dropTarget(mainPoint(event, child), id);
+            if (target) move(id, target);
+            else if (!child && (event.clientX < 0 || event.clientX >= innerWidth || event.clientY < 0 || event.clientY >= innerHeight)) void detach(tab);
+          }
+          setTimeout(() => { if (drag.current === current) drag.current = null; }, 0);
+        } else drag.current = null;
+      }} onPointerCancel={() => {
+        drag.current = null;
+        setPreview(undefined);
+      }}>
+      {editing ? <Pencil /> : <Eye />}<span>{file.name}</span>
+    </Button>;
+  }
+
+  const bar = (resize: ReactNode, showFiles: () => void) => <div className="document-bar-row" data-populated={tabs.length > 0 || undefined}>
+    <nav className="document-bar" aria-label={t("Open documents")} aria-hidden={!tabs.length}>
+      {!!tabs.length && <>
+        <Button type="button" aria-pressed={active === null} onClick={() => { captureLayout(); showFiles(); }}><FolderTree /> {t("Files")}</Button>
+        {(split && active !== null ? tabs.filter(({ id }) => detached[id]) : tabs).map((tab) => tabButton(tab))}
+      </>}
+    </nav>
+    {resize}
+  </div>;
+
+  function render(children: ReactNode) {
+    const splitView = split && maximized === null;
+    return <>
+      <div className="document-workspace" ref={workspace} hidden={active === null}
+        data-document-split={splitView ? horizontal ? "horizontal" : "vertical" : undefined}
+        style={{ "--document-split": size + "%" } as CSSProperties}>
+        {groups.map((group) => <section key={group} data-document-group={group}
+          className="document-group" hidden={!visible(group)} data-document-preview={preview?.group === group ? preview.edge ?? "center" : undefined}
+          style={{ gridArea: splitView ? (reversed ? group === 1 : group === 0) ? "first" : "second" : "single" }}>
+          {split && <nav className="document-bar document-group-tabs" aria-label={t("Document group {0}", group + 1)}>
+            {members(group).map((tab) => tabButton(tab, true))}
+            <Button className="document-maximize-group" aria-label={t(maximized === group ? "Restore Group" : "Maximize Group")}
+              onClick={() => toggleMaximize(group)}>{maximized === group ? <Minimize2 /> : <Maximize2 />}</Button>
+          </nav>}
+          <div className="document-group-body" data-document-slot={group} />
+        </section>)}
+        {splitView && <SplitDivider className="document-divider" label={t("Document group divider")} value={size} onResize={setSize}
+          orientation={horizontal ? "vertical" : "horizontal"} />}
+      </div>
+      {children}
+      {tabs.map((tab) => {
+        const child = detached[tab.id];
+        return child && createPortal(<>
+          {tabButton(tab, true)}
+          <Button onClick={() => move(tab.id, { group: active === null ? 0 : groupOf(active) })}>
+            <MoveRight />{t("Move to Main Window")}
+          </Button>
+        </>, child.heading, tab.id);
+      })}
+      {menu && <FileContextMenu x={menu.x} y={menu.y} label="Document tab actions" helpTopic="viewer"
+        onClose={() => setMenu(undefined)} onReturn={() => menu.anchor.focus()}>
+        {Object.entries(splitLabels).map(([edge, label]) => <ContextMenuAction key={edge} disabled={!canSplit(menu.tab.id, groupOf(menu.tab.id))}
+          onClick={() => { move(menu.tab.id, { group: groupOf(menu.tab.id), edge: edge as Edge }); setMenu(undefined); }}>{t(label)}</ContextMenuAction>)}
+        {split && <ContextMenuAction onClick={() => { move(menu.tab.id, { group: other(groupOf(menu.tab.id)) }); setMenu(undefined); }}>
+          <MoveRight />{t("Move to Other Group")}
+        </ContextMenuAction>}
+        {split && <ContextMenuAction onClick={() => { toggleMaximize(groupOf(menu.tab.id)); setMenu(undefined); }}>
+          <Maximize2 />{t(maximized === groupOf(menu.tab.id) ? "Restore Group" : "Maximize Group")}
+        </ContextMenuAction>}
+        <ContextMenuAction onClick={() => { setMenu(undefined); void detach(menu.tab); }}><SquareArrowOutUpRight />{t("Move to New Window")}</ContextMenuAction>
+      </FileContextMenu>}
+    </>;
+  }
+
+  return { register, select, remove, mount, render, bar, detached, captureRef,
+    local, isVisible: (id: number) => !!detached[id] || active !== null && visible(groupOf(id)) && selectedTab(groupOf(id)) === id };
+}
