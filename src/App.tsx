@@ -1275,7 +1275,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (workspaceMenuHasFocus()) return;
     if (side === gitChangesSide) {
       const list = document.getElementById(side + "-git-changes");
-      (list?.querySelector<HTMLElement>('[role=option][tabindex="0"]') ?? list)?.focus({ preventScroll: true });
+      (list?.querySelector<HTMLElement>('[role=treeitem][tabindex="0"]') ?? list)?.focus({ preventScroll: true });
       return;
     }
     side = quickViewSource ?? side;

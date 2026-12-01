@@ -128,9 +128,10 @@ export function panelColumnGroups(columns: PanelColumn[]) {
   return groups;
 }
 
-export function displayPanelName(name: string, directory: boolean, mode: PanelMode) {
+export function displayPanelName(name: string, directory: boolean, mode: PanelMode, end?: number) {
   const text = name.normalize("NFC");
-  if (directory) return mode.uppercaseFolders ? text.toLocaleUpperCase() : text;
+  const part = text.slice(0, end);
+  if (directory) return mode.uppercaseFolders ? part.toLocaleUpperCase() : part;
   return mode.lowercaseFiles || (mode.lowercaseUppercaseFiles && text === text.toLocaleUpperCase())
-    ? text.toLocaleLowerCase() : text;
+    ? part.toLocaleLowerCase() : part;
 }
