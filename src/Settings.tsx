@@ -1,8 +1,10 @@
 import { Button } from "./Button";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { isTauri } from "@tauri-apps/api/core";
 import { ChevronDown, ChevronRight, Crosshair, Pencil, Plus, RotateCcw, Search, Trash2, X } from "lucide-react";
 import { Dialog } from "./Dialog";
+import { WindowControls } from "./WindowControls";
 import { DialogDisclosure, DialogIconButton } from "./DialogActions";
 import { AppearanceSettings, OptionalNumberInput, ViewFontSettings, type AppearanceSection } from "./AppearanceSettings";
 import { HistoryField } from "./HistoryField";
@@ -379,9 +381,11 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
   const schemeName = schemeDialog && "name" in schemeDialog ? schemeDialog.name.trim() : "";
   const renameScheme = schemeDialog?.kind === "rename";
   const duplicateSchemeName = Boolean(schemeName) && schemeNameTaken(schemeName, renameScheme ? activeScheme?.id : undefined);
+  const themedTitlebar = standalone && isTauri() && /Windows|Linux/.test(navigator.userAgent);
 
   return <SettingsSearchTerms value={terms}>
     <Dialog title={t("Options")} font="options" helpTopic={selection ? "appearance" : optionsHelpTopic(page)} onClose={() => { if (!saving) close(); }}
+      windowControls={themedTitlebar ? <WindowControls onClose={close} closeDisabled={saving} /> : undefined}
       wide resizeKey={standalone ? undefined : "options"} standalone={standalone} suspended={picking && !standalone} footer={<>
       {saveError && <p className="dialog-error settings-save-error" role="alert">
         {t("Could not save settings. Try again, or close Options to discard unapplied changes.")} {saveError}

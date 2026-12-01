@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "options-frame",
+  "description": "Controls for the themed Options title bar",
+  "windows": ["options"],
+  "platforms": ["windows", "linux"],
+  "permissions": ["core:window:allow-minimize", "core:window:allow-toggle-maximize", "core:window:allow-start-dragging", "core:window:allow-internal-toggle-maximize"]
+}
