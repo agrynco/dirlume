@@ -1361,6 +1361,13 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .document-directory, .document-filename { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .document-filename { flex-shrink: 0; max-width: 100%; }
 .document-path > button { flex: none; }
+.document-heading.viewer-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 5px 8px; }
+.viewer-controls > :is(.document-menu, .document-status, .text-toolbar, .viewer-hex-slot) { min-width: 0; max-width: 100%; }
+.viewer-controls > .document-status { justify-content: flex-start; }
+.viewer-controls > :is(.document-path, h2) { flex: 1 1 5rem; min-width: min(5rem, 100%); }
+.viewer-controls > :is(.document-status, .viewer-hex-slot):empty { display: none; }
+.viewer-controls .text-toolbar { padding: 0 6px; gap: 5px; border-inline-start: 1px solid var(--line); }
+.viewer-controls .hex-toolbar form { flex-wrap: wrap; max-width: 100%; gap: 5px; }
 @media (max-width: 800px) {
   .text-document-heading { grid-template-columns: fit-content(55%) minmax(0, 1fr) auto; }
   .text-document-heading > .document-status { grid-column: 1 / -1; grid-row: 2; }
@@ -2156,10 +2163,6 @@ button.color-swatch {
 }
 .workbook-view th { background: var(--surface); }
 .workbook-view thead th { position: sticky; top: 0; z-index: 1; }
-.image-document .document-heading { grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; }
-.image-document .document-heading h2 { grid-column: 1; grid-row: 1; }
-.image-document .document-status { grid-column: 2; grid-row: 1; }
-.image-document .document-heading > button { grid-column: 3; grid-row: 1; }
 .image-document-toolbar, .image-controls { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
 .image-document-toolbar { gap: 8px; }
 .image-view-only { color: var(--muted); font-size: .9em; }
