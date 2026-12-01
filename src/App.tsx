@@ -25,7 +25,7 @@ import { api, connectFtpLocation, describeError, folderLabel, isFileServer, isLo
 import { googleDriveSignInRequired, retiredKSwitcherLan, smbLocation, uncParts, type AdministratorWorkspace, type ConnectionSource, type FileLocation, type GoogleDrivePlace, type SavedConnection, type SshHostVerification } from "./api";
 import { isLanGroupPlace, isWritableServerPlace, supportsFileTree, type TreePlace, type WritableServerPlace } from "./api";
 import type { GitFileContext, GitFileLaunch } from "./api";
-import { GitPaneInspection, gitDiffTitle, type GitPaneDiffTarget, type GitPaneTarget } from "./GitPaneInspection";
+import { GitCommitDiff, GitPaneInspection, gitDiffTitle, type GitCommitDiffTarget, type GitDiffTarget, type GitPaneTarget } from "./GitPaneInspection";
 import { GitChangesPane } from "./GitChangesPane";
 import type { GitChangeFile, GitChangeFileCommand } from "./gitChangeFiles";
 import { gitPanePath, useGitPane, type GitPaneAction } from "./gitPane";
@@ -209,7 +209,7 @@ type Modal =
   | { kind: "verifyRemoteScript"; side: Side; place: FilePlace; name: string; route: RemoteScriptRoute;
       approvals: readonly SshHostVerification[]; verification: SshHostVerification }
   | { kind: "compare"; left: NamedFile; right: NamedFile }
-  | { kind: "gitPane"; side: Side; target: GitPaneTarget }
+  | { kind: "gitPane"; side: Side; target: GitPaneTarget | GitCommitDiffTarget }
   | { kind: "transfer"; side: Side; transfer: Transfer; temporary?: Resource[] }
   | { kind: "fileHistory"; direction?: "undo" | "redo" }
   | { kind: "userMenu"; side: Side; context: MenuContext }
@@ -458,6 +458,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const [commandLine, setCommandLine] = useState("");
   const [pendingCommands, setPendingCommands] = useState<Record<number, TerminalCommand[]>>({});
   const commandInput = useRef<HTMLTextAreaElement>(null);
+  const commandReturnSide = useRef<Side>(active);
   const [historyItems, setHistoryItems] = useState(readCommandHistory);
   const commandTexts = useMemo(() => historyItems.map(({ text }) => text), [historyItems]);
   const localTerminalHistory = useMemo(() => historyItems.filter(({ source }) => source === "local").map(({ text }) => text), [historyItems]);
@@ -1556,7 +1557,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         if (row) updatePane(source, (pane) => ({ ...pane, selected: row.name }));
       }
       requestAnimationFrame(() => {
-        if (gitView) (window.document.querySelector<HTMLElement>(".git-pane [role=option][aria-selected=true]") ??
+        if (gitView) (window.document.querySelector<HTMLElement>(".git-branch-tree [aria-selected=true], .git-pane [role=option][aria-selected=true]") ??
           window.document.querySelector<HTMLElement>(".git-pane .git-filter"))?.focus();
         else if (origin?.kind === "gitChange" && source === gitChangesSide) {
           const list = window.document.getElementById(source + "-git-changes");
@@ -1574,6 +1575,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (event.target instanceof Element && event.target.closest("dialog[open]")) return;
     const shortcut = eventShortcut(event);
     if (event.getModifierState("AltGraph") && /^Digit[0-9]$/.test(event.code)) return;
+    if (event.target === commandInput.current && bindingMatches(shortcuts.returnToFilePane, shortcut)) return;
     const settingsMatch = bindingMatches(shortcuts.settings, shortcut) ||
       (shortcuts.settings.includes(commands.settings.key) && event.code === "KeyS" &&
         !event.getModifierState("AltGraph") && eventShortcut(event, "S") === commands.settings.key);
@@ -1606,7 +1608,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       }
       if (inSources) return;
     }
-    if (!gitView && !environmentActive && bindingMatches(shortcuts.cancelMeasure, shortcut) && activeDocument === null &&
+    if (element !== commandInput.current && !gitView && !environmentActive && bindingMatches(shortcuts.cancelMeasure, shortcut) && activeDocument === null &&
         !panelsHidden && cancelFolderOperation(active)) {
       event.preventDefault();
       event.stopPropagation();
@@ -1759,6 +1761,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if ((event.target as HTMLElement).closest("dialog[open]")) return;
     const shortcut = eventShortcut(event);
     if (!shortcut) return;
+    if (event.target === commandInput.current && bindingMatches(shortcuts.returnToFilePane, shortcut)) return;
     const resize = bindingMatches(shortcuts.expandTerminal, shortcut) ? 1 : bindingMatches(shortcuts.collapseTerminal, shortcut) ? -1 : 0;
     if (resize && activeDocument === null) {
       event.preventDefault();
@@ -3996,9 +3999,9 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     });
   }
 
-  function openGitDiff(side: Side, target: GitPaneDiffTarget) {
+  function openGitDiff(side: Side, target: GitDiffTarget) {
     if (!isTauri()) { setModal({ kind: "gitPane", side, target }); return; }
-    void api.openGitDiffWindow(gitDiffTitle(target.path), target)
+    void api.openGitDiffWindow(gitDiffTitle(target.path, "kind" in target ? target.commit : undefined), target)
       .catch((error: unknown) => setStatus({ text: describeError(error), error: true }));
   }
 
@@ -4075,6 +4078,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       return;
     }
     const inCommandLine = target === commandInput.current;
+    if (command === "cancelMeasure" && (inCommandLine || event.repeat)) return;
     const inField = target.closest("input, select, textarea, [contenteditable]");
     if (command === "userMenu" && (!canOpenUserMenu || !onFiles || inField || event.repeat)) return;
     if (command === "quickViewPrevious" || command === "quickViewNext") {
@@ -4095,9 +4099,19 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       const unavailable = processPanels[active] ? target !== onFiles || !onFiles?.classList.contains("process-table") : !pane.place;
       if (panelsHidden || unavailable || (inField && !inCommandLine)) return;
       const seed = quickSearchSeed(native, shortcuts.quickSearch);
-      if (seed === null) return;
-      event.preventDefault();
-      document.getElementById(active + "-pane")?.dispatchEvent(new CustomEvent("dirlume-quick-search", { detail: seed }));
+      if (seed !== null) {
+        event.preventDefault();
+        document.getElementById(active + "-pane")?.dispatchEvent(new CustomEvent("dirlume-quick-search", { detail: seed }));
+      } else if (!command && commandLineVisible && !catalog && !processPanels[active] && target.id === active + "-files" &&
+          !native.ctrlKey && !native.altKey && !native.metaKey && Array.from(native.key).length === 1 && !/[\p{Cc}\p{Cf}]/u.test(native.key)) {
+        const field = commandInput.current;
+        if (!field) return;
+        event.preventDefault();
+        field.focus({ preventScroll: true });
+        field.setSelectionRange(field.value.length, field.value.length);
+        historyIndex.current = -1;
+        setCommandLine((draft) => draft + native.key);
+      }
       return;
     }
     if (inField && (event.key === "Backspace" || event.key === "Delete" || command === "copyClipboard" || command === "pasteClipboard")) return;
@@ -4473,6 +4487,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           <GitView key={gitView.path} side={gitView.side} path={gitView.path} file={gitView.file} refresh={gitRefresh} menuShortcut={shortcuts.gitContextMenu}
             compareShortcuts={{ previousShortcut: shortcuts.previousChange, nextShortcut: shortcuts.nextChange, swapShortcut: shortcuts.swap }}
             onOpen={openDocument} canEdit={(file) => imageType(file.name) ? canEditImage(file) : writableTextPlace(file.place)}
+            onOpenDiff={(target) => openGitDiff(opposite(gitView.side), target)}
             onOpenWorktree={(path) => setGitView((current) => current && { ...current, path, file: undefined })}
             onTerminal={openGitTerminal}
             onRefresh={() => setGitRefresh((revision) => revision + 1)} onClose={closeGitView} />
@@ -4685,6 +4700,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           terminal={terminal ? terminalCompletion[terminal.id] : undefined}
           history={terminalPlace?.kind === "ssh" ? [] : commandLineHistory}
           refreshEnvironment={terminals.local?.refreshEnvironment ?? preferences.refreshEnvironment}
+          returnShortcut={shortcuts.returnToFilePane} onFocus={() => { commandReturnSide.current = active; }}
+          onReturn={() => focus(commandReturnSide.current)}
           onChange={(draft) => { historyIndex.current = -1; setCommandLine(draft); }} />
       </form>
       <div className="actionbar-row" hidden={!showFileActions && !showGitChangeActions}>
@@ -4865,9 +4882,11 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           await load(modal.side, place, action, reveal, password);
         }} />}
       {modal?.kind === "mcp" && <McpDialog onClose={() => setModal(null)} />}
-      {modal?.kind === "gitPane" && <GitPaneInspection target={modal.target}
+      {modal?.kind === "gitPane" && ("kind" in modal.target ? <GitCommitDiff target={modal.target}
         shortcuts={{ previousShortcut: shortcuts.previousChange, nextShortcut: shortcuts.nextChange, swapShortcut: shortcuts.swap }}
-        onClose={() => { setModal(null); requestAnimationFrame(() => focus(modal.side)); }} />}
+        onClose={() => setModal(null)} /> : <GitPaneInspection target={modal.target}
+        shortcuts={{ previousShortcut: shortcuts.previousChange, nextShortcut: shortcuts.nextChange, swapShortcut: shortcuts.swap }}
+        onClose={() => { setModal(null); requestAnimationFrame(() => focus(modal.side)); }} />)}
       {modal?.kind === "commandHistory" && <CommandHistory commands={historyItems} onClose={() => setModal(null)}
         onChoose={(line) => { historyIndex.current = -1; setCommandLine(line); setModal(null); showCommandLine(); }} />}
       {fileMenu && !modal && (() => {

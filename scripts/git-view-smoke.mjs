@@ -97,7 +97,9 @@ try {
                 { reference: "refs/heads/main", name: "main", tip: hash("a"), remote: false },
                 { reference: "refs/heads/stable", name: "stable", tip: hash("a"), remote: false },
                 { reference: "refs/heads/topic", name: "topic", tip: hash("b"), remote: false },
+                { reference: "refs/heads/feature/login", name: "feature/login", tip: hash("a"), remote: false },
                 { reference: "refs/remotes/origin/topic", name: "origin/topic", tip: hash("c"), remote: true },
+                { reference: "refs/remotes/origin/feature/login", name: "origin/feature/login", tip: hash("c"), remote: true },
                 { reference: "refs/remotes/backup/base-tip", name: "backup/base-tip", tip: hash("a"), remote: true },
                 { reference: "refs/remotes/backup/graph-upstream", name: "backup/graph-upstream", tip: hash("e"), remote: true },
               ], tags: [{ reference: "refs/tags/v1", name: "v1" }] };
@@ -171,6 +173,8 @@ try {
             if (args.path === "review-old.txt" && revision === hash("b")) return fixtureVersion("original review\n");
             if (args.path === "merge-review.txt") return fixtureVersion(revision === hash("a") ? "merge result\n" : `mainline ${revision[0]}\n`);
             if (args.path === "new ł.txt" && revision === hash("a")) return fixtureVersion("new in this commit\n");
+            if (args.path === "old/renamed.ts" && revision === hash("b")) return fixtureVersion("old committed name\n");
+            if (args.path === "src/Api/Controllers/new.ts" && revision === hash("a")) return fixtureVersion("new committed name\n");
             if (args.path === "review-image.png") return fixtureVersion(undefined, "binary");
             if (args.path === "compare.txt") return fixtureVersion(revision === hash("c") ? "new\n" : "old\n");
             if (args.path === "stashed.txt") return fixtureVersion(revision === hash("b") ? "saved stash diff\n" :
@@ -356,6 +360,9 @@ try {
             firstParent: null, changes: [{ status: "A", path: "old-note.txt", previousPath: null }] } :
             { message: "Merge feature\n\nFull commit body", merge: true, firstParent: hash("b"), changes: [
             { status: "A", path: "new ł.txt", previousPath: null }, { status: "D", path: "removed.txt", previousPath: null },
+            { status: "R", path: "src/Api/Controllers/new.ts", previousPath: "old/renamed.ts" },
+            { status: "M", path: "src/Api/Controllers/source.ts", previousPath: null },
+            { status: "T", path: "src/Domain/Models/item.ts", previousPath: null },
           ] };
           case "git_index_state":
             assertRoot(args.root);
@@ -489,7 +496,11 @@ try {
   const selected = await right.getAttribute("aria-activedescendant");
   await git.click();
   assert.equal(await branches.evaluate((node) => node.classList.contains("git-pane-right")), true);
-  await branches.getByRole("option", { name: /main/, selected: true }).waitFor();
+  const checkedOut = branches.getByRole("treeitem", { name: "main", exact: true });
+  await checkedOut.waitFor();
+  assert.equal(await checkedOut.getAttribute("aria-selected"), "true");
+  assert.equal(await checkedOut.getAttribute("aria-current"), "true");
+  await branches.getByRole("button", { name: "HEAD main", exact: true }).waitFor();
   assert.equal(await button(page, "Quick View").isDisabled(), true);
   assert.equal(await button(branches, "Create branch").getAttribute("data-tooltip"), "Create a branch from the selected revision.");
   assert.equal(await button(branches, "Create branch").locator("svg").count(), 1);
@@ -525,11 +536,79 @@ try {
   await historicalChange.getByText("new in this commit", { exact: true }).waitFor();
   await historicalChange.getByLabel("File differences", { exact: true }).waitFor();
   await button(historicalChange, "Close dialog").click();
+  const commitPaths = history.locator(".git-changed-paths");
+  await commitPaths.getByRole("button", { name: "src 3 files", exact: true }).waitFor();
+  const controllers = commitPaths.getByRole("button", { name: "Api/Controllers 2 files", exact: true });
+  await commitPaths.getByRole("button", { name: "Domain/Models 1 file", exact: true }).waitFor();
+  await controllers.click();
+  assert.equal(await controllers.getAttribute("aria-expanded"), "false");
+  assert.equal(await commitPaths.getByText("new.ts", { exact: true }).count(), 0);
+  await controllers.press("Enter");
+  assert.equal(await controllers.getAttribute("aria-expanded"), "true");
+  const renamedCommitPath = commitPaths.getByText("new.ts", { exact: true });
+  await renamedCommitPath.click({ button: "right" });
+  await menuItem(gitMenu("old/renamed.ts → src/Api/Controllers/new.ts"), "Copy path").click();
+  assert.equal(await page.evaluate(() => window.gitCopied), "src/Api/Controllers/new.ts");
+  await renamedCommitPath.click();
+  assert.equal(await page.getByRole("dialog").count(), 0);
+  await renamedCommitPath.dblclick();
+  const commitDiff = page.getByRole("dialog", { name: "Show diff · new.ts · aaaaaaaaaaaa", exact: true });
+  for (const content of ["First parent", "old/renamed.ts", "old committed name", "src/Api/Controllers/new.ts", "new committed name"]) {
+    await commitDiff.getByText(content, { exact: true }).waitFor();
+  }
+  await button(commitDiff, "Close").click();
+  await page.evaluate(() => { window.isTauri = true; });
+  await renamedCommitPath.dblclick();
+  await page.waitForFunction(() => Boolean(window.gitDiffRequest));
+  assert.deepEqual(await page.evaluate(() => window.gitDiffRequest.gitDiff), {
+    kind: "commit", root: await branches.locator(".git-repository > span").textContent(),
+    path: "src/Api/Controllers/new.ts", previousPath: "old/renamed.ts",
+    status: "R", merge: true, commit: "a".repeat(40), firstParent: "b".repeat(40),
+  });
+  await page.evaluate(() => { delete window.gitDiffRequest; delete window.isTauri; });
+  for (const width of [800, 1520]) {
+    await page.setViewportSize({ width, height: 760 });
+    const grid = await commitPaths.evaluate((list) => {
+      const [statusWidth] = getComputedStyle(list).gridTemplateColumns.split(" ").map(parseFloat);
+      const widths = [...list.querySelectorAll(".git-changed-status")].map((label) => label.getBoundingClientRect().width);
+      return { statusWidth, widths, width: list.clientWidth, scroll: list.scrollWidth };
+    });
+    assert.ok(grid.statusWidth < 115, "Status column should follow the widest label instead of the pane width");
+    assert.ok(grid.widths.every((width) => Math.abs(width - grid.statusWidth) < 1), JSON.stringify(grid));
+    assert.equal(grid.width, grid.scroll);
+  }
+  await page.setViewportSize({ width: 1120, height: 760 });
   await button(history, "Copy commit hash").click();
   assert.equal(await page.evaluate(() => window.gitCopied), "a".repeat(40));
   await button(history, "Load more").click();
   await history.getByRole("button", { name: /Old commit/ }).waitFor();
   const filter = branches.getByRole("searchbox", { name: "Filter branches" });
+  const branchTree = branches.getByRole("tree", { name: "Git branches", exact: true });
+  const local = branchTree.getByRole("treeitem", { name: "Local branches", exact: true });
+  const localFeature = branchTree.getByRole("treeitem", { name: "feature", exact: true }).first();
+  await local.press("ArrowRight");
+  assert.equal(await localFeature.evaluate((row) => document.activeElement === row), true);
+  await localFeature.press("ArrowLeft");
+  assert.equal(await localFeature.getAttribute("aria-expanded"), "false");
+  assert.equal(await branchTree.getByRole("treeitem", { name: "feature/login", exact: true }).count(), 0);
+  await filter.fill("feature/login");
+  const login = branchTree.getByRole("treeitem", { name: "feature/login", exact: true });
+  await login.waitFor();
+  assert.equal(await login.locator(".git-tree-name").textContent(), "login");
+  const remoteLogin = branchTree.getByRole("treeitem", { name: "origin/feature/login", exact: true });
+  assert.equal(await remoteLogin.getAttribute("aria-level"), "4");
+  await remoteLogin.click();
+  await history.getByRole("button", { name: /Remote-tracking topic/ }).waitFor();
+  assert.equal(await remoteLogin.getAttribute("aria-selected"), "true");
+  await filter.clear();
+  assert.equal(await checkedOut.getAttribute("aria-current"), "true");
+  assert.equal(await checkedOut.getAttribute("aria-selected"), "false");
+  assert.equal(await localFeature.getAttribute("aria-expanded"), "false");
+  await checkedOut.click();
+  await merge.click();
+  await history.getByText("Full commit body").waitFor();
+  await button(history, "Load more").click();
+  await history.getByRole("button", { name: /Old commit/ }).waitFor();
   await filter.fill("mai");
   await filter.press(swapKey);
   await branches.and(page.locator(".git-pane-left")).waitFor();
@@ -546,10 +625,11 @@ try {
   assert.equal(await page.evaluate(() => window.gitEvents.length), 1);
 
   await filter.fill("topic");
-  assert.equal(await branches.getByRole("option").count(), 2);
+  assert.equal(await branchTree.locator("[role=treeitem][aria-selected]").count(), 2);
   await filter.press("ArrowDown");
+  await page.keyboard.press("ArrowRight");
   await page.waitForFunction(() => window.finishOldHistory);
-  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("End");
   await history.getByRole("button", { name: /Remote-tracking topic/ }).waitFor();
   await page.evaluate(() => window.finishOldHistory());
   assert.equal(await history.getByText("Stale local topic").count(), 0);
@@ -617,7 +697,7 @@ try {
   await history.getByRole("alert").filter({ hasText: "Check both local revisions and retry." }).waitFor();
 
   await filter.fill("");
-  await branches.getByRole("option", { name: /main/ }).click();
+  await branches.getByRole("treeitem", { name: /main/ }).click();
   await graphRow("a").getByText("Main merge", { exact: true }).waitFor();
   await fakeEdge("a", "b").waitFor({ state: "attached" });
   await fakeEdge("a", "c").waitFor({ state: "attached" });
@@ -652,7 +732,7 @@ try {
   assert.equal(await graphRow("e").getByText("Incoming commit", { exact: true }).count(), 1);
   await graphRow("e").getByRole("button").press(swapKey);
   await branches.and(page.locator(".git-pane-right")).waitFor();
-  await branches.getByRole("option", { name: "origin/topic", exact: true }).click();
+  await branches.getByRole("treeitem", { name: "origin/topic", exact: true }).click();
   await button(history, "File history").click();
   await history.getByRole("textbox", { name: "Path relative to the repository", exact: true }).fill("note.txt");
   await button(history, "Show history").click();
@@ -728,8 +808,8 @@ try {
   assert.equal(await tracking.getByRole("textbox", { name: "Branch name", exact: true }).inputValue(), "topic");
   await button(tracking, "Cancel").click();
   await filter.fill("");
-  await branches.getByRole("option", { name: /main/ }).click();
-  await branches.getByRole("option", { name: "origin/topic", exact: true }).click({ button: "right" });
+  await branches.getByRole("treeitem", { name: /main/ }).click();
+  await branches.getByRole("treeitem", { name: "origin/topic", exact: true }).click({ button: "right" });
   const remoteMenu = gitMenu("origin/topic");
   await remoteMenu.waitFor();
   const bounds = await remoteMenu.boundingBox();
@@ -802,7 +882,7 @@ try {
   await history.getByText("Git operation completed.", { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => window.gitLease.expected), "b".repeat(40));
   await actionType.selectOption("cherryPick");
-  await branches.getByRole("option", { name: "origin/topic", exact: true }).click();
+  await branches.getByRole("treeitem", { name: "origin/topic", exact: true }).click();
   await button(history, "Review changes").click();
   await history.getByText("origin/topic", { exact: true }).waitFor();
   await history.getByText("main", { exact: true }).waitFor();
@@ -1166,7 +1246,7 @@ try {
     await right.getByRole("option", { name: /^note\.txt/ }).click();
     await git.click();
     await branches.and(page.locator(".git-pane-right")).waitFor();
-    const main = branches.getByRole("option", { name: /main/, selected: true });
+    const main = branches.getByRole("treeitem", { name: /main/, selected: true });
     await main.focus();
     await page.keyboard.press("Control+Alt+k");
     const mainMenu = gitMenu("main");

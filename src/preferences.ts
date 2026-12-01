@@ -107,6 +107,7 @@ export const commands = {
   analyzeSpace: { label: "Analyze space", key: "Ctrl+Shift+D" },
   diskInformation: { label: "Disk information", key: "Ctrl+Shift+L" },
   cancelMeasure: { label: "Cancel folder operation or clear command line", key: "Escape" },
+  returnToFilePane: { label: "Return from command line to file pane", key: "Escape" },
   edit: { label: "Edit text", key: "F4" },
   newFile: { label: "New file", key: "Shift+F4" },
   createArchive: { label: "Create archive", key: "Shift+F1" },
@@ -255,6 +256,7 @@ export function commandScope(command: Command) {
   if (command === "searchHelp") return "help";
   if (command === "zoomFont") return "wheel";
   if (command === "pasteTerminalText" || command === "copyTerminalText") return "terminal";
+  if (command === "returnToFilePane") return "commandLine";
   if (command === "processContextMenu") return "processPane";
   if (command === "fileContextMenu") return "filePane";
   if (command === "gitContextMenu" || command === "gitChangesDiff") return "gitPane";

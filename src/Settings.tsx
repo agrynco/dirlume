@@ -45,6 +45,7 @@ const optionsLocationKey = "dirlume.options-location";
 const sidebarWidthKey = "dirlume.options-sidebar-width";
 const sidebarGutter = 6;
 const profileShortcutOption = ":profile";
+const assignableEscapeCommands: ReadonlySet<Command> = new Set(["clearMarks", "gitCloseDiff", "returnToFilePane"]);
 const featurePages = Object.keys(featureOptions) as FeaturePage[];
 const isGitPage = (page: Page) => page === "gitColors" || page === "gitShortcuts";
 const appearancePages = [
@@ -405,7 +406,7 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
     event.preventDefault();
     event.stopPropagation();
     const { command } = current;
-    if (event.key === "Escape" && command !== "clearMarks" && command !== "gitCloseDiff") return finishCapture(command);
+    if (event.key === "Escape" && !assignableEscapeCommands.has(command)) return finishCapture(command);
     if (event.repeat || event.nativeEvent.isComposing) return;
     const shortcut = command === "menuAlternate" && event.key === "Alt" && !event.ctrlKey && !event.metaKey && !event.shiftKey ? "Alt" : captureShortcut(event.nativeEvent, distinguishControl);
     if (!shortcut) return;
@@ -686,7 +687,7 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
                     }} />
                     <label className="field-checkbox"><input type="checkbox" checked={distinguishControl}
                       onChange={(event) => setDistinguishControl(event.target.checked)} /><span>{t("Distinguish left and right Ctrl")}</span></label>
-                    {(command === "clearMarks" || command === "gitCloseDiff") &&
+                    {assignableEscapeCommands.has(command) &&
                       <Button type="button" onClick={() => finishCapture(command)}>{t("Cancel")}</Button>}
                   </div>}
                 </div>}

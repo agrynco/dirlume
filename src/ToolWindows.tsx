@@ -17,7 +17,7 @@ import { useFontZoom } from "./useFontZoom";
 import { resizeViewFont } from "./viewFonts";
 import { DiagramViewer } from "./MermaidDiagram";
 import type { DiagramWindowData } from "./diagramWindow";
-import { GitPaneInspection, gitDiffTitle, type GitPaneDiffTarget } from "./GitPaneInspection";
+import { GitCommitDiff, GitPaneInspection, gitDiffTitle, type GitDiffTarget } from "./GitPaneInspection";
 
 const HelpDialog = lazy(() => import("./HelpDialog"));
 
@@ -25,7 +25,7 @@ export function ToolWindow({ initialPreferences, comparison, diagram, gitDiff, o
   initialPreferences: Preferences;
   comparison?: { left: NamedFile; right: NamedFile };
   diagram?: DiagramWindowData;
-  gitDiff?: GitPaneDiffTarget;
+  gitDiff?: GitDiffTarget;
   optionsPage?: FeaturePage;
 }) {
   const [preferences, setPreferences] = useState(initialPreferences);
@@ -45,7 +45,8 @@ export function ToolWindow({ initialPreferences, comparison, diagram, gitDiff, o
   });
   const [help, setHelp] = useHelpShortcut(shortcuts.help, diagram ? "viewer" : gitDiff ? "gitView" : comparison ? "compare" : "general");
   const { scheme, theme } = resolveAppearance(preferences, useSystemTheme());
-  const title = gitDiff ? gitDiffTitle(gitDiff.path) : t(diagram ? "Mermaid diagram" : comparison ? "Compare files" : "Options");
+  const title = gitDiff ? gitDiffTitle(gitDiff.path, "kind" in gitDiff ? gitDiff.commit : undefined) :
+    t(diagram ? "Mermaid diagram" : comparison ? "Compare files" : "Options");
   const windowHandle = isTauri() ? getCurrentWindow() : null;
 
   useLayoutEffect(() => {
@@ -113,9 +114,10 @@ export function ToolWindow({ initialPreferences, comparison, diagram, gitDiff, o
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [gitDiff]);
+  const diffShortcuts = { previousShortcut: shortcuts.previousChange, nextShortcut: shortcuts.nextChange, swapShortcut: shortcuts.swap };
   return <>
-    {gitDiff ? <GitPaneInspection target={gitDiff}
-      shortcuts={{ previousShortcut: shortcuts.previousChange, nextShortcut: shortcuts.nextChange, swapShortcut: shortcuts.swap }} /> :
+    {gitDiff ? ("kind" in gitDiff ? <GitCommitDiff target={gitDiff} shortcuts={diffShortcuts} /> :
+      <GitPaneInspection target={gitDiff} shortcuts={diffShortcuts} />) :
       diagram ? <DiagramViewer diagram={diagram} shortcuts={shortcuts} onClose={close} /> :
       comparison ? <CompareDialog {...comparison} standalone
       previousShortcut={shortcuts.previousChange} nextShortcut={shortcuts.nextChange} swapShortcut={shortcuts.swap}
