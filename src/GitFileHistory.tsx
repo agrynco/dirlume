@@ -135,17 +135,24 @@ export function GitFileHistory({ repository, tip, side, initial, refresh, histor
       </div>
       {failedOffset !== undefined && <p className="git-error git-file-feedback" role="alert">{t("Could not read the file history.")}</p>}
       {history && !history.commits.length && !request && failedOffset === undefined && <p className="git-file-feedback">{t("No commits yet")}</p>}
-      <div className="git-scroll git-file-commits" ref={list} role="listbox" aria-label={t("File history")} onKeyDown={moveFocus}>
-        {history?.commits.map((commit) => <Button key={commit.hash} role="option" aria-selected={selected === commit.hash}
-          tabIndex={selected === commit.hash ? 0 : -1} onFocus={() => setSelected(commit.hash)} onClick={() => setSelected(commit.hash)}
-          {...menu([
-            { label: "Show change", icon: FileDiff, run: () => setSelected(commit.hash) },
-            { label: "Show blame", icon: Search, run: () => onBlame(commit.change.path, commit.hash) },
-            ...commitActions(commit),
-          ], commit.shortHash)}>
-          <strong>{commit.subject || t("No subject")}</strong>
-          <code title={commit.hash}>{commit.shortHash}</code>
-        </Button>)}
+      <div className="git-scroll git-file-commits">
+        {!!history?.commits.length && <div className="git-file-commit-columns git-file-commit-header" aria-hidden="true">
+          <span>{t("Commit message")}</span><span>{t("Author")}</span><span>{t("Commit ID")}</span>
+        </div>}
+        <div ref={list} role="listbox" aria-label={t("File history")} onKeyDown={moveFocus}>
+          {history?.commits.map((commit) => <Button key={commit.hash} className="git-file-commit-columns" role="option"
+            aria-selected={selected === commit.hash} tooltip={commit.author} data-tooltip-on-focus="true"
+            tabIndex={selected === commit.hash ? 0 : -1} onFocus={() => setSelected(commit.hash)} onClick={() => setSelected(commit.hash)}
+            {...menu([
+              { label: "Show change", icon: FileDiff, run: () => setSelected(commit.hash) },
+              { label: "Show blame", icon: Search, run: () => onBlame(commit.change.path, commit.hash) },
+              ...commitActions(commit),
+            ], commit.shortHash)}>
+            <strong>{commit.subject || t("No subject")}</strong>
+            <span>{commit.author}</span>
+            <code title={commit.hash}>{commit.shortHash}</code>
+          </Button>)}
+        </div>
         {request && <p className="git-file-feedback" role="status">{t("Loading commits…")}</p>}
       </div>
       {!request && opened && (failedOffset !== undefined || history?.nextOffset != null) &&

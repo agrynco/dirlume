@@ -1285,11 +1285,17 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .git-file-history .git-branch-actions { padding-inline: 0; }
 .git-file-history-target { display: grid; gap: 3px; margin: 3px 0 0; overflow-wrap: anywhere; }
 .git-file-history-target > span { color: var(--panel-muted); }
-.git-file-commits button {
-  display: flex; justify-content: space-between; width: 100%; border-radius: 0; text-align: start;
-  border-block-end: 1px solid var(--line);
+.git-file-commit-columns {
+  display: grid; grid-template-columns: minmax(0, 1fr) min(28%, 14rem) min(24%, 8rem);
+  align-items: center; gap: 8px; padding-inline: 7px; text-align: start;
 }
-.git-file-commits button strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.git-file-commit-columns > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.git-file-commit-columns > :last-child { text-align: end; }
+.git-file-commit-header {
+  position: sticky; inset-block-start: 0; z-index: 1; padding-block: 5px; border: 1px solid transparent;
+  border-block-end-color: var(--line); background: var(--panel-bg); color: var(--panel-muted);
+}
+.git-file-commits button { width: 100%; border-radius: 0; border-block-end: 1px solid var(--line); }
 .git-file-commits button[aria-selected="true"] { background: var(--panel-selection); color: var(--panel-selected-ink); }
 .git-file-commits button:focus-visible { outline-offset: -2px; }
 .git-file-versions { display: flex; flex-direction: column; flex: 1; min-height: 0; }

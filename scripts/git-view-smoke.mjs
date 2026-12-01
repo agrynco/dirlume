@@ -157,12 +157,12 @@ try {
                 change: { status: "A", path: "another.txt", previousPath: null } },
             ], nextOffset: null };
             if (args.path !== "note.txt" || args.tip !== hash("c")) throw "invalid file history";
-            if (args.offset) return { commits: [{ ...commit("d", "Added original note"), parent: null, merge: false,
+            if (args.offset) return { commits: [{ ...commit("d", "Added original note"), author: "Prior author", parent: null, merge: false,
               change: { status: "A", path: "old-note.txt", previousPath: null } }], nextOffset: null };
             return { commits: [
               { ...commit("c", "Edited tracked note"), parent: hash("b"), merge: false,
                 change: { status: "M", path: "note.txt", previousPath: null } },
-              { ...commit("b", "Renamed tracked note"), parent: hash("d"), merge: false,
+              { ...commit("b", "Renamed tracked note"), author: "A long fixture author name for the historical rename commit", parent: hash("d"), merge: false,
                 change: { status: "R100", path: "note.txt", previousPath: "old-note.txt" } },
             ], nextOffset: 2 };
           case "git_file_revision": {
@@ -740,6 +740,27 @@ try {
   const editedRevision = history.getByRole("option", { name: /Edited tracked note/ });
   const renamed = history.getByRole("option", { name: /Renamed tracked note/ });
   await editedRevision.waitFor();
+  const renameAuthor = "A long fixture author name for the historical rename commit";
+  await editedRevision.getByText("Fixture Author", { exact: true }).waitFor();
+  await renamed.getByText(renameAuthor, { exact: true }).waitFor();
+  const originalViewport = page.viewportSize();
+  for (const width of [800, 1640]) {
+    await page.setViewportSize({ ...originalViewport, width });
+    const heading = history.locator(".git-file-commit-header > *");
+    assert.deepEqual(await heading.allTextContents(), ["Commit message", "Author", "Commit ID"]);
+    const columns = (cells) => cells.evaluateAll((nodes) => nodes.map((node) => node.getBoundingClientRect().x));
+    assert.deepEqual(await columns(renamed.locator(":scope > *")), await columns(heading));
+  }
+  await page.setViewportSize({ ...originalViewport, width: 800 });
+  const authorTooltip = page.getByRole("tooltip").filter({ hasText: renameAuthor });
+  await renamed.hover();
+  await authorTooltip.waitFor();
+  await history.getByRole("textbox", { name: "Path relative to the repository" }).hover();
+  await editedRevision.focus();
+  await editedRevision.press("ArrowDown");
+  await authorTooltip.waitFor();
+  await editedRevision.focus();
+  await page.setViewportSize(originalViewport);
   await revisionPreview.getByText("Parent revision", { exact: true }).waitFor();
   await revisionPreview.getByLabel("File differences", { exact: true }).waitFor();
   await editedRevision.press("ArrowDown");
@@ -766,7 +787,9 @@ try {
   await revisionPreview.getByLabel("File differences", { exact: true }).waitFor();
   await button(revisionPreview, "Show parent comparison").click();
   await button(history, "Load more").click();
-  await history.getByRole("option", { name: /Added original note/ }).click();
+  const originalRevision = history.getByRole("option", { name: /Added original note/ });
+  await originalRevision.getByText("Prior author", { exact: true }).waitFor();
+  await originalRevision.click();
   await revisionPreview.getByText("Empty tree", { exact: true }).waitFor();
   await revisionPreview.getByText("File absent at this revision.", { exact: true }).waitFor();
   await button(history, "Show blame").click();
