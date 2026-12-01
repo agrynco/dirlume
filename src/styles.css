@@ -1598,6 +1598,15 @@ kbd { background: var(--raised); border-radius: 3px; color: var(--muted); paddin
 .user-menu-empty { display: grid; justify-items: start; align-content: start; gap: 8px; padding: 12px 0; }
 .user-menu-empty p { color: var(--muted); }
 .user-menu-tools { display: flex; flex-wrap: wrap; gap: 6px; }
+.user-menu-tools > .user-menu-create {
+  max-width: 100%; border-color: var(--line); background: var(--raised);
+  text-align: start; white-space: normal; overflow-wrap: anywhere;
+}
+.user-menu-tools > .user-menu-create-command {
+  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+}
+.user-menu-tools > .user-menu-create:hover:not(:disabled) { border-color: var(--accent); background: var(--hover); }
+.user-menu-tools > .user-menu-create:active:not(:disabled) { background: var(--active-row); }
 .user-menu-prompt { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap: 6px; align-items: end; }
 @media (max-width: 560px) {
   .file-operation-history-grid { grid-template-columns: minmax(0, 1fr); }

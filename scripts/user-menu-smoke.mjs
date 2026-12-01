@@ -135,6 +135,33 @@ try {
   assert.equal(await list().count(), 0);
   assert.equal(await emptyMenu.getByRole("checkbox", { name: "Show hidden entries" }).count(), 0);
   assert.equal(await emptyMenu.getByText("/profile/user-menu.json", { exact: true }).count(), 0);
+  await button("Manage menus").click();
+  const manage = page.getByRole("dialog", { name: "Manage menus", exact: true });
+  const creation = manage.locator(".user-menu-create");
+  await page.setViewportSize({ width: 320, height: 410 });
+  await page.mouse.move(2, 2);
+  const controls = await creation.evaluateAll((buttons) => buttons.map((node) => {
+    const style = getComputedStyle(node);
+    return { top: node.getBoundingClientRect().top, border: style.borderTopColor,
+      background: style.backgroundColor, icon: node.querySelector("svg")?.getAttribute("class"),
+      clipped: node.scrollWidth > node.clientWidth };
+  }));
+  assert.equal(controls.length, 3);
+  assert.ok(controls.every(({ border, background, icon, clipped }) =>
+    border !== "rgba(0, 0, 0, 0)" && background !== "rgba(0, 0, 0, 0)" && icon && !clipped));
+  assert.equal(new Set(controls.map(({ icon }) => icon)).size, 3);
+  assert.notEqual(controls[0].background, controls[1].background);
+  assert.ok(controls[2].top > controls[0].top);
+  await manage.getByRole("button", { name: "New command", exact: true }).click();
+  await page.getByRole("dialog", { name: "New command", exact: true }).waitFor();
+  await button("Cancel").click();
+  await manage.getByRole("button", { name: "New submenu", exact: true }).press("Enter");
+  await name().fill("New group");
+  await button("Apply").click();
+  await manage.getByRole("button", { name: "Add separator", exact: true }).press("Space");
+  await manage.getByRole("option", { name: "Separator", exact: true }).waitFor();
+  assert.equal(await manage.getByRole("button", { name: "Save menu", exact: true }).isEnabled(), true);
+  await button("Discard changes").click();
   const create = button("New command");
   assert.equal(await create.evaluate((element) => document.activeElement === element && element.classList.contains("primary")), true);
   assert.ok(await emptyMenu.locator(".dialog-body").evaluate((element) => parseFloat(getComputedStyle(element).paddingInlineStart) >= 12));
