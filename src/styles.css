@@ -1761,9 +1761,17 @@ kbd { background: var(--raised); border-radius: 3px; color: var(--muted); paddin
 .command-history-group h3 { margin: 0; font-size: inherit; color: var(--muted); }
 .command-history-group button { justify-content: flex-start; text-align: left; border-color: var(--line); white-space: pre-wrap; overflow-wrap: anywhere; }
 .command-history-group code { min-width: 0; font-family: var(--panel-font); line-height: 1.45; }
-.folder-shortcut-editor, .folder-shortcut-picker { display: grid; gap: var(--dialog-control-gap); }
+.folder-shortcut-editor { display: grid; gap: var(--dialog-control-gap); }
+.dialog:has(> .folder-shortcut-picker) {
+  width: min(700px, calc(100vw - 36px));
+  height: min(380px, calc(100vh - 42px));
+}
+.folder-shortcut-picker { display: flex; flex: 1; flex-direction: column; min-height: 0; gap: var(--dialog-control-gap); }
+.folder-shortcut-picker > :not(.folder-shortcut-list) { flex: none; }
+.folder-shortcut-picker > .dialog-action-strip { flex-wrap: wrap; }
 .folder-shortcut-list {
-  max-height: min(40vh, 320px);
+  flex: 1;
+  min-height: 3em;
   overflow: auto;
   border: 1px solid var(--line);
   border-radius: var(--radius);
