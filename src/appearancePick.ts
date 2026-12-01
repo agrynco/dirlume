@@ -11,6 +11,7 @@ const targets = {
   diagram: "Mermaid diagrams", comparison: "Compare files", hex: "Hex Viewer", markdown: "Markdown preview",
   command: "Command line",
   commandStrip: "Command line strip", fileActions: "File actions",
+  documentSearchToolbar: "Document search toolbar", editorShortcuts: "Editor shortcuts",
 } as const;
 
 export type AppearancePick = {
@@ -137,8 +138,9 @@ export function resolvePick(element: Element): Target | null {
   if (text) {
     const editing = text.getAttribute("data-editing") === "true";
     return match(".mermaid-preview, .mermaid-diagram", { target: "diagram", colors: [...Object.keys(mermaidColors) as Color[], "markdown-bg"], font: "markdown", view: "markdown" }) ??
+      match(".document-search-toolbar", { target: "documentSearchToolbar", colors: ["document-search-bg"], font: "ui" }) ??
+      match(".document-shortcuts", { target: "editorShortcuts", colors: ["editor-shortcuts-bg"], font: "ui" }) ??
       match(".document-heading", { target: editing ? "editor" : "viewer", colors: ["document-header", "ink", "muted", "line", "accent"], font: "ui" }) ??
-      match(".document-shortcuts", { target: editing ? "editor" : "viewer", colors: ["dialog-header", "ink", "muted", "line"], font: "ui" }) ??
       match(".hex-view", surfacePick("hex", "hex")) ??
       match(".markdown", surfacePick("markdown", "markdown")) ??
       { element: element.closest(".text-view, .code-surface") ?? text, pick: editing ? surfacePick("editor", "editor") : surfacePick("viewer", "viewer") };

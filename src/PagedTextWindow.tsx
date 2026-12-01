@@ -263,7 +263,7 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
     if (!busy && writable) onSwitchMode();
   }
 
-  const toolbar = <div className="text-toolbar">
+  const toolbar = <div className="text-toolbar document-search-toolbar">
     <Button type="button" onClick={switchMode} disabled={busy || !writable}>
       {t(editing ? "Open in Viewer" : "Open in Editor")}
     </Button>
@@ -380,7 +380,7 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
       </Button>
     </header>
     {editing && toolbar}
-    {!hex && searchOpen && <form className="markdown-search" onSubmit={(event) => { event.preventDefault(); nextMatch(); }}>
+    {!hex && searchOpen && <form className="markdown-search document-search-toolbar" onSubmit={(event) => { event.preventDefault(); nextMatch(); }}>
       <input ref={searchField} type="search" aria-label={t("Search text")} value={query} maxLength={1024}
         onChange={(event) => { setQuery(event.target.value); setMissing(false); }} />
       <Button type="submit" className="icon-button" aria-label={t("Find next")} tooltip={t("Find next")} disabled={busy || !query}>

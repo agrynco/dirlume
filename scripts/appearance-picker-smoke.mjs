@@ -194,6 +194,56 @@ export async function testDocumentHeaders(browser, platform) {
     const name = page.getByRole("dialog", { name: "Name color scheme", exact: true }).getByLabel("Scheme name");
     await name.press("Enter");
     assert.equal(await background(header), "rgb(32, 51, 84)");
+    await close();
+
+    await open("doc.md", "F4");
+    const toolbar = active.locator(".text-toolbar.document-search-toolbar");
+    const shortcuts = active.locator(".document-shortcuts");
+    const status = page.locator(".statusbar");
+    const statusColor = await background(status);
+    const searchColor = "rgb(255, 239, 173)";
+    const shortcutsColor = "rgb(240, 218, 232)";
+    for (const [target, title, value, expected] of [
+      [toolbar, "Document search toolbar", "#ffefad", searchColor],
+      [shortcuts, "Editor shortcuts", "#f0dae8", shortcutsColor],
+    ]) {
+      await openOptions();
+      await pickerButton(page).click();
+      await overlay(page).waitFor();
+      await target.click({ position: { x: 2, y: 2 } });
+      await heading(page, title).waitFor();
+      await hex(page, title + " background").fill(value);
+      assert.equal(await background(options.locator(".preview-picked-element")), expected);
+      await button(options, "Done").click();
+      assert.equal(await background(target), expected);
+    }
+    assert.equal(await background(header), "rgb(32, 51, 84)");
+    assert.equal(await background(status), statusColor);
+    await contrast(shortcuts.locator("button:disabled").first(), shortcuts);
+    await toolbar.getByRole("button", { name: "Search" }).click();
+    assert.equal(await background(active.locator("form.document-search-toolbar")), searchColor);
+    await close();
+    await open("doc.md", "F3");
+    assert.equal(await background(toolbar), searchColor);
+    await toolbar.getByRole("button", { name: "Search" }).click();
+    assert.equal(await background(active.locator("form.document-search-toolbar")), searchColor);
+    await close();
+
+    await open("doc.md", "F4");
+    for (const [target, title, unchanged, expected] of [
+      [toolbar, "Document search toolbar", shortcuts, shortcutsColor],
+      [shortcuts, "Editor shortcuts", toolbar, classic],
+    ]) {
+      await openOptions();
+      await pickerButton(page).click();
+      await overlay(page).waitFor();
+      await target.click({ position: { x: 2, y: 2 } });
+      await heading(page, title).waitFor();
+      await button(options, "Reset " + title.toLowerCase() + " background").click();
+      await button(options, "Done").click();
+      assert.equal(await background(target), classic);
+      assert.equal(await background(unchanged), expected);
+    }
   } finally {
     await page.close();
   }

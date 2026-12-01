@@ -93,7 +93,7 @@ function SurfacePreview({ surface, preferences }: { surface: Surface; preference
 
 function PickPreview({ pick, preferences }: { pick: AppearancePick; preferences: Preferences }) {
   const background = ["panel-current-marked-bg", "danger-action", "accent-fill", "panel-selection", "panel-inactive-selection", "viewer-bg", "text-bg", "dialog-input",
-    "document-header", "dialog-header", "dialog-bg", "mermaid-node-bg", "panel-header", "panel-bg", "titlebar-bg", "command-strip-bg", "file-actions-bg", "raised", "surface", "canvas"]
+    "document-header", "document-search-bg", "editor-shortcuts-bg", "dialog-header", "dialog-bg", "mermaid-node-bg", "panel-header", "panel-bg", "titlebar-bg", "command-strip-bg", "file-actions-bg", "raised", "surface", "canvas"]
     .find((color) => pick.colors.some((item) => item === color));
   const foreground = ["panel-selected-ink", "panel-marked", "on-danger-action", "on-accent", ...pick.colors.filter((color) => color.startsWith("file-")),
     "mermaid-node-ink", "dialog-ink", "text-ink", "panel-ink", "muted", "ink"]
@@ -101,7 +101,8 @@ function PickPreview({ pick, preferences }: { pick: AppearancePick; preferences:
   const style: CSSProperties = {
     background: pick.layout === "twin" && pick.row === "current" && pick.colors.includes("accent")
       ? "color-mix(in srgb, var(--accent) 20%, var(--panel-bg))" : background && `var(--${background})`,
-    color: foreground && `var(--${foreground})`,
+    color: background === "document-search-bg" || background === "editor-shortcuts-bg" ? `var(--${background}-ink)` :
+      foreground && `var(--${foreground})`,
     fontFamily: pick.font && `var(--${pick.font}-font)`,
     fontSize: (pick.view && preferences.viewFontSizes[pick.view]) || (pick.font && `var(--${pick.font}-size)`),
     borderColor: pick.colors.includes("accent") ? "var(--accent)" : "var(--line)",
@@ -173,6 +174,8 @@ export function SettingsPreview({ page, preferences, pick }: { page: PreviewPage
               {page === "window" && <>
                 <div className="preview-toolbar" style={{ background: "var(--command-strip-bg, transparent)" }}>{t("Command line strip")}</div>
                 <div className="preview-toolbar" style={{ background: "var(--file-actions-bg, transparent)" }}>{t("File actions")}</div>
+                <div className="preview-toolbar" style={{ background: "var(--document-search-bg)", color: "var(--document-search-bg-ink)" }}>{t("Document search toolbar")}</div>
+                <div className="preview-toolbar" style={{ background: "var(--editor-shortcuts-bg)", color: "var(--editor-shortcuts-bg-ink)" }}>{t("Editor shortcuts")}</div>
               </>}
             </>
           )}

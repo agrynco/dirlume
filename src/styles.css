@@ -75,6 +75,8 @@
   --dialog-bg: var(--surface);
   --dialog-header: var(--raised);
   --document-header: var(--dialog-header);
+  --document-search-bg: var(--surface);
+  --editor-shortcuts-bg: var(--surface);
   --dialog-input: var(--canvas);
   --dialog-alternate-row: #1b2633;
   --dialog-ink: var(--ink);
@@ -1461,9 +1463,15 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 }
 .document-modified { color: var(--accent); }
 .document-encoding { color: var(--muted); }
-.document-shortcuts { display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 10px; border-top: 1px solid var(--line); }
+.document-shortcuts {
+  display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 10px; border-top: 1px solid var(--line);
+  background: var(--editor-shortcuts-bg); color: var(--editor-shortcuts-bg-ink, var(--ink));
+}
 .document-shortcuts:empty { display: none; }
 .document-shortcuts button { min-height: 25px; }
+.document-shortcuts button:hover:not(:disabled) { background: color-mix(in srgb, currentColor 14%, transparent); }
+.document-shortcuts button:focus-visible { outline-color: currentColor; }
+.document-shortcuts button:disabled { opacity: 1; border: 1px dashed color-mix(in srgb, currentColor 38%, transparent); }
 .syntax-toolbar { display: flex; align-items: center; gap: 6px; font-size: .85em; }
 .syntax-toolbar > button {
   display: inline-block; max-width: min(210px, 33vw); min-height: 23px; padding: 2px 6px;
@@ -2545,8 +2553,12 @@ button.color-swatch {
 .markdown:focus-visible { outline-offset: -2px; }
 .markdown-content { position: relative; box-sizing: border-box; min-width: 0; max-width: var(--viewer-content-width, none); margin: 0 auto; padding: 1px 18px 12px; overflow-wrap: anywhere; }
 .markdown-search { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; padding: 4px 14px 8px; }
+.document-search-toolbar { background: var(--document-search-bg); color: var(--document-search-bg-ink, var(--ink)); }
+.document-search-toolbar :is(button, select, input):focus-visible { outline-color: var(--document-search-bg-ink, var(--ink)); }
+.document-search-toolbar button { color: var(--ink); background: var(--surface); }
+.document-search-toolbar button:hover:not(:disabled) { background: var(--hover); }
 .markdown-search input { flex: 1; min-width: 100px; max-width: 320px; }
-.markdown-search [role="status"] { color: var(--muted); padding-inline: 4px; }
+.markdown-search [role="status"] { color: inherit; padding-inline: 4px; }
 ::highlight(markdown-match) { background: color-mix(in srgb, var(--markdown-search) 30%, var(--markdown-bg)); color: var(--markdown-ink); }
 ::highlight(markdown-current) { background: var(--markdown-search); color: var(--markdown-search-ink); }
 ::highlight(markdown-bookmark) { background: var(--markdown-search); color: var(--markdown-search-ink); }
