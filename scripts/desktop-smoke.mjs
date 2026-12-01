@@ -1616,6 +1616,8 @@ try {
   await page.keyboard.press("Escape");
   await left.getByRole("option", { name: /^control.bin/ }).click();
   await page.keyboard.press("F3");
+  await page.getByLabel("Binary contents").waitFor();
+  await page.keyboard.press("F4");
   const raw = page.getByLabel("Hexadecimal contents");
   await raw.locator('[data-byte-offset="0"]').filter({ hasText: "EF BB BF 41 00 09 0D 0A FF" }).waitFor();
   const hexSurface = ".text-window:not([hidden]) .hex-view";

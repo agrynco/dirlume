@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { describeError, documentPath, fileBytePageSize, readPlaceBytes, type BytePage, type NamedFile } from "./api";
 import { Button } from "./Button";
 import { SudoDialog } from "./SudoDialog";
@@ -25,12 +25,45 @@ export function looksBinary({ data }: BytePage) {
   }
 }
 
+export function BinaryFilePreview({ file, revision }: { file: NamedFile; revision: number }) {
+  const [state, setState] = useState<{ file: NamedFile; revision: number; page: BytePage } |
+    { file: NamedFile; revision: number; error: string }>();
+  const [sudo, setSudo] = useState(false);
+
+  useEffect(() => {
+    let current = true;
+    void readPlaceBytes(file, 0).then(
+      (page) => { if (current) setState({ file, revision, page }); },
+      (error: unknown) => { if (current) setState({ file, revision, error: describeError(error) }); },
+    );
+    return () => { current = false; };
+  }, [file, revision]);
+
+  if (state?.file !== file || state.revision !== revision) return <p className="text-view" role="status">{t("Reading bytes…")}</p>;
+  if ("error" in state) return <>
+    <p className="dialog-error" role="alert">{errorText(state.error)}</p>
+    {file.place.kind === "ssh" && state.error === "SSH permission denied." && <>
+      <Button onClick={() => setSudo(true)}>{t("Open with sudo…")}</Button>
+      {sudo && <SudoDialog operation="read" address={file.place.address} path={documentPath(file)}
+        onClose={() => setSudo(false)} onConfirm={async (password) => {
+          const page = await readPlaceBytes(file, 0, password);
+          setState({ file, revision, page });
+          setSudo(false);
+        }} />}
+    </>}
+  </>;
+  return state.page.length ? <BinaryPreview file={file} initial={state.page} /> :
+    <p className="text-view" role="status">{t("This file is empty.")}</p>;
+}
+
 export function BinaryPreview({ file, initial }: { file: NamedFile; initial: BytePage }) {
   const scroll = useRef<HTMLDivElement>(null);
   const sample = useRef<HTMLSpanElement>(null);
   const [dimensions, setDimensions] = useState({ columns: 0, rowHeight: 0, cellWidth: 0, height: 0 });
   const [offset, setOffset] = useState(0);
-  const [pages, setPages] = useState(() => new Map([[0, initial]]));
+  const firstPages = useMemo(() => new Map([[0, initial]]), [initial]);
+  const [cache, setCache] = useState<{ initial: BytePage; pages: Map<number, BytePage> }>();
+  const pages = cache?.initial === initial ? cache.pages : firstPages;
   const [error, setError] = useState("");
   const [denied, setDenied] = useState<number | null>(null);
   const [sudo, setSudo] = useState<number | null>(null);
@@ -97,11 +130,11 @@ export function BinaryPreview({ file, initial }: { file: NamedFile; initial: Byt
         for (const start of next.keys()) {
           if (start < firstPage - 4 * fileBytePageSize || start > lastPage + 4 * fileBytePageSize) next.delete(start);
         }
-        setPages(next);
+        setCache({ initial, pages: next });
       },
     );
     return () => { current = false; };
-  }, [file, initial.length, columns, firstPage, lastPage, pages]);
+  }, [file, initial, columns, firstPage, lastPage, pages]);
 
   function characters(start: number) {
     return Array.from({ length: Math.min(columns, initial.length - start) }, (_, column) => {
@@ -136,7 +169,7 @@ export function BinaryPreview({ file, initial }: { file: NamedFile; initial: Byt
         if (result.length !== initial.length || result.data.length !== Math.min(fileBytePageSize, initial.length - sudo)) {
           throw new Error(t("The file changed on disk."));
         }
-        setPages((current) => new Map(current).set(sudo, result));
+        setCache((current) => ({ initial, pages: new Map(current?.initial === initial ? current.pages : firstPages).set(sudo, result) }));
       }} />}
   </div>;
 }

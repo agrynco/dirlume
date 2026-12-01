@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Maximize, Pencil, X, ZoomIn, ZoomOut } from "lucide-react";
 import { Button } from "./Button";
+import { BinaryFilePreview } from "./BinaryPreview";
 import { documentPath, type NamedFile } from "./api";
 import { errorText, t } from "./i18n";
 import { HexViewer } from "./HexViewer";
@@ -22,11 +23,10 @@ export function ImageDocument({ file, active, shortcuts, previous, next, revisio
   const section = useRef<HTMLElement>(null);
   const { content, authorize } = useImageSource(file, revision);
   const view = useImageViewport(shortcuts.zoomFont);
-  const [manualHex, setHex] = useState(false);
+  const [hex, setHex] = useState(false);
   const [sudo, setSudo] = useState(false);
   const permissionDenied = file.place.kind === "ssh" && content && "error" in content && content.error === "SSH permission denied.";
-  const automaticHex = view.failed || Boolean(content && "error" in content && !permissionDenied);
-  const hex = manualHex || automaticHex;
+  const binary = view.failed || Boolean(content && "error" in content && !permissionDenied);
   const canZoom = Boolean(view.natural && !view.failed && !hex);
   const path = documentPath(file);
   const editable = canEditImage(file);
@@ -44,7 +44,7 @@ export function ImageDocument({ file, active, shortcuts, previous, next, revisio
     { command: "imageZoomIn", run: () => view.zoomBy(1.25), disabled: !canZoom },
     { command: "imageActualSize", run: view.actualSize, disabled: !canZoom },
     { command: "imageFit", run: view.fitToWindow, disabled: !canZoom },
-    { command: "viewAsHex", run: () => setHex((value) => !value), disabled: automaticHex },
+    { command: "viewAsHex", run: () => setHex((value) => !value) },
     { command: "switchDocumentMode", run: onEdit, disabled: !editable },
     { command: "closeText", run: onClose },
     { command: "cancelText", run: onClose },
@@ -88,12 +88,13 @@ export function ImageDocument({ file, active, shortcuts, previous, next, revisio
         <Button aria-label={t("Actual size")} shortcut={key("imageActualSize")} disabled={!canZoom} onClick={view.actualSize}>100%</Button>
         <Button shortcut={key("imageFit")} disabled={!canZoom} onClick={view.fitToWindow}><Maximize />{t("Fit")}</Button>
       </div>
-      <Button shortcut={key("viewAsHex")} aria-pressed={hex} disabled={automaticHex} onClick={() => setHex((value) => !value)}>{t("Hex")}</Button>
+      <Button shortcut={key("viewAsHex")} aria-pressed={hex} onClick={() => setHex((value) => !value)}>{t("Hex")}</Button>
       {editable ? <Button shortcut={key("switchDocumentMode")} onClick={onEdit}><Pencil />{t("Open in Editor")}</Button> :
         <span className="image-view-only">{t("View only")}</span>}
     </div>
     {hex && <HexViewer file={file} revision={revision} />}
-    {!hex && content && "error" in content && <p className="dialog-error" role="alert">{errorText(content.error)}</p>}
+    {!hex && binary && <BinaryFilePreview file={file} revision={revision} />}
+    {!hex && !binary && content && "error" in content && <p className="dialog-error" role="alert">{errorText(content.error)}</p>}
     {!hex && permissionDenied &&
       <Button onClick={() => setSudo(true)}>{t("Open with sudo…")}</Button>}
     {!hex && !content && <p className="text-view" role="status">{t("Loading preview…")}</p>}

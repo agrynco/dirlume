@@ -50,11 +50,18 @@ export async function verifyWorkbook(page, side, name) {
 
 export async function verifyBinary(page, side, name) {
   const view = await openViewer(page, side, name);
+  const raw = view.getByLabel("Binary contents", { exact: true });
+  await raw.locator('[data-byte-offset="0"]').filter({ hasText: "First bytes" }).waitFor();
+  const toggle = view.getByRole("button", { name: "Hex", exact: true });
+  assert.equal(await toggle.getAttribute("aria-pressed"), "false");
+  await toggle.click();
   const hex = view.getByLabel("Hexadecimal contents");
   await hex.locator('[data-byte-offset="0"]').filter({ hasText: "First bytes" }).waitFor();
   await view.getByRole("textbox", { name: "Byte offset" }).fill("0x1000");
   await view.getByRole("button", { name: "Go to offset", exact: true }).click();
   await hex.locator('[data-byte-offset="4096"]').filter({ hasText: "Later bytes" }).waitFor();
+  await toggle.click();
+  await raw.locator('[data-byte-offset="0"]').filter({ hasText: "First bytes" }).waitFor();
   await view.getByRole("button", { name: "Close document", exact: true }).click();
 }
 
@@ -64,6 +71,10 @@ export async function testNativeFileViewer(page, root) {
   await writeFile(join(directory, "Workbook.xlsx"), workbookFixture());
   await writeFile(join(directory, "Unknown"), binaryFixture());
   await writeFile(join(directory, "Broken.xlsx"), binaryFixture());
+  const odt = zipSync({ mimetype: strToU8("application/vnd.oasis.opendocument.text"),
+    "content.xml": strToU8('<?xml version="1.0"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"/>') },
+  { level: 0 });
+  await writeFile(join(directory, "Document.odt"), odt);
   const encodings = [
     ["UTF-8", "Héllo"], ["UTF-16LE", "Héllo"], ["UTF-16BE", "Héllo"],
     ["UTF-32LE", "Héllo"], ["UTF-32BE", "Héllo"],
@@ -78,6 +89,10 @@ export async function testNativeFileViewer(page, root) {
   await verifyWorkbook(page, "left", "Workbook.xlsx");
   await verifyBinary(page, "left", "Unknown");
   await verifyBinary(page, "left", "Broken.xlsx");
+  const odtView = await openViewer(page, "left", "Document.odt");
+  const odtRaw = odtView.getByLabel("Binary contents", { exact: true });
+  await odtRaw.locator('[data-byte-offset="0"]').filter({ hasText: "PK♥♦" }).waitFor();
+  await odtView.getByRole("button", { name: "Close document", exact: true }).click();
   for (const [encoding, value] of encodings) {
     const view = await openViewer(page, "left", `${encoding}.txt`);
     await view.getByRole("button", { name: "Encoding", exact: true }).click();
