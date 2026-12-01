@@ -220,6 +220,8 @@ try {
       const root = menu.locator(".pane-source-popup:not(.pane-source-submenu)");
       const columns = (popup) => popup.locator(".source-columns > span").allTextContents();
       const sizes = (row) => row.locator(".source-size");
+      const width = (popup) => popup.evaluate((element) => element.getBoundingClientRect().width);
+      const rootWidth = await width(root);
       assert.deepEqual(await columns(root), ["Name", "Free", "Total", "Key"]);
       const remoteTrigger = button(root, "Remote computers");
       assert.equal(await remoteTrigger.locator("kbd").textContent(), "4");
@@ -245,6 +247,8 @@ try {
       await homeRow.getByText("4 GiB", { exact: true }).waitFor();
       assert.deepEqual(await columns(folders), ["Name", "Free", "Total", "Key"]);
       assert.deepEqual(await sizes(homeRow).allTextContents(), ["4 GiB", "10 GiB"]);
+      assert.ok(await width(folders) < rootWidth);
+      await noScroll(folders);
       assert.equal(await homeRow.evaluate((row) => row.matches(":focus-visible")), true);
       await page.keyboard.press("Escape");
       await page.waitForFunction(() => document.activeElement?.getAttribute("data-source-submenu") === "folders");
@@ -254,6 +258,7 @@ try {
       assert.deepEqual(await columns(remote), ["Name", "Free", "Total", "Key"]);
       assert.deepEqual(await sizes(button(remote, "Full disk")).allTextContents(), ["0 B", "100 GiB"]);
       assert.deepEqual(await sizes(button(remote, "Older disk")).allTextContents(), ["", ""]);
+      assert.ok(await width(remote) > rootWidth);
       assert.ok(await remote.evaluate((popup) => {
         const header = [...popup.querySelectorAll(".source-columns > span")];
         return [...popup.querySelectorAll(".source-computer-drive")].every((row) => {
@@ -261,13 +266,16 @@ try {
           return cells.every((cell, index) => {
             const cellEnd = cell.getBoundingClientRect().right;
             const headingEnd = header[index + 1].getBoundingClientRect().right;
-            return Math.abs(cellEnd - headingEnd) < 1 && getComputedStyle(cell).textAlign === "end";
+            return Math.abs(cellEnd - headingEnd) < 1 && getComputedStyle(cell).textAlign === "end" &&
+              cell.scrollWidth <= cell.clientWidth + 1;
           });
         });
       }));
-      await page.setViewportSize({ width: 990, height: 385 });
+      await root.evaluate((element) => { element.closest(".location-menu").style.fontSize = "23px"; });
+      await page.setViewportSize({ width: 450, height: 485 });
       const next = button(remote, "Next page");
       await next.waitFor();
+      assert.equal(await remote.evaluate((element) => getComputedStyle(element).fontSize), "23px");
       await page.waitForFunction((side) => {
         const popup = document.querySelector(`#${side}-pane .pane-source-popup`);
         return popup && popup.getBoundingClientRect().bottom <= document.documentElement.clientHeight;

@@ -68,7 +68,7 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
   const [saved, setSaved] = useState<ReturnType<typeof readRemoteProfiles>>([]);
   const [fingerprints, setFingerprints] = useState<Record<string, string>>({});
   const [capacities, setCapacities] = useState<Map<string, DiskSpace>>(new Map());
-  const [metrics, setMetrics] = useState({ above: 0, below: 0, width: 320, row: minimumRowHeight, height: 0, shift: 0 });
+  const [metrics, setMetrics] = useState({ above: 0, below: 0, row: minimumRowHeight, height: 0, shift: 0 });
   const [page, setPage] = useState(0);
   const [subpage, setSubpage] = useState(0);
   const [submenu, setSubmenu] = useState<Submenu | null>(null);
@@ -89,9 +89,9 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
       if (!rect || !menu) return;
       const row = Math.max(minimumRowHeight, Math.ceil(parseFloat(getComputedStyle(menu).fontSize) * 1.5));
       const { clientHeight: height, clientWidth: width } = document.documentElement;
-      const shift = Math.max(0, menu.offsetWidth + 4 - rect.right);
-      const next = { above: rect.top - 11, below: height - rect.bottom - 11, width: Math.max(1, width - 8), row, height, shift };
-      setMetrics((current) => current.above === next.above && current.below === next.below && current.width === next.width &&
+      const shift = Math.max(menu.offsetWidth + 4, Math.min(rect.right, width - 4)) - rect.right;
+      const next = { above: rect.top - 11, below: height - rect.bottom - 11, row, height, shift };
+      setMetrics((current) => current.above === next.above && current.below === next.below &&
         current.row === next.row && current.height === next.height && current.shift === next.shift ? current : next);
     }
     measure();
@@ -295,20 +295,28 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
   const childPage = sourcePage(childSections, subpage, metrics.height - 12, metrics.row);
 
   useLayoutEffect(() => {
-    if (!open || !submenu || !subpopup.current || !popup.current) return;
-    const main = popup.current.getBoundingClientRect();
-    const trigger = popup.current.querySelector<HTMLElement>('[data-source-submenu="' + submenu + '"]');
+    const parent = popup.current;
     const child = subpopup.current;
-    const width = child.getBoundingClientRect().width;
-    const fitsRight = main.right + width + 10 <= innerWidth;
-    const fitsLeft = main.left >= width + 10;
-    const stacked = !fitsRight && !fitsLeft;
-    setNarrow(stacked);
-    const x = fitsRight ? main.right + 4 : fitsLeft ? main.left - width - 4 : main.left;
-    const y = trigger?.getBoundingClientRect().top ?? main.top;
-    child.style.left = Math.max(4, Math.min(x, innerWidth - width - 4)) + "px";
-    child.style.top = Math.max(4, Math.min(y, innerHeight - child.offsetHeight - 4)) + "px";
-  }, [open, submenu, metrics, rootPage.current, childPage.current, childPage.rows, narrow]);
+    if (!open || !submenu || !parent || !child) return;
+    function position(parent: HTMLDivElement, child: HTMLDivElement) {
+      const main = parent.getBoundingClientRect();
+      const trigger = parent.querySelector<HTMLElement>('[data-source-submenu="' + submenu + '"]');
+      const width = child.getBoundingClientRect().width;
+      const { clientWidth, clientHeight } = document.documentElement;
+      const fitsRight = main.right + width + 8 <= clientWidth;
+      const fitsLeft = main.left >= width + 8;
+      setNarrow(!fitsRight && !fitsLeft);
+      const x = fitsRight ? main.right + 4 : fitsLeft ? main.left - width - 4 : main.left;
+      const y = trigger?.getBoundingClientRect().top ?? main.top;
+      child.style.left = Math.max(4, Math.min(x, clientWidth - width - 4)) + "px";
+      child.style.top = Math.max(4, Math.min(y, clientHeight - child.offsetHeight - 4)) + "px";
+    }
+    position(parent, child);
+    const observer = new ResizeObserver(() => position(parent, child));
+    observer.observe(parent);
+    observer.observe(child);
+    return () => observer.disconnect();
+  }, [open, submenu, metrics, rootPage.current, childPage.current, narrow]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -365,14 +373,7 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
     event.stopPropagation();
   }
 
-  const keyWidth = Math.max(t("Key").length, ...[...pinned, ...sources, collections, { bindings: shortcuts.remoteSources }]
-    .map(({ bindings }) => showShortcut(bindings[0]).length));
-  const style = {
-    "--source-row-height": metrics.row + "px",
-    "--source-key-width": Math.min(20, keyWidth + 1) + "ch",
-    minWidth: Math.min(180, metrics.width),
-    maxWidth: metrics.width,
-  } as CSSProperties;
+  const style = { "--source-row-height": metrics.row + "px" } as CSSProperties;
   return <div className="location-menu" data-overlay={overlay ? side : undefined} data-help-side={side} data-help-topic="paneSources" ref={box}>
     {!overlay && <Button className="icon-button location-trigger"
       aria-label={t(side === "left" ? "Locations for left pane" : "Locations for right pane")}

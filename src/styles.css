@@ -665,7 +665,6 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .location-menu[data-overlay] { grid-row: 1; align-self: start; justify-self: end; z-index: 7; }
 .location-menu[data-overlay="left"] { grid-column: 1; }
 .location-menu[data-overlay="right"] { grid-column: 3; }
-.location-menu[data-overlay] .location-popup { max-width: min(46vw, 320px); }
 .location-popup kbd { min-inline-size: 2ch; margin-inline-start: auto; padding: 0; text-align: center; background: transparent; font-size: .85em; }
 .location-trigger { width: 38px; gap: 2px; border-color: var(--line); }
 .location-trigger svg:last-child { width: 11px; }
@@ -681,11 +680,23 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 }
 .location-popup { z-index: 1; position: absolute; inset: calc(100% + 5px) 0 auto auto; }
 .pane-source-popup {
-  --source-columns: minmax(0, 1fr) repeat(2, minmax(0, min(13ch, 30%))) minmax(0, min(var(--source-key-width), 24%)) 1em;
-  width: 34em;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, max-content));
+  column-gap: 5px;
+  width: max-content;
+  min-width: 0;
+  max-width: calc(100vw - 8px);
   max-height: none;
   overflow: clip;
 }
+.pane-source-popup:has(.source-chevron) { grid-template-columns: repeat(4, minmax(0, max-content)) 1em; }
+.pane-source-popup :is(.source-columns, .source-picker-row, .location-source-group, .location-source-group > div, .source-action) {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  min-width: 0;
+}
+.pane-source-popup :is(.source-row-heading, .source-pages) { grid-column: 1 / -1; min-width: 0; }
 .pane-source-surface { z-index: 1; position: absolute; inset: calc(100% + 5px) 0 auto auto; width: max-content; }
 .pane-source-surface[data-above] { inset-block: auto calc(100% + 5px); }
 .pane-source-surface > .pane-source-popup:not(.pane-source-submenu) { position: static; }
@@ -706,12 +717,10 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
   gap: 6px;
   padding-inline: 8px;
   white-space: nowrap;
+  overflow: hidden;
 }
 .source-picker-row > .source-action, .source-columns {
-  display: grid;
-  grid-template-columns: var(--source-columns);
   align-items: center;
-  gap: 5px;
   padding: 0 8px;
   font: inherit;
   text-align: start;
