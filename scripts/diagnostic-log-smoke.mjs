@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFile, mkdir, readFile } from "node:fs/promises";
+import { appendFile, mkdir, open, readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { chromium } from "playwright-core";
 
@@ -21,6 +21,49 @@ const sample = [
 export async function appendDiagnosticFixture(file) {
   await mkdir(dirname(file), { recursive: true });
   await appendFile(file, "\n" + sample.join("\n") + "\n");
+}
+
+export async function writeLargeDiagnosticFixture(file, minimumBytes = 8 * 1024 * 1024 + 1) {
+  const log = await open(file, "w");
+  const record = (timestampMs, operation, extra = {}) => Buffer.from(JSON.stringify({
+    timestampMs, operation, code: "native_error", ...extra,
+  }) + "\n");
+  const older = record(base, "older_entry", { detail: "x".repeat(64 * 1024) });
+  const filler = record(base + 1, "filler_entry", { detail: "x".repeat(32 * 1024) });
+  const latest = record(base + 2, "unique_tail_record");
+  try {
+    for (let offset = 0; offset < minimumBytes; offset += older.length) await log.write(older);
+    for (let index = 0; index < 20; index++) await log.write(filler);
+    await log.write(latest);
+    return (await log.stat()).size;
+  } finally {
+    await log.close();
+  }
+}
+
+export async function checkLargeDiagnosticLog(viewer) {
+  const entries = viewer.getByRole("region", { name: "Diagnostic entries", exact: true });
+  await entries.getByText("unique_tail_record", { exact: true }).waitFor();
+  const older = viewer.getByRole("button", { name: "Older entries", exact: true });
+  await older.click();
+  const olderEntry = entries.getByText("older_entry", { exact: true }).first();
+  await olderEntry.click();
+  await entries.locator("details[open]").getByText("operation", { exact: true }).waitFor();
+  await viewer.getByRole("button", { name: "Newest entries", exact: true }).click();
+  await entries.getByText("unique_tail_record", { exact: true }).waitFor();
+  await viewer.getByRole("button", { name: "Source", exact: true }).click();
+  const source = viewer.locator(".cm-scroller");
+  await source.waitFor();
+  await source.press("Control+f");
+  const search = viewer.getByRole("searchbox", { name: "Search text", exact: true });
+  await search.fill("unique_tail_record");
+  await search.press("Enter");
+  await source.getByText("unique_tail_record", { exact: false }).first().waitFor();
+  await search.press("Escape");
+  await source.press("Control+End");
+  await source.getByText("unique_tail_record", { exact: false }).first().waitFor();
+  await viewer.getByRole("button", { name: "Entries", exact: true }).click();
+  await entries.getByText("unique_tail_record", { exact: true }).waitFor();
 }
 
 export async function checkDiagnosticLog(viewer, file) {
@@ -100,7 +143,9 @@ async function testClearFromViewer() {
       await page.addInitScript((initial) => {
         const windows = navigator.userAgent.includes("Windows");
         const home = windows ? "C:\\fixture" : "/fixture";
-        const state = window.errorLogFixture = { source: initial, clears: 0, reject: false, reads: [] };
+        const state = window.errorLogFixture = { source: initial, clears: 0, reject: false };
+        const documents = new Map();
+        let documentId = 0;
         localStorage.setItem("dirlume.preferences.v1", JSON.stringify({ showMainMenu: true }));
         window.__TAURI_INTERNALS__ = {
           transformCallback: () => 1,
@@ -111,13 +156,20 @@ async function testClearFromViewer() {
             }] };
             if (command === "file_icons") return args.items.map(() => null);
             if (command === "error_log") return home + (windows ? "\\" : "/") + "diagnostics.jsonl";
-            if (command === "read_text") return { text: args.name === "diagnostics.jsonl" ? state.source : '{"record":"ordinary"}', encoding: "utf8" };
+            if (command === "read_text") return { text: '{"record":"ordinary"}', encoding: "utf8" };
             if (command === "watch_directory" && args.name === "diagnostics.jsonl") { state.watcher = args.changes; return null; }
-            if (command === "read_bytes") {
-              const bytes = Array.from(new TextEncoder().encode(state.source));
-              state.reads.push(bytes.length);
-              return { data: bytes, length: bytes.length };
+            if (command === "diagnostic_archives") return [];
+            if (command === "open_diagnostic_text") {
+              const id = ++documentId;
+              documents.set(id, state.source);
+              return { id, encoding: "utf8", length: state.source.length, pageCount: 1 };
             }
+            if (command === "close_text_pages") { documents.delete(args.id); return null; }
+            if (command === "read_diagnostic_entries") {
+              return { entries: documents.get(args.id).trimEnd().split("\n").filter(Boolean)
+                .map((text, offset) => ({ offset, text })), older: null };
+            }
+            if (command === "read_text_window") return [{ text: documents.get(args.id), firstLine: 1 }];
             if (command === "clear_error_log") {
               state.clears++;
               if (state.reject) throw new Error("Fixture could not clear the error log.");
@@ -137,18 +189,13 @@ async function testClearFromViewer() {
       const viewer = page.getByRole("region", { name: "diagnostics.jsonl", exact: true });
       const entry = viewer.locator(".diagnostic-entry").first();
       await entry.waitFor();
-      const menu = viewer.getByRole("menubar", { name: "Document menu", exact: true });
       const dialog = page.getByRole("dialog", { name: "Clear error log", exact: true });
       const cancel = button(dialog, "Cancel");
       const clear = button(dialog, "Clear error log");
       const openClear = async (keyboard = false) => {
-        if (keyboard) {
-          await item(menu, "File").press("ArrowDown");
-          await item(menu, "Clear error log").press("Enter");
-        } else {
-          await item(menu, "File").click();
-          await item(menu, "Clear error log").click();
-        }
+        const action = button(viewer, "Clear error log");
+        if (keyboard) await action.press("Enter");
+        else await action.click();
         await dialog.waitFor();
         await page.waitForFunction(() => document.activeElement?.textContent === "Cancel");
       };
@@ -158,8 +205,8 @@ async function testClearFromViewer() {
       assert.equal(await page.evaluate(() => window.errorLogFixture.clears), 0);
 
       await page.evaluate(() => { window.errorLogFixture.reject = true; });
-      await button(viewer, "Hex").click();
-      await page.waitForFunction(() => window.errorLogFixture.reads.some((length) => length > 0));
+      await button(viewer, "Source").click();
+      await viewer.locator(".cm-content").getByText("check_for_update", { exact: false }).waitFor();
       await openClear();
       await clear.click();
       await dialog.getByRole("alert").filter({ hasText: "Fixture could not clear the error log." }).waitFor();
@@ -172,9 +219,6 @@ async function testClearFromViewer() {
       await button(viewer, "Source").click();
       await viewer.locator(".cm-content").waitFor();
       assert.equal(await viewer.locator(".cm-content").textContent(), "");
-      await button(viewer, "Hex").click();
-      await page.waitForFunction(() => window.errorLogFixture.reads.at(-1) === 0);
-      await button(viewer, "Hex").click();
       await button(viewer, "Entries").click();
       await page.evaluate((next) => {
         window.errorLogFixture.source = next;
@@ -191,7 +235,7 @@ async function testClearFromViewer() {
       assert.equal(await item(file, "Clear error log").count(), 0);
       await page.close();
     }
-    console.log("Verified diagnostic-only clearing, keyboard confirmation, cancel, failure and retry, and fresh Entries, Source, and Hex on all desktop platform settings.");
+    console.log("Verified diagnostic-only clearing, keyboard confirmation, cancel, failure and retry, and fresh Entries and Source on all desktop platform settings.");
   } finally {
     await browser.close();
   }

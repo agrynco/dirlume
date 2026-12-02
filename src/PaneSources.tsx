@@ -17,7 +17,7 @@ const focusableSource = "button:not(:disabled), [data-source-status]";
 
 type SourceRow = { key: string; content: ReactNode };
 type SourceBlock = { key: string; label?: string; rows: SourceRow[] };
-type SourceSection = { label: string; blocks: SourceBlock[] };
+type SourceSection = { label: string; blocks: SourceBlock[]; heading?: boolean };
 
 function SourceCells({ name, icon, free, total, keyLabel, submenu }: {
   name: string;
@@ -50,12 +50,13 @@ function SourceStatus({ message, warning }: { message: string; warning?: boolean
   </span>;
 }
 
-export function PaneSources({ side, overlay, open, initialRemote, locations, shortcuts, onToggle, onClose, onPick }: {
+export function PaneSources({ side, overlay, open, initialRemote, locations, userFolders, shortcuts, onToggle, onClose, onPick }: {
   side: Side;
   overlay?: boolean;
   open: boolean;
   initialRemote?: boolean;
   locations: readonly QuickLocation[];
+  userFolders?: readonly QuickLocation[];
   shortcuts: Bindings;
   onToggle: () => void;
   onClose: (restoreFocus: boolean) => void;
@@ -117,7 +118,7 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
     if (!open) return;
     let current = true;
     setCapacities(new Map());
-    for (const path of new Set(locations.map((location) => location.path))) {
+    for (const path of new Set([...locations.filter((location) => !location.userFolder), ...(userFolders ?? [])].map(({ path }) => path))) {
       void api.diskSpace(path).then((capacity) => {
         if (current && capacity) setCapacities((old) => new Map(old).set(path, capacity));
       }).catch(() => {
@@ -125,7 +126,7 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
       });
     }
     return () => { current = false; };
-  }, [open, locations]);
+  }, [open, locations, userFolders]);
   useEffect(() => {
     if (!open || submenu !== "remote") return;
     let current = true;
@@ -193,17 +194,16 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
     { label: "SMB", bindings: shortcuts.smbSources, Icon: Server, value: "smb" as const },
     { label: "Google Drive", bindings: shortcuts.googleDriveSources, Icon: Cloud, value: "googleDrive" },
   ] as const;
-  const folders = locations.map((location) => {
+  function locationRow(location: QuickLocation) {
     const command = driveSourceCommand(location);
-    return { label: t(location.label), bindings: command ? shortcuts[command] : [], Icon: command ? HardDrive : Folder, value: location };
-  });
-  const userFolders = folders.filter(({ value }) => ["Home", "Desktop", "Documents", "Downloads"].includes(value.label));
-  const pinned = folders.filter((folder) => !userFolders.includes(folder));
+    return { label: t(location.label), bindings: command ? shortcuts[command] : [], Icon: location.userFolder ? Folder : HardDrive, value: location };
+  }
+  const pinned = locations.filter((location) => !location.userFolder).map(locationRow);
   const recent = { label: t("Recent"), bindings: [], Icon: Clock3, value: "recent" } as const;
   const collections = { label: t("Collections"), bindings: shortcuts.collectionsSources, Icon: LibraryBig, value: "collections" } as const;
   const remoteLabel = t("Remote computers");
   const foldersLabel = t("User folders");
-  function sourceRow({ label, bindings, Icon, value }: (typeof sources)[number] | (typeof folders)[number] | typeof recent | typeof collections): SourceRow {
+  function sourceRow({ label, bindings, Icon, value }: (typeof sources)[number] | ReturnType<typeof locationRow> | typeof recent | typeof collections): SourceRow {
     const path = typeof value === "object" ? value.path : undefined;
     const sizes = sourceSizes(path ? capacities.get(path) : undefined);
     const keyLabel = showShortcut(bindings[0]);
@@ -236,18 +236,17 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
     </Button> };
   }
 
-  const local = t("This computer");
+  const [processes, netbox, smb, drive] = sources;
   const top: SourceSection[] = [
-    { label: local, blocks: [{ key: "local", rows: [
-      { key: "local-heading", content: <strong className="source-row-heading">{local}</strong> },
-      ...(userFolders.length ? [branch("folders", foldersLabel, [])] : []),
-      sourceRow(recent), ...pinned.map(sourceRow), sourceRow(collections),
+    ...(pinned.length ? [{ label: t("Local drives"), heading: true, blocks: [{ key: "drives", rows: pinned.map(sourceRow) }] }] : []),
+    { label: t("Local places"), heading: true, blocks: [{ key: "places", rows: [
+      ...(userFolders?.length ? [branch("folders", foldersLabel, [])] : []), sourceRow(recent), sourceRow(collections),
     ] }] },
-    { label: t("Sources"), blocks: [{ key: "sources", rows: [
-      ...sources.slice(0, 3).map(sourceRow),
-      branch("remote", remoteLabel, shortcuts.remoteSources),
-      sourceRow(sources[3]),
-      branch("extensions", t("Extensions"), []),
+    { label: t("Connections"), heading: true, blocks: [{ key: "connections", rows: [
+      sourceRow(netbox), sourceRow(smb), branch("remote", remoteLabel, shortcuts.remoteSources), sourceRow(drive),
+    ] }] },
+    { label: t("Tools"), heading: true, blocks: [{ key: "tools", rows: [
+      sourceRow(processes), branch("extensions", t("Extensions"), []),
     ] }] },
   ];
 
@@ -315,10 +314,10 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
       <span>{plugin}</span><SourceStatus message={errorText(reason)} warning />
     </div> })),
   ] }] });
-  const submenuSections = submenu === "folders" ? [{ label: t("Folders"), blocks: [{ key: "folders", rows: userFolders.map(sourceRow) }] }]
+  const submenuSections = submenu === "folders" ? [{ label: t("Folders"), blocks: [{ key: "folders", rows: (userFolders ?? []).map(locationRow).map(sourceRow) }] }]
     : submenu === "extensions" ? extensionSections : remote;
 
-  const topHeight = (countRows(top) + 1) * metrics.row + 9 * (top.length - 1);
+  const topHeight = (countRows(top) + top.length + 1) * metrics.row + 9 * (top.length - 1);
   const opensAbove = topHeight + 10 > metrics.below && metrics.above > metrics.below;
   const rootPage = sourcePage(top, page, opensAbove ? metrics.above : metrics.below, metrics.row);
   const childSections = narrow ? [{ label: t("Back"), blocks: [{ key: "back", rows: [{
@@ -359,12 +358,16 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
     const desired = focusParent && !submenu && root.querySelector<HTMLElement>('[data-source-submenu="' + focusParent + '"]');
     if (focusParent && !submenu && !desired) {
       const index = top.flatMap(({ blocks }) => blocks.flatMap(({ rows }) => rows)).findIndex(({ key }) => key === focusParent);
-      if (index >= 0) setPage(Math.floor(index / rootPage.pageSize));
-      return;
+      if (index >= 0) {
+        const nextPage = rootPage.starts.findIndex((start) => start > index);
+        setPage((nextPage < 0 ? rootPage.total : nextPage) - 1);
+        return;
+      }
     }
     const rows = sourceControls(root);
     (desired || (pageFocus.current === "last" ? rows.at(-1) : rows[0]) || root).focus({ preventScroll: true });
-  }, [open, submenu, rootPage.current, rootPage.pageSize, childPage.current, childPage.pageSize, focusParent, narrow]);
+  }, [open, submenu, rootPage.current, rootPage.pageSize, rootPage.starts[rootPage.current],
+    childPage.current, childPage.pageSize, focusParent, narrow, pinned.length]);
 
   useLayoutEffect(() => {
     const root = subpopup.current;
@@ -390,7 +393,7 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
     } else if (selected) onPick(selected.value);
     else if (event.key === "Escape" || child && event.key === "ArrowLeft") {
       if (child) closeSubmenu(); else onClose(true);
-    } else if (event.key === "ArrowRight" && (branch === "folders" || branch === "remote")) openSubmenu(branch);
+    } else if (event.key === "ArrowRight" && (branch === "folders" || branch === "remote" || branch === "extensions")) openSubmenu(branch);
     else if (event.key === "PageUp" || event.key === "PageDown") {
       if (current.total > 1) step(event.key === "PageUp" ? -1 : 1);
     } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
@@ -424,7 +427,7 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
         }} />
       </div>
       {submenu && <div className="location-popup pane-source-popup pane-source-submenu" ref={subpopup}
-        role="group" aria-label={submenu === "remote" ? remoteLabel : foldersLabel} tabIndex={-1} style={style}
+        role="group" aria-label={submenu === "remote" ? remoteLabel : submenu === "folders" ? foldersLabel : t("Extensions")} tabIndex={-1} style={style}
         onKeyDown={(event) => onKeys(event, true)}>
         <SourcePage page={childPage} onPage={(direction) => {
           pageFocus.current = direction < 0 ? "last" : "first";
@@ -445,23 +448,48 @@ function countRows(sections: SourceSection[]) {
 
 function sourcePage(sections: SourceSection[], page: number, height: number, rowHeight: number) {
   const rows = countRows(sections);
-  const visible = Math.max(3, Math.floor((height - 10 - 9 * (sections.length - 1)) / rowHeight) - 1);
-  const pageSize = rows > visible ? visible - 2 : visible;
-  const total = Math.max(1, Math.ceil(rows / pageSize));
+  const starts = [0];
+  if (sections.every(({ heading }) => heading)) {
+    const contentHeight = (rows + sections.length + 1) * rowHeight + 9 * (sections.length - 1);
+    if (contentHeight > height - 10) {
+      // Reserve the column header and pager. Start each continued section with
+      // its heading and at least one selectable row.
+      const available = Math.max(2 * rowHeight, height - 10 - 2 * rowHeight);
+      let used = 0;
+      let index = 0;
+      for (const section of sections) {
+        const length = countRows([section]);
+        for (let row = 0; row < length; row++, index++) {
+          let cost = rowHeight + (row === 0 ? rowHeight + (used ? 9 : 0) : 0);
+          if (used && used + cost > available) {
+            starts.push(index);
+            used = 0;
+            cost = 2 * rowHeight;
+          }
+          used += cost;
+        }
+      }
+    }
+  } else {
+    const visible = Math.max(3, Math.floor((height - 10 - 9 * (sections.length - 1)) / rowHeight) - 1);
+    const pageSize = rows > visible ? visible - 2 : visible;
+    for (let index = pageSize; index < rows; index += pageSize) starts.push(index);
+  }
+  const total = starts.length;
   const current = Math.min(page, total - 1);
-  return { sections, current, total, pageSize, rows };
+  return { sections, current, total, starts, pageSize: (starts[current + 1] ?? rows) - starts[current] };
 }
 
 function SourcePage({ page, onPage }: { page: ReturnType<typeof sourcePage>; onPage: (direction: number) => void }) {
-  const { sections, current, total, pageSize } = page;
-  const start = current * pageSize;
+  const { sections, current, total, pageSize, starts } = page;
+  const start = starts[current];
   let seen = 0;
   let continued = "";
-  const visibleSections = sections.map(({ label, blocks }) => {
+  const visibleSections = sections.map(({ label, blocks, heading }) => {
     const children = blocks.map((block) => {
       const offset = Math.max(0, start - seen);
       const stop = Math.min(block.rows.length, start + pageSize - seen);
-      if (current > 0 && seen <= start && seen + block.rows.length > start && (offset > 0 || block.key === "sources")) {
+      if (!heading && current > 0 && seen <= start && seen + block.rows.length > start && offset > 0) {
         continued = block.label ?? label;
       }
       seen += block.rows.length;
@@ -469,7 +497,10 @@ function SourcePage({ page, onPage }: { page: ReturnType<typeof sourcePage>; onP
       const rows = block.rows.slice(offset, stop).map(({ key, content }) => <div className="source-picker-row" key={key}>{content}</div>);
       return <div key={block.key} role={block.label ? "group" : undefined} aria-label={block.label}>{rows}</div>;
     });
-    return children.some(Boolean) && <div className="location-source-group" key={label} role="group" aria-label={label}>{children}</div>;
+    return children.some(Boolean) && <div className="location-source-group" key={label} role="group" aria-label={label}>
+      {heading && <div className="source-picker-row"><strong className="source-row-heading">{label}</strong></div>}
+      {children}
+    </div>;
   });
   return <>
     <div className="source-columns">

@@ -1570,6 +1570,7 @@ dependencies = [
  "codepage",
  "core-foundation 0.10.1",
  "dirs 6.0.0",
+ "dirs-sys",
  "encoding_rs",
  "font-kit",
  "futures-util",

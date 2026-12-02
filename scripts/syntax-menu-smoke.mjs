@@ -43,7 +43,7 @@ export async function testSyntaxMenu(userAgent) {
       window.__TAURI_INTERNALS__ = {
         transformCallback: () => 1,
         invoke: async (command, args) => {
-          if (command === "locations") return [{ label: "Home", path }];
+          if (command === "locations" || command === "user_folders") return [{ label: "Home", userFolder: true, path }];
           if (command === "list_directory") return { path, parent: null, entries: [entry, site, { ...site, name: "vhost.conf" },
             ...Object.entries(samples).map(([name, text]) => ({ ...entry, name, size: name === "paged.sql" ? pageInfo.length : text.length }))],
             omitted: 0 };

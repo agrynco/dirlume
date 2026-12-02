@@ -54,8 +54,8 @@ const driveSourceCommands = Object.fromEntries(driveLetters.map((letter) => [
   `drive${letter}Sources`, { label: "Select drive {0} in the sources menu", key: windowsClient ? letter : "" },
 ])) as Record<DriveSourceCommand, { label: string; key: string }>;
 
-export function driveSourceCommand({ path, label }: QuickLocation): DriveSourceCommand | undefined {
-  const letter = windowsClient && /^([a-z]):[\\/]$/i.exec(path)?.[1]?.toUpperCase();
+export function driveSourceCommand({ path, label, userFolder }: QuickLocation): DriveSourceCommand | undefined {
+  const letter = !userFolder && windowsClient && /^([a-z]):[\\/]$/i.exec(path)?.[1]?.toUpperCase();
   return letter && label.toUpperCase() === `${letter}:` ? `drive${letter}Sources` as DriveSourceCommand : undefined;
 }
 
@@ -82,7 +82,7 @@ export const commands = {
   parent: { label: "Parent folder", key: "" },
   back: { label: "Back", key: "Alt+ArrowLeft" },
   forward: { label: "Forward", key: "Alt+ArrowRight" },
-  address: { label: "Go to path", key: "Ctrl+L" },
+  address: { label: "Go to path", key: "Ctrl+Shift+L" },
   refresh: { label: "Refresh", key: "Ctrl+R" },
   filter: { label: "Filter folder", key: "" },
   attributes: { label: "File attributes", key: "Ctrl+A" },
@@ -106,7 +106,7 @@ export const commands = {
   gitContextMenu: { label: "Open Git context menu", key: "Shift+F10" },
   environmentVariables: { label: "Environment variables", key: "" },
   analyzeSpace: { label: "Analyze space", key: "Ctrl+Shift+D" },
-  diskInformation: { label: "Disk information", key: "Ctrl+Shift+L" },
+  diskInformation: { label: "Disk information", key: "Ctrl+L" },
   cancelMeasure: { label: "Cancel folder operation or clear command line", key: "Escape" },
   returnToFilePane: { label: "Return from command line to file pane", key: "Escape" },
   edit: { label: "Edit text", key: "F4" },
@@ -215,6 +215,7 @@ export const commands = {
   sortDescending: { label: "Sort descending", key: "-" },
   sortReverse: { label: "Reverse sort direction", key: "*" },
   sortEditCriteria: { label: "Edit sort tie-breakers", key: "F4" },
+  pickerPasteSearch: { label: "Paste text into folder shortcut search", key: documentModifier + "+V" },
   pickerAddFolder: { label: "Add a folder shortcut from the picker", key: "Insert" },
   pickerEditFolder: { label: "Edit the selected folder shortcut", key: "F4" },
   pickerRemoveFolder: { label: "Remove the selected folder shortcut", key: "Delete" },
@@ -348,6 +349,7 @@ export interface Preferences {
   selectedPanelModes: Record<"left" | "right", PanelModeId>;
   actionButtonWidth: ActionButtonWidth;
   hideActionButtonIcons: boolean;
+  showUserFolders: boolean;
   mainMenuAlignment: MenuPosition;
   showMainMenu: boolean;
   systemLightScheme: string;
@@ -391,7 +393,7 @@ export const maxMermaidScale = 400;
 export const maxTerminalResizeRows = 50;
 
 export const preferenceKey = "dirlume.preferences.v1";
-export const preferenceBindingVersion = 12;
+export const preferenceBindingVersion = 13;
 const mac = /Mac/i.test(navigator.userAgent);
 const metaKeyLabel = windowsClient ? "Win" : /Linux/i.test(navigator.userAgent) ? "Super" : "Meta";
 export const commandNames = Object.keys(commands) as Command[];
@@ -417,6 +419,17 @@ export function shortcutBindings(preferences: Preferences) {
 function readBindings(saved: Record<string, unknown> | undefined, version: number): Bindings {
   if (saved) {
     saved = { ...saved };
+    if (version < 13) {
+      const oldAddress = mac ? ["Meta+L"] : ["Ctrl+L"];
+      const oldDisk = mac ? ["Meta+Shift+L", "Ctrl+Shift+L"] : ["Ctrl+Shift+L"];
+      const matches = (value: unknown, keys: string[]) => Array.isArray(value)
+        ? value.length === keys.length && keys.every((key, index) => value[index] === key)
+        : keys.length === 1 && value === keys[0];
+      if (matches(saved.address, oldAddress) && matches(saved.diskInformation, oldDisk)) {
+        delete saved.address;
+        delete saved.diskInformation;
+      }
+    }
     for (const [unified, ftp, ssh, ftpDefault, sshDefault] of [
       ["netboxSources", "ftpSources", "sshSources", version < 5 ? "1" : "2", "5"],
       ["addNetBoxProfile", "addFtpProfile", "addSshProfile", "Shift+F4", "Shift+F4"],
@@ -615,6 +628,7 @@ export const preferenceDefinitions: { [K in keyof Preferences]-?: PreferenceDefi
   selectedPanelModes: { group: "filePanels", portable: true, read: readSelectedPanelModes },
   actionButtonWidth: { group: "filePanels", portable: true, read: (value) => value === "full" ? "full" : "compact" },
   hideActionButtonIcons: { group: "filePanels", portable: true, read: (value) => value === true },
+  showUserFolders: { group: "filePanels", portable: true, read: (value) => value !== false },
   hidden: { group: "filePanels", portable: true, read: (value) => value === true },
   rightClickSelection: { group: "filePanels", portable: true, read: (value) => value === true },
   spaceAnalyzerView: { group: "filePanels", portable: true, read: (value) =>

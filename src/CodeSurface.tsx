@@ -74,7 +74,7 @@ function visibleBookmarkLine(view: EditorView) {
 export default function CodeSurface({ file, editing, locked, active, fontSize, readingWidth, value, onChange, indentationShortcuts,
   textTabWidth = defaultTextTabWidth, showTextWhitespace = false,
   ref, syntaxOverride = "auto", onSyntaxInfo, onSourceStatus, bookmarkLines, onBookmarkLine, bookmarkJump, onBookmarkResult,
-  firstLine = 1, onEditorView, showSearchSelection = false, allowFolding = false, pageStart, partialEnd = false }: {
+  firstLine = 1, showLineNumbers = true, onEditorView, showSearchSelection = false, allowFolding = false, pageStart, partialEnd = false }: {
   file: NamedFile;
   editing: boolean;
   locked: boolean;
@@ -95,6 +95,7 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
   bookmarkJump?: LineBookmarkJump;
   onBookmarkResult?: (result: BookmarkResult) => void;
   firstLine?: number;
+  showLineNumbers?: boolean;
   onEditorView?: (view: EditorView | null) => void;
   showSearchSelection?: boolean;
   allowFolding?: boolean;
@@ -162,7 +163,7 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
         doc: latest.current.value,
         extensions: [
           palette, languageSlot.of([]), editSlot.of([]), labelSlot.of([]), bookmarkSlot.of([]),
-          lineNumberSlot.of(lineNumbers({ formatNumber: (line) => String(line + latest.current.firstLine - 1) })),
+          lineNumberSlot.of(showLineNumbers ? lineNumbers({ formatNumber: (line) => String(line + latest.current.firstLine - 1) }) : []),
           searchSelectionSlot.of([]),
           whitespaceSlot.of([]), EditorView.lineWrapping,
           ...(editing ? [history(), highlightActiveLine(), keymap.of(managed ? defaultKeymap.filter(({ run }) => !run || !managedCommands.includes(run)) :
@@ -208,8 +209,9 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
   }, [editing, fileName, languageSlot, editSlot, labelSlot, bookmarkSlot, lineNumberSlot, searchSelectionSlot, whitespaceSlot, managed]);
 
   useEffect(() => {
-    editor.current?.dispatch({ effects: lineNumberSlot.reconfigure(lineNumbers({ formatNumber: (line) => String(line + firstLine - 1) })) });
-  }, [firstLine, lineNumberSlot]);
+    editor.current?.dispatch({ effects: lineNumberSlot.reconfigure(showLineNumbers
+      ? lineNumbers({ formatNumber: (line) => String(line + firstLine - 1) }) : []) });
+  }, [firstLine, lineNumberSlot, showLineNumbers]);
 
   useEffect(() => {
     editor.current?.dispatch({ effects: searchSelectionSlot.reconfigure(showSearchSelection ? drawSelection() : []) });

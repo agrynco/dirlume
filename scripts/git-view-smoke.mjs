@@ -54,7 +54,8 @@ try {
       transformCallback: () => 1,
       invoke: async (command, args = {}) => {
         switch (command) {
-          case "locations": return [{ label: "Home", path: root }, { label: "Downloads", path: sub }, { label: "Desktop", path: outside }];
+          case "locations":
+          case "user_folders": return [{ label: "Home", userFolder: true, path: root }, { label: "Downloads", userFolder: true, path: sub }, { label: "Desktop", userFolder: true, path: outside }];
           case "list_directory": return { path: args.path, parent: null, entries: args.path === outside ?
             [{ ...file, name: "repo ł", directory: true }] : fileContextFixture ?
               [file, { ...file, name: "another.txt" }, { ...file, name: "outside.txt" }] : [file], omitted: 0 };

@@ -62,6 +62,75 @@ impl Documents {
 }
 
 #[tauri::command]
+pub(crate) async fn open_diagnostic_text(
+    archive: Option<u8>,
+    state: State<'_, Documents>,
+) -> AppResult<PageInfo> {
+    let document = desktop::blocking(move || {
+        let path = crate::diagnostics::log_path(archive)
+            .ok_or("The requested error log is unavailable.")?;
+        let file = match File::open(path) {
+            Ok(file) => file,
+            Err(error) if archive.is_none() && error.kind() == io::ErrorKind::NotFound => {
+                tempfile::tempfile().map_err(message)?
+            }
+            Err(error) => return Err(message(error)),
+        };
+        let mut document = Document::new(Source::Diagnostics, file, None)?;
+        document.pages.diagnostic_source = true;
+        Ok(document)
+    })
+    .await?;
+    state.insert(document)
+}
+
+#[tauri::command]
+pub(crate) async fn read_diagnostic_entries(
+    id: u32,
+    cursor: Option<crate::diagnostics::EntryCursor>,
+    state: State<'_, Documents>,
+) -> AppResult<crate::diagnostics::LogPage> {
+    let session = state.get(id)?;
+    desktop::blocking(move || {
+        let mut document = session.lock().map_err(message)?;
+        if !matches!(document.source, Source::Diagnostics) {
+            return Err("This document is not an error log.".into());
+        }
+        let pages = &mut document.pages;
+        crate::diagnostics::read_entries(&mut pages.original, pages.bytes, cursor).map_err(message)
+    })
+    .await
+}
+
+#[tauri::command]
+pub(crate) async fn search_local_file_text(
+    directory: String,
+    name: String,
+    text: String,
+    request: Option<uuid::Uuid>,
+    requests: State<'_, crate::netbox_connection::Requests>,
+) -> AppResult<bool> {
+    if text.is_empty() || text.encode_utf16().count() > 1024 {
+        return Err("Enter up to 1,024 characters to search for.".into());
+    }
+    let cancel = requests.token(request)?;
+    desktop::blocking(move || {
+        let path = desktop::selected(&directory, &name).map_err(message)?;
+        let file = desktop::open_regular_file(&path)?;
+        TextPages::open(file)
+            .and_then(|mut pages| {
+                pages.contains_literal(&text, || {
+                    cancel
+                        .as_ref()
+                        .is_some_and(tokio_util::sync::CancellationToken::is_cancelled)
+                })
+            })
+            .map_err(message)
+    })
+    .await
+}
+
+#[tauri::command]
 pub(crate) async fn open_local_text_pages(
     directory: String,
     name: String,
@@ -254,6 +323,7 @@ pub(crate) enum Source {
     Ssh(Arc<ssh::Connection>, Vec<String>),
     Archive(Arc<Mutex<Archive>>, Vec<String>, String),
     ReadOnly,
+    Diagnostics,
 }
 
 pub(crate) struct Document {
@@ -322,7 +392,9 @@ impl Document {
                     digest.as_ref().expect("editing snapshot digest"),
                 )?;
             }
-            Source::ReadOnly => return Err("The text document is read-only.".into()),
+            Source::ReadOnly | Source::Diagnostics => {
+                return Err("The text document is read-only.".into())
+            }
         }
         self.pages = pages;
         self.baseline = digest;
@@ -512,6 +584,7 @@ pub(crate) struct TextPages {
     edited: Option<File>,
     edits: BTreeMap<u64, TextEdit>,
     original_lines: Vec<u64>,
+    diagnostic_source: bool,
 }
 
 impl TextPages {
@@ -534,6 +607,7 @@ impl TextPages {
             edited: None,
             edits: BTreeMap::new(),
             original_lines: vec![0],
+            diagnostic_source: false,
         })
     }
 
@@ -553,7 +627,11 @@ impl TextPages {
     pub(crate) fn page(&mut self, index: u64) -> io::Result<TextPage> {
         let original = self.bounds(index)?;
         let text = self.page_text(index, original)?;
-        let first_line = self.first_line(index)?;
+        let first_line = if self.diagnostic_source {
+            1
+        } else {
+            self.first_line(index)?
+        };
         Ok(TextPage { text, first_line })
     }
 
@@ -744,6 +822,36 @@ impl TextPages {
         Ok(None)
     }
 
+    fn contains_literal(&mut self, query: &str, cancelled: impl Fn() -> bool) -> io::Result<bool> {
+        let mut overlap = String::new();
+        let mut found = false;
+        for index in 0..self.page_count() {
+            if cancelled() {
+                return Ok(false);
+            }
+            let bounds = self.bounds(index)?;
+            let page = match self.page_text(index, bounds) {
+                Ok(page) => page,
+                Err(error) if error.kind() == io::ErrorKind::InvalidData => return Ok(false),
+                Err(error) => return Err(error),
+            };
+            if page
+                .chars()
+                .any(|value| value.is_control() && !matches!(value, '\r' | '\n' | '\t' | '\u{c}'))
+            {
+                return Ok(false);
+            }
+            if !found {
+                overlap.push_str(&page);
+                found = overlap.contains(query);
+                let min_start = overlap.len().saturating_sub(query.len().saturating_sub(1));
+                let start = overlap.ceil_char_boundary(min_start);
+                overlap.drain(..start);
+            }
+        }
+        Ok(found)
+    }
+
     pub(crate) fn write_to(&mut self, mut destination: impl Write) -> io::Result<()> {
         let mut cursor = 0;
         let changes: Vec<_> = self
@@ -820,6 +928,9 @@ impl TextPages {
     }
 
     fn decode(&self, bytes: Vec<u8>) -> io::Result<String> {
+        if self.diagnostic_source && matches!(self.encoding, Encoding::Utf8 | Encoding::Utf8Bom) {
+            return Ok(String::from_utf8_lossy(&bytes).into_owned());
+        }
         let text = match self.encoding {
             Encoding::Utf8 | Encoding::Utf8Bom => {
                 String::from_utf8(bytes).map_err(|_| invalid_text())?
@@ -946,6 +1057,64 @@ fn copy_range(file: &mut File, range: Range<u64>, destination: &mut impl Write) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn searches_literal_text_across_pages_and_supported_encodings() {
+        let needle = "Їжак [test]*";
+        let mut file = tempfile::tempfile().unwrap();
+        io::copy(&mut io::repeat(b'x').take(PAGE_BYTES * 72 - 3), &mut file).unwrap();
+        file.write_all(needle.as_bytes()).unwrap();
+        let mut pages = TextPages::open(file).unwrap();
+        assert!(pages.contains_literal(needle, || false).unwrap());
+        assert!(!pages.contains_literal("їжак", || false).unwrap());
+        assert!(!pages.contains_literal(needle, || true).unwrap());
+
+        for encoding in [Encoding::Utf16Le, Encoding::Utf16Be] {
+            let mut file = tempfile::tempfile().unwrap();
+            for word in format!("\u{feff}start {needle} end").encode_utf16() {
+                file.write_all(&word_bytes(encoding, word)).unwrap();
+            }
+            assert!(TextPages::open(file)
+                .unwrap()
+                .contains_literal(needle, || false)
+                .unwrap());
+        }
+        let mut binary = tempfile::tempfile().unwrap();
+        binary.write_all(needle.as_bytes()).unwrap();
+        binary.write_all(b"\0").unwrap();
+        assert!(!TextPages::open(binary)
+            .unwrap()
+            .contains_literal(needle, || false)
+            .unwrap());
+    }
+
+    #[test]
+    fn diagnostic_source_reads_and_searches_the_tail_without_a_line_index() {
+        let mut file = tempfile::tempfile().unwrap();
+        file.seek(SeekFrom::Start(2 * 1024 * 1024 * 1024)).unwrap();
+        file.write_all(b"{\"operation\":\"unique_tail_record\"}\n")
+            .unwrap();
+        let mut pages = TextPages::open(file).unwrap();
+        pages.diagnostic_source = true;
+        let index = pages.page_count() - 1;
+        assert!(pages
+            .page(index)
+            .unwrap()
+            .text
+            .contains("unique_tail_record"));
+        let found = pages
+            .find(
+                "unique_tail_record",
+                TextPoint {
+                    page: index,
+                    offset: 0,
+                },
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(found.from.page, index);
+        assert_eq!(pages.original_lines, [0]);
+    }
 
     #[test]
     fn saves_large_local_edits_atomically_and_keeps_an_external_change() {

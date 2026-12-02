@@ -63,7 +63,8 @@ async function fixture(browser, layout, source = "local", diskBinding) {
       const preferences = { layout };
       if (diskBinding !== undefined) Object.assign(preferences, { bindingDefaults: 9,
         activeShortcutScheme: "fixture", shortcutSchemes: [{ id: "fixture", name: "Fixture keys",
-          bindings: { diskInformation: diskBinding ? [diskBinding] : [] } }] });
+          bindings: diskBinding === "previous-defaults" ? { address: ["Ctrl+L"], diskInformation: ["Ctrl+Shift+L"] } :
+            { diskInformation: diskBinding ? [diskBinding] : [] } }] });
       localStorage.setItem("dirlume.preferences.v1", JSON.stringify(preferences));
     }
     localStorage.setItem("dirlume.remote-connections", JSON.stringify([
@@ -74,7 +75,8 @@ async function fixture(browser, layout, source = "local", diskBinding) {
       transformCallback: () => 1,
       invoke: async (command, args = {}) => {
         switch (command) {
-          case "locations": return [{ label: "Home", path: folder }, { label: "Downloads", path: other }];
+          case "locations":
+          case "user_folders": return [{ label: "Home", userFolder: true, path: folder }, { label: "Downloads", userFolder: true, path: other }];
           case "disk_space": return source === "local" ? { available: 1_000_000, total: 2_000_000 } : null;
           case "volume_information":
             window.spaceCalls.push({ command, path: args.path });
@@ -385,7 +387,7 @@ try {
     const chart = page.locator(".space-analyzer-right");
     const files = left.getByRole("listbox");
     const prior = await files.getAttribute("aria-activedescendant");
-    await files.press("Control+Shift+l");
+    await files.press("Control+l");
     await disk.getByText("Fixture disk", { exact: true }).waitFor();
     assert.equal(await disk.getAttribute("data-pane-side"), "right");
     assert.equal(await files.isVisible(), true);
@@ -443,8 +445,8 @@ try {
     await page.close();
   }
 
-  for (const source of ["local", "mounted", "mac"]) {
-    const page = await fixture(browser, "standard", source);
+  for (const [source, diskBinding] of [["local"], ["mounted"], ["mac"], ["local", "previous-defaults"]]) {
+    const page = await fixture(browser, "standard", source, diskBinding);
     const disk = page.getByRole("region", { name: "Disk information", exact: true });
     const state = (side) => page.evaluate((side) => ({
       path: document.getElementById(`${side}-path`).dataset.path,
@@ -458,14 +460,14 @@ try {
       const coveredBefore = await state(coveredSide);
       await origin.focus();
       await page.locator(`#${sourceSide}-pane.active`).waitFor();
-      await page.keyboard.press("Control+Shift+l");
+      await page.keyboard.press("Control+l");
       await disk.locator(".disk-identity strong").waitFor();
       assert.equal(await disk.locator(".disk-identity strong").textContent(), label, `${source} ${sourceSide}: ${originBefore.path}`);
       assert.equal(await disk.getAttribute("data-pane-side"), coveredSide);
       assert.equal(await origin.isVisible(), true);
       assert.deepEqual(await state(sourceSide), originBefore);
       assert.deepEqual(await page.evaluate(() => window.spaceCalls.filter(({ command }) => command === "volume_information").at(-1)?.path), originBefore.path);
-      await origin.press(source === "mac" ? "Meta+Shift+l" : "Control+Shift+l");
+      await origin.press(source === "mac" ? "Meta+l" : "Control+l");
       await covered.waitFor();
       await disk.waitFor({ state: "hidden" });
       assert.deepEqual(await state(coveredSide), coveredBefore);
@@ -476,10 +478,10 @@ try {
     const origin = pane(page, "left").getByRole("listbox");
     await origin.focus();
     await page.locator("#left-pane.active").waitFor();
-    await page.keyboard.press("Control+Shift+l");
+    await page.keyboard.press("Control+l");
     await disk.waitFor();
     await analyzer.waitFor({ state: "hidden" });
-    await button(disk, "Close").press("Control+Shift+l");
+    await button(disk, "Close").press("Control+l");
     await analyzer.waitFor();
     assert.equal(await disk.count(), 0);
     await page.close();
@@ -489,7 +491,7 @@ try {
     const page = await fixture(browser, "standard", "local", binding);
     const disk = page.getByRole("region", { name: "Disk information", exact: true });
     const origin = pane(page, "left").getByRole("listbox");
-    await origin.press("Control+Shift+l");
+    await origin.press("Control+l");
     assert.equal(await disk.count(), 0);
     await origin.press("Control+Alt+l");
     if (binding) {

@@ -56,7 +56,11 @@ try {
         transformCallback: () => 1,
         invoke: async (command, args = {}) => {
           switch (command) {
-            case "locations": return [{ label: "Home", path: home }, { label: "Downloads", path: downloads }];
+            case "locations": return [{ label: "Home", userFolder: true, path: home }, { label: "Downloads", userFolder: true, path: downloads },
+              ...JSON.parse(sessionStorage.getItem("source-drive-fixture") ?? "[]")];
+            case "user_folders": return sessionStorage.getItem("extra-user-folder") === "yes"
+              ? [{ label: "Vidéos", userFolder: true, path: bookmark }]
+              : [{ label: "Home", userFolder: true, path: home }, { label: "Downloads", userFolder: true, path: downloads }];
             case "server_profile_fingerprints":
               return { "duplicate-server": "first", "saved-first": "first", "saved-second": "second" };
             case "remove_server_invitation":
@@ -227,7 +231,7 @@ try {
       assert.equal(await remoteTrigger.locator("kbd").textContent(), "4");
       assert.equal(await remoteTrigger.locator(".source-chevron").count(), 1);
       assert.deepEqual(await sizes(remoteTrigger).allTextContents(), ["", ""]);
-      assert.deepEqual(await menu.getByRole("group", { name: "This computer", exact: true }).getByRole("button")
+      assert.deepEqual(await menu.getByRole("group", { name: "Local places", exact: true }).getByRole("button")
         .evaluateAll((buttons) => buttons.map((button) => button.querySelector("span").textContent)), ["User folders", "Recent", "Collections"]);
       const noScroll = async (target) => {
         const layout = await target.evaluate((popup) => {
@@ -982,6 +986,91 @@ try {
         const longOrigin = files("right").locator(".collection-filename").filter({ hasText: "long source path" });
         assert.ok(await longOrigin.first().locator(".collection-origin").evaluate((node) => node.scrollWidth > node.clientWidth));
       }
+    }
+    await page.evaluate(() => sessionStorage.setItem("extra-user-folder", "yes"));
+    await page.setViewportSize({ width: 1400, height: 760 });
+    await page.reload();
+    await waitForPath("left", home);
+    async function setUserFolderVisibility(visible) {
+      await button(page, "Options").click();
+      await button(options, "Main File Panels").click();
+      await options.getByRole("checkbox", { name: "Show User folders", exact: true }).setChecked(visible);
+      await button(options, "Done").click();
+    }
+    async function checkHiddenUserFolders() {
+      for (const side of ["left", "right"]) {
+        await files(side).press(sourceKey(side));
+        assert.equal(await button(sources(side), "User folders").count(), 0);
+        await button(sources(side), "Recent").waitFor();
+        await page.keyboard.press("Escape");
+      }
+    }
+    await setUserFolderVisibility(false);
+    await checkHiddenUserFolders();
+    await page.reload();
+    await waitForPath("left", home);
+    await checkHiddenUserFolders();
+    await setUserFolderVisibility(true);
+    for (const side of ["left", "right"]) {
+      await files(side).press(sourceKey(side));
+      const folders = await openSourceSubmenu(sources(side), "User folders");
+      await button(folders, "Vidéos").click();
+      await waitForPath(side, bookmark);
+    }
+    for (const [theme, drives] of [
+      ["light", [windows ? { label: "C:", path: "C:\\" } : { label: "File system", path: "/" }]],
+      ["dark", windows ? [{ label: "C:", path: "C:\\" }, { label: "D:", path: "D:\\" }] : [{ label: "File system", path: "/" }]],
+    ]) {
+      await page.evaluate(({ theme, drives }) => {
+        const key = "dirlume.preferences.v1";
+        const saved = JSON.parse(localStorage.getItem(key) ?? "{}");
+        localStorage.setItem(key, JSON.stringify({ ...saved, theme, showUserFolders: true }));
+        sessionStorage.setItem("source-drive-fixture", JSON.stringify(drives));
+      }, { theme, drives });
+      await page.reload();
+      await waitForPath("left", home);
+      await page.locator(`html[data-theme=${theme}]`).waitFor();
+      for (const side of ["left", "right"]) {
+        await files(side).press(sourceKey(side));
+        const root = sources(side).locator(".pane-source-popup:not(.pane-source-submenu)");
+        assert.deepEqual(await root.locator(".location-source-group").evaluateAll((items) => items.map((item) => item.getAttribute("aria-label"))),
+          ["Local drives", "Local places", "Connections", "Tools"]);
+        const drive = button(root, drives[0].label);
+        assert.ok(await drive.evaluate((item) => item === document.activeElement));
+        if (windows) assert.equal(await drive.locator("kbd").textContent(), "C");
+        for (const next of [...drives.slice(1).map(({ label }) => label), "User folders"]) {
+          await page.keyboard.press("ArrowDown");
+          assert.ok(await button(root, next).evaluate((item) => item === document.activeElement));
+        }
+        await page.keyboard.press("Escape");
+      }
+      await page.setViewportSize({ width: 820, height: 420 });
+      for (const side of ["left", "right"]) {
+        await files(side).press(sourceKey(side));
+        const root = sources(side).locator(".pane-source-popup:not(.pane-source-submenu)");
+        const first = button(root, drives[0].label);
+        await first.waitFor();
+        assert.ok(await first.evaluate((item) => item === document.activeElement));
+        const nextPage = button(root, "Next page");
+        await nextPage.waitFor();
+        const groups = new Set();
+        for (let index = 0; index < 16; index++) {
+          const bounds = await root.boundingBox();
+          assert.ok(bounds && bounds.y >= 0 && bounds.y + bounds.height <= 420);
+          for (const label of await root.locator(".location-source-group").evaluateAll((items) => items.map((item) => item.getAttribute("aria-label")))) groups.add(label);
+          if (!await nextPage.isEnabled()) break;
+          await page.keyboard.press("PageDown");
+        }
+        assert.equal(await nextPage.isEnabled(), false);
+        assert.deepEqual([...groups], ["Local drives", "Local places", "Connections", "Tools"]);
+        await page.keyboard.press("4");
+        const remote = sources(side).locator(".pane-source-submenu");
+        await remote.waitFor();
+        await page.keyboard.press("Escape");
+        await page.waitForFunction(() => document.activeElement?.getAttribute("data-source-submenu") === "remote");
+        await page.keyboard.press("Escape");
+      }
+      await page.setViewportSize({ width: 1400, height: 760 });
     }
     console.log(`Verified workspace sources and numbered bookmarks with ${client} bindings.`);
     console.log(`Verified one-row bookmark controls, localized labels, focus and remapped shortcuts with ${client} settings.`);

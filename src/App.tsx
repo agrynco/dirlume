@@ -345,6 +345,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const [rowRename, setRowRename] = useState<RowRename | null>(null);
   const transferArchiveRename = useArchiveChange();
   const [locations, setLocations] = useState<QuickLocation[]>([]);
+  const [userFolders, setUserFolders] = useState<QuickLocation[]>([]);
   const [sourceMenu, setSourceMenu] = useState<{ side: Side; returnFocus: HTMLElement | null; remote?: boolean } | null>(null);
   const [focusedSide, setActive] = useState<Side>(administratorWorkspace?.side ?? (startup?.active === "right" ? "right" : "left"));
   const [quickViewSource, setQuickViewSource] = useState<Side | null>(null);
@@ -484,6 +485,10 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const request = useRef({ left: 0, right: 0 });
   const foregroundRevision = useRef({ left: 0, right: 0 });
   const pendingListings = useRef<Partial<Record<Side, { controller: AbortController; background: boolean }>>>({});
+  const remoteRetries = useRef<Partial<Record<Side, {
+    location: string; scope: number; failures: number; retryAt: number; error?: string;
+  }>>>({});
+  const nextRetryScope = useRef(0);
   const terminalListings = useRef<Partial<Record<Side, number>>>({});
   const nextSession = useRef(0);
   const measureId = useRef(0);
@@ -858,6 +863,20 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     const dialog = activeModal.current;
     if (background && (pendingListings.current[side] || latest.current[side].sudoListing ||
         (dialog?.kind === "smb" && dialog.side === side && dialog.navigation))) return false;
+    let retry = remoteRetries.current[side];
+    const location = place.kind !== "archive" && place.kind !== "collection" && place.kind !== "connections" &&
+      (place.kind !== "local" || place.smb) ? JSON.stringify([
+        place.kind, place.kind === "extension" ? place.session : "id" in place ? place.id : null,
+        place.kind === "googleDrive" || place.kind === "extension" ? place.folders.at(-1)?.id : placePath(place),
+      ]) : undefined;
+    if (retry && retry.location !== location) {
+      delete remoteRetries.current[side];
+      retry = undefined;
+    }
+    if (background && location) {
+      retry ??= remoteRetries.current[side] = { location, scope: ++nextRetryScope.current, failures: 0, retryAt: 0 };
+      if (retry.retryAt > Date.now()) return false;
+    }
     if (action !== "refresh" && !background) cancelScan(side);
     const { ticket, signal } = beginListing(side, background);
     if (!background) updatePane(side, (pane) => ({
@@ -867,6 +886,12 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     }));
     const complete = (openedPlace: Place, openedListing: Listing, sudoListing?: boolean, cachedListing = false) => {
       if (ticket !== request.current[side]) return false;
+      const previousBackgroundError = retry?.error;
+      if (retry && !cachedListing) {
+        retry.failures = 0;
+        retry.retryAt = 0;
+        retry.error = undefined;
+      }
       if (action === "push" || typeof action === "number") delete failedFtp.current[side];
       const revealed = reveal !== undefined ? openedListing.entries.find((entry) => entry.name === reveal) : undefined;
       const found = reveal === ".." ? hasParentRow(openedPlace) : !!revealed;
@@ -874,7 +899,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       updatePane(side, (pane) => {
         if (background && pane.place !== place) return pane;
         const listing = { ...applyListing(pane, openedPlace, openedListing, action === "startup" ? "push" : action, addressFrom), sudoListing, cachedListing };
-        if (background && pane.error !== pane.kswitcherAvailabilityError) {
+        if (background && pane.error !== pane.kswitcherAvailabilityError && pane.error !== previousBackgroundError) {
           Object.assign(listing, { error: pane.error, elevationPath: pane.elevationPath, deniedSshListing: pane.deniedSshListing });
         }
         const source = openedPlace.kind === "connections" ? openedPlace.from : null;
@@ -910,7 +935,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       const cacheRevision = isFileServer(place) ? directoryCacheRevision(place) : undefined;
       const capabilities = !background && place.kind === "kswitcher" && place.path
         ? api.kswitcherCapabilities(place.peer).catch(() => undefined) : undefined;
-      const listing = readPlace(place, sudoPassword, !background, signal).catch(async (error: unknown) => {
+      const listing = readPlace(place, sudoPassword, !background, signal,
+        background && retry ? { scope: retry.scope, signal } : undefined).catch(async (error: unknown) => {
         if (place.kind !== "extension" || background || signal.aborted || !extensionDisconnected(error)) throw error;
         const reopened = await connectExtension({ ...place, viewers: undefined });
         signal.throwIfAborted();
@@ -936,6 +962,12 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           setModal(credentialsDialog);
         }
         const text = credentialsRequired ? (prompt ? "" : error.message) : describeError(error);
+        const previousBackgroundError = retry?.error;
+        if (background && retry) {
+          retry.failures = Math.min(retry.failures + 1, 4);
+          retry.retryAt = Date.now() + Math.min(60_000, 5_000 * 2 ** retry.failures);
+          retry.error = text;
+        }
         if (place.kind === "googleDrive" && text === googleDriveSignInRequired) {
           for (const shown of ["left", "right"] as const) {
             updatePane(shown, (pane) => pane.place?.kind === "connections" && pane.place.source === "googleDrive"
@@ -945,7 +977,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         }
         updatePane(side, (pane) => {
           if (background && (pane.place !== place || pane.error === text ||
-            pane.error && pane.error !== pane.kswitcherAvailabilityError)) return pane;
+            pane.error && pane.error !== pane.kswitcherAvailabilityError && pane.error !== previousBackgroundError)) return pane;
           if (place.kind === "connections" && (place.source === "netbox" || place.source === "googleDrive") &&
             (action === "push" || typeof action === "number")) {
             return { ...applyListing(pane, place, { entries: [], omitted: 0 }, action, addressFrom), error: text };
@@ -984,6 +1016,9 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     const shown = isTauri() ? getCurrentWindow().show().catch((error: unknown) => {
       reportFrontendError("show_window", error, "native_error");
     }) : Promise.resolve();
+    void shown.then(() => api.userFolders()).then((folders) => {
+      if (!cancelled) setUserFolders(folders ?? []);
+    }).catch(() => {});
     void shown.then(() => Promise.all([api.locations(), administratorWorkspace ? null : api.requestedLocation()])).then(async ([locations, requested]) => {
       if (cancelled) return;
       setLocations(locations);
@@ -1463,7 +1498,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
 
   function paneSources(side: Side, overlay = false) {
     return <PaneSources side={side} overlay={overlay} open={sourceMenu?.side === side && (overlay || !paneCovered(side))}
-      locations={locations} shortcuts={shortcuts} initialRemote={sourceMenu?.side === side && sourceMenu.remote}
+      locations={locations} userFolders={preferences.showUserFolders ? userFolders : undefined}
+      shortcuts={shortcuts} initialRemote={sourceMenu?.side === side && sourceMenu.remote}
       onToggle={() => toggleSourceMenu(side)} onClose={closeSourceMenu}
       onPick={(source) => openPaneSource(side, source)} />;
   }

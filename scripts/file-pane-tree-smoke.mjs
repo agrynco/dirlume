@@ -55,7 +55,7 @@ try {
       metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
       transformCallback: () => 1,
       invoke: async (command, args = {}) => {
-        if (command === "locations") return [{ label: "Home", path: "/fixture" }, { label: "Downloads", path: "/target" }];
+        if (command === "locations" || command === "user_folders") return [{ label: "Home", userFolder: true, path: "/fixture" }, { label: "Downloads", userFolder: true, path: "/target" }];
         if (command === "watch_directory" && args.path === "/fixture") {
           window[args.recursive ? "treeWatch" : "listWatch"] = () => args.changes.onmessage(null);
         }

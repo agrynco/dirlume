@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import { editPaneAddress } from "./pane-address-smoke.mjs";
+import { sourcePicker } from "./pane-source-smoke-helpers.mjs";
 
 export async function testSmbNavigation() {
   const browser = await chromium.launch({ channel: "chrome" });
@@ -322,7 +323,7 @@ export async function testSmbNavigation() {
       await address.press("Enter");
       await pathIs(side, path);
     }
-    const menu = (side) => pane(side).locator(".location-popup").filter({ has: page.getByRole("group", { name: "Sources", exact: true }) });
+    const menu = (side) => sourcePicker(page, side);
     const drive = (side, letter) => menu(side).getByRole("button", { name: letter + ":", exact: true });
     async function openDriveMenu(side, hotkey) {
       await fileList(side).press(hotkey);

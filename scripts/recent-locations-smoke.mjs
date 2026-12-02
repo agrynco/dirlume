@@ -199,7 +199,8 @@ try {
         invoke: async (command, args = {}) => {
           if (command.includes("kswitcher")) state.retiredCalls.push(command);
           switch (command) {
-            case "locations": return [{ label: "Home", path: home }, { label: "Downloads", path: downloads }];
+            case "locations":
+            case "user_folders": return [{ label: "Home", userFolder: true, path: home }, { label: "Downloads", userFolder: true, path: downloads }];
             case "list_directory": return localListing(args.path);
             case "open_archive": return { id: 4001, path: args.path, parent: home, writable: true, canAdd: true, listing: nested([]) };
             case "list_archive":

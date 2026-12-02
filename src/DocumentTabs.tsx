@@ -14,7 +14,8 @@ import { DocumentOwner, documentEditors } from "./documentOwner";
 import { hasThemedWindowFrame, WindowControls, WindowTitleBar } from "./WindowControls";
 import { WindowResizeMarker } from "./ResizeGrip";
 
-type Tab = { id: number; file: NamedFile; editing: boolean };
+type Tab = { id: number; file: NamedFile; editing: boolean; diagnosticLog?: true };
+const tabTitle = (tab: Tab) => tab.diagnosticLog ? t("Log Viewer") : tab.file.name;
 type Group = 0 | 1;
 type Edge = "left" | "right" | "top" | "bottom";
 type Drop = { group: Group; edge?: Edge };
@@ -86,7 +87,7 @@ async function openDetached(tab: Tab): Promise<Detached> {
         const handle = themed ? await NativeWindow.getByLabel(`document-${tab.id}`) : null;
         if (themed && !handle) throw new Error("Document window is initializing");
         const dispose = mirrorAppearance(target);
-        target.title = tab.file.name + " · Dirlume";
+        target.title = tabTitle(tab) + " · Dirlume";
         const shell = target.createElement("main");
         shell.className = "detached-document";
         const heading = target.createElement("nav");
@@ -343,7 +344,7 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
     const { id, file, editing } = tab;
     const child = detached[id];
     const openMenu = (anchor: HTMLButtonElement, x: number, y: number) => setMenu({ tab, anchor, x, y });
-    return <Button key={id} type="button" aria-label={t(editing ? "Edit {0}" : "View {0}", file.name)}
+    return <Button key={id} type="button" aria-label={tab.diagnosticLog ? tabTitle(tab) : t(editing ? "Edit {0}" : "View {0}", file.name)}
       aria-pressed={compact ? child ? true : selectedTab(groupOf(id)) === id : active === id}
       tooltip={placePath(file.place)} onClick={() => {
         if (drag.current?.dragging) return;
@@ -398,7 +399,7 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
         drag.current = null;
         setPreview(undefined);
       }}>
-      {editing ? <Pencil /> : <Eye />}<span>{file.name}</span>
+      {editing ? <Pencil /> : <Eye />}<span>{tabTitle(tab)}</span>
     </Button>;
   }
 
@@ -436,7 +437,7 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
         const child = detached[tab.id];
         return child && <Fragment key={tab.id}>
           {child.frame && child.handle && createPortal(<>
-            <WindowTitleBar title={tab.file.name} handle={child.handle}><WindowControls handle={child.handle} /></WindowTitleBar>
+            <WindowTitleBar title={tabTitle(tab)} handle={child.handle}><WindowControls handle={child.handle} /></WindowTitleBar>
             <WindowResizeMarker handle={child.handle} edges />
           </>, child.frame)}
           {createPortal(<>

@@ -1,9 +1,16 @@
-import { useMemo, useState } from "react";
-import { ChevronRight, TriangleAlert } from "lucide-react";
-import { locale, t } from "./i18n";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
+import { ChevronRight, RotateCcw, TriangleAlert, X } from "lucide-react";
+import { api, describeError, watchDirectory, type DiagnosticEntry, type DiagnosticPage, type LogCursor, type TextPages } from "./api";
+import { Button } from "./Button";
+import { Dialog } from "./Dialog";
+import { errorText, locale, t } from "./i18n";
+import { bindingMatches, eventShortcut } from "./preferences";
+import { viewFontStyle } from "./viewFonts";
+
+const PagedSource = lazy(() => import("./PagedTextWindow").then(({ PagedTextWindow }) => ({ default: PagedTextWindow })));
 
 type RecordFields = Record<string, unknown>;
-type DiagnosticRow = { line: number; raw: string; fields: RecordFields | null; timestamp: number | null };
+type DiagnosticRow = { offset: number; raw: string | null; fields: RecordFields | null; timestamp: number | null };
 
 function object(value: unknown): RecordFields | null {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value as RecordFields : null;
@@ -13,23 +20,22 @@ function timestamp(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(new Date(value).getTime()) ? value : null;
 }
 
-function parseRows(source: string): DiagnosticRow[] {
+function parseRows(entries: DiagnosticEntry[]): DiagnosticRow[] {
   const rows: DiagnosticRow[] = [];
-  for (const [index, raw] of source.split(/\r?\n/).entries()) {
-    if (!raw.trim()) continue;
+  for (const { offset, text: raw } of entries) {
     try {
-      const fields = object(JSON.parse(raw));
+      const fields = raw === null ? null : object(JSON.parse(raw));
       const date = timestamp(fields?.timestampMs);
       if (typeof fields?.operation === "string" && typeof fields.code === "string" && date !== null) {
-        rows.push({ line: index + 1, raw, fields, timestamp: date });
+        rows.push({ offset, raw, fields, timestamp: date });
         continue;
       }
     } catch {
       // A partial record stays available in the log and does not interrupt parsing.
     }
-    rows.push({ line: index + 1, raw, fields: null, timestamp: null });
+    rows.push({ offset, raw, fields: null, timestamp: null });
   }
-  return rows.sort((a, b) => (b.timestamp ?? -Infinity) - (a.timestamp ?? -Infinity) || b.line - a.line);
+  return rows.sort((a, b) => (b.timestamp ?? -Infinity) - (a.timestamp ?? -Infinity) || b.offset - a.offset);
 }
 
 function Time({ value, format }: { value: number | null; format: Intl.DateTimeFormat }) {
@@ -65,8 +71,8 @@ function LogEntry({ row, format }: { row: DiagnosticRow; format: Intl.DateTimeFo
         </code>
         {typeof osCode === "number" && <code className="diagnostic-os syntax-number">{t("OS {0}", osCode)}</code>}
       </> : <>
-        <span className="diagnostic-malformed syntax-invalid">{t("Malformed entry")}</span>
-        <span className="syntax-comment">{t("Line {0}", row.line)}</span>
+        <span className="diagnostic-malformed syntax-invalid">{t(row.raw === null ? "Oversized entry" : "Malformed entry")}</span>
+        <span className="syntax-comment">{t("Byte offset {0}", row.offset.toLocaleString(locale()))}</span>
       </>}
     </summary>
     {expanded && <div className="diagnostic-details">
@@ -80,7 +86,7 @@ function LogEntry({ row, format }: { row: DiagnosticRow; format: Intl.DateTimeFo
           ))}
         </dl>
         <RecentActions values={fields.recentActions} format={format} />
-      </> : <pre>{row.raw}</pre>}
+      </> : row.raw === null ? <p>{t("Open Source to read this entry.")}</p> : <pre>{row.raw}</pre>}
     </div>}
   </details>;
 }
@@ -102,16 +108,157 @@ function RecentActions({ values, format }: { values: unknown; format: Intl.DateT
   </>;
 }
 
-export function DiagnosticLog({ source }: { source: string }) {
-  const rows = useMemo(() => parseRows(source), [source]);
+function DiagnosticLog({ entries, empty, list }: {
+  entries: DiagnosticEntry[];
+  empty: boolean;
+  list: React.RefObject<HTMLDivElement | null>;
+}) {
+  const rows = useMemo(() => parseRows(entries), [entries]);
   const language = locale();
   const format = useMemo(() => new Intl.DateTimeFormat(language, {
     year: "numeric", month: "2-digit", day: "2-digit",
     hour: "2-digit", minute: "2-digit", second: "2-digit", fractionalSecondDigits: 3, hourCycle: "h23",
   }), [language]);
 
-  return <div className="text-view diagnostic-log" role="region" aria-label={t("Diagnostic entries")}>
-    {rows.length ? rows.map((row) => <LogEntry key={row.line} row={row} format={format} />)
-      : <p>{t("No errors have been logged yet.")}</p>}
+  return <div ref={list} className="text-view diagnostic-log" role="region" aria-label={t("Diagnostic entries")}>
+    {rows.length ? rows.map((row) => <LogEntry key={row.offset} row={row} format={format} />)
+      : <p>{t(empty ? "No errors have been logged yet." : "No entries in this part of the log.")}</p>}
   </div>;
+}
+
+type SourceProps = Omit<ComponentProps<typeof PagedSource>,
+  "initial" | "editing" | "logSource" | "onSwitchMode" | "onDirtyChange" | "onSaved" | "onEncodingChange">;
+
+export function LogViewer({ active, file, shortcuts, fontSize, onClose, ...sourceProps }: SourceProps) {
+  const [view, setView] = useState<"entries" | "source">("entries");
+  const [sourceOpened, setSourceOpened] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const [info, setInfo] = useState<TextPages>();
+  const [page, setPage] = useState<DiagnosticPage>();
+  const [cursor, setCursor] = useState<LogCursor | null>(null);
+  const [archive, setArchive] = useState<number | null>(null);
+  const [archives, setArchives] = useState<number[]>([]);
+  const [error, setError] = useState("");
+  const [clear, setClear] = useState<{ clearing?: boolean; error?: string } | null>(null);
+  const section = useRef<HTMLElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const viewedFile = useMemo(() => archive === null ? file : { ...file, name: `diagnostics.${archive}.jsonl` }, [file, archive]);
+
+  useLayoutEffect(() => {
+    if (active) section.current?.focus({ preventScroll: true });
+  }, [active]);
+
+  function reload() {
+    setCursor(null);
+    setRevision((prior) => prior + 1);
+  }
+
+  useEffect(() => {
+    let cancelled = false;
+    let id: number | undefined;
+    const closeSession = (id: number) => { void api.closeTextPages(id).catch(() => {}); };
+    setInfo(undefined);
+    setPage(undefined);
+    setError("");
+    void api.diagnosticArchives().then((slots) => { if (!cancelled) setArchives(slots ?? []); }).catch(() => {});
+    void api.openDiagnosticText(archive).then((opened) => {
+      if (cancelled) { closeSession(opened.id); return; }
+      id = opened.id;
+      setInfo(opened);
+    }).catch((failure: unknown) => { if (!cancelled) setError(describeError(failure)); });
+    return () => { cancelled = true; if (id !== undefined) closeSession(id); };
+  }, [file, revision, archive]);
+
+  useEffect(() => {
+    if (!info || view !== "entries") return;
+    let cancelled = false;
+    setPage(undefined);
+    setError("");
+    void api.readDiagnosticEntries(info.id, cursor).then((value) => {
+      if (!cancelled) { setPage(value); if (list.current) list.current.scrollTop = 0; }
+    }).catch((failure: unknown) => { if (!cancelled) setError(describeError(failure)); });
+    return () => { cancelled = true; };
+  }, [info, cursor, view]);
+
+  useEffect(() => {
+    if (!active || cursor || archive !== null || view !== "entries" || file.place.kind !== "local") return;
+    let debounce: ReturnType<typeof setTimeout> | undefined;
+    const watch = watchDirectory(file.place.path, () => {
+      clearTimeout(debounce);
+      debounce = setTimeout(() => setRevision((prior) => prior + 1), 250);
+    }, file.name);
+    void watch.ready.catch(() => {});
+    return () => { clearTimeout(debounce); watch.stop(); };
+  }, [file, active, cursor, view, archive]);
+
+  async function clearLog() {
+    setClear({ clearing: true });
+    try {
+      await api.clearErrorLog();
+      setClear(null);
+      setView("entries");
+      setSourceOpened(false);
+      reload();
+    } catch (failure) {
+      setClear({ error: describeError(failure) });
+    }
+  }
+
+  return <section ref={section} hidden={!active} className="text-window log-viewer" aria-label={file.name}
+    style={viewFontStyle(fontSize)} tabIndex={-1} data-editing={false} data-font-zoom="viewer" data-help-topic="help"
+    onKeyDown={(event) => {
+      if (clear || event.defaultPrevented) return;
+      const key = eventShortcut(event);
+      if (key && (bindingMatches(shortcuts.cancelText, key) || bindingMatches(shortcuts.closeText, key))) {
+        event.preventDefault();
+        event.stopPropagation();
+        onClose();
+      }
+    }}>
+    <header className="document-heading">
+      <h2>{t("Log Viewer")}</h2>
+      <div className="diagnostic-view-controls" role="group" aria-label={t("Error log view")}>
+        {(archives.length > 0 || archive !== null) && <select aria-label={t("Error log file")} value={archive ?? ""} onChange={(event) => {
+          setCursor(null);
+          setArchive(event.target.value ? Number(event.target.value) : null);
+        }}>
+          <option value="">{t("Active error log")}</option>
+          {archives.map((slot) => <option key={slot} value={slot}>{t("Error log archive {0}", slot)}</option>)}
+        </select>}
+        <Button aria-pressed={view === "entries"} onClick={() => setView("entries")}>{t("Entries")}</Button>
+        <Button aria-pressed={view === "source"} onClick={() => {
+          if (info) setError("");
+          setSourceOpened(true);
+          setView("source");
+        }}>{t("Source")}</Button>
+        <Button onClick={reload}><RotateCcw aria-hidden="true" />{t("Refresh")}</Button>
+        <Button disabled={archive !== null} onClick={() => setClear({})}>{t("Clear error log")}</Button>
+      </div>
+      <Button className="icon-button log-close" data-close-document aria-label={t("Close document")} onClick={onClose}>
+        <X aria-hidden="true" />
+      </Button>
+    </header>
+    {error && <p className="dialog-error" role="alert">{errorText(error)}</p>}
+    {!error && (!info || view === "entries" && !page) && <p className="dialog-body" role="status">{t("Loading…")}</p>}
+    {view === "entries" && info && page && <DiagnosticLog entries={page.entries} empty={info.length === 0} list={list} />}
+    {view === "entries" && (cursor || page?.older) && <footer className="log-page-controls">
+      <Button disabled={!cursor} onClick={reload}>{t("Newest entries")}</Button>
+      <Button aria-disabled={!page?.older} onClick={() => { if (page?.older) setCursor(page.older); }}>{t("Older entries")}</Button>
+    </footer>}
+    {sourceOpened && info && <Suspense fallback={<p role="status">{t("Loading…")}</p>}>
+      <PagedSource key={info.id} {...sourceProps} initial={info} file={viewedFile} active={active && view === "source"}
+        editing={false} shortcuts={shortcuts} fontSize={fontSize} onClose={onClose} logSource
+        onSwitchMode={() => {}} onDirtyChange={() => {}} onSaved={() => {}} onEncodingChange={() => {}} />
+    </Suspense>}
+    {active && clear && <Dialog title={t("Clear error log")} tone="warning" onClose={() => { if (!clear.clearing) setClear(null); }}>
+      <div className="dialog-body">
+        <p>{t("Permanently clear all entries in the error log?")}</p>
+        {clear.error && <p role="alert" className="dialog-error">{errorText(clear.error)}</p>}
+      </div>
+      <footer className="dialog-footer">
+        <Button data-initial-focus disabled={clear.clearing} onClick={() => setClear(null)}>{t("Cancel")}</Button>
+        <Button className="alert-confirm" disabled={clear.clearing} onClick={() => void clearLog()}>{t("Clear error log")}</Button>
+      </footer>
+    </Dialog>}
+  </section>;
 }

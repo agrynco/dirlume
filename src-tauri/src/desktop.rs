@@ -471,6 +471,11 @@ async fn locations() -> Result<Vec<local::Location>> {
 }
 
 #[tauri::command]
+async fn user_folders() -> Result<Vec<local::Location>> {
+    blocking(|| Ok(local::user_folders())).await
+}
+
+#[tauri::command]
 fn requested_location() -> Option<String> {
     let encoded = std::env::args()
         .find_map(|argument| argument.strip_prefix("--open-folder=").map(str::to_owned))?;
@@ -5204,6 +5209,7 @@ pub fn run() {
         diagnostics::report_diagnostic,
         diagnostics::error_log,
         diagnostics::clear_error_log,
+        diagnostics::diagnostic_archives,
         build_version,
         read_settings_archive,
         write_settings_archive,
@@ -5242,6 +5248,7 @@ pub fn run() {
         #[cfg(feature = "ui-automation")]
         crate::updates::fixture::updater_fixture_options_window,
         locations,
+        user_folders,
         requested_location,
         crate::processes::list_processes,
         #[cfg(windows)]
@@ -5441,6 +5448,9 @@ pub fn run() {
         save_ssh_text,
         read_text,
         crate::text_pages::open_local_text_pages,
+        crate::text_pages::open_diagnostic_text,
+        crate::text_pages::read_diagnostic_entries,
+        crate::text_pages::search_local_file_text,
         crate::text_pages::open_ftp_text_pages,
         crate::text_pages::open_ssh_text_pages,
         crate::archives::open_archive_text_pages,
