@@ -99,12 +99,17 @@ async function fixture(browser, layout, source = "local", diskBinding) {
           }
           case "disk_folder_readme": {
             if (!window.diskReadmeFixture) return { kind: "missing" };
+            if (window.diskReadmeFixture === "markdown") return {
+              kind: "preview", name: "README.md", truncated: true,
+              text: "# Folder guide\n\n**Important**\n\n- First step\n\n| Name | Value |\n| --- | --- |\n| One | Two |\n\n```text\nexample\n```\n\n" +
+                "More details.\n\n".repeat(50),
+            };
             if (args.path === folder) {
               await new Promise((resolve) => { window.finishOldReadme = resolve; });
               return { kind: "preview", name: "README.md", text: "Stale README", truncated: false };
             }
             return args.path.endsWith(joiner + "branch")
-              ? { kind: "preview", name: "README.txt", text: "Nested README preview", truncated: true }
+              ? { kind: "preview", name: "README.txt", text: "# Nested README preview", truncated: true }
               : { kind: "missing" };
           }
           case "read_text":
@@ -563,7 +568,9 @@ try {
     assert.equal(await button(locks, "Checking for locks…").isDisabled(), true);
     await files.locator('[data-tooltip="branch"]').dblclick();
     const readme = disk.getByRole("region", { name: "Folder README" });
-    await readme.getByText("Nested README preview", { exact: true }).waitFor();
+    const preview = readme.locator("pre[aria-label='README preview']");
+    await preview.waitFor();
+    assert.equal(await preview.textContent(), "# Nested README preview");
     await readme.getByText("Only the beginning of this README is shown.", { exact: true }).waitFor();
     await page.evaluate(() => window.finishOldReadme());
     assert.equal(await readme.getByText("Stale README", { exact: true }).count(), 0);
@@ -583,6 +590,34 @@ try {
     await button(readme, "Open README in Viewer").click();
     await page.waitForFunction((folder) => window.spaceCalls.some(({ command, directory, name }) =>
       command === "read_text" && directory === folder && name === "README.txt"), folder);
+    await page.close();
+  }
+
+  for (const source of ["local", "mounted"]) {
+    const page = await fixture(browser, "standard", source);
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.evaluate(() => { window.diskReadmeFixture = "markdown"; });
+    await pane(page, "left").getByRole("listbox").press("Control+l");
+    const disk = page.getByRole("region", { name: "Disk information", exact: true });
+    const readme = disk.getByRole("region", { name: "Folder README" });
+    const preview = readme.locator(".markdown[aria-label='README preview']");
+    await preview.getByRole("heading", { name: "Folder guide", level: 1 }).waitFor();
+    assert.equal(await preview.locator("strong").textContent(), "Important");
+    assert.equal(await preview.getByRole("listitem").textContent(), "First step");
+    assert.equal(await preview.getByRole("cell", { name: "Two" }).count(), 1);
+    assert.equal((await preview.locator("pre code").textContent()).trim(), "example");
+    const height = await preview.evaluate((node) => node.clientHeight);
+    await page.setViewportSize({ width: 1440, height: 1200 });
+    assert.ok(await preview.evaluate((node, previousHeight) =>
+      node.clientHeight > previousHeight + 150 && node.scrollHeight > node.clientHeight, height));
+    const notice = readme.getByText("Only the beginning of this README is shown.");
+    assert.ok(await notice.evaluate((node) => {
+      const content = node.closest(".disk-content");
+      return Math.abs(content.getBoundingClientRect().bottom - node.getBoundingClientRect().bottom -
+        parseFloat(getComputedStyle(content).paddingBottom)) <= 2;
+    }));
+    await button(readme, "Open README in Viewer").click();
+    await page.waitForFunction(() => window.spaceCalls.some(({ command, name }) => command === "read_text" && name === "README.md"));
     await page.close();
   }
 

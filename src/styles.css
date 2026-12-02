@@ -1089,8 +1089,8 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .disk-content { display: grid; align-content: start; gap: 14px; overflow: auto; padding: 14px; }
 .disk-section { display: grid; min-width: 0; gap: 8px; }
 .disk-section + .disk-section { padding-block-start: 12px; border-block-start: 1px solid var(--line); }
-.disk-section :is(h3, p) { margin: 0; }
-.disk-section h3 { font: 650 1em/1.35 var(--ui-font); }
+.disk-section > p { margin: 0; }
+.disk-section > h3, .disk-section-heading > h3, .disk-section-heading .disk-identity > h3 { font: 650 1em/1.35 var(--ui-font); margin: 0; }
 .disk-identity { display: grid; min-width: 0; gap: 4px; }
 .disk-identity > :is(strong, span) { overflow-wrap: anywhere; }
 .disk-identity small { color: var(--panel-muted); }
@@ -1105,9 +1105,17 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .disk-scan-action { display: flex; justify-content: flex-end; }
 .disk-readme-path { color: var(--panel-muted); overflow-wrap: anywhere; }
 .disk-readme-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
-.disk-readme-preview { max-block-size: 14rem; margin: 0; padding: 8px 10px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
-  border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised); font: inherit; }
-.disk-local-content { container-type: inline-size; gap: 12px; padding: 12px; }
+.disk-readme-section { display: flex; flex: 1 0 0; flex-direction: column; }
+.disk-readme-section > * { flex-shrink: 0; }
+.disk-readme-section > :is(.disk-readme-preview, .markdown) {
+  flex: 1 1 0; min-block-size: 6em; min-inline-size: 0; margin: 0; overflow: auto;
+  border: 1px solid var(--line); border-radius: var(--radius);
+}
+.disk-readme-preview { padding: 8px 10px; background: var(--raised); }
+.disk-readme-text { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.disk-readme-section > .markdown { font-size: var(--view-font-size, var(--markdown-size)); }
+.disk-local-content { display: flex; flex: 1; flex-direction: column; min-block-size: 0; container-type: inline-size; gap: 12px; padding: 12px; }
+.disk-local-content > .disk-section:not(.disk-readme-section) { flex: none; }
 .disk-section-heading { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; min-width: 0; }
 .disk-section-heading > .disk-identity { flex: 1 1 11rem; }
 .disk-section-heading > button { max-width: 100%; text-align: start; white-space: normal; }

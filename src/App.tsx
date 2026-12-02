@@ -4890,6 +4890,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           const target = currentDiskTarget(side);
           return target && <DiskInformation key={side + (target.kind === "local" ? target.path : target.id)}
             side={side} target={target} active={active === side} onFocus={() => setActive(side)}
+            light={isLightTheme(theme)} markdownSize={preferences.viewFontSizes.markdown} mermaidScale={preferences.mermaidScale}
             onClose={() => closeDiskInformation(side)} onScan={(root) => openSpaceAnalyzer(side, root, true, root.kind === "googleDrive" ? "treemap" : "sunburst")}
             onViewReadme={(name) => {
               if (target.kind === "local") openDocument({ place: localPath(target.path), name }, false, { fromPane: opposite(side) });
