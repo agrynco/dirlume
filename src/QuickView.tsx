@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Maximize, RotateCcw, RotateCw, ScanEye, ZoomIn, ZoomOut } from "lucide-react";
 import { describeError, readPlaceBytes, readPlacePreviewImage, readPlacePreviewText, type BytePage, type NamedFile } from "./api";
 import { BinaryPreview, looksBinary } from "./BinaryPreview";
@@ -13,6 +13,8 @@ import type { Side } from "./panes";
 
 type PreviewContent = { kind: "image"; url: string } | { kind: "text"; text: string } |
   { kind: "binary"; page: BytePage } | { kind: "error"; message: string; denied: boolean };
+
+const QuickViewSource = lazy(() => import("./QuickViewSource"));
 
 function renderedHtml(source: string, light: boolean) {
   const template = document.createElement("template");
@@ -147,7 +149,10 @@ function PreviewFile({ file, source, light, markdownSize, mermaidScale, onFocusF
     fontSize={markdownSize} mermaidScale={mermaidScale} />;
   if (!source && /\.html?$/i.test(target.name)) return <HtmlPreview name={target.name}
     text={content.text} light={light} onFocusFiles={onFocusFiles} />;
-  return <pre className="text-view" tabIndex={0}>{content.text || t("This file is empty.")}</pre>;
+  const plain = <pre className="text-view" tabIndex={0}>{content.text || t("This file is empty.")}</pre>;
+  return content.text ? <Suspense fallback={plain}>
+    <QuickViewSource file={target} text={content.text} fallback={plain} />
+  </Suspense> : plain;
 }
 
 export default function QuickView({ side, file, fileKey, name, message, source, light, markdownSize, mermaidScale, onFocusFiles,
