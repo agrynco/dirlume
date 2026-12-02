@@ -24,7 +24,7 @@ export interface SearchMatch {
   relativePath: string;
 }
 
-export type SearchQuery = { root: FileLocation; mask: string; showHidden: boolean };
+export type SearchQuery = { root: FileLocation; mask: string; showHidden: boolean; text?: string };
 
 interface SearchResults {
   query: SearchQuery;

@@ -1308,6 +1308,8 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Select all": ["Вибрати всі", "Выбрать все"],
   "End selected": ["Завершити вибрані", "Завершить выбранные"],
   "File mask": ["Маска файлів", "Маска файлов"],
+  "Containing text": ["Містить текст", "Содержит текст"],
+  "Searching file contents requires a local folder.": ["Пошук за вмістом доступний у локальних папках.", "Поиск по содержимому доступен в локальных папках."],
   "Use * for any number of characters and ? for one character.": ["Символ * замінює будь-яку кількість символів, а ? — один символ.", "Символ * заменяет любое количество символов, а ? — один символ."],
   "Folder and subfolders": ["Папка та вкладені папки", "Папка и вложенные папки"],
   "Search results": ["Результати пошуку", "Результаты поиска"],
