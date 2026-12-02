@@ -5412,6 +5412,8 @@ pub fn run() {
         crate::archive_create::create_archive,
         crate::archive_create::cancel_archive,
         crate::archives::open_archive,
+        crate::archives::prepare_ssh_archive,
+        crate::archives::open_prepared_archive,
         crate::archives::close_archive,
         crate::archives::list_archive,
         crate::archives::read_archive_text,

@@ -59,7 +59,7 @@ export function shortcutFromPlace(place: Place | null): FolderShortcut | undefin
     const url = place.smb ? mountedSmbPath(place.path, place.smb) : smbHost(place) ? place.path : undefined;
     return url ? { title: "", path: url, location: { kind: "smb", url } } : { title: "", path: place.path };
   }
-  if (place?.kind === "archive") return { title: "", path: placePath(place),
+  if (place?.kind === "archive" && !place.remoteArchive) return { title: "", path: placePath(place),
     location: { kind: "archive", file: place.path, segments: place.segments } };
   if (place?.kind === "extension") {
     const { kind, plugin, source, connection, address, folders, help } = place;

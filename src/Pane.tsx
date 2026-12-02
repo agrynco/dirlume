@@ -360,7 +360,11 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
 
   const title = processView ? t("Processes") : search ? t("Search results") : pane.place ? folderLabel(pane.place) : t(side === "left" ? "Left pane" : "Right pane");
   const cancelKey = cancelFolderShortcut[0] === "Escape" ? "Esc" : showShortcut(cancelFolderShortcut[0]);
-  const loadingLabel = t(search ? "Searching…" : "Opening folder…");
+  const preparing = pane.archivePreparation;
+  const downloaded = preparing?.bytes ? formatSize(preparing.bytes) : "";
+  const loadingLabel = preparing
+    ? [t("Opening archive…"), downloaded && (preparing.total == null ? downloaded : t("{0} of {1}", downloaded, formatSize(preparing.total)))].filter(Boolean).join(" ")
+    : t(search ? "Searching…" : "Opening folder…");
   const measuringLabel = t("Calculating folder sizes…");
   const host = smbHost(pane.place);
   const isRemote = host || (pane.place && pane.place.kind !== "local" && pane.place.kind !== "collection");
@@ -785,7 +789,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
             <span>{loadingLabel}</span>
             {pane.loadingPath && <span className="pane-progress-path">{pane.loadingPath}</span>}
           </div>
-          <Button type="button" aria-label={t("Cancel folder navigation")}
+          <Button type="button" aria-label={t(preparing ? "Cancel opening archive" : "Cancel folder navigation")}
             shortcut={cancelKey} onClick={onCancelFolderOperation}>
             {t("Cancel")}{cancelKey && <kbd aria-hidden="true">{cancelKey}</kbd>}
           </Button>
