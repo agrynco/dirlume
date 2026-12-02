@@ -21,6 +21,8 @@ import { GitCommitDiff, GitPaneInspection, gitDiffTitle, type GitDiffTarget } fr
 import { GitInspectionWindow } from "./GitInspectionWindow";
 import { gitInspectionTitle, type GitInspectionTarget } from "./gitInspection";
 import { ExtensionViewerWindow, type ExtensionWindowData } from "./ExtensionViewerWindow";
+import { hasThemedWindowFrame, WindowControls, WindowTitleBar } from "./WindowControls";
+import { WindowResizeMarker } from "./ResizeGrip";
 
 const HelpDialog = lazy(() => import("./HelpDialog"));
 
@@ -127,8 +129,7 @@ export function ToolWindow({ initialPreferences, comparison, diagram, gitDiff, e
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [gitDiff, extensionView]);
   const diffShortcuts = { previousShortcut: shortcuts.previousChange, nextShortcut: shortcuts.nextChange, swapShortcut: shortcuts.swap };
-  return <>
-    {extensionView ? <ExtensionViewerWindow data={extensionView} shortcuts={shortcuts} /> : gitDiff ? ("kind" in gitDiff ? (gitDiff.kind === "commit" ? <GitCommitDiff target={gitDiff} shortcuts={diffShortcuts} /> :
+  const tool = extensionView ? <ExtensionViewerWindow data={extensionView} shortcuts={shortcuts} /> : gitDiff ? ("kind" in gitDiff ? (gitDiff.kind === "commit" ? <GitCommitDiff target={gitDiff} shortcuts={diffShortcuts} /> :
       <GitInspectionWindow target={gitDiff} shortcuts={diffShortcuts} menuShortcut={shortcuts.gitContextMenu} backShortcut={shortcuts.cancelText} />) :
       <GitPaneInspection target={gitDiff} shortcuts={diffShortcuts} />) :
       diagram ? <DiagramViewer diagram={diagram} shortcuts={shortcuts} onClose={close} /> :
@@ -144,7 +145,14 @@ export function ToolWindow({ initialPreferences, comparison, diagram, gitDiff, e
       setLanguage(next.language);
       setPreferences(next);
       return next;
-    }} />}
+    }} />;
+  const themed = (extensionView || gitDiff) && hasThemedWindowFrame();
+  return <>
+    {themed ? <div className="tool-window-shell">
+      <WindowTitleBar title={title}><WindowControls /></WindowTitleBar>
+      <div className="tool-window-body">{tool}</div>
+      <WindowResizeMarker edges />
+    </div> : tool}
     {help && <Suspense fallback={null}>
       <HelpDialog initialTopic={help.topic} extension={help.extension} side={help.side} language={preferences.language}
         searchShortcuts={shortcuts.searchHelp} onClose={() => setHelp(null)} />

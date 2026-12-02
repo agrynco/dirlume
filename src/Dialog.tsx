@@ -5,7 +5,7 @@ import { X } from "lucide-react";
 import { ResizeMarker, WindowResizeMarker } from "./ResizeGrip";
 import { useDialogAccessKeys } from "./DialogAccessKeys";
 import type { HelpTopic } from "./helpTopics";
-import appIcon from "../src-tauri/icons/128x128.png";
+import { WindowTitleBar } from "./WindowControls";
 import { useDocumentOwner } from "./documentOwner";
 
 type Dimensions = { width: number; height: number };
@@ -48,13 +48,14 @@ export function saveDialogSize(key: string, size: Dimensions) {
   try { localStorage.setItem(sizePrefix + key, JSON.stringify(size)); } catch { /* The current size still applies. */ }
 }
 
-export function Dialog({ title, children, footer, headingActions, windowControls, onClose, onKeyDown, onKeyDownCapture,
+export function Dialog({ title, children, footer, headingActions, windowControls, windowResizeEdges, onClose, onKeyDown, onKeyDownCapture,
   wide = false, resizeKey, dismissOnOutside = false, standalone = false, modeless = false, suspended = false, tone, font, fontZoom, helpTopic, contextHelp = false }: {
   title: string;
   children: ReactNode;
   footer?: ReactNode;
   headingActions?: ReactNode;
   windowControls?: ReactNode;
+  windowResizeEdges?: boolean;
   onClose?: () => void;
   onKeyDown?: KeyboardEventHandler<HTMLDialogElement>;
   onKeyDownCapture?: KeyboardEventHandler<HTMLDialogElement>;
@@ -216,19 +217,18 @@ export function Dialog({ title, children, footer, headingActions, windowControls
       }}
       onLostPointerCapture={() => { moving.current = null; finishResize(); }}
       onCancel={(event) => { event.preventDefault(); event.stopPropagation(); onClose?.(); }}>
-      <header className={windowControls ? "dialog-heading dialog-window-titlebar" : "dialog-heading"}
-        data-tauri-drag-region={windowControls ? "deep" : undefined}>
-        {windowControls && <img className="dialog-window-icon" src={appIcon} alt="" />}
+      {windowControls ? <WindowTitleBar title={title} heading={heading}>
+        {headingActions && <div className="dialog-heading-actions">{headingActions}</div>}{windowControls}
+      </WindowTitleBar> : <header className="dialog-heading">
         <h2 id={heading}>{title}</h2>
         {headingActions && <div className="dialog-heading-actions">{headingActions}</div>}
-        {windowControls}
         {onClose && !standalone && <Button type="button" className="icon-button" aria-label={t("Close dialog")} onClick={onClose}><X /></Button>}
-      </header>
+      </header>}
       {children}
       {footer && <footer className="dialog-footer">{footer}</footer>}
       {accessKeyHints}
       {resizeKey && <ResizeMarker edge="se" />}
-      {standalone && <WindowResizeMarker />}
+      {standalone && <WindowResizeMarker edges={windowResizeEdges} />}
       {resizeKey && resizeEdges.map((edge) =>
         <div key={edge} className="dialog-resize-edge" data-resize-edge={edge} aria-hidden="true" />)}
     </dialog>

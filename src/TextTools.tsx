@@ -30,6 +30,7 @@ import { DiffRows } from "./DiffRows";
 import { SplitDivider } from "./SplitDivider";
 import { PathField } from "./PathField";
 import { ViewerEncoding } from "./ViewerEncoding";
+import { hasThemedWindowFrame, WindowControls } from "./WindowControls";
 import type { Sheet } from "read-excel-file/browser";
 
 const CodeSurface = lazy(() => import("./CodeSurface"));
@@ -1228,8 +1229,11 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
     onKeyDown={handleNavigation} onKeyDownCapture={handleSwap}>
     {content}
   </div>;
+  const themed = standalone && hasThemedWindowFrame();
   return <>
     <Dialog title={t("Compare files")} helpTopic="compare" fontZoom="compare" wide standalone={standalone} onClose={requestClose}
+      windowControls={themed ? <WindowControls onClose={requestClose} closeDisabled={saving} /> : undefined}
+      windowResizeEdges={themed}
       onKeyDownCapture={handleSwap} onKeyDown={handleNavigation}>
       {content}
     </Dialog>

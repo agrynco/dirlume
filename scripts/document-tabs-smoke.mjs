@@ -172,6 +172,28 @@ export async function testDocumentTabs(page, folder, navigate) {
   await referenceEditor.press("Shift+F10");
   await page.getByRole("menuitem", { name: "Move to New Window", exact: true }).click();
   await page.waitForFunction((id) => window.fixtureDocumentPopup?.document.querySelector(`[data-document-id="${id}"] .cm-content`), editorId);
+  if (folder) {
+    const nativeState = (method) => page.evaluate(({ id, method }) =>
+      window.__TAURI_INTERNALS__.invoke(`plugin:window|${method}`, { label: `document-${id}` }), { id: editorId, method });
+    const frameButton = (label) => page.evaluate((label) => {
+      const frame = window.fixtureDocumentPopup.document.querySelector(".dialog-window-titlebar");
+      frame.querySelector(`button[aria-label="${label}"]`).click();
+    }, label);
+    await page.waitForFunction(() => window.fixtureDocumentPopup?.document.querySelector(".dialog-window-titlebar .window-title-text")?.textContent === "reference.md");
+    assert.equal(await nativeState("is_decorated"), false);
+    await page.waitForFunction(() => window.fixtureDocumentPopup.document.querySelectorAll(".tool-window-resize-edge").length === 7);
+    await frameButton("Maximize window");
+    await page.waitForFunction(() => window.fixtureDocumentPopup.document.querySelector('button[aria-label="Restore window"]'));
+    assert.equal(await nativeState("is_maximized"), true);
+    await frameButton("Restore window");
+    await page.waitForFunction(() => window.fixtureDocumentPopup.document.querySelector('button[aria-label="Maximize window"]'));
+    await frameButton("Close window");
+    await page.waitForFunction(() => [...window.fixtureDocumentPopup.document.querySelectorAll("dialog[open] h2")]
+      .some((title) => title.textContent === "Unsaved changes"));
+    await page.evaluate(() => [...window.fixtureDocumentPopup.document.querySelectorAll("dialog[open] button")]
+      .find((button) => button.textContent === "Keep editing").click());
+    assert.equal(await page.evaluate(() => window.fixtureDocumentPopup.closed), false);
+  }
   const pressDetachedF6 = () => page.evaluate(() => {
     const popup = window.fixtureDocumentPopup;
     const surface = popup.document.querySelector(".text-window");

@@ -1,7 +1,8 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { Window as NativeWindow } from "@tauri-apps/api/window";
 import { Eye, FolderTree, Maximize2, Minimize2, MoveRight, Pencil, SquareArrowOutUpRight } from "lucide-react";
 import { placePath, type NamedFile } from "./api";
 import { Button } from "./Button";
@@ -10,12 +11,14 @@ import { t } from "./i18n";
 import { bindingMatches, eventShortcut, type Bindings } from "./preferences";
 import { SplitDivider } from "./SplitDivider";
 import { DocumentOwner, documentEditors } from "./documentOwner";
+import { hasThemedWindowFrame, WindowControls, WindowTitleBar } from "./WindowControls";
+import { WindowResizeMarker } from "./ResizeGrip";
 
 type Tab = { id: number; file: NamedFile; editing: boolean };
 type Group = 0 | 1;
 type Edge = "left" | "right" | "top" | "bottom";
 type Drop = { group: Group; edge?: Edge };
-type Detached = { popup: Window; content: HTMLElement; heading: HTMLElement; dispose: () => void };
+type Detached = { popup: Window; content: HTMLElement; heading: HTMLElement; frame?: HTMLElement; handle?: NativeWindow; dispose: () => void };
 type Drag = { id: number; pointer: number; x: number; y: number; dragging: boolean; sampling?: boolean };
 const groups = [0, 1] as const;
 const other = (group: Group): Group => group === 0 ? 1 : 0;
@@ -74,11 +77,14 @@ async function openDetached(tab: Tab): Promise<Detached> {
   const url = "about:blank#dirlume-document-" + tab.id;
   const popup = window.open(url, "_blank", "popup,width=980,height=700");
   if (!popup) throw new Error("Document window did not open");
+  const themed = hasThemedWindowFrame();
   for (let attempt = 0; attempt < 80; attempt++) {
     if (popup.closed) break;
     try {
       const target = popup.document;
       if (popup.location.href === url && target.body) {
+        const handle = themed ? await NativeWindow.getByLabel(`document-${tab.id}`) : null;
+        if (themed && !handle) throw new Error("Document window is initializing");
         const dispose = mirrorAppearance(target);
         target.title = tab.file.name + " · Dirlume";
         const shell = target.createElement("main");
@@ -87,9 +93,14 @@ async function openDetached(tab: Tab): Promise<Detached> {
         heading.className = "document-group-tabs document-bar";
         const content = target.createElement("div");
         content.className = "document-group-body";
+        const frame = handle ? target.createElement("div") : undefined;
+        if (frame) {
+          shell.dataset.windowFrame = "";
+          shell.append(frame);
+        }
         shell.append(heading, content);
         target.body.replaceChildren(shell);
-        return { popup, content, heading, dispose };
+        return { popup, content, heading, frame, handle: handle ?? undefined, dispose };
       }
     } catch {
       // The native window can still be initializing.
@@ -423,12 +434,18 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
       {children}
       {tabs.map((tab) => {
         const child = detached[tab.id];
-        return child && createPortal(<>
-          {tabButton(tab, true)}
-          <Button onClick={() => move(tab.id, { group: active === null ? 0 : groupOf(active) })}>
-            <MoveRight />{t("Move to Main Window")}
-          </Button>
-        </>, child.heading, tab.id);
+        return child && <Fragment key={tab.id}>
+          {child.frame && child.handle && createPortal(<>
+            <WindowTitleBar title={tab.file.name} handle={child.handle}><WindowControls handle={child.handle} /></WindowTitleBar>
+            <WindowResizeMarker handle={child.handle} edges />
+          </>, child.frame)}
+          {createPortal(<>
+            {tabButton(tab, true)}
+            <Button onClick={() => move(tab.id, { group: active === null ? 0 : groupOf(active) })}>
+              <MoveRight />{t("Move to Main Window")}
+            </Button>
+          </>, child.heading)}
+        </Fragment>;
       })}
       {menu && <FileContextMenu x={menu.x} y={menu.y} label="Document tab actions" helpTopic="viewer"
         onClose={() => setMenu(undefined)} onReturn={() => menu.anchor.focus()}>

@@ -73,6 +73,7 @@ fn allow_document_windows<R: tauri::Runtime>(
             tauri::WebviewUrl::External("about:blank".parse().expect("valid blank URL")),
         )
         .window_features(features)
+        .decorations(!cfg!(any(target_os = "windows", target_os = "linux")))
         .min_inner_size(420.0, 300.0)
         .title("Dirlume")
         .on_document_title_changed(|window, title| {
@@ -279,9 +280,7 @@ async fn launch_tool_window(
         .unwrap_or(670.0)
         .clamp(380.0, max_height);
     config.center = true;
-    let custom_options_titlebar =
-        config.label == "options" && cfg!(any(target_os = "windows", target_os = "linux"));
-    config.decorations = !custom_options_titlebar;
+    config.decorations = !cfg!(any(target_os = "windows", target_os = "linux"));
     config.resizable = true;
     config.maximizable = true;
     config.minimizable = true;

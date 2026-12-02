@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { closeToolWindow, openOptionsWindow } from "./tool-window-smoke.mjs";
+import { checkToolTitlebar, closeToolWindow, openOptionsWindow } from "./tool-window-smoke.mjs";
 
 const nativeWindowAction = String.raw`
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
@@ -63,6 +63,7 @@ export async function testNativeGitDiffWindow(main, root, processId, navigate) {
     tool.setDefaultTimeout(8000);
     await tool.getByRole("main", { name: "Show diff", exact: true }).getByLabel("File differences", { exact: true }).waitFor();
     assert.equal(await tool.title(), windowTitle);
+    await checkToolTitlebar(tool, windowTitle);
     assert.equal(await tool.getByRole("button", { name: "Close", exact: true }).count(), 0);
     assert.equal(await main.getByRole("dialog", { name: "Show diff", exact: true }).count(), 0);
     return tool;
@@ -293,6 +294,7 @@ export async function testNativeGitDiffWindow(main, root, processId, navigate) {
     tool.setDefaultTimeout(8000);
     await tool.locator("main.git-inspection-window").waitFor();
     assert.equal(await tool.title(), windowTitle);
+    await checkToolTitlebar(tool, windowTitle);
     return tool;
   }
   await main.bringToFront();
