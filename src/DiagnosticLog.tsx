@@ -136,10 +136,13 @@ export function LogViewer({ active, file, shortcuts, fontSize, onClose, ...sourc
   const [info, setInfo] = useState<TextPages>();
   const [page, setPage] = useState<DiagnosticPage>();
   const [cursor, setCursor] = useState<LogCursor | null>(null);
+  const [archive, setArchive] = useState<number | null>(null);
+  const [archives, setArchives] = useState<number[]>([]);
   const [error, setError] = useState("");
   const [clear, setClear] = useState<{ clearing?: boolean; error?: string } | null>(null);
   const section = useRef<HTMLElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const viewedFile = useMemo(() => archive === null ? file : { ...file, name: `diagnostics.${archive}.jsonl` }, [file, archive]);
 
   useLayoutEffect(() => {
     if (active) section.current?.focus({ preventScroll: true });
@@ -157,13 +160,14 @@ export function LogViewer({ active, file, shortcuts, fontSize, onClose, ...sourc
     setInfo(undefined);
     setPage(undefined);
     setError("");
-    void api.openDiagnosticText().then((opened) => {
+    void api.diagnosticArchives().then((slots) => { if (!cancelled) setArchives(slots ?? []); }).catch(() => {});
+    void api.openDiagnosticText(archive).then((opened) => {
       if (cancelled) { closeSession(opened.id); return; }
       id = opened.id;
       setInfo(opened);
     }).catch((failure: unknown) => { if (!cancelled) setError(describeError(failure)); });
     return () => { cancelled = true; if (id !== undefined) closeSession(id); };
-  }, [file, revision]);
+  }, [file, revision, archive]);
 
   useEffect(() => {
     if (!info || view !== "entries") return;
@@ -177,7 +181,7 @@ export function LogViewer({ active, file, shortcuts, fontSize, onClose, ...sourc
   }, [info, cursor, view]);
 
   useEffect(() => {
-    if (!active || cursor || view !== "entries" || file.place.kind !== "local") return;
+    if (!active || cursor || archive !== null || view !== "entries" || file.place.kind !== "local") return;
     let debounce: ReturnType<typeof setTimeout> | undefined;
     const watch = watchDirectory(file.place.path, () => {
       clearTimeout(debounce);
@@ -185,7 +189,7 @@ export function LogViewer({ active, file, shortcuts, fontSize, onClose, ...sourc
     }, file.name);
     void watch.ready.catch(() => {});
     return () => { clearTimeout(debounce); watch.stop(); };
-  }, [file, active, cursor, view]);
+  }, [file, active, cursor, view, archive]);
 
   async function clearLog() {
     setClear({ clearing: true });
@@ -214,6 +218,13 @@ export function LogViewer({ active, file, shortcuts, fontSize, onClose, ...sourc
     <header className="document-heading">
       <h2>{t("Log Viewer")}</h2>
       <div className="diagnostic-view-controls" role="group" aria-label={t("Error log view")}>
+        {(archives.length > 0 || archive !== null) && <select aria-label={t("Error log file")} value={archive ?? ""} onChange={(event) => {
+          setCursor(null);
+          setArchive(event.target.value ? Number(event.target.value) : null);
+        }}>
+          <option value="">{t("Active error log")}</option>
+          {archives.map((slot) => <option key={slot} value={slot}>{t("Error log archive {0}", slot)}</option>)}
+        </select>}
         <Button aria-pressed={view === "entries"} onClick={() => setView("entries")}>{t("Entries")}</Button>
         <Button aria-pressed={view === "source"} onClick={() => {
           if (info) setError("");
@@ -221,7 +232,7 @@ export function LogViewer({ active, file, shortcuts, fontSize, onClose, ...sourc
           setView("source");
         }}>{t("Source")}</Button>
         <Button onClick={reload}><RotateCcw aria-hidden="true" />{t("Refresh")}</Button>
-        <Button onClick={() => setClear({})}>{t("Clear error log")}</Button>
+        <Button disabled={archive !== null} onClick={() => setClear({})}>{t("Clear error log")}</Button>
       </div>
       <Button className="icon-button log-close" data-close-document aria-label={t("Close document")} onClick={onClose}>
         <X aria-hidden="true" />
@@ -235,7 +246,7 @@ export function LogViewer({ active, file, shortcuts, fontSize, onClose, ...sourc
       <Button aria-disabled={!page?.older} onClick={() => { if (page?.older) setCursor(page.older); }}>{t("Older entries")}</Button>
     </footer>}
     {sourceOpened && info && <Suspense fallback={<p role="status">{t("Loading…")}</p>}>
-      <PagedSource key={info.id} {...sourceProps} initial={info} file={file} active={active && view === "source"}
+      <PagedSource key={info.id} {...sourceProps} initial={info} file={viewedFile} active={active && view === "source"}
         editing={false} shortcuts={shortcuts} fontSize={fontSize} onClose={onClose} logSource
         onSwitchMode={() => {}} onDirtyChange={() => {}} onSaved={() => {}} onEncodingChange={() => {}} />
     </Suspense>}

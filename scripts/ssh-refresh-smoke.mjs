@@ -67,8 +67,13 @@ async function fixture(browser, refresh) {
       remote[path] = remote[path].filter((entry) => entry.name !== name);
     };
     window.__TAURI_INTERNALS__ = {
+      metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
       transformCallback: () => 1,
       invoke: async (command, args) => {
+        if (command === "report_diagnostic") {
+          (state.diagnosticReports ??= []).push(args);
+          return null;
+        }
         if (command === "locations" || command === "user_folders") return [{ label: "Home", userFolder: true, path: root }];
         if (command === "list_directory") {
           state.requests.push(["local", args.path]);
@@ -361,8 +366,59 @@ async function upload(page, side, name, destination = "/destination") {
   await copy.waitFor({ state: "hidden" });
 }
 
+async function verifyBackgroundRetries(browser) {
+  const page = await fixture(browser);
+  try {
+    await page.clock.install();
+    await connect(page, "left");
+    await connect(page, "right", "Alternate fixture");
+    await page.evaluate(() => {
+      window.isTauri = true;
+      Object.assign(window.sshFixture, { fail: true, listings: [], diagnosticReports: [] });
+    });
+    const lists = () => page.evaluate(() => window.sshFixture.listings.slice());
+    const reports = () => page.evaluate(() => window.sshFixture.diagnosticReports.filter(({ operation }) => operation === "list_ssh"));
+
+    await page.clock.runFor(5_000);
+    await page.waitForFunction(() => window.sshFixture.diagnosticReports.filter(({ background }) => background).length >= 2);
+    const first = (await reports()).filter(({ background }) => background);
+    assert.equal(first.length, 2);
+    assert.notEqual(first[0].background.scope, first[1].background.scope);
+    assert.equal(first[0].background.fingerprint, first[1].background.fingerprint);
+    await page.clock.runFor(5_000);
+    assert.equal((await lists()).length, 2);
+
+    await page.evaluate(() => Object.assign(window.sshFixture, { fail: false, pathError: "SSH fixture could not list the directory." }));
+    await button(pane(page, "right"), "Refresh folder").click();
+    await row(page, "right", "remote.txt").waitFor();
+    assert.equal((await lists()).filter(([id]) => id === 38).length, 2);
+    await page.clock.runFor(5_000);
+    assert.equal((await lists()).filter(([id]) => id === 37).length, 2);
+    assert.equal((await lists()).filter(([id]) => id === 38).length, 3);
+    await page.clock.runFor(5_000);
+    assert.equal((await lists()).filter(([id]) => id === 37).length, 2);
+
+    await page.evaluate(() => { window.sshFixture.pathError = null; });
+    const address = await editPaneAddress(page, "left");
+    await address.fill("/elsewhere");
+    await address.press("Enter");
+    await waitPath(page, "left", "/elsewhere");
+    await page.evaluate(() => { window.sshFixture.pathError = "Different listing failure."; });
+    await page.clock.runFor(5_000);
+    await pane(page, "left").getByRole("alert").filter({ hasText: "Different listing failure." }).waitFor();
+    const changed = (await reports()).at(-1);
+    assert.ok(first.every(({ background }) => background.scope !== changed.background.scope));
+    assert.notEqual(changed.background.fingerprint, first[0].background.fingerprint);
+    assert.ok((await lists()).some(([id, path]) => id === 37 && path === "/elsewhere"));
+  } finally {
+    await page.close();
+  }
+}
+
 const browser = await chromium.launch({ channel: "chrome" });
 try {
+  await verifyBackgroundRetries(browser);
+  console.log("Verified remote background backoff, manual refresh, recovery, and per-pane and per-location diagnostics.");
   await verifyConnectionLoss(browser);
   console.log("Verified SSH connection loss, normal terminal exit, catalog routing, reconnection, listing errors, and stale probes.");
   {
