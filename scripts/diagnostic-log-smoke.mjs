@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFile, mkdir, readFile } from "node:fs/promises";
+import { appendFile, mkdir, open, readFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { chromium } from "playwright-core";
 
@@ -21,6 +21,49 @@ const sample = [
 export async function appendDiagnosticFixture(file) {
   await mkdir(dirname(file), { recursive: true });
   await appendFile(file, "\n" + sample.join("\n") + "\n");
+}
+
+export async function writeLargeDiagnosticFixture(file, minimumBytes = 8 * 1024 * 1024 + 1) {
+  const log = await open(file, "w");
+  const record = (timestampMs, operation, extra = {}) => Buffer.from(JSON.stringify({
+    timestampMs, operation, code: "native_error", ...extra,
+  }) + "\n");
+  const older = record(base, "older_entry", { detail: "x".repeat(64 * 1024) });
+  const filler = record(base + 1, "filler_entry", { detail: "x".repeat(32 * 1024) });
+  const latest = record(base + 2, "unique_tail_record");
+  try {
+    for (let offset = 0; offset < minimumBytes; offset += older.length) await log.write(older);
+    for (let index = 0; index < 20; index++) await log.write(filler);
+    await log.write(latest);
+    return (await log.stat()).size;
+  } finally {
+    await log.close();
+  }
+}
+
+export async function checkLargeDiagnosticLog(viewer) {
+  const entries = viewer.getByRole("region", { name: "Diagnostic entries", exact: true });
+  await entries.getByText("unique_tail_record", { exact: true }).waitFor();
+  const older = viewer.getByRole("button", { name: "Older entries", exact: true });
+  await older.click();
+  const olderEntry = entries.getByText("older_entry", { exact: true }).first();
+  await olderEntry.click();
+  await entries.locator("details[open]").getByText("operation", { exact: true }).waitFor();
+  await viewer.getByRole("button", { name: "Newest entries", exact: true }).click();
+  await entries.getByText("unique_tail_record", { exact: true }).waitFor();
+  await viewer.getByRole("button", { name: "Source", exact: true }).click();
+  const source = viewer.locator(".cm-scroller");
+  await source.waitFor();
+  await source.press("Control+f");
+  const search = viewer.getByRole("searchbox", { name: "Search text", exact: true });
+  await search.fill("unique_tail_record");
+  await search.press("Enter");
+  await source.getByText("unique_tail_record", { exact: false }).first().waitFor();
+  await search.press("Escape");
+  await source.press("Control+End");
+  await source.getByText("unique_tail_record", { exact: false }).first().waitFor();
+  await viewer.getByRole("button", { name: "Entries", exact: true }).click();
+  await entries.getByText("unique_tail_record", { exact: true }).waitFor();
 }
 
 export async function checkDiagnosticLog(viewer, file) {

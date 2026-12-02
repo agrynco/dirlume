@@ -879,6 +879,10 @@ export interface TextPage {
   firstLine: number;
 }
 
+export type LogCursor = { before: number; skipPartial: boolean };
+export type DiagnosticEntry = { offset: number; text: string | null };
+export type DiagnosticPage = { entries: DiagnosticEntry[]; older: LogCursor | null };
+
 export type TextPoint = { page: number; offset: number };
 export type TextMatch = { from: TextPoint; to: TextPoint };
 
@@ -1226,6 +1230,8 @@ export const api = {
   openServerTextPages: (id: number, segments: string[]) =>
     invoke<TextPages | null>("open_server_text_pages", { id, segments }),
   readTextWindow: (id: number, start: number, count: number) => invoke<TextPage[]>("read_text_window", { id, start, count }),
+  openDiagnosticText: () => invoke<TextPages>("open_diagnostic_text"),
+  readDiagnosticEntries: (id: number, cursor: LogCursor | null) => invoke<DiagnosticPage>("read_diagnostic_entries", { id, cursor }),
   findTextInPages: (id: number, query: string, from: TextPoint) => invoke<TextMatch | null>("find_text_in_pages", { id, query, from }),
   editTextPage: (id: number, index: number, text: string) => invoke<boolean>("edit_text_page", { id, index, text }),
   replaceTextRange: (id: number, from: TextPoint, to: TextPoint, text: string) => invoke<boolean>("replace_text_range", { id, from, to, text }),

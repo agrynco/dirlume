@@ -62,6 +62,44 @@ impl Documents {
 }
 
 #[tauri::command]
+pub(crate) async fn open_diagnostic_text(state: State<'_, Documents>) -> AppResult<PageInfo> {
+    let document = desktop::blocking(|| {
+        let path =
+            crate::diagnostics::log_path().ok_or("The diagnostics directory is unavailable.")?;
+        let file = match File::open(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                tempfile::tempfile().map_err(message)?
+            }
+            Err(error) => return Err(message(error)),
+        };
+        let mut document = Document::new(Source::Diagnostics, file, None)?;
+        document.pages.diagnostic_source = true;
+        Ok(document)
+    })
+    .await?;
+    state.insert(document)
+}
+
+#[tauri::command]
+pub(crate) async fn read_diagnostic_entries(
+    id: u32,
+    cursor: Option<crate::diagnostics::EntryCursor>,
+    state: State<'_, Documents>,
+) -> AppResult<crate::diagnostics::LogPage> {
+    let session = state.get(id)?;
+    desktop::blocking(move || {
+        let mut document = session.lock().map_err(message)?;
+        if !matches!(document.source, Source::Diagnostics) {
+            return Err("This document is not an error log.".into());
+        }
+        let pages = &mut document.pages;
+        crate::diagnostics::read_entries(&mut pages.original, pages.bytes, cursor).map_err(message)
+    })
+    .await
+}
+
+#[tauri::command]
 pub(crate) async fn open_local_text_pages(
     directory: String,
     name: String,
@@ -254,6 +292,7 @@ pub(crate) enum Source {
     Ssh(Arc<ssh::Connection>, Vec<String>),
     Archive(Arc<Mutex<Archive>>, Vec<String>, String),
     ReadOnly,
+    Diagnostics,
 }
 
 pub(crate) struct Document {
@@ -322,7 +361,9 @@ impl Document {
                     digest.as_ref().expect("editing snapshot digest"),
                 )?;
             }
-            Source::ReadOnly => return Err("The text document is read-only.".into()),
+            Source::ReadOnly | Source::Diagnostics => {
+                return Err("The text document is read-only.".into())
+            }
         }
         self.pages = pages;
         self.baseline = digest;
@@ -512,6 +553,7 @@ pub(crate) struct TextPages {
     edited: Option<File>,
     edits: BTreeMap<u64, TextEdit>,
     original_lines: Vec<u64>,
+    diagnostic_source: bool,
 }
 
 impl TextPages {
@@ -534,6 +576,7 @@ impl TextPages {
             edited: None,
             edits: BTreeMap::new(),
             original_lines: vec![0],
+            diagnostic_source: false,
         })
     }
 
@@ -553,7 +596,11 @@ impl TextPages {
     pub(crate) fn page(&mut self, index: u64) -> io::Result<TextPage> {
         let original = self.bounds(index)?;
         let text = self.page_text(index, original)?;
-        let first_line = self.first_line(index)?;
+        let first_line = if self.diagnostic_source {
+            1
+        } else {
+            self.first_line(index)?
+        };
         Ok(TextPage { text, first_line })
     }
 
@@ -820,6 +867,9 @@ impl TextPages {
     }
 
     fn decode(&self, bytes: Vec<u8>) -> io::Result<String> {
+        if self.diagnostic_source && matches!(self.encoding, Encoding::Utf8 | Encoding::Utf8Bom) {
+            return Ok(String::from_utf8_lossy(&bytes).into_owned());
+        }
         let text = match self.encoding {
             Encoding::Utf8 | Encoding::Utf8Bom => {
                 String::from_utf8(bytes).map_err(|_| invalid_text())?
@@ -946,6 +996,34 @@ fn copy_range(file: &mut File, range: Range<u64>, destination: &mut impl Write) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn diagnostic_source_reads_and_searches_the_tail_without_a_line_index() {
+        let mut file = tempfile::tempfile().unwrap();
+        file.seek(SeekFrom::Start(2 * 1024 * 1024 * 1024)).unwrap();
+        file.write_all(b"{\"operation\":\"unique_tail_record\"}\n")
+            .unwrap();
+        let mut pages = TextPages::open(file).unwrap();
+        pages.diagnostic_source = true;
+        let index = pages.page_count() - 1;
+        assert!(pages
+            .page(index)
+            .unwrap()
+            .text
+            .contains("unique_tail_record"));
+        let found = pages
+            .find(
+                "unique_tail_record",
+                TextPoint {
+                    page: index,
+                    offset: 0,
+                },
+            )
+            .unwrap()
+            .unwrap();
+        assert_eq!(found.from.page, index);
+        assert_eq!(pages.original_lines, [0]);
+    }
 
     #[test]
     fn saves_large_local_edits_atomically_and_keeps_an_external_change() {
