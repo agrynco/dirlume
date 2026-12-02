@@ -809,6 +809,7 @@ export interface SizeResult {
   name: string;
   bytes: number;
   incomplete: boolean;
+  unavailable?: boolean;
 }
 
 export type Operation =

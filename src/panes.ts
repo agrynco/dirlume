@@ -71,8 +71,8 @@ export const emptyPane: PaneState = {
 
 export function folderMeasurement(pane: PaneState, entry: Entry) {
   if (!entry.directory || entry.link || pane.search) return undefined;
-  const computed = pane.backgroundSizes?.get(entry.name);
-  return computed ? computed.unavailable ? undefined : computed : pane.sizes.get(entry.name);
+  const computed = pane.backgroundSizes?.get(entry.name) ?? pane.sizes.get(entry.name);
+  return computed?.unavailable ? undefined : computed;
 }
 
 export function entryLabel(entry: Entry) {

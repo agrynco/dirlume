@@ -195,13 +195,36 @@ async function fixture(browser, layout, source = "local", diskBinding) {
             return { kind: "completed" };
 
           case "ftp_profiles": return [{ id: "ftp", label: "FTP fixture", host: "fixture", port: 21 }];
-          case "ssh_profiles": return [{ id: "sftp", label: "SFTP fixture", host: "fixture", port: 22 }];
+          case "ssh_profiles": return [{ id: "sftp", label: "SFTP fixture", host: "fixture", port: 22 },
+            ...(window.sudoScanFixture ? [{ id: "sftp-other", label: "Other SFTP fixture", host: "other", port: 22 }] : [])];
           case "connect_ftp": return { id: 1, address: "fixture", origin: "ftp://fixture", segments: ["open"], listing: logical(["open"]) };
-          case "connect_ssh": return { kind: "connected", id: 2, address: "fixture", origin: "sftp://fixture",
-            segments: ["open"], listing: logical(["open"]) };
+          case "connect_ssh": {
+            const other = args.id === "sftp-other";
+            const address = other ? "other" : "fixture";
+            return { kind: "connected", id: other ? 5 : 2, address, origin: "sftp://" + address, segments: ["open"],
+              listing: window.sudoScanFixture ? listing([dir("restricted-a"), dir("restricted-b"), dir("visible")]) : logical(["open"]) };
+          }
           case "connect_saved_server": return { id: 3, origin: "https://fixture", address: "fixture", share: "fixture-share", listing: logical([]) };
+          case "list_ssh": {
+            const sudo = window.sudoScanFixture;
+            if (!sudo) {
+              window.spaceCalls.push({ command, ...args });
+              return { ...logical(args.segments), elevated: false };
+            }
+            if (args.segments.at(-1) === "open") return { ...listing([dir("restricted-a"), dir("restricted-b"), dir("visible")]), elevated: false };
+            if (!args.segments.at(-1)?.startsWith("restricted")) return { ...listing([file("public.txt", 2048)]), elevated: false };
+            sudo.reads.push({ id: args.id, reuse: args.reuseSudo });
+            if (args.sudoPassword !== undefined) {
+              sudo.attempts.push({ id: args.id, password: args.sudoPassword });
+              if (args.sudoPassword !== (args.id === 5 ? "" : "fixture-password")) throw new Error("Incorrect sudo password.");
+              sudo.authorized.add(args.id);
+            } else if (!(args.reuseSudo && sudo.authorized.has(args.id))) {
+              if (sudo.hold) await new Promise((resolve) => { sudo.blocked.push(resolve); });
+              throw new Error("SSH permission denied.");
+            }
+            return { ...listing([file("protected.txt", 4096)]), elevated: true };
+          }
           case "list_ftp":
-          case "list_ssh":
           case "list_server":
             window.spaceCalls.push({ command, ...args });
             return { ...logical(args.segments, command === "list_server"), elevated: false };
@@ -211,18 +234,18 @@ async function fixture(browser, layout, source = "local", diskBinding) {
       },
     };
   }, { windows, layout, source, diskBinding });
-  await page.goto("http://dirlume.test/");
+  await page.goto("http://dirlume.test/", { waitUntil: "domcontentloaded", timeout: 20_000 });
   await button(pane(page, "left"), "Analyze space").waitFor();
   return page;
 }
 
-async function openSource(page, menu, profile) {
-  const left = pane(page, "left");
-  await button(left, "Locations for left pane").click();
-  if (menu === "Remote computers") await selectSourceRow(await openSourceSubmenu(sourcePicker(page, "left"), menu), profile);
+async function openSource(page, menu, profile, side = "left") {
+  const target = pane(page, side);
+  await button(target, "Locations for " + side + " pane").click();
+  if (menu === "Remote computers") await selectSourceRow(await openSourceSubmenu(sourcePicker(page, side), menu), profile);
   else {
-    await button(left, menu).click();
-    await left.getByRole("option", { name: new RegExp("^" + profile) }).dblclick();
+    await button(target, menu).click();
+    await target.getByRole("option", { name: new RegExp("^" + profile) }).dblclick();
   }
 }
 
@@ -259,8 +282,83 @@ async function checkTreemapLabels(page, analyzer) {
   assert.equal(await tile(/^More items, 64 MiB$/).count(), 1);
 }
 
+async function testSharedScanAuthorization(browser) {
+  const page = await fixture(browser, "standard", "sftp");
+  await page.evaluate(() => {
+    window.sudoScanFixture = { hold: true, blocked: [], attempts: [], reads: [], authorized: new Set() };
+  });
+  const left = pane(page, "left");
+  const right = pane(page, "right");
+  const files = left.getByRole("listbox");
+  const permission = page.getByRole("dialog", { name: "SSH permissions", exact: true });
+  const confirm = button(permission, "Continue with sudo");
+  const password = permission.getByLabel("Sudo password", { exact: true });
+  const progress = left.locator(".pane-measurement");
+  async function measure() {
+    await files.getByRole("option", { name: /^\.\./ }).click();
+    await files.press("F3");
+    await progress.waitFor();
+  }
+  await openSource(page, "NetBox", "SFTP fixture");
+  await openSource(page, "NetBox", "SFTP fixture", "right");
+  await measure();
+  await page.waitForFunction(() => window.sudoScanFixture.blocked.length === 1);
+  await button(right, "Analyze space").click();
+  const analyzer = page.locator(".space-analyzer-right");
+  await page.waitForFunction(() => window.sudoScanFixture.blocked.length === 2);
+  await page.evaluate(() => {
+    window.sudoScanFixture.hold = false;
+    window.sudoScanFixture.blocked.splice(0).forEach((resolve) => resolve());
+  });
+  await permission.waitFor();
+  await password.fill("wrong-password");
+  await confirm.click();
+  await permission.getByRole("alert").filter({ hasText: "Incorrect sudo password." }).waitFor();
+  await password.fill("fixture-password");
+  await confirm.click();
+  await progress.waitFor({ state: "hidden" });
+  await finished(analyzer);
+  assert.equal(await permission.count(), 0);
+  assert.deepEqual(await page.evaluate(() => window.sudoScanFixture.attempts), [
+    { id: 2, password: "wrong-password" }, { id: 2, password: "fixture-password" },
+  ]);
+  await row(analyzer, "restricted-a").getByText("4 KiB", { exact: true }).waitFor();
+  assert.ok(await page.evaluate(() => window.sudoScanFixture.reads.filter(({ reuse }) => reuse).length >= 4));
+  await button(analyzer, "Close").click();
+
+  await openSource(page, "NetBox", "Other SFTP fixture", "right");
+  await button(right, "Analyze space").click();
+  await permission.getByText("other", { exact: true }).waitFor();
+  assert.equal(await password.inputValue(), "");
+  await confirm.click();
+  await finished(analyzer);
+  assert.deepEqual(await page.evaluate(() => window.sudoScanFixture.attempts.at(-1)), { id: 5, password: "" });
+  await button(analyzer, "Close").click();
+
+  await page.evaluate(() => { window.sudoScanFixture.authorized.delete(2); });
+  await measure();
+  await permission.waitFor();
+  await button(permission, "Cancel").click();
+  await progress.waitFor({ state: "hidden" });
+  await files.getByRole("option", { name: /^visible/ }).getByText("2 KiB", { exact: true }).waitFor();
+  await files.getByRole("option", { name: /^restricted-b/ }).getByText("Unavailable", { exact: true }).waitFor();
+  assert.equal(await permission.count(), 0);
+  assert.equal(await page.evaluate(() => window.sudoScanFixture.attempts.length), 3);
+
+  await measure();
+  await permission.waitFor();
+  await password.fill("fixture-password");
+  await confirm.click();
+  await progress.waitFor({ state: "hidden" });
+  assert.equal(await permission.count(), 0);
+  assert.equal(await page.evaluate(() => window.sudoScanFixture.attempts.length), 4);
+  await page.close();
+  console.log("Verified shared sudo during concurrent measurements, independent connections, and skipping denied folders after canceling.");
+}
+
 const browser = await chromium.launch({ channel: "chrome" });
 try {
+  await testSharedScanAuthorization(browser);
   for (const [layout, source] of [["standard", "local"], ["twin", "mounted"], ["classic", "local"]]) {
     const page = await fixture(browser, layout, source);
     await page.evaluate(() => { window.spaceSizingFixture = true; });

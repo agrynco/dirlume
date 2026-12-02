@@ -3917,7 +3917,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         await scanSpace(child, signal, (result) => {
           if (result.phase === "scanning") return;
           storeResult({ name: entry.name, bytes: result.root.logical,
-            incomplete: result.phase !== "complete" || result.root.missingLogical > 0 });
+            incomplete: result.phase !== "complete" || result.root.missingLogical > 0,
+            unavailable: result.phase === "error" });
         }, folderScanSudo.authorize);
       }
     }
@@ -4912,6 +4913,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
               shortcuts={shortcuts} fileRevision={fileRevision} operationsAvailable={!busy && !modal}
               rightClickSelection={preferences.rightClickSelection}
               onItemAction={(items, command) => spaceItemAction(side, items, command)}
+              authorize={folderScanSudo.authorize}
               resolvePlace={resolveSpacePlace} onClose={() => closeSpaceAnalyzer(side)} onFocus={() => setActive(side)}
               onNavigate={(place) => navigateAnalysis(side, place, true)}
               onLocation={(location) => selectAnalysisLocation(side, analyzer.id, location)}
