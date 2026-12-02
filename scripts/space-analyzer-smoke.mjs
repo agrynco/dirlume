@@ -17,7 +17,10 @@ async function assertBreadcrumbs(analyzer, names) {
   const bar = analyzer.locator(".space-target .address-breadcrumbs");
   await button(bar, "Show parent folders").waitFor({ state: "hidden" });
   assert.deepEqual(await bar.locator(".address-ancestor:not([hidden]) > button, .address-source > span, .address-current").allTextContents(), names);
-  assert.equal(await bar.locator(".address-ancestor:not([hidden]) > svg").count(), names.length - 1);
+  const glyphs = await bar.locator(".address-separator:visible").allTextContents();
+  const source = await bar.locator(".address-source > svg").count();
+  assert.equal(glyphs.length + source, names.length - (names[0] === "/" ? 2 : 1));
+  assert.ok(glyphs.every((glyph) => glyph === (names[0].endsWith(":") ? "\\" : "/")));
 }
 
 async function fixture(browser, layout, source = "local", diskBinding) {
