@@ -386,7 +386,7 @@ export async function testFtp(page, temp, source, destination, config, restartDe
     await assert.rejects(readFile(join(remoteCopy, "файл.txt")), { code: "ENOENT" });
     console.log("Verified saved FTP credentials, navigation, viewing, editing, conflicts, bidirectional copy, rename, and recursive deletion.");
 
-    await right.press("Control+l");
+    await right.press("Control+Shift+l");
     await remotePath.fill("/start/sav");
     await rightPane.getByRole("listbox", { name: "right path suggestions", exact: true })
       .getByRole("option", { name: "saved-folder", exact: true }).click();

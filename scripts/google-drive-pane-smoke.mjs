@@ -503,7 +503,7 @@ try {
     const diskInfo = page.getByRole("region", { name: "Disk information", exact: true });
     await analyze("right").filter({ hasText: "40 GiB free" }).waitFor();
     assert.equal(await pane("left").locator(".space-meter").count(), 0);
-    await list("left").press("Control+Shift+l");
+    await list("left").press("Control+l");
     await diskInfo.getByText("5 GiB", { exact: true }).waitFor();
     assert.equal(await diskInfo.getByRole("meter").count(), 0);
     assert.equal(await diskInfo.getByText("b@example.test", { exact: true }).count(), 1);
