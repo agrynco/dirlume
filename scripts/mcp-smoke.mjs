@@ -18,6 +18,8 @@ export async function testMcpCollection({ page, root, tools, data, call }) {
   await mkdir(subfolder, { recursive: true });
   await mkdir(outside);
   execFileSync("git", ["-c", "init.templateDir=", "init", "-q", repository], { windowsHide: true });
+  // Mask the repository containing .smoke when the desktop suite runs from a checkout.
+  execFileSync("git", ["-c", "init.templateDir=", "init", "--bare", "-q", outside], { windowsHide: true });
   const first = join(repository, "same.txt");
   const second = join(subfolder, "same.txt");
   await writeFile(first, "first original");
