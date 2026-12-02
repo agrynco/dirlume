@@ -2,7 +2,7 @@ import { countText, errorText, locale, t } from "./i18n";
 import { Message } from "./Message";
 import { Button } from "./Button";
 import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bookmark, Copy, ListTree, Search, Settings2, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bookmark, CircleAlert, Copy, ListTree, Search, Settings2, X } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauri } from "@tauri-apps/api/core";
 import { api, describeError, documentPath, isPermissionError, openPlaceTextPages, readPlaceBytes, readPlacePreviewBytes, readPlaceText, savePlaceText, textEncodingLabels, watchDirectory, writableTextPlace, type BytePage, type NamedFile, type TextDocument, type TextPages } from "./api";
@@ -32,9 +32,11 @@ import { PathField } from "./PathField";
 import { ViewerEncoding } from "./ViewerEncoding";
 import { hasThemedWindowFrame, WindowControls } from "./WindowControls";
 import type { Sheet } from "read-excel-file/browser";
-import { editorLanguage, runCodeAnalysis, type EditorJump } from "./editorAnalysis";
+import { editorLanguage, runCodeAnalysis, type EditorFinding, type EditorJump } from "./editorAnalysis";
 import type { EditorTarget } from "./editorProject";
 import { EditorSymbols } from "./EditorSymbols";
+import { EditorProblems } from "./EditorProblems";
+import { diagnosticsLanguage, getEditorFindings } from "./editorDiagnostics";
 
 const CodeSurface = lazy(() => import("./CodeSurface"));
 const SyntaxPicker = lazy(() => import("./SyntaxPicker"));
@@ -174,6 +176,10 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
     canBack: boolean;
     symbolsOpen: boolean;
     setSymbolsOpen: (open: boolean) => void;
+    problemsOpen: boolean;
+    setProblemsOpen: (open: boolean) => void;
+    shellCheck: boolean;
+    roslynChecks: boolean;
     follow: (target: EditorTarget, origin: number) => void;
     back: () => void;
   };
@@ -200,6 +206,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   const [sourceStatus, setSourceStatus] = useState<SourceStatus>({ line: 1, column: 1, canUndo: false, canRedo: false });
   const [targetSearch, setTargetSearch] = useState("");
   const [targetPicker, setTargetPicker] = useState<{ targets: EditorTarget[]; origin: number }>();
+  const [diagnostics, setDiagnostics] = useState<{ key: string; text: string; findings?: EditorFinding[]; error?: string }>();
   const pendingTarget = useRef<AbortController | null>(null);
   const pendingSelection = useRef<AbortController | null>(null);
   const [bookmarkResult, setBookmarkResult] = useState<BookmarkResult>();
@@ -242,7 +249,13 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   const contentWidth = markdownViewer ? viewerMarkdownContentWidth ?? viewerContentWidth : viewerContentWidth;
   const sourceVisible = Boolean(document && !preview && !hex);
   const canAnalyzeCode = editing && sourceVisible && syntax !== "plain" && editorLanguage(file.name) !== null;
+  const canCheckCode = editing && sourceVisible && syntax !== "plain" && diagnosticsLanguage(file.name) !== null;
   const symbolsOpen = !!editorNavigation?.symbolsOpen;
+  const problemsOpen = !!editorNavigation?.problemsOpen;
+  const shellCheck = editorNavigation?.shellCheck ?? false;
+  const roslynChecks = editorNavigation?.roslynChecks ?? false;
+  const diagnosticsKey = JSON.stringify([path, shellCheck, roslynChecks]);
+  const currentDiagnostics = diagnostics?.key === diagnosticsKey && diagnostics.text === text ? diagnostics : undefined;
   const localBookmarkPath = !editing && !hex ? bookmarkPath(file) : null;
   const bookmarkLines = useMemo(() => localBookmarkPath ? new Set(fileBookmarks.flatMap((item) =>
     "line" in item && bookmarkKey(item.path) === bookmarkKey(localBookmarkPath) ? [item.line] : [])) : undefined, [fileBookmarks, localBookmarkPath]);
@@ -267,6 +280,26 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
     };
   }, [active, file, text]);
 
+  useEffect(() => {
+    if (!active || !canCheckCode) return;
+    const request = new AbortController();
+    const timer = setTimeout(() => {
+      if (new TextEncoder().encode(text).length > 512 * 1024) {
+        setDiagnostics({ key: diagnosticsKey, text, error: "This file is too large for live analysis." });
+        return;
+      }
+      void getEditorFindings(file.name, text, { shell: shellCheck, roslyn: roslynChecks }, request.signal)
+        .then((findings) => { if (!request.signal.aborted) setDiagnostics({ key: diagnosticsKey, text, findings }); })
+        .catch((failure) => {
+          if (!request.signal.aborted) {
+            const message = failure instanceof Error ? failure.message : typeof failure === "string" ? failure : "";
+            setDiagnostics({ key: diagnosticsKey, text, error: message || "Could not check this file." });
+          }
+        });
+    }, 350);
+    return () => { clearTimeout(timer); request.abort(); };
+  }, [active, canCheckCode, diagnosticsKey, file.name, roslynChecks, shellCheck, text]);
+
   function closeSymbols() {
     editorNavigation?.setSymbolsOpen(false);
     sourceActions.current?.focus();
@@ -278,6 +311,12 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
       editorNavigation?.setSymbolsOpen(true);
       requestAnimationFrame(() => section.current?.querySelector<HTMLElement>(".editor-symbols h3")?.focus());
     }
+  }
+
+  function toggleProblems() {
+    editorNavigation?.setProblemsOpen(!problemsOpen);
+    if (problemsOpen) sourceActions.current?.focus();
+    else requestAnimationFrame(() => section.current?.querySelector<HTMLElement>(".editor-problems h3")?.focus());
   }
 
   function followReference(offset: number) {
@@ -715,6 +754,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
     ] : []),
     ...(sourceVisible ? [{ label: "Display", items: [
       { label: "Show whitespace", checked: showTextWhitespace, checkbox: true, run: onToggleTextWhitespace },
+      ...(canCheckCode ? [{ ...action("Problems", "documentProblems", toggleProblems), checked: problemsOpen, checkbox: true }] : []),
     ] }] : []),
     ...(sourceVisible ? [{ label: "Syntax", items: [
       { label: "Automatic", run: () => setSyntax("auto") },
@@ -749,6 +789,8 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
     </Button>}
     {canAnalyzeCode && <Button type="button" shortcut={showShortcut(shortcuts.documentSymbols[0])} aria-expanded={symbolsOpen}
       onClick={toggleSymbols}><ListTree aria-hidden="true" />{t("Symbols")}</Button>}
+    {canCheckCode && <Button type="button" shortcut={showShortcut(shortcuts.documentProblems[0])} aria-expanded={problemsOpen}
+      onClick={toggleProblems}><CircleAlert aria-hidden="true" />{t("Problems")}</Button>}
     {draftPreview ? <Button shortcut={switchMode.shortcut} disabled={switchMode.disabled} onClick={switchMode.run}>{t(switchMode.label)}</Button> :
       isMarkdown && document && !hex && <Button onClick={() => setPreview(!preview)}>{preview ? t("Source") : t("Preview")}</Button>}
     {isMarkdown && document && preview && !hex && (
@@ -787,12 +829,14 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
       if (cancel && target.hasAttribute?.("data-history-open")) return;
       const action = [
         ...fileActions, ...navigationActions, ...(!editing ? [hexAction] : []),
+        ...(canCheckCode ? [{ command: "documentProblems" as const, run: toggleProblems, disabled: false }] : []),
         ...(!target.closest?.("input, select, textarea") ? selectionActions : []),
       ].find(({ command }) => command && bindingMatches(shortcuts[command], shortcut));
       if (!cancel && !action) return;
       event.preventDefault();
       event.stopPropagation();
       if (cancel && symbolsOpen && target.closest(".editor-symbols")) closeSymbols();
+      else if (cancel && problemsOpen && target.closest(".editor-problems")) toggleProblems();
       else if (cancel) (searchOpen && (markdownViewer || sourceVisible) ? closeSearch : close)();
       else if (action && !action.disabled && !(action === switchMode && event.repeat)) action.run();
     }}>
@@ -910,11 +954,15 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
                 onBookmark({ path: localBookmarkPath, line, fingerprint: lineFingerprint(lineText) }) : undefined}
               codeJump={editing ? editorNavigation?.jump : undefined}
               onFollowReference={canAnalyzeCode ? followReference : undefined}
+              diagnostics={canCheckCode ? currentDiagnostics?.findings : undefined}
               ref={sourceActions} onSourceStatus={setSourceStatus} syntaxOverride={syntax} onSyntaxInfo={setSyntaxInfo} />
           </Suspense>
           {active && canAnalyzeCode && symbolsOpen && <EditorSymbols file={file.name} text={text}
             onClose={closeSymbols} onSelect={(offset) => sourceActions.current?.reveal(offset)} />}
         </div>
+        {active && canCheckCode && problemsOpen && <EditorProblems text={text} findings={currentDiagnostics?.findings ?? []}
+          state={currentDiagnostics ? currentDiagnostics.error ?? "" : "Checking this file…"}
+          onSelect={(offset) => sourceActions.current?.reveal(offset)} onClose={toggleProblems} />}
       </>}
       {editSurface && <footer className="document-shortcuts" aria-label={t("Document shortcuts")}>
         {fileActions.map((hint) => hint.shortcut && <Button type="button" key={hint.label} disabled={hint.disabled}

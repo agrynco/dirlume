@@ -478,6 +478,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const [documents, setDocuments] = useState<DocumentTab[]>(startup?.documents ?? []);
   const [codeHistory, setCodeHistory] = useState<{ file: NamedFile; offset: number }[]>([]);
   const [editorSymbolsOpen, setEditorSymbolsOpen] = useState(false);
+  const [editorProblemsOpen, setEditorProblemsOpen] = useState(false);
   const codeJumpRequest = useRef(0);
   const [extensionConnections, setExtensionConnections] = useState<{ side: Side; choice: ExtensionChoice } | null>(null);
   const [fileBookmarks, setFileBookmarks] = useState(readFileBookmarks);
@@ -4988,6 +4989,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             diagnosticLog={diagnosticLog}
             editorNavigation={editing ? { jump: codeJump, canBack: codeHistory.length > 0, back: navigateCodeBack,
               symbolsOpen: editorSymbolsOpen, setSymbolsOpen: setEditorSymbolsOpen,
+              problemsOpen: editorProblemsOpen, setProblemsOpen: setEditorProblemsOpen,
+              shellCheck: preferences.shellCheckEnabled, roslynChecks: preferences.roslynChecksEnabled,
               follow: (target, origin) => followCodeTarget(id, file, target, origin) } : undefined}
             fileBookmarks={fileBookmarks} bookmarkJump={bookmarkJump} onBookmark={addFileBookmark}
             onFileBookmarks={showFileBookmarks}

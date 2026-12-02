@@ -3,8 +3,8 @@ import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } f
 import { cursorDocEnd, cursorDocStart, cursorMatchingBracket, defaultKeymap, history, historyKeymap, redo,
   redoDepth, selectAll, selectParentSyntax, undo, undoDepth } from "@codemirror/commands";
 import { bracketMatching, forceParsing, HighlightStyle, syntaxHighlighting, unfoldAll } from "@codemirror/language";
-import { Annotation, Compartment, EditorState, Prec, Transaction, type ChangeSet } from "@codemirror/state";
-import { drawSelection, EditorView, gutter, GutterMarker, highlightActiveLine, highlightWhitespace, keymap, lineNumbers, type Command } from "@codemirror/view";
+import { Annotation, Compartment, EditorState, Prec, StateEffect, StateField, Transaction, type ChangeSet } from "@codemirror/state";
+import { Decoration, drawSelection, EditorView, gutter, GutterMarker, highlightActiveLine, highlightWhitespace, keymap, lineNumbers, type Command } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import type { NamedFile } from "./api";
 import { detectLanguage, languageChoices } from "./syntaxCatalog";
@@ -13,13 +13,28 @@ import { syntaxPalette } from "./syntaxPalette";
 import { documentEditors } from "./documentOwner";
 import { lineFingerprint, type LineBookmarkJump, type BookmarkResult } from "./fileBookmarks";
 import { bindingMatches, defaultTextTabWidth, eventShortcut, type Bindings } from "./preferences";
-import type { EditorJump, SourceRange } from "./editorAnalysis";
+import type { EditorFinding, EditorJump, SourceRange } from "./editorAnalysis";
 
 type IndentationShortcuts = Pick<Bindings, "documentInsertTab" | "documentOutdent">;
 type StructureCommand = "documentMatchDelimiter" | "documentExpandSelection";
 
 const palette = syntaxHighlighting(syntaxPalette);
 const externalEdit = Annotation.define<boolean>();
+const changeFindings = StateEffect.define<readonly EditorFinding[]>();
+const diagnosticsLayer = StateField.define({
+  create: () => Decoration.none,
+  update(decorations, transaction) {
+    const effect = transaction.effects.find((item) => item.is(changeFindings));
+    if (!effect?.is(changeFindings)) return transaction.docChanged ? Decoration.none : decorations;
+    const length = transaction.newDoc.length;
+    return Decoration.set(length ? effect.value.map(({ from, to, severity, message }) => {
+      const start = Math.max(0, Math.min(from, length - 1));
+      const end = Math.min(length, Math.max(to, start + 1));
+      return Decoration.mark({ class: "editor-finding", attributes: { "data-severity": severity, "data-tooltip": t(message) } }).range(start, end);
+    }) : [], true);
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
 export type SourceStatus = { line: number; column: number; canUndo: boolean; canRedo: boolean };
 export type SourceActions = {
   selection: () => string;
@@ -95,7 +110,7 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
   textTabWidth = defaultTextTabWidth, showTextWhitespace = false,
   ref, syntaxOverride = "auto", onSyntaxInfo, onSourceStatus, bookmarkLines, onBookmarkLine, bookmarkJump, onBookmarkResult,
   firstLine = 1, showLineNumbers = true, onEditorView, showSearchSelection = false, allowFolding = false, pageStart, partialEnd = false,
-  codeJump, onFollowReference }: {
+  codeJump, onFollowReference, diagnostics }: {
   file: NamedFile;
   editing: boolean;
   locked: boolean;
@@ -124,6 +139,7 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
   partialEnd?: boolean;
   codeJump?: EditorJump;
   onFollowReference?: (offset: number) => void;
+  diagnostics?: readonly EditorFinding[];
 }) {
   const container = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
@@ -201,7 +217,7 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
           lineNumberSlot.of(showLineNumbers ? lineNumbers({ formatNumber: (line) => String(line + latest.current.firstLine - 1) }) : []),
           searchSelectionSlot.of([]),
           whitespaceSlot.of([]), EditorView.lineWrapping,
-          ...(editing ? [history(), highlightActiveLine(), keymap.of([
+          ...(editing ? [history(), highlightActiveLine(), diagnosticsLayer, keymap.of([
             ...defaultKeymap.filter(({ run }) => !run ||
               (!configurableStructure || run !== cursorMatchingBracket && run !== selectParentSyntax) && (!managed || !managedCommands.includes(run))),
             ...(managed ? [] : historyKeymap),
@@ -329,6 +345,11 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
     codeJumped.current = codeJump.request;
     revealOffset(view, codeJump.offset);
   }, [active, codeJump, value]);
+
+  useEffect(() => {
+    const view = editor.current;
+    if (view && editing) view.dispatch({ effects: changeFindings.of(diagnostics ?? []) });
+  }, [editing, fileName, diagnostics, managed, configurableStructure]);
 
   useEffect(() => {
     editor.current?.dispatch({ effects: labelSlot.reconfigure(EditorView.contentAttributes.of({ "aria-label": label, spellcheck: "false" })) });

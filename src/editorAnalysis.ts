@@ -3,6 +3,7 @@ export type SourceLocation = { path: string; offset: number; label?: string };
 export type EditorJump = { request: number; offset: number };
 export type CodeSource = { path: string; text: string };
 export type SourceRange = { from: number; to: number };
+export type EditorFinding = SourceRange & { severity: "error" | "warning" | "information"; message: string };
 export type CodeRequest = {
   source: CodeSource;
   sources: CodeSource[];
@@ -10,8 +11,9 @@ export type CodeRequest = {
   ignoreCase: boolean;
   offset?: number;
   selection?: SourceRange;
+  diagnostics?: boolean;
 };
-export type CodeResponse = { symbols: CodeSymbol[]; targets: SourceLocation[]; selection?: SourceRange };
+export type CodeResponse = { symbols: CodeSymbol[]; targets: SourceLocation[]; selection?: SourceRange; findings?: EditorFinding[] };
 
 export function editorLanguage(name: string) {
   if (/\.cs$/i.test(name)) return "csharp";
@@ -24,7 +26,7 @@ const idleWorkers = new Map<string, { worker: Worker; expiry: ReturnType<typeof 
 export function runCodeAnalysis(request: CodeRequest, signal: AbortSignal) {
   return new Promise<CodeResponse>((resolve, reject) => {
     signal.throwIfAborted();
-    const language = editorLanguage(request.source.path) ?? "javascript";
+    const language = request.diagnostics && /\.html?$/i.test(request.source.path) ? "html" : editorLanguage(request.source.path) ?? "javascript";
     const idle = idleWorkers.get(language);
     if (idle) {
       clearTimeout(idle.expiry);
@@ -32,6 +34,7 @@ export function runCodeAnalysis(request: CodeRequest, signal: AbortSignal) {
     }
     const worker = idle?.worker ?? (language === "csharp"
       ? new Worker(new URL("./editorCsharp.worker.ts", import.meta.url), { type: "module" })
+      : language === "html" ? new Worker(new URL("./editorHtml.worker.ts", import.meta.url), { type: "module" })
       : new Worker(new URL("./editorJavaScript.worker.ts", import.meta.url), { type: "module" }));
     const finish = (reuse: boolean) => {
       worker.onmessage = worker.onerror = null;

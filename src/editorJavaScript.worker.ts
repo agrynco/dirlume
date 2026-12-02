@@ -1,7 +1,7 @@
 import ts from "typescript-language-service";
 import type { CodeRequest, CodeResponse, CodeSymbol } from "./editorAnalysis";
 
-function analyze({ source, sources, root, ignoreCase, offset }: CodeRequest): CodeResponse {
+function analyze({ source, sources, root, ignoreCase, offset, diagnostics }: CodeRequest): CodeResponse {
   const key = (path: string) => ignoreCase ? path.toLowerCase() : path;
   const files = new Map([...sources, source].map((file) => [key(file.path), file]));
   const snapshots = new Map([...files].map(([path, { text }]) => [path, ts.ScriptSnapshot.fromString(text)]));
@@ -26,6 +26,11 @@ function analyze({ source, sources, root, ignoreCase, offset }: CodeRequest): Co
     directoryExists: (path) => directories.has(key(path)),
   });
   try {
+    if (diagnostics) return { symbols: [], targets: [], findings: service.getSyntacticDiagnostics(source.path).slice(0, 500).map((item) => ({
+      from: item.start ?? 0, to: (item.start ?? 0) + (item.length ?? 0),
+      severity: item.category === ts.DiagnosticCategory.Error ? "error" : item.category === ts.DiagnosticCategory.Warning ? "warning" : "information",
+      message: ts.flattenDiagnosticMessageText(item.messageText, "\n"),
+    })) };
     if (offset === undefined) {
       const symbol = (item: ts.NavigationTree): CodeSymbol => ({
         name: item.text, offset: (item.nameSpan ?? item.spans[0]).start,

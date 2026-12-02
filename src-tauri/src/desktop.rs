@@ -5495,6 +5495,7 @@ pub fn run() {
         crate::text_pages::open_diagnostic_text,
         crate::text_pages::read_diagnostic_entries,
         crate::text_pages::search_local_file_text,
+        crate::editor_analyzer::analyze_editor_text,
         crate::text_pages::open_ftp_text_pages,
         crate::text_pages::open_ssh_text_pages,
         crate::archives::open_archive_text_pages,

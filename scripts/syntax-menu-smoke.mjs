@@ -38,6 +38,12 @@ export async function testSyntaxMenu(userAgent) {
         "Consumer.cs": 'interface IWorker { string Run(); }\nclass Consumer {\n  string Read(IWorker worker) { var title = "é"; return worker.Run(); }\n}',
         "WorkerOne.cs": 'class WorkerOne : IWorker { public string Run() { return "one"; } }',
         "WorkerTwo.cs": 'class WorkerTwo : IWorker { public string Run() { return "two"; } }',
+        "broken.html": "<div id=><b>value</b></div>",
+        "broken.js": "function broken( {",
+        "broken.ts": "const value: number = ;",
+        "broken.cmd": "@echo off\ngoto Missing\n:finished\nexit /b",
+        "broken.cs": "class Fixture { void Read( { }",
+        "broken.sh": "#!/bin/sh\necho $NAME",
         "paged.sql": "",
       };
       const pages = [
@@ -55,6 +61,16 @@ export async function testSyntaxMenu(userAgent) {
             ...Object.entries(samples).map(([name, text]) => ({ ...entry, name, size: name === "paged.sql" ? pageInfo.length : text.length }))],
             omitted: 0 };
           if (command === "file_icons") return args.items.map(() => null);
+          if (command === "analyze_editor_text") {
+            if (window.analysisFailure) throw window.analysisFailure;
+            if (args.analyzer === "roslyn") return args.source.includes("void Read( {") ? [
+              { start: args.source.indexOf("{ }"), length: 1, severity: "error", message: "CS1026: ) expected" },
+            ] : [];
+            if (window.delayShellCheck) await new Promise((resolve) => { window.finishOldAnalysis = resolve; });
+            return { comments: args.source.includes("$NAME") && !args.source.includes('"$NAME"') ? [
+              { line: 2, column: 6, endLine: 2, endColumn: 11, level: "warning", code: 2086, message: "Double quote to prevent globbing and word splitting." },
+            ] : [] };
+          }
           if (command === "read_text") return { text: samples[args.name] ??
             (args.name === entry.name ? "fn main() { let ready = true; }" : siteText), encoding: "utf8" };
           if (command === "open_local_text_pages") return args.name === "paged.sql" ? pageInfo : null;
@@ -354,6 +370,58 @@ export async function testSyntaxMenu(userAgent) {
     await closeSource(consumer);
     if (await implementation.isVisible()) await closeSource(implementation);
 
+    const problems = (source) => source.getByRole("region", { name: "Problems", exact: true });
+    for (const [name, valid] of [
+      ["broken.html", '<div id="label"><b>value</b></div>'],
+      ["broken.js", "function fixed() {}"],
+      ["broken.ts", "const value: number = 7;"],
+      ["broken.cmd", "@echo off\ngoto Missing\n:finished\nexit /b\n:missing"],
+    ]) {
+      const source = await openSource(name, "F4");
+      if (!await problems(source).isVisible()) await source.getByRole("button", { name: "Problems", exact: true }).click();
+      const panel = problems(source);
+      const finding = panel.getByRole("listitem").first().getByRole("button");
+      await finding.getByText("Error", { exact: true }).waitFor();
+      await source.locator(".editor-finding").first().waitFor();
+      const location = await finding.getByText(/^Ln \d+, Col \d+$/).textContent();
+      await finding.click();
+      await source.locator(".document-status").getByText(location, { exact: true }).waitFor();
+      await source.locator(".cm-content").fill(valid);
+      await panel.getByText("No problems found.", { exact: true }).waitFor();
+      await source.locator(".editor-finding").first().waitFor({ state: "hidden" });
+      await closeSource(source);
+      await page.getByRole("button", { name: "Discard changes", exact: true }).click();
+    }
+
+    const optional = await openSource("broken.sh", "F4");
+    const optionalPanel = problems(optional);
+    await optionalPanel.getByText("Enable ShellCheck in Editor options.", { exact: true }).waitFor();
+    await page.evaluate(() => { window.analysisFailure = "Install ShellCheck to check shell scripts."; });
+    await optional.getByRole("button", { name: "Editor options", exact: true }).click();
+    await editorOptions.getByRole("checkbox", { name: "Enable ShellCheck", exact: true }).check();
+    await editorOptions.getByRole("checkbox", { name: "Enable Roslyn diagnostics", exact: true }).check();
+    await editorOptions.getByRole("button", { name: "Done", exact: true }).click();
+    await optionalPanel.getByText("Install ShellCheck to check shell scripts.", { exact: true }).waitFor();
+    const editableScript = optional.locator(".cm-content");
+    await page.evaluate(() => { window.analysisFailure = ""; window.delayShellCheck = true; });
+    await editableScript.fill("#!/bin/sh\necho $NAME\n");
+    await page.waitForFunction(() => !!window.finishOldAnalysis);
+    await page.evaluate(() => { window.delayShellCheck = false; });
+    await editableScript.fill('#!/bin/sh\necho "$NAME"');
+    await optionalPanel.getByText("No problems found.", { exact: true }).waitFor();
+    await page.evaluate(() => window.finishOldAnalysis());
+    assert.equal(await optional.locator(".editor-finding").count(), 0);
+    await editableScript.fill("#!/bin/sh\necho $NAME");
+    await optionalPanel.getByText(/^SC2086/).waitFor();
+    await optional.locator('.editor-finding[data-severity="warning"]').waitFor();
+    await closeSource(optional);
+    const roslyn = await openSource("broken.cs", "F4");
+    await problems(roslyn).getByText(/^CS1026/).waitFor();
+    await roslyn.locator(".cm-content").fill("class Fixture { void Read() { } }");
+    await problems(roslyn).getByText("No problems found.", { exact: true }).waitFor();
+    await closeSource(roslyn);
+    await page.getByRole("button", { name: "Discard changes", exact: true }).click();
+
     for (const name of ["empty.js", "unfinished.html"]) {
       const source = await openSource(name, "F3");
       await source.locator(".cm-editor").waitFor();
@@ -378,6 +446,7 @@ export async function testSyntaxMenu(userAgent) {
 
     console.log("Verified automatic Nginx highlighting in the SFTP viewer and editor.");
     console.log("Verified syntax selection, visible token colors, nested folds, original line numbers, and whole-file search.");
+    console.log("Verified code navigation, draft symbols, remapped selection, live diagnostics, optional analyzer status, and rejection of stale results.");
   } finally {
     await browser.close();
   }

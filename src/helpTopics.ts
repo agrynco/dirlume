@@ -40,7 +40,7 @@ export const helpTopics = {
   search: { title: "Find files", keys: ["quickSearch", "search"] },
   viewer: { title: viewer.label, keys: ["view", "viewAsHex", "documentSearch", "documentStart", "documentEnd", "switchDocumentMode", "nextDocument", "previousDocument", "cancelText", "zoomFont"] },
   editor: { title: editor.label, keys: ["edit", "newFile", "documentSearch", "documentStart", "documentEnd",
-    "documentMatchDelimiter", "documentExpandSelection", "documentSymbols", "documentFollowReference", "documentCodeBack",
+    "documentMatchDelimiter", "documentExpandSelection", "documentSymbols", "documentFollowReference", "documentCodeBack", "documentProblems",
     "switchDocumentMode", "saveText", "cancelText", "closeText", "zoomFont"] },
   terminal: { title: terminal.label, keys: ["toggleTerminal", "expandTerminal", "collapseTerminal", "terminal", "commandPath", "commandName", "previousCommand", "commandHistory"] },
   terminalShortcuts: { title: "File shortcuts in the terminal", keys: [] },

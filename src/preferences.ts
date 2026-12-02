@@ -187,6 +187,7 @@ export const commands = {
   documentSymbols: { label: "Symbols", key: "" },
   documentFollowReference: { label: "Go to implementation", key: "" },
   documentCodeBack: { label: "Navigate back in Editor", key: "Alt+ArrowLeft" },
+  documentProblems: { label: "Problems", key: "" },
   bookmarkLine: { label: "Bookmark line", key: `${documentModifier}+Alt+B` },
   fileBookmarks: { label: "File bookmarks", key: `${documentModifier}+Shift+B` },
   previousChange: { label: "Previous difference", key: "F7" },
@@ -384,6 +385,8 @@ export interface Preferences {
   viewFontSizes: ViewFontSizes;
   textTabWidth: number;
   showTextWhitespace: boolean;
+  shellCheckEnabled: boolean;
+  roslynChecksEnabled: boolean;
   viewerContentWidth?: number;
   viewerMarkdownContentWidth?: number | "full";
   mermaidScale?: number;
@@ -651,6 +654,8 @@ export const preferenceDefinitions: { [K in keyof Preferences]-?: PreferenceDefi
   viewerContentWidth: { group: "viewer", portable: true, read: (value) => readInteger(value, minViewerContentWidth, maxViewerContentWidth) },
   textTabWidth: { group: "viewer", portable: true, read: (value) => readInteger(value, 1, maxTextTabWidth) ?? defaultTextTabWidth },
   showTextWhitespace: { group: "viewer", portable: true, read: (value) => value === true },
+  shellCheckEnabled: { group: "viewer", portable: false, read: (value) => value === true },
+  roslynChecksEnabled: { group: "viewer", portable: false, read: (value) => value === true },
   viewerMarkdownContentWidth: { group: "viewer", portable: true, read: (value) => value === "full" ? "full" :
     readInteger(value, minViewerContentWidth, maxViewerContentWidth) },
   mermaidScale: { group: "viewer", portable: true, read: (value) => readInteger(value, minMermaidScale, maxMermaidScale) },
