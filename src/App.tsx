@@ -1510,9 +1510,26 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     });
   }
 
+  function otherPaneFolder(side: Side) {
+    const other = opposite(side);
+    const place = panes[other].place;
+    return place && place.kind !== "connections" && place.kind !== "kswitcher" &&
+      !paneCovered(other) && !processPanels[other] ? place : null;
+  }
+
   function openPaneSource(side: Side, source: PaneSource) {
+    const otherFolder = source === "otherPane" ? otherPaneFolder(side) : null;
     closeSourceMenu(false);
     revealWorkspaceSide(side);
+    if (source === "otherPane") {
+      if (!otherFolder) return;
+      showProcesses(side, false);
+      void load(side, otherFolder, "push", undefined, undefined, undefined, (opened) => {
+        if (opened.kind === "server" || isFileServer(opened)) connected.current[side] = opened;
+      });
+      focusRevealedSide(side);
+      return;
+    }
     if (source === "recent" || source === "collections") {
       showProcesses(side, false);
       cancelFolderOperation(side);
@@ -1605,8 +1622,12 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   }
 
   function paneSources(side: Side, overlay = false) {
+    const place = otherPaneFolder(side);
+    const otherPaneLocation = place && (isFileServer(place) || place.kind === "server"
+      ? `${place.address} › ${placePath(place)}` : placePath(place));
     return <PaneSources side={side} overlay={overlay} open={sourceMenu?.side === side && (overlay || !paneCovered(side))}
       locations={locations} userFolders={preferences.showUserFolders ? userFolders : undefined}
+      otherPaneLocation={otherPaneLocation ?? undefined}
       shortcuts={shortcuts} initialRemote={sourceMenu?.side === side && sourceMenu.remote}
       onToggle={() => toggleSourceMenu(side)} onClose={closeSourceMenu}
       onPick={(source) => openPaneSource(side, source)} />;

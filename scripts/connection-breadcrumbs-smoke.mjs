@@ -34,7 +34,7 @@ async function fixture(browser, platform, nestedLocal = false) {
     const folder = (name) => ({ name, directory: true, hidden: false, link: false, size: null, modified: null });
     const entries = (depth) => depth < folders.length ? [folder(folders[depth])] : [];
     const listing = (depth) => ({ entries: entries(depth), omitted: 0, elevated: false });
-    const state = window.connectionFixture = { attempts: 0, offline: false, failProfiles: false, emptySsh: false,
+    const state = window.connectionFixture = { attempts: 0, sshConnections: 0, offline: false, failProfiles: false, emptySsh: false,
       transfers: [], mutations: [], edits: [],
       directorySettings: JSON.parse(localStorage.getItem("fixture.directory-settings") ?? "null") ?? undefined };
     if (nestedLocal) {
@@ -72,8 +72,11 @@ async function fixture(browser, platform, nestedLocal = false) {
           return remote({ id: 4, address: "FTP fixture", origin: "ftp://fixture",
             segments, listing: listing(segments.length), directories: state.directorySettings });
         }
-        if (command === "connect_ssh") return remote({ kind: "connected", id: 5, address: "SFTP fixture", origin: "sftp://fixture",
-          segments: state.relayRoots ? [] : folders, listing: listing(state.relayRoots ? 0 : folders.length) });
+        if (command === "connect_ssh") {
+          state.sshConnections++;
+          return remote({ kind: "connected", id: 5, address: "SFTP fixture", origin: "sftp://fixture",
+            segments: state.relayRoots ? [] : folders, listing: listing(state.relayRoots ? 0 : folders.length) });
+        }
         if (command === "list_lan_paired_peers") return [{ id: "paired:fixture", name: "Paired fixture", online: true }];
         if (command === "list_lan_group_drives") return [{ name: "Files", type: 3, total: null, available: null }];
         if (command === "connect_lan_group_peer") return remote({ id: 8, share: args.peer,
@@ -698,6 +701,22 @@ async function checkLan(page, side) {
 
 const browser = await chromium.launch({ channel: "chrome" });
 try {
+  for (const [index, platform] of platforms.entries()) {
+    const { page, home } = await fixture(browser, platform);
+    const source = index === 0 ? "left" : "right";
+    const destination = source === "left" ? "right" : "left";
+    await enterFromCatalog(page, source, "NetBox", "Saved SFTP");
+    await waitPath(page, source, deep);
+    await button(pane(page, destination), `Locations for ${destination} pane`).click();
+    await pickSource(sourcePicker(page, destination), "Other pane location");
+    await waitPath(page, destination, deep);
+    assert.equal(await page.evaluate(() => window.connectionFixture.sshConnections), 1);
+    await button(pane(page, destination), "Back").click();
+    await waitPath(page, destination, home);
+    await waitPath(page, source, deep);
+    await page.close();
+  }
+
   for (const [index, platform] of platforms.entries()) {
     const local = await fixture(browser, platform, true);
     await checkLocalResize(local.page, local.home, local.path);
