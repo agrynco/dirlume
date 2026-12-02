@@ -164,6 +164,67 @@ async function verifyCollectionReview(page, leftFiles, rightFiles) {
   }
 }
 
+async function verifyDiffWrapping(page, files) {
+  await page.evaluate(() => { window.fixture.longDiff = true; });
+  await files.getByRole("option", { name: /^note ł\.txt/ }).click();
+  await files.press("Control+k");
+  const review = page.getByRole("region", { name: "Git Changes", exact: true });
+  const staged = review.getByRole("group", { name: "Staged", exact: true }).getByRole("treeitem", { name: /^note ł\.txt/ });
+  const diff = page.getByRole("dialog", { name: "Show diff", exact: true });
+  const options = button(diff, "Options");
+  const comparison = diff.getByLabel("File differences", { exact: true });
+  const wrap = diff.getByRole("checkbox", { name: "Wrap long lines", exact: true });
+  const layout = diff.getByRole("combobox", { name: "Layout", exact: true });
+  const scroller = diff.getByRole("region", { name: "Scroll comparison horizontally", exact: true });
+  const content = comparison.locator(".diff-line-content").filter({ hasText: "End of the line" });
+  await staged.dblclick();
+  await content.waitFor();
+  await options.click();
+  await layout.selectOption("side-by-side");
+  assert.ok(await wrap.isChecked());
+  const wrappedHeight = (await content.boundingBox()).height;
+  await wrap.uncheck();
+  await scroller.waitFor();
+  assert.equal(await comparison.getAttribute("data-wrap"), "false");
+  assert.ok((await content.boundingBox()).height < wrappedHeight);
+  const alignment = () => comparison.locator(".diff-row").first().evaluate((row) => {
+    const left = row.querySelector('[data-diff-side="left"]').getBoundingClientRect();
+    const right = row.querySelector('[data-diff-side="right"]').getBoundingClientRect();
+    const connector = row.parentElement.querySelector(".diff-connector svg").getBoundingClientRect();
+    return Math.abs(left.top - right.top) < 1 && Math.abs(left.bottom - right.bottom) < 1 &&
+      Math.abs(left.right - connector.left) < 1 && Math.abs(right.left - connector.right) < 1;
+  });
+  assert.ok(await alignment());
+  await scroller.evaluate((bar) => { bar.scrollLeft = bar.scrollWidth; });
+  await page.waitForFunction(() => parseFloat(document.querySelector('[data-wrap="false"]').style.getPropertyValue("--diff-scroll-x")) > 0);
+  const tail = await content.evaluate((line) => {
+    const lineBounds = line.getBoundingClientRect();
+    const parent = line.parentElement.getBoundingClientRect();
+    return lineBounds.right <= parent.right + 1 && lineBounds.right > parent.left;
+  });
+  assert.ok(tail);
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 690, height: 520 });
+  assert.ok(await alignment());
+  await layout.selectOption("unified");
+  assert.equal(await wrap.isChecked(), false);
+  assert.equal(await comparison.getAttribute("data-wrap"), "false");
+  assert.ok(await scroller.isVisible());
+  await button(diff, "Close").click();
+  await staged.dblclick();
+  await content.waitFor();
+  await options.click();
+  assert.equal(await wrap.isChecked(), false);
+  assert.equal(await layout.inputValue(), "unified");
+  await wrap.check();
+  await scroller.waitFor({ state: "hidden" });
+  await layout.selectOption("side-by-side");
+  await button(diff, "Close").click();
+  await button(review, "Close Git Changes").click();
+  await page.setViewportSize(viewport);
+  await page.evaluate(() => { window.fixture.longDiff = false; });
+}
+
 async function verifyEnvironmentSwitch(page) {
   await button(page, "Options").click();
   const options = page.getByRole("dialog", { name: "Options", exact: true });
@@ -619,7 +680,8 @@ try {
             if (readRoot !== (source.kind === "ssh" ? "/remote" : root)) throw "wrong root";
             if (request.kind === "diff") return (window.fixture.reviewTree ? [...changes, ...treeChanges] : changes)
               .filter(({ path }) => path === request.path).map((change) => ({ change,
-              versions: change.group === "staged" ? { left: content("Committed line"), right: content("Staged line") } :
+              versions: change.group === "staged" ? { left: content("Committed line"),
+                right: content(window.fixture.longDiff ? "Staged line ".repeat(80) + "End of the line" : "Staged line") } :
                 { left: change.group === "untracked" ? { state: "missing" } : content("Staged line"), right: content("Working line") } }));
             if (request.kind === "compare") return { left: content("Committed line"), right: content("Working line") };
             if (request.kind === "history") return { commits: [{ hash: head, shortHash: "aaaaaaa", subject: "Initial file",
@@ -660,6 +722,7 @@ try {
     }
     assert.equal(await leftFiles.getByRole("option", { name: /ignored.*Untracked/ }).count(), 0);
     await verifyRepositoryReview(page, leftFiles, rightFiles);
+    await verifyDiffWrapping(page, leftFiles);
     await verifyEnvironmentSwitch(page);
     await verifyChangeTrees(page, leftFiles);
     await verifyGitChangeActions(page, leftFiles, platform.startsWith("Macintosh"));
