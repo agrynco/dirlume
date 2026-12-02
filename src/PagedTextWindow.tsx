@@ -34,7 +34,7 @@ type ViewPosition = DocumentSelection & { top?: VisiblePosition; replay?: Editor
 
 export function PagedTextWindow({ initial, file, active, editing, shortcuts, fontSize,
   textTabWidth, showTextWhitespace, onToggleTextWhitespace,
-  onOptions, onCopyPath, onSwitchMode, onDirtyChange, onSaved, onClose, onEncodingChange }: {
+  onOptions, onCopyPath, onSwitchMode, onDirtyChange, onSaved, onClose, onEncodingChange, logSource = false }: {
   initial: TextPages;
   file: NamedFile;
   active: boolean;
@@ -51,6 +51,7 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
   onSaved: () => void;
   onClose: () => void;
   onEncodingChange: (encoding: string) => void;
+  logSource?: boolean;
 }) {
   const [info, setInfo] = useState(initial);
   const [buffer, setBuffer] = useState<TextWindowBuffer>();
@@ -77,7 +78,7 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
   const path = documentPath(file);
   const dirtyPage = buffer?.parts.some(({ raw, text }) => normalized(raw) !== text) ?? false;
   const dirty = dirtyPages || dirtyPage;
-  const writable = writableTextPlace(file.place, file.extension);
+  const writable = !logSource && writableTextPlace(file.place, file.extension);
   const fontView = hex ? "hex" : editing ? "editor" : "viewer";
   const last = info.pageCount - 1;
 
@@ -264,14 +265,14 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
   }
 
   const toolbar = <div className="text-toolbar document-search-toolbar">
-    <Button type="button" onClick={switchMode} disabled={busy || !writable}>
+    {!logSource && <Button type="button" onClick={switchMode} disabled={busy || !writable}>
       {t(editing ? "Open in Viewer" : "Open in Editor")}
-    </Button>
-    {editing ? <Button type="button" shortcut={showShortcut(shortcuts.saveText[0])} onClick={() => void save()} disabled={busy || !writable || !dirty}>{t("Save")}</Button> :
+    </Button>}
+    {!logSource && (editing ? <Button type="button" shortcut={showShortcut(shortcuts.saveText[0])} onClick={() => void save()} disabled={busy || !writable || !dirty}>{t("Save")}</Button> :
       <>
         <Button type="button" aria-pressed={hex} onClick={() => setHex(!hex)}>{t("Hex")}</Button>
         <ViewerEncoding onChange={onEncodingChange} />
-      </>}
+      </>)}
     {!hex && <Button type="button" shortcut={showShortcut(shortcuts.documentSearch[0])} aria-expanded={searchOpen}
       onClick={() => { setSearchOpen(true); searchField.current?.focus(); }}>
       <Search aria-hidden="true" /><span className="viewer-compact-label">{t("Search")}</span>
@@ -283,7 +284,7 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
   </div>;
 
   return <section ref={section} hidden={!active} style={viewFontStyle(fontSize)}
-    className="text-window" aria-label={file.name} tabIndex={-1}
+    className="text-window" aria-label={logSource ? t("Source") : file.name} tabIndex={-1}
     data-editing={editing} data-text-surface={fontView} data-font-zoom={fontView} data-help-topic={editing ? "editor" : "viewer"}
     onScrollCapture={(event) => {
       const scroll = editor.current?.scrollDOM;
@@ -375,9 +376,9 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
         </>}
         {(busy || dirty) && <span className="document-modified" role="status">{t(busy ? "Working…" : "Modified")}</span>}
       </div>
-      <Button type="button" className="icon-button" data-close-document aria-label={t("Close document")} onClick={close} disabled={busy}>
+      {!logSource && <Button type="button" className="icon-button" data-close-document aria-label={t("Close document")} onClick={close} disabled={busy}>
         <X aria-hidden="true" />
-      </Button>
+      </Button>}
     </header>
     {editing && toolbar}
     {!hex && searchOpen && <form className="markdown-search document-search-toolbar" onSubmit={(event) => { event.preventDefault(); nextMatch(); }}>
@@ -398,7 +399,7 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
     {hex ? <HexViewer file={file} revision={0} controlsTarget={hexControls} /> :
       buffer && <div className="source-surface">
         <CodeSurface file={file} editing={editing} locked={busy || editing && !writable} active={active} firstLine={buffer.firstLine}
-          allowFolding pageStart={buffer.start} partialEnd={buffer.start + buffer.parts.length < info.pageCount}
+          showLineNumbers={!logSource} allowFolding={!logSource} pageStart={buffer.start} partialEnd={buffer.start + buffer.parts.length < info.pageCount}
           syntaxOverride={syntax} onSyntaxInfo={setSyntaxInfo}
           showSearchSelection={searchOpen}
           fontSize={fontSize} value={buffer.parts.map(({ text }) => text).join("")} onChange={(_, changes) =>

@@ -9,7 +9,7 @@ import { api, describeError, documentPath, isPermissionError, openPlaceTextPages
 import { BinaryPreview, looksBinary } from "./BinaryPreview";
 import { Dialog } from "./Dialog";
 import { DialogDisclosure, DialogIconButton } from "./DialogActions";
-import { DiagnosticLog } from "./DiagnosticLog";
+import { LogViewer } from "./DiagnosticLog";
 import { SudoDialog } from "./SudoDialog";
 import { HexViewer } from "./HexViewer";
 import { isMarkdownFile, type MarkdownPosition } from "./markdown";
@@ -46,14 +46,24 @@ function sameDiskContents(previous: TextDocument | null, next: TextDocument) {
 const wholeTextLimit = 8 * 1024 * 1024;
 const usableViewerText = (text: string) => !/[\u0000-\u0008\u000e-\u001f\u007f-\u009f]/u.test(text);
 
-export function TextWindow(props: Omit<Parameters<typeof WholeTextWindow>[0],
-  "openPaged" | "encodingSelection" | "onEncodingChange" | "initialBinary">) {
-  const { file, editing, active, fontSizes, diagnosticLog, onClose } = props;
+type TextWindowProps = Omit<Parameters<typeof WholeTextWindow>[0],
+  "openPaged" | "encodingSelection" | "onEncodingChange" | "initialBinary">;
+
+export function TextWindow({ diagnosticLog, ...props }: TextWindowProps & { diagnosticLog?: boolean }) {
+  if (diagnosticLog) return <LogViewer file={props.file} active={props.active} shortcuts={props.shortcuts}
+    fontSize={props.fontSizes.viewer} textTabWidth={props.textTabWidth} showTextWhitespace={props.showTextWhitespace}
+    onToggleTextWhitespace={props.onToggleTextWhitespace} onOptions={() => props.onOptions("viewer")}
+    onCopyPath={props.onCopyPath} onClose={props.onClose} />;
+  return <StandardTextWindow {...props} />;
+}
+
+function StandardTextWindow(props: TextWindowProps) {
+  const { file, editing, active, fontSizes, onClose } = props;
   const fileKey = JSON.stringify([documentPath(file), file.driveItem, editing]);
   const [encoding, setEncoding] = useState({ fileKey, name: "" });
   const selectedEncoding = encoding.fileKey === fileKey ? encoding.name : "";
   const onEncodingChange = (name: string) => setEncoding({ fileKey, name });
-  const key = diagnosticLog || selectedEncoding || (!editing && /\.xlsx$/i.test(file.name)) ? null : fileKey;
+  const key = selectedEncoding || (!editing && /\.xlsx$/i.test(file.name)) ? null : fileKey;
   const [opened, setOpened] = useState<{ key: string; pages: TextPages | null; binary?: BytePage }>();
   const request = useRef<AbortController | null>(null);
 
@@ -119,7 +129,7 @@ export function TextWindow(props: Omit<Parameters<typeof WholeTextWindow>[0],
     initialBinary={key !== null && opened?.key === key ? opened.binary : undefined} />;
 }
 
-function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, viewerContentWidth, viewerMarkdownContentWidth, mermaidScale, colors, diagnosticLog,
+function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, viewerContentWidth, viewerMarkdownContentWidth, mermaidScale, colors,
   textTabWidth, showTextWhitespace, onToggleTextWhitespace,
   onOptions, onCopyPath, onSwitchMode, position, canGoBack, canGoForward, onNavigate, onOpenDocument, onDirtyChange, onSaved, onClose,
   fileBookmarks, bookmarkJump, onBookmark, onFileBookmarks, openPaged, encodingSelection, onEncodingChange, initialBinary }: {
@@ -136,7 +146,6 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   viewerMarkdownContentWidth?: number | "full";
   mermaidScale?: number;
   colors?: Palette;
-  diagnosticLog?: boolean;
   onOptions: (section?: "editor" | "viewer") => void;
   onCopyPath: (path: string) => void;
   onSwitchMode: (withinTab?: boolean) => void;
@@ -171,9 +180,6 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   const firstBinary = useRef(initialBinary);
   const [alternateText, setAlternateText] = useState<{ encoding: string; bytes: number }>();
   const [workbook, setWorkbook] = useState<Sheet[]>();
-  const [diagnosticSource, setDiagnosticSource] = useState(false);
-  const [clearLog, setClearLog] = useState<{ clearing?: boolean; error?: string } | null>(null);
-  const [clearRevision, setClearRevision] = useState(0);
   const [syntax, setSyntax] = useState("auto");
   const [syntaxInfo, setSyntaxInfo] = useState<{ detected: string | undefined; unavailable: boolean }>();
   const [choosingSyntax, setChoosingSyntax] = useState(false);
@@ -218,9 +224,8 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   const markdownVisible = Boolean(document && preview && !hex);
   const markdownViewer = markdownVisible && !editSurface;
   const contentWidth = markdownViewer ? viewerMarkdownContentWidth ?? viewerContentWidth : viewerContentWidth;
-  const diagnosticVisible = Boolean(document && diagnosticLog && !diagnosticSource && !hex);
-  const sourceVisible = Boolean(document && !preview && !hex && !diagnosticVisible);
-  const localBookmarkPath = !editing && !diagnosticLog && !hex ? bookmarkPath(file) : null;
+  const sourceVisible = Boolean(document && !preview && !hex);
+  const localBookmarkPath = !editing && !hex ? bookmarkPath(file) : null;
   const bookmarkLines = useMemo(() => localBookmarkPath ? new Set(fileBookmarks.flatMap((item) =>
     "line" in item && bookmarkKey(item.path) === bookmarkKey(localBookmarkPath) ? [item.line] : [])) : undefined, [fileBookmarks, localBookmarkPath]);
   const search = useMarkdownSearch(markdownContent, markdownScroll, searchOpen ? searchQuery.trim() : "",
@@ -366,7 +371,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
         if (!spreadsheet && !encodingSelection) {
           try {
             const value = await readPlaceText(file, undefined, editing ? "editor" : "viewer");
-            if (editing || diagnosticLog || usableViewerText(value.text)) {
+            if (editing || usableViewerText(value.text)) {
               if (current()) {
                 setAlternateText(undefined);
                 setWorkbook(undefined);
@@ -377,7 +382,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
             }
           } catch (error) {
             textFailure = describeError(error);
-            if (editing || diagnosticLog || (file.place.kind === "ssh" && isPermissionError(textFailure))) throw error;
+            if (editing || (file.place.kind === "ssh" && isPermissionError(textFailure))) throw error;
           }
         }
         if (!current()) return;
@@ -407,7 +412,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
         }
       } catch (error) {
         const reason = describeError(error);
-        if (current() && !editing && !diagnosticLog && !(file.place.kind === "ssh" && isPermissionError(reason))) {
+        if (current() && !editing && !(file.place.kind === "ssh" && isPermissionError(reason))) {
           await showBytes(textFailure || reason);
         } else if (current()) {
           if (!editing) clearPreview();
@@ -434,23 +439,8 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
       window.clearInterval(fallback);
       watch?.stop();
     };
-  }, [file, editing, diagnosticLog, clearRevision, encodingSelection]);
+  }, [file, editing, encodingSelection]);
 
-  async function clearErrorLog() {
-    if (!clearLog || clearLog.clearing) return;
-    setClearLog({ clearing: true });
-    try {
-      await api.clearErrorLog();
-      ++diskOperation.current;
-      replaceDocument({ text: "", encoding: "utf8" });
-      setDiagnosticSource(false);
-      setHex(false);
-      setClearRevision((revision) => revision + 1);
-      setClearLog(null);
-    } catch (error) {
-      setClearLog({ error: describeError(error) });
-    }
-  }
 
   function keepEditing() {
     if (diskBusy.current) return;
@@ -587,7 +577,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
     if (sourceVisible) {
       sourceActions.current?.selectAll();
     } else {
-      const contents = markdownContent ?? section.current?.querySelector(".diagnostic-log:not([hidden]), .hex-view, .binary-preview");
+      const contents = markdownContent ?? section.current?.querySelector(".hex-view, .binary-preview");
       if (contents) owner.getSelection()?.selectAllChildren(contents);
     }
   }
@@ -620,7 +610,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   const switchMode = action(editSurface ? "Open in Viewer" : "Open in Editor", "switchDocumentMode", switchTextMode,
     saving || sudoAction !== null || (!editing && (!writable || !document)) || (editing && isMarkdown && !document));
   const fileActions: Action[] = [...(editSurface ? [saveAction] : []), switchMode,
-    ...(diagnosticLog ? [{ label: "Clear error log", run: () => setClearLog({}) }] : []), closeAction];
+    closeAction];
   const selectionActions = [
     ...(editing && sourceVisible ? [
       action("Undo", "documentUndo", () => sourceActions.current?.undo(), saving || !sourceStatus.canUndo),
@@ -678,17 +668,13 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
     </Button>}
     {draftPreview ? <Button shortcut={switchMode.shortcut} disabled={switchMode.disabled} onClick={switchMode.run}>{t(switchMode.label)}</Button> :
       isMarkdown && document && !hex && <Button onClick={() => setPreview(!preview)}>{preview ? t("Source") : t("Preview")}</Button>}
-    {diagnosticLog && document && !hex && <div className="diagnostic-view-controls" role="group" aria-label={t("Error log view")}>
-      <Button type="button" aria-pressed={!diagnosticSource} onClick={() => setDiagnosticSource(false)}>{t("Entries")}</Button>
-      <Button type="button" aria-pressed={diagnosticSource} onClick={() => setDiagnosticSource(true)}>{t("Source")}</Button>
-    </div>}
     {isMarkdown && document && preview && !hex && (
       <Button type="button" aria-pressed={htmlFormatting} onClick={() => setHtmlFormatting((enabled) => !enabled)}>
         {t("HTML formatting")}
       </Button>
     )}
     {!editing && <Button shortcut={hexAction.shortcut} aria-pressed={hex} disabled={hexAction.disabled} onClick={hexAction.run}>{t(hexAction.label)}</Button>}
-    {!editing && !diagnosticLog && <ViewerEncoding value={encodingSelection} onChange={(value) => {
+    {!editing && <ViewerEncoding value={encodingSelection} onChange={(value) => {
       setHex(false);
       onEncodingChange(value);
     }} />}
@@ -827,7 +813,6 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
             onOpenDocument={(target, newTab, next) => onOpenDocument(target, newTab, next, markdownScroll.current?.scrollTop ?? 0)} onError={setError} />
           </Suspense>
         )}
-        {diagnosticVisible && <DiagnosticLog source={document.text} />}
         <div className="source-surface" hidden={!sourceVisible}>
           <Suspense fallback={<p className="text-view" role="status">{t("Loading text tools…")}</p>}>
             <CodeSurface key={sourceRevision} file={file} editing={editing} locked={saving || !writable} active={active && sourceVisible} allowFolding
@@ -862,18 +847,6 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
         <footer className="dialog-footer">
           <Button type="button" data-initial-focus onClick={() => setConfirm(false)}>{t("Keep editing")}</Button>
           <Button type="button" className="alert-confirm" onClick={onClose}>{t("Discard changes")}</Button>
-        </footer>
-      </Dialog>}
-      {active && clearLog && <Dialog title={t("Clear error log")} tone="warning"
-        onClose={() => { if (!clearLog.clearing) setClearLog(null); }}>
-        <div className="dialog-body">
-          <p>{t("Permanently clear all entries in the error log?")}</p>
-          {clearLog.error && <p role="alert" className="dialog-error">{errorText(clearLog.error)}</p>}
-        </div>
-        <footer className="dialog-footer">
-          <Button type="button" data-initial-focus disabled={clearLog.clearing} onClick={() => setClearLog(null)}>{t("Cancel")}</Button>
-          <Button type="button" className="alert-confirm" disabled={clearLog.clearing}
-            onClick={() => void clearErrorLog()}>{t("Clear error log")}</Button>
         </footer>
       </Dialog>}
       {active && externalChange && !confirm && !saving && <Dialog title={t("File changed on disk")} tone="warning" onClose={keepEditing}

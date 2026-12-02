@@ -12,6 +12,110 @@ use std::{
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
 
+pub(super) fn log_path() -> Option<&'static Path> {
+    LOG.get().map(|log| log.path.as_path())
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct EntryCursor {
+    before: u64,
+    skip_partial: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct LogEntry {
+    offset: u64,
+    text: Option<String>,
+}
+
+#[derive(Serialize)]
+pub(super) struct LogPage {
+    entries: Vec<LogEntry>,
+    older: Option<EntryCursor>,
+}
+
+pub(super) fn read_entries(
+    file: &mut fs::File,
+    length: u64,
+    cursor: Option<EntryCursor>,
+) -> std::io::Result<LogPage> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    const WINDOW: u64 = 512 * 1024;
+    const ENTRIES: usize = 100;
+    let cursor = cursor.unwrap_or(EntryCursor {
+        before: length,
+        skip_partial: false,
+    });
+    let before = cursor.before.min(length).min(file.metadata()?.len());
+    let start = before.saturating_sub(WINDOW);
+    let mut entries = Vec::new();
+    if before == 0 {
+        return Ok(LogPage {
+            entries,
+            older: None,
+        });
+    }
+    file.seek(SeekFrom::Start(start.saturating_sub(1)))?;
+    let starts_at_boundary = if start == 0 {
+        true
+    } else {
+        let mut previous = [0];
+        file.read_exact(&mut previous)?;
+        previous[0] == b'\n'
+    };
+    let mut data = vec![0; (before - start) as usize];
+    file.read_exact(&mut data)?;
+    let mut end = before;
+    if data.last() == Some(&b'\n') {
+        data.pop();
+        end -= 1;
+    }
+    let mut skip_partial = cursor.skip_partial;
+    let mut next = before;
+    for raw in data.rsplit(|byte| *byte == b'\n') {
+        let offset = end - raw.len() as u64;
+        if offset == start && !starts_at_boundary {
+            if next == before {
+                if !skip_partial {
+                    entries.push(LogEntry {
+                        offset: before,
+                        text: None,
+                    });
+                }
+                next = start;
+                skip_partial = true;
+            }
+            break;
+        }
+        next = offset;
+        end = offset.saturating_sub(1);
+        if skip_partial {
+            skip_partial = false;
+            continue;
+        }
+        let text = String::from_utf8_lossy(raw);
+        if !text.trim().is_empty() {
+            entries.push(LogEntry {
+                offset,
+                text: Some(text.into_owned()),
+            });
+        }
+        if entries.len() == ENTRIES {
+            break;
+        }
+    }
+    Ok(LogPage {
+        entries,
+        older: (next > 0).then_some(EntryCursor {
+            before: next,
+            skip_partial,
+        }),
+    })
+}
+
 #[tauri::command]
 pub async fn error_log() -> crate::desktop::Result<Option<String>> {
     crate::desktop::blocking(|| {
@@ -764,6 +868,45 @@ pub(crate) async fn report_diagnostic(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_diagnostic_log_backwards_in_bounded_pages() {
+        let mut file = tempfile::tempfile().unwrap();
+        for index in 0..121 {
+            writeln!(file, "record-{index}").unwrap();
+        }
+        write!(file, "partial-record").unwrap();
+        let length = file.metadata().unwrap().len();
+        let latest = read_entries(&mut file, length, None).unwrap();
+        assert_eq!(latest.entries.len(), 100);
+        assert_eq!(latest.entries[0].text.as_deref(), Some("partial-record"));
+        assert_eq!(latest.entries[99].text.as_deref(), Some("record-22"));
+        let older = read_entries(&mut file, length, latest.older).unwrap();
+        assert_eq!(older.entries.len(), 22);
+        assert_eq!(older.entries[0].text.as_deref(), Some("record-21"));
+        assert_eq!(older.entries[21].text.as_deref(), Some("record-0"));
+        assert!(older.older.is_none());
+    }
+
+    #[test]
+    fn skips_the_rest_of_a_large_malformed_record() {
+        use std::io::{Seek, SeekFrom};
+
+        let mut file = tempfile::tempfile().unwrap();
+        writeln!(file, "first-record").unwrap();
+        file.seek(SeekFrom::Start(768 * 1024)).unwrap();
+        writeln!(file, "\nlatest-record").unwrap();
+        let length = file.metadata().unwrap().len();
+        let latest = read_entries(&mut file, length, None).unwrap();
+        assert_eq!(latest.entries[0].text.as_deref(), Some("latest-record"));
+        let oversized = read_entries(&mut file, length, latest.older).unwrap();
+        assert_eq!(oversized.entries.len(), 1);
+        assert!(oversized.entries[0].text.is_none());
+        let older = read_entries(&mut file, length, oversized.older).unwrap();
+        assert_eq!(older.entries.len(), 1);
+        assert_eq!(older.entries[0].text.as_deref(), Some("first-record"));
+        assert!(older.older.is_none());
+    }
 
     #[cfg(windows)]
     #[test]
