@@ -98,6 +98,7 @@ interface PaneProps {
   onParent?: () => void;
   onRefresh: () => void;
   onDismissError: () => void;
+  onRetryWorkspaceLocation?: () => void;
   onRetryWithSudo: () => void;
   onCancelFolderOperation: () => void;
   cancelFolderShortcut: readonly string[];
@@ -166,7 +167,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
   onHistory, onParent, onRefresh, onFilter, onSort, sourceMenu, fontSize, onCloseResults, onRevealResult,
   onStartDrag, dropTarget, processView, onProcesses, processContextMenuShortcut, fileContextMenuShortcut, onShowExecutable, onProcessFeedback,
   onContext, onCancelFolderOperation, cancelFolderShortcut,
-  onPathAncestor, onOpenConnections, onAddConnection, onReconnectGoogleDrive, onCreateCollection, onCopyPath, onDismissError, onRetryWithSudo, onAnalyze, spaceDisabled,
+  onPathAncestor, onOpenConnections, onAddConnection, onReconnectGoogleDrive, onCreateCollection, onCopyPath, onDismissError, onRetryWorkspaceLocation, onRetryWithSudo, onAnalyze, spaceDisabled,
   gitListing, gitUnavailable }: PaneProps) {
   const section = useRef<HTMLElement>(null);
   const path = pane.place ? placeAddress(pane.place) : "";
@@ -772,6 +773,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
           <Button type="button" onClick={onReconnectGoogleDrive}>{t("Reconnect")}</Button>}
         {pane.deniedSshListing && !pane.loading &&
           <Button type="button" onClick={onRetryWithSudo}>{t("Open with sudo…")}</Button>}
+        {onRetryWorkspaceLocation && !pane.loading && <Button type="button" onClick={onRetryWorkspaceLocation}>{t("Retry saved folder")}</Button>}
         <Button type="button" className="icon-button" aria-label={t("Dismiss error")} onClick={onDismissError}><X /></Button>
       </div>}
       {pane.elevationPath && <ElevationButton directory={pane.elevationPath} side={side} />}

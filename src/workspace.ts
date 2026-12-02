@@ -1,17 +1,37 @@
-import type { ExtensionPlace, FtpPlace, NamedFile, Place } from "./api";
+import type { CollectionPlace, ExtensionPlace, FtpPlace, GitFileLaunch, Listing, NamedFile, Place } from "./api";
 import { reportFrontendError } from "./diagnostics";
 import { readFileSort } from "./fileSort";
-import { closeSearchResults, emptyPane, type PaneState, type Side } from "./panes";
+import { applyListing, closeSearchResults, emptyPane, type PaneState, type Side } from "./panes";
+import type { DocumentLayout } from "./DocumentTabs";
+import type { EnvironmentMode } from "./EnvironmentPane";
+import type { SpaceAnalyzerView } from "./preferences";
 
 export type DocumentWindow = { id: number; file: NamedFile; editing: boolean; imageOrigin?: Side; diagnosticLog?: true };
 type LocalPlace = Extract<Place, { kind: "local" }>;
 export type SavedFtpLocation = Pick<FtpPlace, "profileId" | "segments">;
 export type SavedExtensionLocation = Omit<ExtensionPlace, "session" | "root" | "viewers">;
+export type SavedRemoteLocation = { address: string; segments: string[] } & (
+  { kind: "lan"; peer: string } | { kind: "ssh" | "server"; profileId: string }
+);
+export type SavedAnalysis = { root: string; location: string; reveal?: string; view: SpaceAnalyzerView };
+export type WorkspaceViews = {
+  terminalVisible: boolean;
+  panelsHidden: boolean;
+  quickView: { source: Side; text: boolean } | null;
+  gitView: { source: Side; side: Side; path: string; file?: GitFileLaunch } | null;
+  gitChanges: { source: Side; path: string } | null;
+  analysis: Partial<Record<Side, SavedAnalysis>>;
+  disks: Partial<Record<Side, string>>;
+  recent: Record<Side, boolean>;
+  environment: Record<Side, EnvironmentMode | null>;
+};
 type SavedPane = Pick<PaneState, "selected" | "marked" | "filter" | "sort" | "position"> & {
   place: LocalPlace | null;
   history: LocalPlace[];
   ftp?: SavedFtpLocation;
   extension?: SavedExtensionLocation;
+  collection?: CollectionPlace["folders"];
+  remote?: SavedRemoteLocation;
 };
 
 interface Workspace {
@@ -22,9 +42,56 @@ interface Workspace {
   terminalHeight?: number;
   documents: DocumentWindow[];
   activeDocument: number | null;
+  documentLayout?: DocumentLayout;
+  views?: WorkspaceViews;
 }
 
 const storageKey = "dirlume.workspace.v1";
+
+function isSide(value: unknown): value is Side { return value === "left" || value === "right"; }
+
+function validSegments(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length <= 1024 && value.every((segment) =>
+    typeof segment === "string" && !!segment && segment !== "." && segment !== ".." && !/[\/\0]/.test(segment));
+}
+
+function validRemote(value: SavedRemoteLocation | undefined): value is SavedRemoteLocation {
+  if (!value || typeof value.address !== "string" || !validSegments(value.segments)) return false;
+  return value.kind === "lan" ? typeof value.peer === "string" && !!value.peer :
+    (value.kind === "ssh" || value.kind === "server") && typeof value.profileId === "string" && !!value.profileId;
+}
+
+function validFolderChain(folders: unknown): folders is CollectionPlace["folders"] {
+  return Array.isArray(folders) && folders.length <= 1024 && folders.every((folder) =>
+    typeof folder?.id === "string" && !!folder.id && typeof folder.name === "string");
+}
+
+function verifyViews(views: WorkspaceViews | undefined): WorkspaceViews | undefined {
+  if (!views || typeof views !== "object") return undefined;
+  const sides = ["left", "right"] as const;
+  const analysis: WorkspaceViews["analysis"] = {};
+  const disks: WorkspaceViews["disks"] = {};
+  const recent = { left: false, right: false };
+  const environment: WorkspaceViews["environment"] = { left: null, right: null };
+  for (const side of sides) {
+    const saved = views.analysis?.[side];
+    if (saved && typeof saved.root === "string" && typeof saved.location === "string" &&
+        (saved.view === "tree" || saved.view === "treemap" || saved.view === "sunburst")) {
+      analysis[side] = { ...saved, reveal: typeof saved.reveal === "string" ? saved.reveal : undefined };
+    }
+    if (typeof views.disks?.[side] === "string") disks[side] = views.disks[side];
+    recent[side] = views.recent?.[side] === true;
+    const mode = views.environment?.[side];
+    if (mode === "root" || mode === "user" || mode === "system" || mode === "process") environment[side] = mode;
+  }
+  const git = views.gitView;
+  const changes = views.gitChanges;
+  return { terminalVisible: views.terminalVisible === true, panelsHidden: views.panelsHidden === true,
+    quickView: isSide(views.quickView?.source) ? { source: views.quickView.source, text: views.quickView.text === true } : null,
+    gitView: isSide(git?.source) && isSide(git.side) && typeof git.path === "string" ? git : null,
+    gitChanges: isSide(changes?.source) && typeof changes.path === "string" ? changes : null,
+    analysis, disks, recent, environment };
+}
 
 function isLocal(place: Place | null | undefined): place is LocalPlace {
   return place?.kind === "local" && typeof place.path === "string" && !!place.path;
@@ -61,6 +128,8 @@ export function readWorkspace(): Workspace | null {
       if (typeof ftp?.profileId !== "string" || !Array.isArray(ftp.segments) ||
           ftp.segments.some((segment) => typeof segment !== "string")) delete pane.ftp;
       if (!validExtensionLocation(pane.extension)) delete pane.extension;
+      if (!validFolderChain(pane.collection)) delete pane.collection;
+      if (!validRemote(pane.remote)) delete pane.remote;
     }
     value.documents = value.documents.filter((document) => typeof document?.id === "number" &&
       typeof document.file?.name === "string" && isLocal(document.file.place));
@@ -69,6 +138,7 @@ export function readWorkspace(): Workspace | null {
       if (document.diagnosticLog !== true || document.editing) delete document.diagnosticLog;
     }
     if (!value.documents.some(({ id }) => id === value.activeDocument)) value.activeDocument = null;
+    value.views = verifyViews(value.views);
     return value;
   } catch (error) {
     reportFrontendError("load_workspace", error);
@@ -90,7 +160,14 @@ export function restorePane(saved?: SavedPane): PaneState {
   };
 }
 
-function savePane(pane: PaneState, failedFtp?: SavedFtpLocation): SavedPane {
+export function restoreWorkspaceListing(pane: PaneState, place: Place, listing: Listing, saved: SavedPane) {
+  const opened = applyListing(pane, place, listing, "push");
+  return applyListing({ ...opened, selected: typeof saved.selected === "string" ? saved.selected : null,
+    marked: Array.isArray(saved.marked) ? saved.marked.filter((name) => typeof name === "string") : [],
+    filter: typeof saved.filter === "string" ? saved.filter : "" }, place, listing, "refresh");
+}
+
+function savePane(pane: PaneState, failedFtp?: SavedFtpLocation, failedRemote?: SavedRemoteLocation): SavedPane {
   const { place: shown, history, position, selected, marked, filter, sort } = closeSearchResults(pane);
   const catalog = shown?.kind === "connections";
   const place = catalog ? shown.from : shown;
@@ -100,22 +177,33 @@ function savePane(pane: PaneState, failedFtp?: SavedFtpLocation): SavedPane {
     kind: "extension", plugin: place.plugin, source: place.source, connection: place.connection, address: place.address,
     folders: place.folders, help: place.help,
   } : undefined;
+  const remote: SavedRemoteLocation | undefined = place?.kind === "server" && place.groupPeer ? {
+    kind: "lan", peer: place.groupPeer, address: place.address, segments: place.segments,
+  } : (place?.kind === "ssh" || place?.kind === "server") && place.profileId ? {
+    kind: place.kind, profileId: place.profileId, address: place.address, segments: place.segments,
+  } : failedRemote;
+  const collection = place?.kind === "collection" ? place.folders : undefined;
+  const selection = local || collection || place?.kind === "ftp" || place?.kind === "ssh" || place?.kind === "server" || extension;
   const localPosition = local ? history.slice(0, position + 1).filter(isLocal).length - 1 : localHistory.length - 1;
   return {
     place: local ? place : localHistory[localPosition] ?? null,
-    history: localHistory, position: localPosition, selected: local && !catalog ? selected : null,
-    marked: local && !catalog ? marked : [], filter: local && !catalog ? filter : "", sort,
+    history: localHistory, position: localPosition, selected: selection && !catalog ? selected : null,
+    marked: selection && !catalog ? marked : [], filter: selection && !catalog ? filter : "", sort,
     ftp: place?.kind === "ftp" ? { profileId: place.profileId, segments: place.segments } : failedFtp,
-    extension,
+    extension, collection, remote,
   };
 }
 
-export function saveWorkspace(panes: Record<Side, PaneState>, active: Side, split: number, terminalHeight: number,
-  documents: DocumentWindow[], activeDocument: number | null, failedFtp: Partial<Record<Side, SavedFtpLocation>>) {
+export function saveWorkspace({ panes, failedFtp, failedRemote, ...snapshot }: Omit<Workspace, "panels"> & {
+  panes: Record<Side, PaneState>;
+  failedFtp: Partial<Record<Side, SavedFtpLocation>>;
+  failedRemote: Partial<Record<Side, SavedRemoteLocation>>;
+}) {
   const workspace: Workspace = {
-    panels: { left: savePane(panes.left, failedFtp.left), right: savePane(panes.right, failedFtp.right) }, active, split, terminalHeight,
-    documents: documents.filter(({ file }) => isLocal(file.place))
-      .map(({ id, file, editing, imageOrigin, diagnosticLog }) => ({ id, file, editing, imageOrigin, diagnosticLog })), activeDocument,
+    ...snapshot,
+    panels: { left: savePane(panes.left, failedFtp.left, failedRemote.left), right: savePane(panes.right, failedFtp.right, failedRemote.right) },
+    documents: snapshot.documents.filter(({ file }) => isLocal(file.place))
+      .map(({ id, file, editing, imageOrigin, diagnosticLog }) => ({ id, file, editing, imageOrigin, diagnosticLog })),
   };
   try { localStorage.setItem(storageKey, JSON.stringify(workspace)); }
   catch (error) { reportFrontendError("save_workspace", error); }
