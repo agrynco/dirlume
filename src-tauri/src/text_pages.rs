@@ -103,6 +103,34 @@ pub(crate) async fn read_diagnostic_entries(
 }
 
 #[tauri::command]
+pub(crate) async fn search_local_file_text(
+    directory: String,
+    name: String,
+    text: String,
+    request: Option<uuid::Uuid>,
+    requests: State<'_, crate::netbox_connection::Requests>,
+) -> AppResult<bool> {
+    if text.is_empty() || text.encode_utf16().count() > 1024 {
+        return Err("Enter up to 1,024 characters to search for.".into());
+    }
+    let cancel = requests.token(request)?;
+    desktop::blocking(move || {
+        let path = desktop::selected(&directory, &name).map_err(message)?;
+        let file = desktop::open_regular_file(&path)?;
+        TextPages::open(file)
+            .and_then(|mut pages| {
+                pages.contains_literal(&text, || {
+                    cancel
+                        .as_ref()
+                        .is_some_and(tokio_util::sync::CancellationToken::is_cancelled)
+                })
+            })
+            .map_err(message)
+    })
+    .await
+}
+
+#[tauri::command]
 pub(crate) async fn open_local_text_pages(
     directory: String,
     name: String,
@@ -794,6 +822,36 @@ impl TextPages {
         Ok(None)
     }
 
+    fn contains_literal(&mut self, query: &str, cancelled: impl Fn() -> bool) -> io::Result<bool> {
+        let mut overlap = String::new();
+        let mut found = false;
+        for index in 0..self.page_count() {
+            if cancelled() {
+                return Ok(false);
+            }
+            let bounds = self.bounds(index)?;
+            let page = match self.page_text(index, bounds) {
+                Ok(page) => page,
+                Err(error) if error.kind() == io::ErrorKind::InvalidData => return Ok(false),
+                Err(error) => return Err(error),
+            };
+            if page
+                .chars()
+                .any(|value| value.is_control() && !matches!(value, '\r' | '\n' | '\t' | '\u{c}'))
+            {
+                return Ok(false);
+            }
+            if !found {
+                overlap.push_str(&page);
+                found = overlap.contains(query);
+                let min_start = overlap.len().saturating_sub(query.len().saturating_sub(1));
+                let start = overlap.ceil_char_boundary(min_start);
+                overlap.drain(..start);
+            }
+        }
+        Ok(found)
+    }
+
     pub(crate) fn write_to(&mut self, mut destination: impl Write) -> io::Result<()> {
         let mut cursor = 0;
         let changes: Vec<_> = self
@@ -999,6 +1057,36 @@ fn copy_range(file: &mut File, range: Range<u64>, destination: &mut impl Write) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn searches_literal_text_across_pages_and_supported_encodings() {
+        let needle = "Їжак [test]*";
+        let mut file = tempfile::tempfile().unwrap();
+        io::copy(&mut io::repeat(b'x').take(PAGE_BYTES * 72 - 3), &mut file).unwrap();
+        file.write_all(needle.as_bytes()).unwrap();
+        let mut pages = TextPages::open(file).unwrap();
+        assert!(pages.contains_literal(needle, || false).unwrap());
+        assert!(!pages.contains_literal("їжак", || false).unwrap());
+        assert!(!pages.contains_literal(needle, || true).unwrap());
+
+        for encoding in [Encoding::Utf16Le, Encoding::Utf16Be] {
+            let mut file = tempfile::tempfile().unwrap();
+            for word in format!("\u{feff}start {needle} end").encode_utf16() {
+                file.write_all(&word_bytes(encoding, word)).unwrap();
+            }
+            assert!(TextPages::open(file)
+                .unwrap()
+                .contains_literal(needle, || false)
+                .unwrap());
+        }
+        let mut binary = tempfile::tempfile().unwrap();
+        binary.write_all(needle.as_bytes()).unwrap();
+        binary.write_all(b"\0").unwrap();
+        assert!(!TextPages::open(binary)
+            .unwrap()
+            .contains_literal(needle, || false)
+            .unwrap());
+    }
 
     #[test]
     fn diagnostic_source_reads_and_searches_the_tail_without_a_line_index() {

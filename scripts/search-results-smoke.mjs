@@ -45,6 +45,13 @@ try {
           return { path: args.path, parent: null, omitted: 0, entries: files[args.path] ?? [] };
         }
         if (command === "file_icons") return [];
+        if (command === "search_local_file_text") {
+          fixture.calls.push([command, args.directory, args.name, args.text]);
+          const path = args.directory + "/" + args.name;
+          if (fixture.holdText === path) await new Promise((done) => { fixture.releaseText = done; });
+          if (fixture.deniedText === path) throw new Error("Read denied.");
+          return (fixture.contents?.[path] ?? "").includes(args.text);
+        }
         if (command === "transfer_item") {
           const { directory, name } = args.request.source;
           fixture.calls.push([command, directory, name, args.request.moving, args.request.destination]);
@@ -316,6 +323,67 @@ try {
     await row("demo.mp4").and(list().locator("[data-current=true]")).waitFor();
     assert.equal(await page.locator("#left-path").getAttribute("data-path"), "/fixture/two");
   }
+  await page.goto("http://dirlume.test/");
+  const phrase = "Їжак [test]*";
+  await page.evaluate((phrase) => {
+    const state = window.searchFixture;
+    state.files["/fixture"].push(state.file("root.txt"), state.file("details.json"), state.file("denied.txt"));
+    state.files["/fixture/one"].push(state.file("nested.txt"));
+    state.contents = {
+      "/fixture/root.txt": phrase, "/fixture/details.json": phrase, "/fixture/one/nested.txt": phrase,
+    };
+    state.deniedText = "/fixture/denied.txt";
+  }, phrase);
+  const findContent = async (mask, text) => {
+    await row("one").waitFor();
+    await list().press("Alt+F7");
+    const find = dialog("Find files");
+    await find.getByRole("textbox", { name: "File mask" }).fill(mask);
+    await find.getByRole("textbox", { name: "Containing text" }).fill(text);
+    await button(find, "Search").click();
+    return find;
+  };
+  let find = await findContent("*.txt", phrase);
+  await find.getByRole("status").filter({ hasText: "Some items could not be searched." }).waitFor();
+  let matches = find.getByRole("listbox", { name: "Search results", exact: true });
+  assert.deepEqual(await matches.getByRole("option").allTextContents(), ["root.txt", "one/nested.txt"]);
+  await matches.selectOption("one/nested.txt");
+  await button(find, "Go to file").click();
+  await find.waitFor({ state: "hidden" });
+  assert.equal(await page.locator("#left-path").getAttribute("data-path"), "/fixture/one");
+  await page.goto("http://dirlume.test/");
+  await page.evaluate((phrase) => {
+    const state = window.searchFixture;
+    state.files["/fixture"].push(state.file("text-found.json"), state.file("waiting.txt"));
+    state.contents = { "/fixture/text-found.json": phrase, "/fixture/waiting.txt": phrase };
+    state.holdText = "/fixture/waiting.txt";
+  }, phrase);
+  find = await findContent("*", phrase);
+  matches = find.getByRole("listbox", { name: "Search results", exact: true });
+  await matches.getByRole("option", { name: "text-found.json", exact: true }).waitFor();
+  await page.waitForFunction(() => window.searchFixture.releaseText);
+  await button(find, "Stop").click();
+  await find.getByRole("status").filter({ hasText: "Search stopped." }).waitFor();
+  await page.evaluate(() => window.searchFixture.releaseText());
+  assert.deepEqual(await matches.getByRole("option").allTextContents(), ["text-found.json"]);
+  await button(find, "Show in panel").click();
+  await row("text-found.json").waitFor();
+  await page.evaluate((phrase) => {
+    const state = window.searchFixture;
+    state.holdText = null;
+    state.contents = { "/fixture/waiting.txt": phrase };
+  }, phrase);
+  await button(left, "Refresh").click();
+  await row("waiting.txt").waitFor();
+  await removeRow("text-found.json");
+  assert.ok((await calls("search_local_file_text")).every(([, , , text]) => text === phrase));
+  await page.goto("http://dirlume.test/");
+  find = await findContent("*", "unmatched content");
+  await find.getByRole("status").filter({ hasText: "No matching files." }).waitFor();
+  await button(find, "Close").click();
+  find = await findContent("*.txt", "");
+  await find.getByRole("option", { name: "ignore.txt", exact: true }).waitFor();
+  console.log("Verified masked and wildcard file content search, partial reads, retained cancellation results, Go to file, and query-preserving panel refresh.");
   console.log("Verified Find files result context-menu suppression and preserved dialog and file-pane navigation.");
   console.log("Verified Search results copy, partial move, Trash failure, cancellation, operation marks, and configurable refresh.");
 } finally {

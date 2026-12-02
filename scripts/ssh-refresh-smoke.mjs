@@ -410,6 +410,13 @@ async function verifyBackgroundRetries(browser) {
     assert.ok(first.every(({ background }) => background.scope !== changed.background.scope));
     assert.notEqual(changed.background.fingerprint, first[0].background.fingerprint);
     assert.ok((await lists()).some(([id, path]) => id === 37 && path === "/elsewhere"));
+    await list(page, "right").press("Alt+F7");
+    const find = page.getByRole("dialog", { name: "Find files", exact: true });
+    assert.equal(await find.getByRole("textbox", { name: "Containing text", exact: true }).isDisabled(), true);
+    await find.getByText("Searching file contents requires a local folder.", { exact: true }).waitFor();
+    await find.getByRole("textbox", { name: "File mask", exact: true }).fill("*.txt");
+    await button(find, "Search").click();
+    await find.getByRole("option", { name: "remote.txt", exact: true }).waitFor();
   } finally {
     await page.close();
   }

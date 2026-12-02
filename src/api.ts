@@ -1100,6 +1100,8 @@ export const api = {
   clipboardText: () => invoke<string>("clipboard_text"),
   droppedFiles: (paths: string[]) => invoke<{ directory: string; entry: Entry }[]>("dropped_files", { paths }),
   listLocal: (path: string, background?: BackgroundListing) => invoke<LocalListing>("list_directory", { path }, undefined, background),
+  searchLocalFileText: (directory: string, name: string, text: string, signal: AbortSignal) =>
+    netBoxRequest(signal, (request) => invoke<boolean>("search_local_file_text", { directory, name, text, request })),
   formatTimestamps: (timestamps: number[], style: "date" | "time" | "date_time") =>
     invoke<(string | null)[]>("format_timestamps", { timestamps, style }),
   createFolders: (directory: string, request: { name: string; multiple: boolean; linkType: FolderLinkType; target: string }) =>
