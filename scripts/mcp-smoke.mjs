@@ -324,6 +324,8 @@ if ([McpFixtureWindow]::IsIconic($fixture) -ne (${state} -eq 6)) { throw 'Test w
   await setFixtureLanguage("en");
   await exitDesktop(page);
   page = await startDesktop();
+  // The next desktop scenarios start from local folders, even when Collections is restored.
+  for (const side of ["left", "right"]) await pickSource(await openSourcePicker(page, side), "Home");
   console.log("Verified local MCP connection, file and remote operations, approval, refusal, unavailable confirmation, and saved color schemes.");
   return page;
 }
