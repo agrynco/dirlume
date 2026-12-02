@@ -18,6 +18,8 @@ export async function testMcpCollection({ page, root, tools, data, call }) {
   await mkdir(subfolder, { recursive: true });
   await mkdir(outside);
   execFileSync("git", ["-c", "init.templateDir=", "init", "-q", repository], { windowsHide: true });
+  // Mask the repository containing .smoke when the desktop suite runs from a checkout.
+  execFileSync("git", ["-c", "init.templateDir=", "init", "--bare", "-q", outside], { windowsHide: true });
   const first = join(repository, "same.txt");
   const second = join(subfolder, "same.txt");
   await writeFile(first, "first original");
@@ -322,6 +324,8 @@ if ([McpFixtureWindow]::IsIconic($fixture) -ne (${state} -eq 6)) { throw 'Test w
   await setFixtureLanguage("en");
   await exitDesktop(page);
   page = await startDesktop();
+  // The next desktop scenarios start from local folders, even when Collections is restored.
+  for (const side of ["left", "right"]) await pickSource(await openSourcePicker(page, side), "Home");
   console.log("Verified local MCP connection, file and remote operations, approval, refusal, unavailable confirmation, and saved color schemes.");
   return page;
 }
