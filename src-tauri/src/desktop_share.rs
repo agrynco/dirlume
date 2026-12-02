@@ -225,6 +225,12 @@ impl DesktopShare {
             .ok_or("Join a Dirlume LAN group first.")?
             .invitation(id)
     }
+
+    pub(crate) fn refresh_peer_discovery(&self, id: &str) {
+        if id.starts_with(PAIRED_PREFIX) {
+            self.pairing.refresh_discovery();
+        }
+    }
 }
 
 pub(crate) fn restore_group_on_start(app: &AppHandle) {

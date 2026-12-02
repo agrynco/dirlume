@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { Activity, ChevronDown, ChevronLeft, ChevronRight, Cloud, Clock3, Folder, HardDrive, Info, LibraryBig, Monitor, Network, Puzzle, Server, TriangleAlert } from "lucide-react";
+import { Activity, ChevronDown, ChevronLeft, ChevronRight, Cloud, Clock3, Folder, HardDrive, Info, LibraryBig, Monitor, Network, Puzzle, RotateCw, Server, TriangleAlert } from "lucide-react";
 import { api, describeError, extensionApi, type ComputerDrive, type ConnectionSource, type DiskSpace, type ExtensionChoice, type LanPeer, type QuickLocation, type SavedConnection } from "./api";
 import { Button } from "./Button";
 import { helpIsOpen } from "./contextHelp";
@@ -9,7 +9,7 @@ import { bindingMatches, driveSourceCommand, eventShortcut, showShortcut, type B
 import { readRemoteProfiles } from "./savedConnections";
 
 type RemoteDrive = { host: LanPeer; drive: string };
-type LanComputer = { host: LanPeer; drives?: ComputerDrive[]; error?: string };
+type LanComputer = { host: LanPeer; drives?: ComputerDrive[]; error?: string; reconnecting?: boolean };
 export type PaneSource = QuickLocation | RemoteDrive | { profile: SavedConnection } | { extension: ExtensionChoice } | ConnectionSource | "processes" | "recent" | "collections";
 type Submenu = "folders" | "remote" | "extensions";
 const minimumRowHeight = 28;
@@ -66,6 +66,7 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, use
   const popup = useRef<HTMLDivElement>(null);
   const subpopup = useRef<HTMLDivElement>(null);
   const [computers, setComputers] = useState<LanComputer[]>([]);
+  const reconnectComputer = useRef<(host: LanPeer) => void>(undefined);
   const [saved, setSaved] = useState<ReturnType<typeof readRemoteProfiles>>([]);
   const [fingerprints, setFingerprints] = useState<Record<string, string>>({});
   const [capacities, setCapacities] = useState<Map<string, DiskSpace>>(new Map());
@@ -138,16 +139,27 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, use
       if (current && values) setFingerprints(values);
     }).catch(() => {});
     setComputers([]);
-    async function load(host: LanPeer) {
+    const requests = new Map<string, { reconnect: boolean }>();
+    async function load(host: LanPeer, reconnect = false) {
+      const request = { reconnect };
+      if (requests.get(host.id)?.reconnect) return;
+      requests.set(host.id, request);
+      if (reconnect) setComputers((items) => items.map((item) => item.host.id === host.id ? { ...item, reconnecting: true } : item));
       let update: Pick<LanComputer, "drives" | "error">;
       try {
-        const drives = await api.listLanGroupDrives(host.id);
+        const drives = await api.listLanGroupDrives(host.id, reconnect);
         update = { drives };
       } catch (error) {
         update = { error: describeError(error) };
       }
-      if (current) setComputers((computers) => computers.map((item) => item.host === host ? { host, ...update } : item));
+      if (!current || requests.get(host.id) !== request) return;
+      requests.delete(host.id);
+      setComputers((items) => items.map((item) => {
+        if (item.host.id !== host.id || !reconnect && item.host !== host) return item;
+        return { host: reconnect && update.drives ? { ...item.host, online: true } : item.host, ...update };
+      }));
     }
+    reconnectComputer.current = (host) => { void load(host, true); };
     let timer: ReturnType<typeof setTimeout> | undefined;
     let knownPeers = new Map<string, LanPeer>();
     async function loadGroup() {
@@ -166,8 +178,12 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, use
         }
         knownPeers = next;
         setComputers((computers) => {
-          const existing = new Map(computers.map((item) => [item.host, item]));
-          return [...next.values()].map((host) => existing.get(host) ?? { host });
+          const existing = new Map(computers.map((item) => [item.host.id, item]));
+          return [...next.values()].map((host) => {
+            const item = existing.get(host.id);
+            // Keep a manual attempt intact when the peer first appears online again.
+            return item && (item.host === host || item.reconnecting || item.host.online === host.online) ? { ...item, host } : { host };
+          });
         });
         for (const host of updated) void load(host);
       } catch {
@@ -177,7 +193,7 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, use
       }
     }
     void loadGroup();
-    return () => { current = false; clearTimeout(timer); };
+    return () => { current = false; reconnectComputer.current = undefined; clearTimeout(timer); };
   }, [open, submenu]);
   useEffect(() => {
     if (!open) return;
@@ -255,13 +271,20 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, use
     const label = t("Dirlume LAN");
     remote.push({ label, blocks: [
       { key: "dirlume", rows: [{ key: "heading", content: <strong className="source-row-heading">{label}</strong> }] },
-      ...computers.map(({ host, drives, error }): SourceBlock => {
+      ...computers.map(({ host, drives, error, reconnecting }): SourceBlock => {
         const offline = !host.online;
-        const status = offline ? t("Offline") : error ? errorText(error) : !drives ? t("Loading drives…") : !drives.length ? t("No drives.") : "";
+        const status = reconnecting ? t("Reconnecting…") : error ? errorText(error) : offline ? t("Offline") :
+          !drives ? t("Loading drives…") : !drives.length ? t("No drives.") : "";
+        const reconnectLabel = t("Reconnect to {0}", host.name);
         return { key: host.id, label: host.name, rows: [
           { key: "computer", content: <div className="source-row-heading source-computer-name">
             <Monitor aria-hidden="true" /><span>{host.name}</span>
-            {status && <SourceStatus message={status} warning={offline || !!error} />}
+            {status && <SourceStatus message={status} warning={!reconnecting && (offline || !!error)} />}
+            <Button type="button" className="icon-button source-reconnect" aria-label={reconnectLabel}
+              aria-description={status || undefined} aria-disabled={reconnecting || undefined} tooltip={reconnecting ? status : reconnectLabel}
+              onClick={() => reconnectComputer.current?.(host)}>
+              <RotateCw aria-hidden="true" />
+            </Button>
           </div> },
           ...(!status ? drives ?? [] : []).map((drive) => {
             const sizes = sourceSizes(drive);

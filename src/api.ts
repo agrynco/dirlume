@@ -1161,7 +1161,7 @@ export const api = {
   cancelLanPairing: (id: string) => invoke<void>("cancel_lan_pairing", { id }),
   forgetLanPairing: (peer: string) => invoke<void>("forget_lan_pairing", { peer }),
   setLanPairingWritable: (writable: boolean) => invoke<void>("set_lan_pairing_writable", { writable }),
-  listLanGroupDrives: (peer: string) => invoke<ComputerDrive[]>("list_lan_group_drives", { peer }),
+  listLanGroupDrives: (peer: string, reconnect = false) => invoke<ComputerDrive[]>("list_lan_group_drives", { peer, reconnect }),
   connectLanGroupPeer: (peer: string, segments: string[]) =>
     invoke<Connection & { share: string }>("connect_lan_group_peer", { peer, segments }),
   changeServerItem: (place: WritableServerPlace, relative: string[], change: LanChange) =>

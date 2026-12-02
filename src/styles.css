@@ -741,6 +741,12 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .source-columns :nth-child(4) { text-align: center; }
 .source-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .source-name > svg, .source-computer-name > svg { width: 15px; height: 15px; flex: none; stroke-width: 1.8; }
+.source-reconnect { margin-inline-start: auto; flex: none; }
+.source-reconnect[aria-disabled="true"] { color: var(--muted); cursor: wait; }
+.source-reconnect:focus { outline-offset: -2px; }
+@media (prefers-reduced-motion: no-preference) {
+  .source-reconnect[aria-disabled="true"] svg { animation: spin 1.2s linear infinite; }
+}
 .source-computer-drive .source-name { padding-inline-start: .5em; }
 .source-size { font-variant-numeric: tabular-nums; }
 .source-name > span, .source-size, .source-row-heading > span, .source-columns > span, .source-action > kbd {

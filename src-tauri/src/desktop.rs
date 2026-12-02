@@ -3694,10 +3694,37 @@ async fn list_connected_computer_drives(
 #[tauri::command]
 async fn list_lan_group_drives(
     peer: String,
+    reconnect: Option<bool>,
     sharing: State<'_, crate::desktop_share::DesktopShare>,
 ) -> Result<Vec<crate::server::ComputerDrive>> {
-    let invitation = sharing.group_invitation(&peer).await?;
-    computer_drive_metadata(&Connection::connect(&invitation)?).await
+    if reconnect != Some(true) {
+        let invitation = sharing.group_invitation(&peer).await?;
+        return computer_drive_metadata(&Connection::connect(&invitation)?).await;
+    }
+    sharing.refresh_peer_discovery(&peer);
+    reconnect_lan_drives(|| sharing.group_invitation(&peer)).await
+}
+
+pub(crate) async fn reconnect_lan_drives<F>(
+    invitation: impl Fn() -> F,
+) -> Result<Vec<crate::server::ComputerDrive>>
+where
+    F: Future<Output = Result<zeroize::Zeroizing<String>>>,
+{
+    let list = || async {
+        let invitation = invitation().await?;
+        computer_drive_metadata(&Connection::connect(&invitation)?).await
+    };
+    tokio::time::timeout(Duration::from_secs(12), async {
+        loop {
+            if let Ok(drives) = list().await {
+                return drives;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    })
+    .await
+    .map_err(|_| "Check that Dirlume is running on that computer and try again.".to_owned())
 }
 
 #[tauri::command]

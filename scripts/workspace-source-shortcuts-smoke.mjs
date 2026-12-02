@@ -108,7 +108,7 @@ try {
               return null;
             case "computer_name": return "This test PC";
             case "lan_pairing_status": return { available: [], paired, writable: false, attempt: null };
-            case "list_lan_paired_peers": return paired;
+            case "list_lan_paired_peers": return paired.map((peer) => ({ ...peer, online: !window.fixturePickerOffline }));
             case "lan_group_status": return {
               active: Boolean(window.fixtureLanGroup), remembered: Boolean(window.fixtureLanGroup || window.fixtureSavedGroup),
               writable: Boolean(window.fixtureGroupWritable), storageError: null,
@@ -127,6 +127,14 @@ try {
               [{ id: "group-peer", name: "Group test PC", online: true }] : [];
             case "list_lan_group_drives":
               if (args.peer !== "paired:test") return pairedDrives();
+              if (args.reconnect) {
+                window.fixtureReconnects = (window.fixtureReconnects ?? 0) + 1;
+                const recovered = await new Promise((done) => { window.finishReconnect = done; });
+                delete window.finishReconnect;
+                if (!recovered) throw "Check that Dirlume is running on that computer and try again.";
+                window.fixturePickerError = false;
+                window.fixturePickerOffline = false;
+              }
               if (window.fixturePickerError) throw "Could not connect to the file server.";
               return [...pairedDrives(), ...Array.from({ length: window.fixturePickerDriveCount ?? 0 },
                 (_, index) => drive("Shared drive " + (index + 1), 100, 20))];
@@ -413,6 +421,28 @@ try {
       await page.evaluate(() => {
         window.fixturePickerError = false;
       });
+    }
+    {
+      await page.evaluate(() => { window.fixturePickerOffline = true; });
+      await files("right").press("Alt+F2");
+      const remote = await openSourceSubmenu(sources("right"), "Remote computers");
+      const peer = remote.getByRole("group", { name: "Dirlume test PC", exact: true });
+      const reconnect = button(peer, "Reconnect to Dirlume test PC");
+      await peer.getByRole("img", { name: "Offline", exact: true }).waitFor();
+      await reconnect.press("Enter");
+      await peer.getByRole("img", { name: "Reconnecting…", exact: true }).waitFor();
+      assert.equal(await reconnect.getAttribute("aria-disabled"), "true");
+      await reconnect.press("Enter");
+      assert.equal(await page.evaluate(() => window.fixtureReconnects), 1);
+      await page.evaluate(() => window.finishReconnect(false));
+      await peer.getByRole("img", { name: "Check that Dirlume is running on that computer and try again.", exact: true }).waitFor();
+      await reconnect.click();
+      await peer.getByRole("img", { name: "Reconnecting…", exact: true }).waitFor();
+      await page.evaluate(() => window.finishReconnect(true));
+      await button(peer, "Files").waitFor();
+      assert.equal(await page.evaluate(() => window.fixtureReconnects), 2);
+      await button(peer, "Files").press("Enter");
+      await files("right").getByRole("option", { name: /^nested/ }).waitFor();
     }
     await page.setViewportSize({ width: 1100, height: 760 });
     await button(page, "Options").click();
