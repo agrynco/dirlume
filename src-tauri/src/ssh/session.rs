@@ -124,6 +124,45 @@ fn valid_name(name: &str) -> bool {
 }
 
 impl Session {
+    pub(super) fn create_private_directory(&mut self, segments: &[String]) -> SftpResult<()> {
+        let path = Self::absolute(segments)?;
+        self.wait(
+            self.sftp
+                .fs()
+                .dir_builder()
+                .permissions(Permissions::from(0o700))
+                .create(path),
+        )
+    }
+
+    pub(super) fn move_directory_exclusive(
+        &self,
+        source: &[String],
+        target: &[String],
+    ) -> Result<()> {
+        let from = Self::absolute(source)?;
+        let to = Self::absolute(target)?;
+        self.client
+            .1
+            .wait(super::standard_rename::run(&self.client, &from, &to))
+    }
+
+    pub(super) fn clear_copy_stage(&mut self, stage: &[String]) {
+        fn remove_tree(session: &mut Session, segments: &[String]) -> Result<()> {
+            let Some(entry) = session.stat(segments)? else {
+                return Ok(());
+            };
+            if entry.is_directory() {
+                for child in remote_transfer::DownloadSession::children(session, segments)? {
+                    remove_tree(session, &remote_transfer::child(segments, child.name()))?;
+                }
+            }
+            session.remove_leaf(segments, entry.is_directory())
+        }
+        self.stop = None;
+        let _ = remove_tree(self, stage);
+    }
+
     pub(crate) fn create_folder(&mut self, segments: &[String]) -> SftpResult<()> {
         self.wait(self.sftp.fs().create_dir(Self::absolute(segments)?))
     }
@@ -539,13 +578,7 @@ impl Session {
         let directory =
             remote_transfer::child(parent, &format!(".dirlume-{}.edit", Uuid::new_v4()));
         let directory_path = Self::absolute(&directory)?;
-        self.wait(
-            self.sftp
-                .fs()
-                .dir_builder()
-                .permissions(Permissions::from(0o700))
-                .create(&directory_path),
-        )?;
+        self.create_private_directory(&directory)?;
         let result = (|| {
             let staged = self.stage_upload(
                 &remote_transfer::child(&directory, "text"),

@@ -849,8 +849,10 @@ export type TransferOutcome = { kind: "completed" | "skipped" }
   | { kind: "source_retained"; destination: string; source: string; error: string };
 export type TransferProgress = { file: string; path?: string; bytes: number; total: number | null };
 export type TransferSudoRequest = { kind: "sudo_required"; ticket: string; address: string; path: string };
+export type SshTransferLeg = "download" | "upload" | "direct";
 export type TransferEvent = ({ kind: "progress" } & TransferProgress) |
   { kind: "conflict"; conflict: TransferConflict } |
+  { kind: "ssh_route"; leg: SshTransferLeg } |
   TransferSudoRequest;
 
 export type FileHistoryDirection = "undo" | "redo";
@@ -1330,6 +1332,7 @@ export const api = {
     invoke<void>("decline_transfer_sudo", { id, ticket }),
   transfer: (id: number, request: {
     source: TransferSource; destination: string; ftpDestination?: number; sshDestination?: number; serverDestination?: number;
+    directSshCopy?: boolean;
     archiveDestination?: Pick<ArchivePlace, "id" | "segments">;
     googleDriveDestination?: { profile: string; parent: string };
     kswitcherDestination?: string; kswitcherBroker?: boolean; multiple: boolean; moving: boolean;
