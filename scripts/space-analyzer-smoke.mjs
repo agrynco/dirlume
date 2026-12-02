@@ -83,7 +83,23 @@ async function fixture(browser, layout, source = "local", diskBinding) {
             if (args.path === other) return { path: other, share: false, label: "Other fixture disk", filesystem: windows ? "NTFS" : "ext4",
               capacity: { total: 8192, available: 4096 } };
             return { path: base, share: source === "unc" || source === "mounted", label: "Fixture disk",
-              filesystem: windows ? "NTFS" : "smbfs", capacity: source === "unc" ? null : { total: 4096, available: 1024 } };
+              filesystem: windows ? "NTFS" : "smbfs", capacity: source === "unc" ? null : { total: 4096, available: 1024 },
+              driveType: source === "local" ? "fixed" : "network", identifier: source === "local" ? "ABCD-1234" : null };
+          case "disk_system_information":
+            return { computer: "FIXTURE-PC", user: "fixture-user", elevated: false, memoryTotal: 16 * gib, memoryAvailable: 8 * gib };
+          case "disk_folder_readme": {
+            if (!window.diskReadmeFixture) return { kind: "missing" };
+            if (args.path === folder) {
+              await new Promise((resolve) => { window.finishOldReadme = resolve; });
+              return { kind: "preview", name: "README.md", text: "Stale README", truncated: false };
+            }
+            return args.path.endsWith(joiner + "branch")
+              ? { kind: "preview", name: "README.txt", text: "Nested README preview", truncated: true }
+              : { kind: "missing" };
+          }
+          case "read_text":
+            window.spaceCalls.push({ command, ...args });
+            return { text: "Full nested README text", encoding: "utf8" };
           case "space_mount": return { path: base, share: source === "unc" || source === "mounted" };
           case "list_directory":
             if (window.spaceOperationFixture && (args.path.endsWith(joiner + "alpha") || args.path.endsWith(joiner + "beta"))) {
@@ -439,8 +455,8 @@ try {
     await button(leftChart, "Treemap").click();
     assert.equal(await button(chart, "Sunburst").getAttribute("aria-pressed"), "true");
     await page.reload();
-    await button(left, "Analyze space").click();
     await finished(leftChart);
+    await finished(chart);
     assert.equal(await button(leftChart, "Treemap").getAttribute("aria-pressed"), "true");
     await page.close();
   }
@@ -475,15 +491,45 @@ try {
     await button(pane(page, "right"), "Analyze space").click();
     const analyzer = page.locator(".space-analyzer-right");
     await finished(analyzer);
+    await page.waitForFunction(() => document.activeElement?.closest(".space-analyzer-right"));
     const origin = pane(page, "left").getByRole("listbox");
     await origin.focus();
     await page.locator("#left-pane.active").waitFor();
     await page.keyboard.press("Control+l");
     await disk.waitFor();
+    assert.equal(await disk.getAttribute("data-pane-side"), "right");
     await analyzer.waitFor({ state: "hidden" });
     await button(disk, "Close").press("Control+l");
     await analyzer.waitFor();
     assert.equal(await disk.count(), 0);
+    await page.close();
+  }
+
+  {
+    const page = await fixture(browser, "standard");
+    const disk = page.getByRole("region", { name: "Disk information", exact: true });
+    const files = pane(page, "left").getByRole("listbox");
+    await page.evaluate(() => { window.diskReadmeFixture = true; });
+    await files.press("Control+l");
+    await page.waitForFunction(() => window.finishOldReadme);
+    const volume = disk.getByRole("region", { name: "Volume details" });
+    await volume.getByText("Fixed drive", { exact: true }).waitFor();
+    await volume.getByText("ABCD-1234", { exact: true }).waitFor();
+    const computer = disk.getByRole("region", { name: "This computer" });
+    for (const text of ["FIXTURE-PC", "fixture-user", "Standard access", "16 GiB", "8 GiB"]) {
+      await computer.getByText(text, { exact: true }).waitFor();
+    }
+    assert.equal(await computer.getByText("Commit limit", { exact: true }).count(), 0);
+    await files.locator('[data-tooltip="branch"]').dblclick();
+    const readme = disk.getByRole("region", { name: "Folder README" });
+    await readme.getByText("Nested README preview", { exact: true }).waitFor();
+    await readme.getByText("Only the beginning of this README is shown.", { exact: true }).waitFor();
+    await page.evaluate(() => window.finishOldReadme());
+    assert.equal(await readme.getByText("Stale README", { exact: true }).count(), 0);
+    const folder = await page.locator("#left-path").getAttribute("data-path");
+    await button(readme, "Open README in Viewer").click();
+    await page.waitForFunction((folder) => window.spaceCalls.some(({ command, directory, name }) =>
+      command === "read_text" && directory === folder && name === "README.txt"), folder);
     await page.close();
   }
 
