@@ -148,11 +148,15 @@ async function checkViews(page) {
   await row(page, "right", "01-another.txt").click();
   await preview(page, "left").getByText(back["01-another.txt"], { exact: true }).waitFor();
   await toggle(page).click();
+  await list(page, "left").waitFor();
   assert.equal(await row(page, "left", "02-beta.txt").getAttribute("data-current"), "true");
 
   await row(page, "left", "03-guide.md").click();
-  await page.keyboard.press("Control+q");
-  await heading("Markdown heading").waitFor();
+  await row(page, "left", "03-guide.md").and(list(page, "left").locator('[data-current="true"]')).waitFor();
+  await list(page, "left").press("Control+q");
+  await heading("Markdown heading").waitFor().catch(async (error) => {
+    throw new Error(await page.locator("body").innerText(), { cause: error });
+  });
   assert.equal(await preview(page, "right").getByRole("checkbox").isDisabled(), true);
   await sourceButton.click();
   await preview(page, "right").locator(".code-surface .syntax-type").filter({ hasText: "Markdown heading" }).waitFor();
