@@ -269,6 +269,9 @@ jobs:
       - name: Verify workspace restoration
         if: github.event.action != 'closed'
         run: node scripts/workspace-restore-smoke.mjs
+      - name: Verify MCP desktop pane actions and confirmation
+        if: github.event.action != 'closed'
+        run: node scripts/mcp-pane-smoke.mjs
       - name: Verify file and folder sizes in Collections
         if: github.event.action != 'closed'
         run: node scripts/collection-sizes-smoke.mjs

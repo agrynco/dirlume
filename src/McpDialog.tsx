@@ -7,27 +7,50 @@ import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import { DialogIconButton } from "./DialogActions";
 import { errorText, t } from "./i18n";
-import { executeMcp, type McpAction, type McpApproval, type McpContext, type McpRevisions } from "./mcp";
+import { executeMcp, prepareMcpFileChange, type McpAction, type McpApproval, type McpContext, type McpFileChange, type McpRevisions } from "./mcp";
 
 export function McpRequests({ context }: { context: McpContext }) {
   const current = useRef(context);
   current.current = context;
   const [approval, setApproval] = useState<McpApproval | null>(null);
+  const activeRequest = useRef("");
+  const plan = useRef<{ id: string; tool: string; change: McpFileChange } | null>(null);
   const revisions = useRef<McpRevisions>(new Map());
   useEffect(() => {
     if (!isTauri()) return;
     const subscriptions = [
       listen<McpAction>("mcp-action", ({ payload }) => {
         const state = current.current;
-        void executeMcp(payload, { ...state, setPreferences: async (preferences) => {
-          await state.setPreferences(preferences);
-          current.current = { ...current.current, preferences };
-        } }, revisions.current).then(
+        activeRequest.current = payload.id;
+        const previous = plan.current;
+        plan.current = null;
+        async function handle() {
+          if (payload.phase === "prepare") {
+            const change = await prepareMcpFileChange(payload, state);
+            if (activeRequest.current !== payload.id) throw new Error("The MCP request has expired.");
+            plan.current = { id: payload.id, tool: payload.tool, change };
+            return { local: change.local, files: change.files };
+          }
+          if (payload.phase === "commit") {
+            if (previous?.id !== payload.plan || previous.tool !== payload.tool) {
+              throw new Error("The file operation approval has expired.");
+            }
+            return previous.change.apply(current.current);
+          }
+          return executeMcp(payload, { ...state, setPreferences: async (preferences) => {
+            await state.setPreferences(preferences);
+            current.current = { ...current.current, preferences };
+          } }, revisions.current);
+        }
+        void handle().then(
           (result) => api.mcpResult(payload.id, { result }),
           (failure: unknown) => api.mcpResult(payload.id, { error: describeError(failure) }),
         ).catch(() => {});
       }),
-      listen<McpApproval>("mcp-approval", ({ payload }) => setApproval(payload)),
+      listen<McpApproval>("mcp-approval", ({ payload }) => {
+        if (current.current.canConfirm) setApproval(payload);
+        else void api.mcpDecision(payload.id, false).catch(() => {});
+      }),
     ];
     return () => { for (const subscription of subscriptions) void subscription.then((close) => close()).catch(() => {}); };
   }, []);
@@ -38,17 +61,22 @@ export function McpRequests({ context }: { context: McpContext }) {
   }, [approval]);
 
   if (!approval) return null;
-  const titles = { trash: "Move to Trash", permanent: "Delete permanently", terminate: "End processes" };
+  const titles = { trash: "Move to Trash", permanent: "Delete permanently", terminate: "End processes", move: "Move", rename: "Rename" };
   async function decide(approved: boolean) {
     if (!approval) return;
     try { await api.mcpDecision(approval.id, approved); }
     finally { setApproval((current) => current?.id === approval.id ? null : current); }
   }
   const decline = () => { void decide(false).catch(() => {}); };
-  return <Dialog title={t("Confirm MCP request")} tone="warning" onClose={decline}>
+  return <Dialog title={t("Confirm MCP request")} helpTopic="mcp" tone="warning" onClose={decline}>
     <div className="dialog-body end-processes">
       <strong>{t(titles[approval.action])}</strong>
-      <ul>{approval.targets.map((target) => <li key={target}>{target}</li>)}</ul>
+      <ul className="mcp-approval-paths">{approval.targets.map((target, index) => <li key={target}>
+        <span>{target}</span>
+        {approval.destinations[index] && <span className="mcp-approval-destination">
+          <span className="mcp-approval-label">{t("Destination")}</span> <span>{approval.destinations[index]}</span>
+        </span>}
+      </li>)}</ul>
       {approval.action === "permanent" && <p>{t("This action cannot be undone.")}</p>}
       {approval.action === "terminate" && <p>{t("Ending processes may cause unsaved work to be lost.")}</p>}
     </div>
@@ -92,7 +120,7 @@ export function McpDialog({ onClose }: { onClose: () => void }) {
     url: connection.endpoint,
     headers: { Authorization: "Bearer " + connection.token },
   }, null, 2) : "";
-  return <Dialog title={t("MCP server")} onClose={onClose}>
+  return <Dialog title={t("MCP server")} helpTopic="mcp" onClose={onClose}>
     <div className="dialog-body">
       {connection ? <>
         <div className="mcp-configuration">

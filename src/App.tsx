@@ -22,7 +22,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview, type DragDropEvent } from "@tauri-apps/api/webview";
 import { getAllWebviewWindows } from "@tauri-apps/api/webviewWindow";
 import { listen } from "@tauri-apps/api/event";
-import { api, connectFtpLocation, describeError, folderLabel, isFileServer, isLockError, isPermissionError, kswitcherPath, placePath, smbHost, watchDirectory, writableTextPlace, windowsClient, type ArchivePlace, type Entry, type FtpPlace, type KSwitcherPlace, type Listing, type NamedFile, type Operation, type Place, type QuickLocation, type RemotePlace, type SizeResult, type SshPlace } from "./api";
+import { api, connectFtpLocation, describeError, documentPath, folderLabel, isFileServer, isLockError, isPermissionError, kswitcherPath, placePath, smbHost, watchDirectory, writableTextPlace, windowsClient, type ArchivePlace, type Entry, type FtpPlace, type KSwitcherPlace, type Listing, type NamedFile, type Operation, type Place, type QuickLocation, type RemotePlace, type SizeResult, type SshPlace } from "./api";
 import { extensionApi, googleDriveSignInRequired, retiredKSwitcherLan, smbLocation, uncParts, type AdministratorWorkspace, type ConnectionSource, type ExtensionChoice, type ExtensionConnection, type FileLocation, type GoogleDrivePlace, type SavedConnection, type SshHostVerification } from "./api";
 import { connectExtension, extensionDisconnected, extensionEntry } from "./panes";
 import type { ExtensionLinkAction } from "./ExtensionViewerWindow";
@@ -67,7 +67,7 @@ import { FileOpenFeedback, FileOpensTerminal, useFileOpens } from "./FileOpens";
 import { topicForControl, useHelpShortcut } from "./contextHelp";
 import { AboutDialog, DonationButton, donationUrl, InstalledVersion, MainMenu, type MainMenuHandle, type MenuGroup } from "./MainMenu";
 import { McpDialog, McpRequests } from "./McpDialog";
-import type { McpCollectionReference } from "./mcp";
+import type { McpCollectionReference, McpFileView } from "./mcp";
 import { Pane } from "./Pane";
 import { PaneSources, type PaneSource } from "./PaneSources";
 import { RecentLocationsPane } from "./RecentLocationsPane";
@@ -893,7 +893,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   }, [dropTerminal, updatePane]);
 
   const load = useCallback(async function loadPlace(side: Side, place: Place, action: ListingAction | "background" | "startup" = "push",
-    reveal?: string, sudoPassword?: string, addressFrom?: PaneFolder): Promise<boolean> {
+    reveal?: string, sudoPassword?: string, addressFrom?: PaneFolder, onLoaded?: (place: Place) => void): Promise<boolean> {
     if (place.kind === "kswitcher") {
       if (action !== "background") updatePane(side, (pane) => ({ ...pane, error: retiredKSwitcherLan }));
       return false;
@@ -964,6 +964,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         return found && reveal !== undefined ? { ...listing, selected: reveal, revealedHidden: revealed?.hidden ? reveal : undefined, filter: "", marked: [] } : listing;
       });
       if (action === "push" || typeof action === "number") rememberRecentLocation(openedPlace);
+      onLoaded?.(openedPlace);
       return true;
     };
     try {
@@ -3772,6 +3773,25 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     return documentForItem(paneItem(panes[side], entry));
   }
 
+  function openMcpFileView(side: Side, name: string, mode: McpFileView) {
+    const matches = entries[side].filter((entry) => entry.name !== ".." &&
+      (entry.name === name || entry.googleDrive?.name === name));
+    if (!matches.length || panes[side].loading) throw new Error("The named item is not in the selected folder.");
+    if (matches.length !== 1) throw new Error("More than one file has that name in the selected pane.");
+    const file = fileFor(side, matches[0]);
+    if (!file) throw new Error("Choose a readable file in the selected pane.");
+    if (mode === "viewer") openDocument(file, false, { fromPane: side });
+    else {
+      if (!canToggleQuickView) throw new Error("Quick View is unavailable in the current workspace view.");
+      selectionAnchor.current[side] = matches[0].name;
+      updatePane(side, (pane) => ({ ...pane, selected: matches[0].name }));
+      setQuickViewSourceText(false);
+      setQuickViewSource(side);
+      focus(side);
+    }
+    return documentPath(file);
+  }
+
   function documentForItem(item: ReturnType<typeof paneItem>): NamedFile | null {
     if (item?.place.kind === "extension") {
       const node = item.entry.extension;
@@ -5861,7 +5881,14 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         }} />
       </Suspense>}
       <McpRequests context={{
-        active, panes, preferences, shortcuts: folderShortcuts, load, remote: routeLocation, refresh,
+        active, panes, preferences, shortcuts: folderShortcuts, remote: routeLocation, refresh,
+        canConfirm: !modal && !helpRequest,
+        view: openMcpFileView,
+        load: async (side, destination) => {
+          let opened: Place | null = null;
+          await load(side, destination, "push", undefined, undefined, undefined, (place) => { opened = place; });
+          return opened;
+        },
         selection: (side, names) => {
           updatePane(side, (pane) => ({ ...pane, marked: names, selected: names[0] ?? pane.selected }));
           setActive(side);
