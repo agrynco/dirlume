@@ -152,8 +152,9 @@ export async function testDocumentTabs(page, folder, navigate) {
   await button(page, "Files").click();
   await open("reference.md", "F4");
   const referenceEditor = button(page, "Edit reference.md");
-  const activeSurface = page.locator(".text-window:not([hidden])");
+  const activeSurface = page.locator("[data-document-id] .text-window:not([hidden]):visible");
   const draftInput = activeSurface.locator(".cm-content");
+  await draftInput.waitFor();
   const editorId = await activeSurface.evaluate((surface) => surface.closest("[data-document-id]").dataset.documentId);
   await draftInput.fill("# Unsaved heading\n\n- [ ] Follow up");
   await draftInput.press("F6");
