@@ -562,6 +562,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   };
   const catalog = pane.place?.kind === "connections" ? pane.place : null;
   const panesAvailable = !panelsHidden && activeDocument === null;
+  const environmentCommandAvailable = panesAvailable && !gitView && (gitChangesActive || (!gitChanges && !showingAnalysis));
   const canSwapPanes = panesAvailable && !gitChanges && (gitView !== null || !panes.left.loading && !panes.right.loading && !busy);
   const showingSortMenu = modal?.kind === "sortMenu" ? modal.side : undefined;
   const leftSort = useFileSortMetadata(panes.left, preferences.sortSettings, showingSortMenu === "left");
@@ -3964,7 +3965,14 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       return;
     }
     if (command === "environmentVariables") {
-      if (panesAvailable && !gitView && !gitChanges && !showingAnalysis) showEnvironment(active, environmentPanels[active] ? null : "root");
+      if (!environmentCommandAvailable) return;
+      if (gitChangesActive) {
+        revealWorkspaceSide(active);
+        showEnvironment(active, "root");
+        requestAnimationFrame(() => document.getElementById(active + "-environment")?.focus({ preventScroll: true }));
+      } else {
+        showEnvironment(active, environmentPanels[active] ? null : "root");
+      }
       return;
     }
     const bookmark = folderGroupCommand(command);
@@ -4360,7 +4368,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       return;
     }
     if (inGitChanges) {
-      if (command && ["switchPane", "leftLocations", "rightLocations", "menu", "help", "close", "shrinkLeft", "growLeft"].includes(command)) {
+      if (command && ["switchPane", "leftLocations", "rightLocations", "menu", "help", "close", "shrinkLeft", "growLeft",
+        "environmentVariables"].includes(command)) {
         event.preventDefault();
         if (!event.repeat) perform(command);
       }
@@ -4602,7 +4611,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       { ...commandWithIcon(ScanEye, "quickView", !canToggleQuickView), checked: quickViewSource !== null },
       { ...commandWithIcon(GitBranch, "gitView", !canToggleGitView), checked: showingGit },
       { ...commandWithIcon(FileDiff, "gitChanges", !gitChanges && !gitChangesPath(active)), checked: !!gitChanges },
-      { ...commandWithIcon(Braces, "environmentVariables", !panesAvailable || !!gitView || !!gitChanges || showingAnalysis), checked: environmentActive },
+      { ...commandWithIcon(Braces, "environmentVariables", !environmentCommandAvailable), checked: environmentActive },
       commandWithIcon(FolderTree, "analyzeSpace", !analysis && (!filesAvailable || showingEnvironment || !canAnalyze(pane.place))),
       commandWithIcon(Bookmark, "fileBookmarks"),
       commandWithIcon(Search, "search", !filesAvailable || !pane.place || pane.place.kind === "smbRoot"),

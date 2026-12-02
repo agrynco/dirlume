@@ -278,6 +278,7 @@ try {
     return Math.abs(field.getBoundingClientRect().width - value.getBoundingClientRect().width) < 1;
   }));
   await button(inherited, "Close").click();
+  await button(process, "Back to files").click();
   for (const binding of [["Ctrl+Alt+M"], []]) {
     await page.evaluate((quickSearch) => {
       const key = "dirlume.preferences.v1";
@@ -294,7 +295,10 @@ try {
     if (binding.length) {
       await quick(left).fill("profile");
       await variable(left, "PROFILE").and(selected(left)).waitFor();
+      await quick(left).press("Escape");
     } else assert.equal(await quick(left).count(), 0);
+    await button(left, "Back to files").click();
+    await page.waitForFunction(() => document.activeElement?.id === "left-files");
   }
   console.log("Verified environment column geometry, prefix search, shortcut settings, pane swaps, and the variable dialogs.");
 } finally {
