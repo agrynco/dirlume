@@ -236,6 +236,30 @@ try {
   await item(lock, "Copy PID").click();
   assert.equal(await lock.evaluate(() => window.clipboardWrites.at(-1)), "9101");
   assert.equal(await lockedItem.getAttribute("data-current"), "true");
+  await lock.close();
+
+  const { page: sorting } = await fixture(browser, platforms[0]);
+  await sorting.evaluate(() => {
+    const values = [["Delta", 12.5], ["Alpha", 2], ["Charlie", 100], ["Bravo", 4]];
+    window.fixtureProcesses.forEach((process, index) => {
+      [process.name, process.cpu] = values[index];
+    });
+  });
+  await openProcesses(sorting, "left");
+  const columns = grid(sorting, "left");
+  const sortColumn = (label) => columns.getByRole("columnheader", { name: new RegExp(label) });
+  const processNames = () => columns.locator("tbody .process-cell-name").allTextContents();
+  await button(sortColumn("CPU"), "CPU").click();
+  assert.equal(await sortColumn("CPU").getAttribute("aria-sort"), "descending");
+  assert.deepEqual(await processNames(), ["Charlie", "Delta", "Bravo", "Alpha"]);
+  assert.equal(await row(sorting, "left", 9101).locator(".process-cell-cpu").textContent(), "12.5%");
+  await button(sortColumn("Process"), "Process").click();
+  assert.equal(await sortColumn("Process").getAttribute("aria-sort"), "ascending");
+  assert.deepEqual(await processNames(), ["Alpha", "Bravo", "Charlie", "Delta"]);
+  await button(sortColumn("Process"), "Process").click();
+  assert.equal(await sortColumn("Process").getAttribute("aria-sort"), "descending");
+  assert.deepEqual(await processNames(), ["Delta", "Charlie", "Bravo", "Alpha"]);
+  await sorting.close();
   console.log("Verified process row menus on Windows, Ubuntu, and macOS, independent marks, PID identity across refresh, paths, and locking results.");
 } finally {
   await browser.close();

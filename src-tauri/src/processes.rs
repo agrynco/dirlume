@@ -1,7 +1,7 @@
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
-use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+use sysinfo::{CpuRefreshKind, ProcessRefreshKind, ProcessesToUpdate, System};
 
 use crate::desktop::{blocking, message, Result};
 
@@ -29,8 +29,8 @@ pub struct ProcessInfo {
     pub can_terminate: bool,
 }
 
-impl From<&sysinfo::Process> for ProcessInfo {
-    fn from(process: &sysinfo::Process) -> Self {
+impl ProcessInfo {
+    fn from_sample(process: &sysinfo::Process, logical_processors: usize) -> Self {
         let pid = process.pid().as_u32();
         Self {
             id: ProcessId {
@@ -38,7 +38,7 @@ impl From<&sysinfo::Process> for ProcessInfo {
                 started: process.start_time(),
             },
             name: process.name().to_string_lossy().into_owned(),
-            cpu: process.cpu_usage(),
+            cpu: total_cpu_capacity(process.cpu_usage(), logical_processors),
             memory: process.memory(),
             executable: process
                 .exe()
@@ -47,6 +47,14 @@ impl From<&sysinfo::Process> for ProcessInfo {
             can_terminate: terminable(pid),
         }
     }
+}
+
+fn total_cpu_capacity(usage: f32, logical_processors: usize) -> f32 {
+    if !usage.is_finite() {
+        return 0.0;
+    }
+    // sysinfo measures usage in units of one fully utilized logical processor.
+    (usage / logical_processors.max(1) as f32).clamp(0.0, 100.0)
 }
 
 fn terminable(pid: u32) -> bool {
@@ -73,6 +81,9 @@ fn refresh(
             .with_memory()
             .with_exe(sysinfo::UpdateKind::OnlyIfNotSet),
     );
+    if system.cpus().is_empty() {
+        system.refresh_cpu_list(CpuRefreshKind::nothing());
+    }
     Ok(collect(system))
 }
 
@@ -80,7 +91,12 @@ fn refresh(
 pub async fn list_processes(app: tauri::AppHandle) -> Result<Vec<ProcessInfo>> {
     blocking(move || {
         refresh(&app, ProcessesToUpdate::All, |system| {
-            system.processes().values().map(ProcessInfo::from).collect()
+            let logical_processors = system.cpus().len();
+            system
+                .processes()
+                .values()
+                .map(|process| ProcessInfo::from_sample(process, logical_processors))
+                .collect()
         })
     })
     .await
@@ -99,6 +115,7 @@ pub fn refresh_lock_owners(
         .map(|owner| sysinfo::Pid::from_u32(owner.id.pid))
         .collect();
     refresh(app, ProcessesToUpdate::Some(&pids), |system| {
+        let logical_processors = system.cpus().len();
         owners
             .into_iter()
             .zip(&pids)
@@ -109,12 +126,27 @@ pub fn refresh_lock_owners(
                 else {
                     return owner;
                 };
-                let mut details = ProcessInfo::from(process);
+                let mut details = ProcessInfo::from_sample(process, logical_processors);
                 details.can_terminate &= owner.can_terminate;
                 details
             })
             .collect()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::total_cpu_capacity;
+
+    #[test]
+    fn expresses_a_process_share_of_all_logical_processors() {
+        assert_eq!(total_cpu_capacity(100.0, 8), 12.5);
+        assert_eq!(total_cpu_capacity(800.0, 8), 100.0);
+        assert_eq!(total_cpu_capacity(120.0, 1), 100.0);
+        assert_eq!(total_cpu_capacity(20.0, 0), 20.0);
+        assert_eq!(total_cpu_capacity(-1.0, 8), 0.0);
+        assert_eq!(total_cpu_capacity(f32::NAN, 8), 0.0);
+    }
 }
 
 #[cfg(windows)]
