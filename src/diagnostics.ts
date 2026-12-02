@@ -6,6 +6,7 @@ type ErrorCode = "native_error" | "os_error" | "permission_denied" | "not_found"
 type FrontendOrigin = "window_error" | "unhandled_rejection" | "react";
 type FrontendSource = { asset: string; line: number; column: number };
 type FrontendReport = { origin: FrontendOrigin; source: FrontendSource | null };
+export type BackgroundListing = { scope: number; signal?: AbortSignal };
 
 const reported = new WeakSet<object>();
 
@@ -18,9 +19,16 @@ const kswitcherAvailabilityMessages = new Map([
     "The paired computer is offline or file browsing is unavailable. Check KSwitcher on the other computer and refresh."],
 ]);
 
-function send(operation: string, code: ErrorCode, osCode?: number, detail?: string, frontend?: FrontendReport) {
+function send(operation: string, code: ErrorCode, osCode?: number, detail?: string, frontend?: FrontendReport,
+  background?: { scope: number; fingerprint: number }) {
   if (!isTauri()) return;
-  void invoke("report_diagnostic", { operation, code, osCode, detail, frontend }).catch(() => {});
+  void invoke("report_diagnostic", { operation, code, osCode, detail, frontend, background }).catch(() => {});
+}
+
+function failureFingerprint(message: string) {
+  let hash = 2166136261;
+  for (let i = 0; i < message.length; i++) hash = Math.imul(hash ^ message.charCodeAt(i), 16777619);
+  return hash >>> 0;
 }
 
 function bundledSource(location: string, line: number, column: number): FrontendSource | null {
@@ -74,7 +82,7 @@ export function reportReactError(error: unknown) {
   reportFrontendError("react_render", error, "javascript_error", "react");
 }
 
-export async function invokeWithDiagnostics<T>(command: string, args?: InvokeArgs, detail?: string): Promise<T> {
+export async function invokeWithDiagnostics<T>(command: string, args?: InvokeArgs, detail?: string, background?: BackgroundListing): Promise<T> {
   try {
     return await invoke<T>(command, args);
   } catch (failure) {
@@ -96,7 +104,7 @@ export async function invokeWithDiagnostics<T>(command: string, args?: InvokeArg
     }
     reported.add(error);
     // Structured native diagnostics and panic reports are written before the rejection reaches JavaScript.
-    if (reportedMessage === undefined && error.message !== "An internal operation panicked.") {
+    if ((reportedMessage === undefined || background) && error.message !== "An internal operation panicked." && !background?.signal?.aborted) {
       const osCode = /\(os error (\d{1,5})\)$/.exec(error.message)?.[1];
       const deniedKSwitcher = command === "list_kswitcher" &&
         error.message === "Authorize this executable in KSwitcher → Computers → Trusted clients.";
@@ -104,7 +112,8 @@ export async function invokeWithDiagnostics<T>(command: string, args?: InvokeArg
         : deniedKSwitcher || /permission denied|access (?:is )?denied/i.test(error.message) ? "permission_denied"
         : /not found|no such file/i.test(error.message) ? "not_found"
         : /timed? ?out|deadline exceeded/i.test(error.message) ? "timeout" : "native_error";
-      send(command, code, osCode ? Number(osCode) : undefined, detail);
+      send(command, code, osCode ? Number(osCode) : undefined, detail, undefined,
+        background ? { scope: background.scope, fingerprint: failureFingerprint(error.message) } : undefined);
     }
     throw error;
   }

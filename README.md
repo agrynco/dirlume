@@ -365,6 +365,8 @@ Add an **SMB** connection on Windows, macOS, or Ubuntu using a server name, IP a
 
 Choose **Help → Open error log** to open Log Viewer. **Entries** loads the most recent records and offers **Older entries** for browsing back. **Source** opens the original JSONL with the same navigation and search as the Text Viewer. Both views read the file in bounded batches. Choose **Clear error log** and confirm to remove the entries. Dirlume continues recording new errors after the log is cleared.
 
+The active log rotates when a new record would take it past 8 MiB. Log Viewer offers up to three JSONL archives, with archive 1 holding the newest rotated file. **Clear error log** clears the active file. A failed background listing increases the wait before retrying that pane, up to 60 seconds. Manual refresh runs immediately. The first background failure is logged promptly. Repeated failures with the same signature in the same pane and location produce one cumulative summary per 60-second window with the first time, last time, and count.
+
 Use **Help → Open error log** to see the latest entries first, with local timestamps down to the millisecond. Expand an entry to inspect its fields and recent actions. A warning icon marks panics, and partial lines can be opened individually. Select **Source** to copy the original JSONL in file order. Opening a JSONL file from a file pane uses the regular text viewer.
 
 Dirlume appends one JSON object per error to `diagnostics.jsonl` in the application data directory:

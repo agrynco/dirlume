@@ -5209,6 +5209,7 @@ pub fn run() {
         diagnostics::report_diagnostic,
         diagnostics::error_log,
         diagnostics::clear_error_log,
+        diagnostics::diagnostic_archives,
         build_version,
         read_settings_archive,
         write_settings_archive,

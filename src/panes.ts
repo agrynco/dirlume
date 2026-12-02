@@ -1,4 +1,5 @@
 import { api, extensionApi, isFileServer, supportsFileTree, placePath, smbHost, smbLocation, uncParts, windowsClient, type ConnectionSource, type Entry, type ExtensionPlace, type FileLocation, type FilePlace, type Listing, type Place, type SizeResult, type SshPlace } from "./api";
+import type { BackgroundListing } from "./diagnostics";
 import { locale, t } from "./i18n";
 import type { ExtensionNode } from "./api";
 import { connectionEntries } from "./savedConnections";
@@ -366,13 +367,13 @@ export function extensionDisconnected(error: unknown) {
     (cause.code === "workerUnavailable" || cause.code === "sourceClosed");
 }
 
-async function readExtension(place: ExtensionPlace, signal?: AbortSignal): Promise<Listing> {
+async function readExtension(place: ExtensionPlace, signal?: AbortSignal, background?: BackgroundListing): Promise<Listing> {
   const entries = new Map<string, Entry>();
   const cursors = new Set<string>();
   let cursor: string | null = null;
   do {
     signal?.throwIfAborted();
-    const page = await extensionApi.list(place.session, extensionFolder(place), cursor);
+    const page = await extensionApi.list(place.session, extensionFolder(place), cursor, background);
     for (const node of page.nodes) {
       const entry = extensionEntry(node);
       entries.set(entry.name, entry);
@@ -389,13 +390,13 @@ async function readExtension(place: ExtensionPlace, signal?: AbortSignal): Promi
   return { entries: [...entries.values()], omitted: 0 };
 }
 
-export function readPlace(place: FileLocation, sudoPassword?: string, reuseSudo?: boolean, signal?: AbortSignal): Promise<PlaceListing<FileLocation>>;
-export function readPlace(place: Place, sudoPassword?: string, reuseSudo?: boolean, signal?: AbortSignal): Promise<PlaceListing<Place>>;
-export async function readPlace(place: Place, sudoPassword?: string, reuseSudo?: boolean, signal?: AbortSignal): Promise<PlaceListing<Place>> {
+export function readPlace(place: FileLocation, sudoPassword?: string, reuseSudo?: boolean, signal?: AbortSignal, background?: BackgroundListing): Promise<PlaceListing<FileLocation>>;
+export function readPlace(place: Place, sudoPassword?: string, reuseSudo?: boolean, signal?: AbortSignal, background?: BackgroundListing): Promise<PlaceListing<Place>>;
+export async function readPlace(place: Place, sudoPassword?: string, reuseSudo?: boolean, signal?: AbortSignal, background?: BackgroundListing): Promise<PlaceListing<Place>> {
   if (place.kind === "collection") throw new Error("Open this folder through the Collections source.");
-  if (place.kind === "extension") return { place, listing: await readExtension(place, signal) };
+  if (place.kind === "extension") return { place, listing: await readExtension(place, signal, background) };
   if (place.kind === "googleDrive") {
-    const items = await api.listGoogleDrive(place.id, place.folders.at(-1)?.id ?? "root");
+    const items = await api.listGoogleDrive(place.id, place.folders.at(-1)?.id ?? "root", background);
     return { place, listing: { omitted: 0, entries: items.map((item) => ({
       name: item.id, directory: item.directory, size: item.size, modified: item.modified,
       hidden: false, link: false, googleDrive: item,
@@ -403,14 +404,14 @@ export async function readPlace(place: Place, sudoPassword?: string, reuseSudo?:
   }
   if (place.kind === "connections") return { place, listing: { entries: await connectionEntries(place.source), omitted: 0 } };
   if (place.kind === "archive") return { place, listing: await api.listArchive(place.id, place.segments) };
-  if (place.kind === "ftp") return { place, listing: await api.listFtp(place.id, place.segments, signal) };
+  if (place.kind === "ftp") return { place, listing: await api.listFtp(place.id, place.segments, signal, background) };
   if (place.kind === "ssh") {
-    const { elevated, segments, ...listing } = await api.listSsh(place.id, place.segments, sudoPassword, reuseSudo, signal);
+    const { elevated, segments, ...listing } = await api.listSsh(place.id, place.segments, sudoPassword, reuseSudo, signal, background);
     const canonical = segments && JSON.stringify(segments) !== JSON.stringify(place.segments)
       ? { ...place, segments } : place;
     return { place: canonical, listing, elevated };
   }
-  if (place.kind === "server") return { place, listing: await api.listServer(place.id, place.segments) };
+  if (place.kind === "server") return { place, listing: await api.listServer(place.id, place.segments, background) };
   if (place.kind === "kswitcher") {
     const listing = await api.listKSwitcher(place.directory, place.peer, place.path);
     return { place: { ...place, parent: listing.parent }, listing };
@@ -418,11 +419,11 @@ export async function readPlace(place: Place, sudoPassword?: string, reuseSudo?:
   const unc = uncParts(place.path);
   if (place.kind === "smbRoot" || unc.length === 2) {
     const path = windowsClient && unc.length ? "\\\\" + unc.join("\\") : place.path;
-    const result = await api.connectSmb(path, null, false);
+    const result = await api.connectSmb(path, null, false, background);
     if (result.kind === "credentials_required") throw new SmbCredentialsRequired();
     return smbLocation(result);
   }
-  const listing = await api.listLocal(place.path);
+  const listing = await api.listLocal(place.path, background);
   return { place: { kind: "local", path: listing.path, parent: listing.parent, smb: place.smb }, listing };
 }
 

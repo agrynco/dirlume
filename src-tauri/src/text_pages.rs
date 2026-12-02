@@ -62,13 +62,16 @@ impl Documents {
 }
 
 #[tauri::command]
-pub(crate) async fn open_diagnostic_text(state: State<'_, Documents>) -> AppResult<PageInfo> {
-    let document = desktop::blocking(|| {
-        let path =
-            crate::diagnostics::log_path().ok_or("The diagnostics directory is unavailable.")?;
+pub(crate) async fn open_diagnostic_text(
+    archive: Option<u8>,
+    state: State<'_, Documents>,
+) -> AppResult<PageInfo> {
+    let document = desktop::blocking(move || {
+        let path = crate::diagnostics::log_path(archive)
+            .ok_or("The requested error log is unavailable.")?;
         let file = match File::open(path) {
             Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            Err(error) if archive.is_none() && error.kind() == io::ErrorKind::NotFound => {
                 tempfile::tempfile().map_err(message)?
             }
             Err(error) => return Err(message(error)),

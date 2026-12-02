@@ -1,5 +1,5 @@
 import { Channel, isTauri } from "@tauri-apps/api/core";
-import { invokeWithDiagnostics as invoke, reportFrontendError } from "./diagnostics";
+import { invokeWithDiagnostics as invoke, reportFrontendError, type BackgroundListing } from "./diagnostics";
 import { t } from "./i18n";
 import type { ImageTransform, Size } from "./imageCrop";
 import type { CollectionEntry } from "./collections";
@@ -191,8 +191,8 @@ export const extensionApi = {
   catalog: () => invoke<{ plugins: ExtensionRegistration[]; problems: { plugin: string; reason: string }[] }>("list_extensions"),
   open: (plugin: string, source: string, profile: string | null) =>
     invoke<{ session: number; root: ExtensionNode }>("open_extension_source", { plugin, source, profile }),
-  list: (session: number, folder: string, cursor: string | null) =>
-    invoke<{ nodes: ExtensionNode[]; cursor: string | null }>("list_extension_folder", { session, folder, cursor }),
+  list: (session: number, folder: string, cursor: string | null, background?: BackgroundListing) =>
+    invoke<{ nodes: ExtensionNode[]; cursor: string | null }>("list_extension_folder", { session, folder, cursor }, undefined, background),
   stat: (session: number, reference: string) => invoke<ExtensionNode>("stat_extension_node", { session, reference }),
   retain: (sessions: number[]) => invoke<void>("retain_extension_sessions", { sessions }),
   help: (plugin: string, topic: string, language: string) => invoke<string>("read_extension_help", { plugin, topic, language }),
@@ -930,7 +930,8 @@ export const api = {
   cancelGoogleDriveSignIn: (id: string) => invoke<void>("cancel_google_drive_sign_in", { id }),
   renameGoogleDrive: (id: string, label: string) => invoke<void>("rename_google_drive", { id, label }),
   removeGoogleDrive: (id: string) => invoke<void>("remove_google_drive", { id }),
-  listGoogleDrive: (id: string, folder: string) => invoke<GoogleDriveItem[]>("list_google_drive", { id, folder }),
+  listGoogleDrive: (id: string, folder: string, background?: BackgroundListing) =>
+    invoke<GoogleDriveItem[]>("list_google_drive", { id, folder }, undefined, background),
   googleDriveQuota: (id: string) => invoke<GoogleDriveQuota>("google_drive_quota", { id }),
   googleDriveSpacePage: (id: string, folder: string, pageToken: string | null, validateFolder: boolean) =>
     invoke<GoogleDriveSpacePage>("google_drive_space_page", { id, folder, pageToken, validateFolder }),
@@ -1098,7 +1099,7 @@ export const api = {
   copyText: (text: string) => invoke<void>("copy_path", { path: text }),
   clipboardText: () => invoke<string>("clipboard_text"),
   droppedFiles: (paths: string[]) => invoke<{ directory: string; entry: Entry }[]>("dropped_files", { paths }),
-  listLocal: (path: string) => invoke<LocalListing>("list_directory", { path }),
+  listLocal: (path: string, background?: BackgroundListing) => invoke<LocalListing>("list_directory", { path }, undefined, background),
   formatTimestamps: (timestamps: number[], style: "date" | "time" | "date_time") =>
     invoke<(string | null)[]>("format_timestamps", { timestamps, style }),
   createFolders: (directory: string, request: { name: string; multiple: boolean; linkType: FolderLinkType; target: string }) =>
@@ -1128,8 +1129,8 @@ export const api = {
     policy: ConflictPolicy, output: Channel<TransferEvent>) =>
     invoke<boolean[]>("copy_into_archive", { id, archive: archive.id, segments: archive.segments, sources, policy, output }),
   diskSpace: (path: string) => invoke<DiskSpace>("disk_space", { path }),
-  connectSmb: (path: string, credentials: { username: string; password: string } | null, remember: boolean) =>
-    invoke<SmbConnection>("connect_smb", { path, credentials, remember }),
+  connectSmb: (path: string, credentials: { username: string; password: string } | null, remember: boolean, background?: BackgroundListing) =>
+    invoke<SmbConnection>("connect_smb", { path, credentials, remember }, undefined, background),
   fileAttributes: (directory: string, name: string) =>
     invoke<FileAttributes>("file_attributes", { directory, name }),
   executableShellScript: (directory: string, name: string) => invoke<boolean>("executable_shell_script", { directory, name }),
@@ -1178,8 +1179,8 @@ export const api = {
   connectFtp: (id: string, segments?: string[], remembered?: string[], signal?: AbortSignal) =>
     netBoxRequest(signal, (request) => invoke<ConnectedFileServer>("connect_ftp", { id, segments, remembered, request })),
   disconnectFtp: (id: number) => invoke<void>("disconnect_ftp", { id }),
-  listFtp: (id: number, segments: string[], signal?: AbortSignal) =>
-    netBoxRequest(signal, (request) => invoke<Listing>("list_ftp", { id, segments, request })),
+  listFtp: (id: number, segments: string[], signal?: AbortSignal, background?: BackgroundListing) =>
+    netBoxRequest(signal, (request) => invoke<Listing>("list_ftp", { id, segments, request }, undefined, background)),
   searchFtp: (id: number, request: { connection: number; segments: string[]; mask: string; showHidden: boolean },
     output: Channel<FtpSearchEvent>) => invoke<void>("search_ftp", { id, request, output }),
   cancelFtpSearch: (id: number) => invoke<void>("cancel_ftp_search", { id }),
@@ -1195,9 +1196,9 @@ export const api = {
     netBoxRequest(signal, (request) =>
       invoke<SshConnection>("connect_ssh", { id, approval: approvals?.[0], approvals, segments, remembered, request })),
   disconnectSsh: (id: number) => invoke<void>("disconnect_ssh", { id }),
-  listSsh: (id: number, segments: string[], sudoPassword?: string, reuseSudo?: boolean, signal?: AbortSignal) =>
+  listSsh: (id: number, segments: string[], sudoPassword?: string, reuseSudo?: boolean, signal?: AbortSignal, background?: BackgroundListing) =>
     netBoxRequest(signal, (request) =>
-      invoke<Listing & { elevated: boolean; segments?: string[] }>("list_ssh", { id, segments, sudoPassword, reuseSudo, request })),
+      invoke<Listing & { elevated: boolean; segments?: string[] }>("list_ssh", { id, segments, sudoPassword, reuseSudo, request }, undefined, background)),
   deleteSsh: (id: number, segments: string[], recursive: boolean, recycle: boolean, job: number, output: Channel<TransferEvent>) =>
     invoke<void>("delete_ssh", { id, request: { segments, recursive, recycle }, job, output }),
   renameFtp: (id: number, segments: string[], name: string) => invoke<void>("rename_ftp", { id, segments, name }),
@@ -1215,8 +1216,8 @@ export const api = {
     invoke<BytePage>("read_ssh_bytes", { id, segments, offset, sudoPassword }),
   saveSshText: (id: number, segments: string[], revision: string, text: string, sudoPassword?: string) =>
     invoke<TextDocument>("save_ssh_text", { id, segments, revision, text, sudoPassword }),
-  listServer: (id: number, segments: string[]) =>
-    invoke<Listing>("list_server", { id, segments }),
+  listServer: (id: number, segments: string[], background?: BackgroundListing) =>
+    invoke<Listing>("list_server", { id, segments }, undefined, background),
   readText: (directory: string, name: string, surface?: TextReadSurface) =>
     invoke<TextDocument>("read_text", { directory, name, surface }),
   openLocalTextPages: (directory: string, name: string, editing: boolean) =>
@@ -1230,7 +1231,8 @@ export const api = {
   openServerTextPages: (id: number, segments: string[]) =>
     invoke<TextPages | null>("open_server_text_pages", { id, segments }),
   readTextWindow: (id: number, start: number, count: number) => invoke<TextPage[]>("read_text_window", { id, start, count }),
-  openDiagnosticText: () => invoke<TextPages>("open_diagnostic_text"),
+  openDiagnosticText: (archive: number | null) => invoke<TextPages>("open_diagnostic_text", { archive }),
+  diagnosticArchives: () => invoke<number[]>("diagnostic_archives"),
   readDiagnosticEntries: (id: number, cursor: LogCursor | null) => invoke<DiagnosticPage>("read_diagnostic_entries", { id, cursor }),
   findTextInPages: (id: number, query: string, from: TextPoint) => invoke<TextMatch | null>("find_text_in_pages", { id, query, from }),
   editTextPage: (id: number, index: number, text: string) => invoke<boolean>("edit_text_page", { id, index, text }),
