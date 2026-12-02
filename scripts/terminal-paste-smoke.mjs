@@ -272,7 +272,9 @@ export async function testTerminalPaste() {
       await page.locator("#right-pane .location-popup").getByRole("button", { name: "NetBox", exact: true }).click();
       await right.getByRole("option", { name: /SSH fixture/ }).dblclick();
       await right.getByRole("option", { name: /^fixture\.txt/ }).waitFor();
-      await page.getByRole("button", { name: "Toggle terminal", exact: true }).click();
+      if (!await terminal.isVisible()) {
+        await page.getByRole("button", { name: "Toggle terminal", exact: true }).click();
+      }
       await terminal.getByRole("heading", { name: "SSH terminal", exact: true }).waitFor();
       await checkTerminalMenu(page, terminal, platform.startsWith("Macintosh"), {
         copyKey: platform.startsWith("Windows") ? "Control+Shift+F9" : undefined,
