@@ -364,7 +364,7 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, use
   const submenuSections = submenu === "folders" ? [{ label: t("Folders"), blocks: [{ key: "folders", rows: (userFolders ?? []).map(locationRow).map(sourceRow) }] }]
     : submenu === "extensions" ? extensionSections : remote;
 
-  const topHeight = (countRows(top) + top.length + 1) * metrics.row + 9 * (top.length - 1);
+  const topHeight = sourceHeight(top, metrics.row);
   const opensAbove = topHeight + 10 > metrics.below && metrics.above > metrics.below;
   const rootPage = sourcePage(top, page, opensAbove ? metrics.above : metrics.below, metrics.row);
   const childSections = narrow ? [{ label: t("Back"), blocks: [{ key: "back", rows: [{
@@ -493,25 +493,28 @@ function countRows(sections: SourceSection[]) {
   return sections.reduce((count, { blocks }) => count + blocks.reduce((total, { rows }) => total + rows.length, 0), 0);
 }
 
+function sourceHeight(sections: SourceSection[], rowHeight: number) {
+  const headings = sections.filter(({ heading }) => heading).length;
+  return (countRows(sections) + headings + 1) * rowHeight + 9 * Math.max(0, sections.length - 1);
+}
+
 function sourcePage(sections: SourceSection[], page: number, height: number, rowHeight: number) {
   const rows = countRows(sections);
   const starts = [0];
-  if (sections.every(({ heading }) => heading)) {
-    const contentHeight = (rows + sections.length + 1) * rowHeight + 9 * (sections.length - 1);
-    if (contentHeight > height - 10) {
-      // Reserve the column header and pager. Start each continued section with
-      // its heading and at least one selectable row.
+  if (sections.some(({ heading }) => heading)) {
+    if (sourceHeight(sections, rowHeight) > height - 10) {
+      // Reserve the column header and pager, then count each section's actual heading.
       const available = Math.max(2 * rowHeight, height - 10 - 2 * rowHeight);
       let used = 0;
       let index = 0;
       for (const section of sections) {
         const length = countRows([section]);
         for (let row = 0; row < length; row++, index++) {
-          let cost = rowHeight + (row === 0 ? rowHeight + (used ? 9 : 0) : 0);
+          let cost = rowHeight + (row === 0 ? (section.heading ? rowHeight : 0) + (used ? 9 : 0) : 0);
           if (used && used + cost > available) {
             starts.push(index);
             used = 0;
-            cost = 2 * rowHeight;
+            cost = (section.heading || row > 0 ? 2 : 1) * rowHeight;
           }
           used += cost;
         }
