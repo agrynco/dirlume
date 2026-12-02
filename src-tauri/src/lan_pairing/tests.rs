@@ -189,6 +189,19 @@ async fn discovers_pairs_and_restores_both_ends_without_reusing_an_approval() {
     check_drives(&a, &b).await;
     check_drives(&b, &a).await;
 
+    b.network(None).await.unwrap();
+    let restore = async {
+        tokio::time::sleep(Duration::from_millis(350)).await;
+        b.network(ip).await.unwrap();
+    };
+    let (reconnected, ()) = tokio::join!(
+        crate::desktop::reconnect_lan_drives(|| a.invitation(&bid)),
+        restore
+    );
+    assert!(!reconnected.unwrap().is_empty());
+    assert_eq!(a.status().await.unwrap().paired[0].id, bid);
+    assert!(!b.status().await.unwrap().writable);
+
     a.network(None).await.unwrap();
     drop(a);
     a = computer(&a_path, &a_key);

@@ -673,6 +673,10 @@ impl Pairing {
         self.discovery_requested.load(Ordering::Acquire) || !inner.database.peers.is_empty()
     }
 
+    pub(crate) fn refresh_discovery(&self) {
+        self.discovery_changed.notify_one();
+    }
+
     async fn network(&self, ip: Option<Ipv4Addr>) -> Result<()> {
         let state = self.state().await?;
         let mut network = self.network.lock().await;
@@ -845,7 +849,7 @@ pub(crate) async fn start_lan_pairing_discovery(
         .pairing
         .discovery_requested
         .store(true, Ordering::Release);
-    sharing.pairing.discovery_changed.notify_one();
+    sharing.pairing.refresh_discovery();
     Ok(())
 }
 
