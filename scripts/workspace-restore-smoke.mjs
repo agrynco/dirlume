@@ -13,7 +13,13 @@ try {
       const path = new URL(route.request().url()).pathname;
       return route.fulfill({ path: resolve("dist", path === "/" ? "index.html" : "." + path) });
     });
-    await page.addInitScript((prefix) => {
+    await page.addInitScript(({ prefix, workspaceKey }) => {
+      const nextWorkspace = sessionStorage.getItem("next-workspace-fixture");
+      if (nextWorkspace !== null) {
+        sessionStorage.removeItem("next-workspace-fixture");
+        localStorage.setItem(workspaceKey, nextWorkspace);
+        localStorage.setItem("dirlume.preferences.v1", JSON.stringify({ paneViews: { left: "tree", right: "list" } }));
+      }
       const entry = (name) => ({ name, directory: false, link: false, hidden: false, size: 10, modified: null });
       const listing = { entries: [entry("note.md"), entry("second.txt")], omitted: 0 };
       window.workspaceFixture = { shells: [], writes: [], peerRequests: [], sshRequests: [] };
@@ -58,13 +64,13 @@ try {
           }
         },
       };
-    }, prefix);
+    }, { prefix, workspaceKey });
     await page.goto("http://dirlume.test/");
     const left = page.locator("#left-files");
     const right = page.locator("#right-files");
     const item = (list, name) => list.getByRole("option", { name: new RegExp("^" + name) });
     const button = (scope, name) => scope.getByRole("button", { name, exact: true });
-    const setSession = (options) => page.evaluate(({ key, prefix, options }) => {
+    const setSession = (options) => page.evaluate(({ prefix, options }) => {
       const location = (path) => ({ kind: "local", path: prefix + path, parent: null });
       const pane = (path, selected) => ({ place: location(path), history: [location(path)], position: 0, selected, marked: ["second.txt"], filter: "" });
       const value = { panels: { left: pane("/left", "note.md"), right: pane(options.missing ? "/missing" : "/right", "second.txt") },
@@ -80,9 +86,8 @@ try {
         value.documentLayout = { locations: { 1: 0, 2: 1 }, selected: { 0: 1, 1: 2 }, edge: "bottom", size: 60, maximized: null, detached: [] };
       }
       sessionStorage.setItem("peer-offline", options.offline ? "yes" : "no");
-      localStorage.setItem("dirlume.preferences.v1", JSON.stringify({ paneViews: { left: "tree", right: "list" } }));
-      localStorage.setItem(key, JSON.stringify(value));
-    }, { key: workspaceKey, prefix, options });
+      sessionStorage.setItem("next-workspace-fixture", JSON.stringify(value));
+    }, { prefix, options });
     const path = (side, suffix) => page.waitForFunction(({ side, path }) => document.getElementById(side + "-path")?.dataset.path === path,
       { side, path: prefix + suffix });
     const terminal = button(page, "Toggle terminal");
