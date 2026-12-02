@@ -80,7 +80,10 @@ export async function testDocumentHeaders(browser, platform) {
       window.__TAURI_INTERNALS__ = {
         transformCallback: () => 1,
         invoke: async (command) => {
-          if (command === "locations") return [{ label: "Home", path }];
+          if (command === "locations") return [
+            { label: "Home", path }, { label: "Documents", path: path + (/Windows/.test(navigator.userAgent) ? "\\Documents" : "/Documents") },
+            { label: "D:", path: /Windows/.test(navigator.userAgent) ? "D:\\" : "/media/fixture" },
+          ];
           if (command === "list_directory") return { path, parent: null, entries, omitted: 0 };
           if (command === "file_icons") return [];
           if (command === "read_text") return { text: "# Header contrast", encoding: "utf8" };
@@ -297,6 +300,68 @@ export async function testDocumentHeaders(browser, platform) {
       await button(options, "Reset main toolbar icon color").click();
       await button(options, "Done").click();
       assert.equal(await color(glyph), inherited);
+    }
+
+    const hoverColor = "Drive and place button hover color";
+    const border = (element) => element.evaluate((node) => getComputedStyle(node).borderTopColor);
+    const locations = (side, name) => button(page.locator(`#${side}-pane .drive-bar`), name);
+    for (const [base, layout, value, expected] of [
+      ["dark", "twin", "#baff35", "rgb(186, 255, 53)"], ["light", "classic", "#315b2a", "rgb(49, 91, 42)"],
+      ["midnight", "twin", "#baff35", "rgb(186, 255, 53)"], ["sunrise", "classic", "#315b2a", "rgb(49, 91, 42)"],
+    ]) {
+      await openOptions();
+      await button(options, "Appearance").click();
+      await scheme.selectOption(`custom:toolbar-${base}`);
+      await button(options, "Main File Panels").click();
+      await options.getByRole("combobox", { name: "Panel layout", exact: true }).selectOption(layout);
+      await button(options, "Done").click();
+      const headingColor = await background(page.locator("#left-pane .pane-heading"));
+      const current = locations("left", "Home");
+      const activeColor = await background(current);
+      const activeBorder = await border(current);
+      await openOptions();
+      await pickerButton(page).click();
+      await overlay(page).waitFor();
+      await locations("left", "Documents").click();
+      await heading(page, "Drive or place button").waitFor();
+      await hex(page, hoverColor).fill(value);
+      assert.equal(await border(options.locator(".preview-drive-hover")), expected);
+      await button(options, "Done").click();
+      for (const side of ["left", "right"]) {
+        for (const name of ["Documents", "D:"]) {
+          const item = locations(side, name);
+          await page.mouse.move(0, 0);
+          const normal = await background(item);
+          await item.hover();
+          assert.equal(await border(item), expected);
+          assert.notEqual(await background(item), normal);
+        }
+      }
+      await page.mouse.move(0, 0);
+      assert.equal(await current.getAttribute("aria-pressed"), "true");
+      assert.equal(await background(current), activeColor);
+      assert.equal(await border(current), activeBorder);
+      assert.equal(await background(page.locator("#left-pane .pane-heading")), headingColor);
+      await current.focus();
+      await page.keyboard.press("Tab");
+      const documents = locations("left", "Documents");
+      assert.equal(await documents.evaluate((node) => node.matches(":focus-visible") && getComputedStyle(node).outlineStyle !== "none"), true);
+      const drive = locations("left", "D:");
+      await drive.evaluate((node) => { node.disabled = true; });
+      await drive.hover();
+      assert.notEqual(await border(drive), expected);
+      await drive.evaluate((node) => { node.disabled = false; });
+      await page.reload();
+      await documents.hover();
+      assert.equal(await border(documents), expected);
+      await openOptions();
+      await pickerButton(page).click();
+      await overlay(page).waitFor();
+      await documents.click();
+      await button(options, "Reset drive and place button hover color").click();
+      await button(options, "Done").click();
+      await documents.hover();
+      assert.notEqual(await border(documents), expected);
     }
   } finally {
     await page.close();

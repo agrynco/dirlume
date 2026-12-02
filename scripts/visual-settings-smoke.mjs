@@ -44,13 +44,15 @@ export async function testVisualSettings({ page, startDesktop, exitDesktop }) {
   const ids = ["colorScheme", "systemLightScheme", "systemDarkScheme", "keepCurrentFonts", "mainMenuAlignment", "showMainMenu", "showTitlebarScheme",
     "showStatusBar", "hideActionButtonIcons", "layout", "actionButtonWidth", "hidden", "selectedPanelModes", "sortSettings.groups", "panelModes.full",
     "gitStatusColors.enabled", "gitStatusColors.colors.M", "viewerContentWidth", "viewerMarkdownContentWidth", "textTabWidth", "showTextWhitespace",
-    "mermaidScale", "viewFontSizes.hex", prefix + "fonts.ui.family", prefix + "fileTypes", prefix + "colors.main-toolbar-icon",
+    "mermaidScale", "viewFontSizes.hex", prefix + "fonts.ui.family", prefix + "fileTypes", prefix + "colors.main-toolbar-icon", prefix + "colors.drive-place-hover",
     ...barKeys.map((key) => prefix + "colors." + key)];
   for (const id of ids) assert.ok(byId.get(id)?.schema && byId.get(id).path[0] === "Options", id);
 
   for (const label of ["Main title bar background", "Main toolbar icon color", "Command line strip background", "File actions bar background"]) {
     assert.ok((await data("search_settings", { query: label })).matches.some((match) => match.path.join("/") === "Options/Appearance/Window"));
   }
+  assert.ok((await data("search_settings", { query: "Drive and place button hover color" })).matches
+    .some((match) => match.path.join("/") === "Options/Appearance/Panels"));
   await set({ colorScheme: `custom:${scheme.id}`, layout: "standard", showStatusBar: true });
   await page.waitForFunction(() => document.documentElement.dataset.theme === "dark" && document.querySelector(".app").dataset.layout === "standard");
   const originalBars = await colors(bars);
@@ -76,7 +78,8 @@ export async function testVisualSettings({ page, startDesktop, exitDesktop }) {
   const fonts = prefix + "fonts.ui.size";
   const textGroup = byId.get(prefix + "fileTypes").schema.default.find((group) => group.id === "file-text");
   const changes = { layout: "twin", hideActionButtonIcons: true, showStatusBar: false,
-    systemDarkScheme: `custom:${scheme.id}`, [prefix + "colors.titlebar-bg"]: null, [prefix + "colors.main-toolbar-icon"]: "#baff35", [fonts]: 17,
+    systemDarkScheme: `custom:${scheme.id}`, [prefix + "colors.titlebar-bg"]: null,
+    [prefix + "colors.main-toolbar-icon"]: "#baff35", [prefix + "colors.drive-place-hover"]: "#c2f95b", [fonts]: 17,
     [prefix + "fileTypes"]: [{ ...textGroup, color: "#aabbcc" }], "gitStatusColors.enabled": true,
     "gitStatusColors.colors.M": "#c0a040", viewerContentWidth: 900, showTextWhitespace: true };
   await set(changes);

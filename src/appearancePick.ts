@@ -12,6 +12,7 @@ const targets = {
   command: "Command line",
   commandStrip: "Command line strip", fileActions: "File actions",
   mainToolbarIcon: "Main toolbar icon",
+  drivePlaceButton: "Drive or place button",
   documentSearchToolbar: "Document search toolbar", editorShortcuts: "Editor shortcuts",
 } as const;
 
@@ -155,6 +156,9 @@ export function resolvePick(element: Element): Target | null {
     match(".command-bar .command-entry", surfacePick("command", "command")) ??
     match(".command-bar", { target: "commandStrip", colors: ["command-strip-bg", "ink", "muted", "line"], font: "ui" }) ??
     match(".main-menu, [role=menu]", { target: "menu", colors: ["surface", "raised", "ink", "muted", "line", "accent"], font: "ui" }) ??
+    match(".pane .drive-bar > button", {
+      target: "drivePlaceButton", colors: ["drive-place-hover", "panel-header", "panel-ink", "accent"], font: "panel",
+    }) ??
     match(".pane-heading, .pane-footer, .file-columns, .pane-tools, .pane address, .pane-drive-bar, .pane-status", {
       target: "panelHeader", colors: ["panel-header", "panel-ink", "panel-muted", "line", "accent"], font: "panel",
     }) ??

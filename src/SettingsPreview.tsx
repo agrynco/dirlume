@@ -13,6 +13,12 @@ type PreviewPage = AppearanceSection | FeaturePage | "viewFonts" | "general" | "
 
 const toolbarIconStyle = { color: "var(--main-toolbar-icon, var(--muted))" };
 
+function DriveHoverSample() {
+  return <div className="preview-toolbar" style={{ background: "var(--panel-header)", color: "var(--panel-ink)" }}>
+    <span className="preview-picked-element preview-drive-hover"><Folder aria-hidden="true" />{t("Documents")}</span>
+  </div>;
+}
+
 function DialogFontSamples({ showRows = false }: { showRows?: boolean }) {
   return <div className="preview-dialogs">
     <div className="preview-dialog">
@@ -94,6 +100,7 @@ function SurfacePreview({ surface, preferences }: { surface: Surface; preference
 }
 
 function PickPreview({ pick, preferences }: { pick: AppearancePick; preferences: Preferences }) {
+  if (pick.target === "drivePlaceButton") return <DriveHoverSample />;
   const background = ["panel-current-marked-bg", "danger-action", "accent-fill", "panel-selection", "panel-inactive-selection", "viewer-bg", "text-bg", "dialog-input",
     "document-header", "document-search-bg", "editor-shortcuts-bg", "dialog-header", "dialog-bg", "mermaid-node-bg", "panel-header", "panel-bg", "titlebar-bg", "command-strip-bg", "file-actions-bg", "raised", "surface", "canvas"]
     .find((color) => pick.colors.some((item) => item === color));
@@ -170,6 +177,7 @@ export function SettingsPreview({ page, preferences, pick }: { page: PreviewPage
                 <FolderTree />{t("Project")}<span className="preview-toolbar-action">{t("Connect")}</span>
                 {page === "window" && <Settings2 style={toolbarIconStyle} aria-hidden="true" />}
               </div>
+              {page === "panels" && <DriveHoverSample />}
               <div className={page === "fonts" ? "preview-fonts" : undefined}>
                 <Samples hidden={preferences.hidden} groups={groups} all={false} showMarkedCursor={page === "panels" || page === "filePanels"} />
                 {page === "fonts" && <CodeSample />}

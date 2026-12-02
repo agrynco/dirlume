@@ -9,7 +9,7 @@ const evening = {
   colors: {
     canvas: "#121824", "terminal-cursor": "#abcdef", "editor-syntax-keyword": "#ffee22",
     "viewer-outside-bg": "#670456", "document-search-bg": "#18202a", "editor-shortcuts-bg": "#ffefad",
-    "main-toolbar-icon": "#baff35",
+    "main-toolbar-icon": "#baff35", "drive-place-hover": "#c2f95b",
   },
   fonts: { panel: { family: "Fixture Sans", size: 17 }, markdown: { family: "An unavailable font", size: 22 } },
   fileTypes: [{ id: "vector", name: "Vector images", extensions: ["svg"], color: "#853579", family: "Fixture Sans" }],
