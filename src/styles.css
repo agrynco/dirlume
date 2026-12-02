@@ -2788,6 +2788,14 @@ button.color-swatch {
 }
 .diff-sign { text-align: center; user-select: none; }
 .diff-text { padding-inline: 0.55em; white-space: pre-wrap; overflow-wrap: anywhere; }
+.comparison[data-wrap="false"] { overflow-x: hidden; }
+.comparison[data-wrap="false"] .diff-text { overflow: hidden; white-space: pre; }
+.comparison[data-wrap="false"] .diff-line-content {
+  display: inline-block; transform: translateX(calc(-1 * var(--diff-scroll-x, 0px)));
+}
+.comparison-horizontal { flex: none; overflow: auto hidden; block-size: 15px; border-block-start: 1px solid var(--line); }
+.comparison-horizontal[hidden] { display: none; }
+.comparison-horizontal > div { block-size: 1px; }
 .diff-row :is(.added, .removed), .diff-unified:is(.added, .removed) { background: var(--diff-tone); }
 .diff-row .removed, .diff-unified.removed, .diff-connector .removed { --diff-tone: var(--compare-removed); }
 .diff-row .added, .diff-unified.added, .diff-connector .added { --diff-tone: var(--compare-added); }

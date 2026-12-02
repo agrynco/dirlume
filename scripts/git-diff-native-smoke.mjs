@@ -50,7 +50,7 @@ export async function testNativeGitDiffWindow(main, root, processId, navigate) {
   git("commit", "-qm", "Fixture");
   await write("Staged line");
   git("add", "--", path);
-  await write("Working line");
+  await write("Working line " + "long change ".repeat(60) + "End of working line");
   await writeFile(join(repository, folder, "other.txt"), "Another file\n");
 
   const windowAction = async (action, windowTitle = title) => execFileSync("powershell.exe",
@@ -91,6 +91,16 @@ export async function testNativeGitDiffWindow(main, root, processId, navigate) {
   await diffText.locator(".diff-text .syntax-keyword").first().waitFor();
   await diffText.locator(".diff-text mark .syntax-string").first().waitFor();
   await diffText.locator(".diff-text .syntax-number").first().waitFor();
+  await button(tool, "Options").click();
+  const wrap = tool.getByRole("checkbox", { name: "Wrap long lines", exact: true });
+  const horizontal = tool.getByRole("region", { name: "Scroll comparison horizontally", exact: true });
+  await wrap.uncheck();
+  await horizontal.waitFor();
+  await horizontal.evaluate((track) => { track.scrollLeft = track.scrollWidth; });
+  await tool.waitForFunction(() => parseFloat(document.querySelector(".comparison").style.getPropertyValue("--diff-scroll-x")) > 0);
+  await wrap.check();
+  await horizontal.waitFor({ state: "hidden" });
+  await button(tool, "Options").press("Escape");
   const details = button(tool, "Details");
   await details.press("Enter");
   const paths = tool.getByRole("group", { name: "Details", exact: true });

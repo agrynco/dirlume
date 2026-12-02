@@ -26,7 +26,7 @@ import { isLightTheme, type BaseTheme, type Palette } from "./appearance";
 import { viewFontStyle, type ViewFontSizes } from "./viewFonts";
 import { normalized, preferredLineEnding, restoreLineEndings } from "./textFormat";
 import type { CompareRequest, DiffResult } from "./compare.worker";
-import { DiffRows } from "./DiffRows";
+import { DiffHorizontalScroll, DiffRows } from "./DiffRows";
 import { SplitDivider } from "./SplitDivider";
 import { PathField } from "./PathField";
 import { ViewerEncoding } from "./ViewerEncoding";
@@ -1015,6 +1015,7 @@ type CompareLayout = "unified" | "side-by-side";
 const compareLayoutKey = "dirlume.compare-layout";
 const compareConnectorsKey = "dirlume.compare-connectors";
 const compareCollapseKey = "dirlume.compare-collapse";
+const compareWrapKey = "dirlume.compare-wrap";
 const compareSides = ["left", "right"] as const;
 type CompareSide = typeof compareSides[number];
 
@@ -1083,6 +1084,7 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
   const [initialEditor, setInitialEditor] = useState<CompareSide>("left");
   const [connectors, setConnectors] = useState(() => compareOption(compareConnectorsKey, "true") === "true");
   const [collapse, setCollapse] = useState(() => compareOption(compareCollapseKey, "false") === "true");
+  const [wrap, setWrap] = useState(() => compareOption(compareWrapKey, "true") === "true");
   const [expanded, setExpanded] = useState<number[]>([]);
   const [editing, setEditing] = useState(false);
   const [confirm, setConfirm] = useState(false);
@@ -1094,6 +1096,7 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
   const [current, setCurrent] = useState(0);
   const [comparison, setComparison] = useState<{ documents: { left: string; right: string }; whitespace: boolean; result: DiffResult } | null>(null);
   const output = useRef<HTMLDivElement>(null);
+  const horizontalScroll = useRef<HTMLDivElement>(null);
   const result = comparison?.documents === documents && comparison.whitespace === whitespace ? comparison.result : null;
   const computed = result && "blocks" in result ? result : null;
   const groups = computed?.groups ?? 0;
@@ -1103,6 +1106,7 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
   const displayedBlocks = useMemo(() => swapped ? computed?.blocks.map((block) => ({
     ...block, rows: block.rows.map(({ left, right }) => ({ left: right, right: left })),
   })) : computed?.blocks, [computed, swapped]);
+  const scrollRevision = useMemo(() => [displayedBlocks, collapse, expanded], [displayedBlocks, collapse, expanded]);
   const hasChanges = dirty.length > 0;
   const reportDirty = useRef(onDirtyChange);
   reportDirty.current = onDirtyChange;
@@ -1305,6 +1309,10 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
           <label className="field-checkbox"><input type="checkbox" checked={whitespace} onChange={(event) => {
             setWhitespace(event.target.checked); setCurrent(0);
           }} /><span>{t("Show whitespace changes")}</span></label>
+          <label className="field-checkbox"><input type="checkbox" checked={wrap} onChange={(event) => {
+            setWrap(event.target.checked);
+            saveCompareOption(compareWrapKey, String(event.target.checked));
+          }} /><span>{t("Wrap long lines")}</span></label>
           <label className="field-checkbox"><input type="checkbox" checked={collapse} onChange={(event) => {
             setCollapse(event.target.checked); setExpanded([]); saveCompareOption(compareCollapseKey, String(event.target.checked));
           }} /><span>{t("Collapse unchanged sections")}</span></label>
@@ -1327,8 +1335,13 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
           </Suspense>
         </section>)}
       </div>}
-      {computed && !editing && (
-        <div className="comparison" data-layout={layout} style={columns} ref={output} tabIndex={0} aria-label={t("File differences")}>
+      {computed && !editing && <>
+        <div className="comparison" data-layout={layout} data-wrap={wrap} style={columns} ref={output} tabIndex={0}
+          aria-label={t("File differences")} onWheel={(event) => {
+            if (!wrap && !event.ctrlKey && !event.metaKey && horizontalScroll.current) {
+              horizontalScroll.current.scrollLeft += event.deltaX || (event.shiftKey ? event.deltaY : 0);
+            }
+          }}>
           <div className={`comparison-head${split ? " comparison-head-split" : ""}`}>
             {readOnly ? readOnly[leftFile].heading : <span data-tooltip={files?.[leftFile].name}>{files?.[leftFile].name}</span>}
             {split ? <SplitDivider label={t("Comparison divider")} className="comparison-divider" value={ratio} onResize={setRatio} />
@@ -1343,7 +1356,9 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
             </Button>
             : <DiffRows key={`${index}:${swapped}`} block={block} current={current} split={split} connectors={connectors} ratio={ratio} />)}
         </div>
-      )}
+        {!wrap && <DiffHorizontalScroll output={output} scroll={horizontalScroll} label={t("Scroll comparison horizontally")}
+          revision={scrollRevision} layout={layout} />}
+      </>}
   </>;
   if (readOnly) return <div className="file-comparison-embedded" data-font-zoom="compare" data-help-topic="compare"
     onKeyDown={handleNavigation} onKeyDownCapture={handleSwap}>
