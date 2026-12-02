@@ -65,8 +65,14 @@ async function verifyRepositoryReview(page, leftFiles, rightFiles) {
   const fileMenu = page.getByRole("menu", { name: "File actions", exact: true });
   const gitMenu = fileMenu.getByRole("menu", { name: "Git", exact: true });
   const viewport = page.viewportSize();
+  // The menu closes on resize. Let the browser deliver the event before opening it.
+  await page.evaluate(() => {
+    window.gitMenuViewportChanged = false;
+    window.addEventListener("resize", () => { window.gitMenuViewportChanged = true; }, { once: true });
+  });
   await page.setViewportSize({ width: 540, height: 710 });
   await page.evaluate(() => document.documentElement.style.setProperty("--font-zoom-ui", "24px"));
+  await page.waitForFunction(() => window.gitMenuViewportChanged && document.activeElement?.id === "right-files");
   await nested.evaluate((row) => row.dispatchEvent(new MouseEvent("contextmenu", {
     bubbles: true, cancelable: true, clientX: innerWidth - 4, clientY: innerHeight - 4,
   })));
