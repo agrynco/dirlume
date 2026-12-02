@@ -73,6 +73,7 @@ fn allow_document_windows<R: tauri::Runtime>(
             tauri::WebviewUrl::External("about:blank".parse().expect("valid blank URL")),
         )
         .window_features(features)
+        .decorations(!cfg!(any(target_os = "windows", target_os = "linux")))
         .min_inner_size(420.0, 300.0)
         .title("Dirlume")
         .on_document_title_changed(|window, title| {
@@ -155,6 +156,41 @@ async fn open_tool_window(
     diagram: Option<DiagramWindowData>,
     git_diff: Option<serde_json::Value>,
 ) -> Result<()> {
+    launch_tool_window(
+        main,
+        title,
+        size,
+        comparison,
+        initial_page,
+        diagram,
+        git_diff,
+        None,
+    )
+    .await
+}
+
+pub(crate) async fn open_extension_window(
+    main: WebviewWindow,
+    title: String,
+    data: serde_json::Value,
+) -> Result<()> {
+    launch_tool_window(main, title, None, None, None, None, None, Some(data)).await
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each document tool provides one independent window payload"
+)]
+async fn launch_tool_window(
+    main: WebviewWindow,
+    title: String,
+    size: Option<ToolWindowSize>,
+    comparison: Option<serde_json::Value>,
+    initial_page: Option<String>,
+    diagram: Option<DiagramWindowData>,
+    git_diff: Option<serde_json::Value>,
+    extension_view: Option<serde_json::Value>,
+) -> Result<()> {
     let git_inspection = git_diff.as_ref().is_some_and(|data| {
         matches!(
             data.get("kind").and_then(serde_json::Value::as_str),
@@ -189,6 +225,10 @@ async fn open_tool_window(
             };
             format!("{prefix}-{}", NEXT_WINDOW.fetch_add(1, Ordering::Relaxed))
         }
+        _ if extension_view.is_some() => format!(
+            "extension-view-{}",
+            NEXT_WINDOW.fetch_add(1, Ordering::Relaxed)
+        ),
         _ => "options".to_owned(),
     };
     if let Some(window) = app.get_webview_window(&label) {
@@ -240,9 +280,7 @@ async fn open_tool_window(
         .unwrap_or(670.0)
         .clamp(380.0, max_height);
     config.center = true;
-    let custom_options_titlebar =
-        config.label == "options" && cfg!(any(target_os = "windows", target_os = "linux"));
-    config.decorations = !custom_options_titlebar;
+    config.decorations = !cfg!(any(target_os = "windows", target_os = "linux"));
     config.resizable = true;
     config.maximizable = true;
     config.minimizable = true;
@@ -251,7 +289,7 @@ async fn open_tool_window(
         config.visible = false;
     }
     let mut builder = WebviewWindowBuilder::from_config(app, &config).map_err(message)?;
-    let wait_for_close = comparison.is_some() || diagram.is_some();
+    let wait_for_close = comparison.is_some() || diagram.is_some() || extension_view.is_some();
     if let Some(comparison) = comparison {
         builder = builder
             .parent(&main)
@@ -262,6 +300,8 @@ async fn open_tool_window(
         builder = builder.initialization_script(format!("window.__dirlumeDiagram = {diagram};"));
     } else if let Some(git_diff) = git_diff {
         builder = builder.initialization_script(format!("window.__dirlumeGitDiff = {git_diff};"));
+    } else if let Some(view) = extension_view {
+        builder = builder.initialization_script(format!("window.__dirlumeExtensionView = {view};"));
     } else if let Some(page) = initial_page {
         let page = serde_json::to_string(&page).map_err(message)?;
         builder = builder.initialization_script(format!("window.__dirlumeOptionsPage = {page};"));
@@ -2387,6 +2427,123 @@ pub(crate) fn verify_ssh_moves(remote: &mut ssh::Session, local_root: &Path, rem
     ));
     assert_eq!(fs::read(&source).unwrap(), b"new local contents");
     assert_eq!(fs::read(&target).unwrap(), b"another file");
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExtensionTransfer {
+    session: u32,
+    reference: String,
+    destination: String,
+    multiple: bool,
+    policy: local_transfer::Policy,
+    ask_read_only: bool,
+    copy_options: local::CopyOptions,
+}
+
+#[tauri::command]
+async fn copy_extension_file(
+    id: u32,
+    request: ExtensionTransfer,
+    output: Channel<TransferEvent>,
+    transfers: State<'_, TransferSessions>,
+    extensions: State<'_, crate::extensions::ExtensionHost>,
+) -> Result<TransferOutcome> {
+    use crate::extensions::{Capability, NodeKind};
+
+    let transfer = transfers.get(id)?;
+    let source = extensions.session(request.session).map_err(message)?;
+    let node = source.stat(&request.reference).await.map_err(message)?;
+    if node.kind != NodeKind::File || !node.capabilities.contains(&Capability::Read) {
+        return Err("Choose a readable file from the extension source.".into());
+    }
+    let preserve_timestamps = request.copy_options.preserve_timestamps;
+
+    let planned = blocking({
+        let transfer = transfer.clone();
+        let output = output.clone();
+        let node = node.clone();
+        move || {
+            transfer.ensure_running().map_err(message)?;
+            let target = transfer_target(
+                &request.destination,
+                &node.name,
+                None,
+                request.multiple,
+                true,
+            )
+            .map_err(message)?;
+            let parent = target
+                .parent()
+                .ok_or("Choose a local destination folder.")?
+                .canonicalize()
+                .map_err(message)?;
+            let target = parent.join(target.file_name().ok_or("Enter a destination name.")?);
+            let modified = node.modified.and_then(|timestamp| {
+                let duration = std::time::Duration::from_secs(timestamp.unsigned_abs());
+                if timestamp >= 0 {
+                    std::time::UNIX_EPOCH.checked_add(duration)
+                } else {
+                    std::time::UNIX_EPOCH.checked_sub(duration)
+                }
+            });
+            let incoming =
+                local_transfer::Incoming::remote_metadata(node.size, modified, false, true);
+            let options = local_transfer::Options {
+                moving: false,
+                policy: request.policy,
+                ask_read_only: request.ask_read_only,
+                copy: request.copy_options,
+            };
+            let Some(plan) =
+                local_transfer::plan_target(&target, incoming, None, &options, &mut |conflict| {
+                    transfer.ask(conflict, &output)
+                })
+                .map_err(message)?
+            else {
+                return Ok(None);
+            };
+            let workspace = local::staging_directory(&parent).map_err(message)?;
+            let staged = workspace
+                .path()
+                .join(local::name_component(&node.name).map_err(message)?);
+            let file = fs::File::create_new(&staged).map_err(message)?;
+            Ok(Some((plan, workspace, staged, file, modified)))
+        }
+    })
+    .await?;
+    let Some((plan, workspace, staged, file, modified)) = planned else {
+        return Ok(TransferOutcome::Skipped);
+    };
+    let mut file = tokio::fs::File::from_std(file);
+    let copied = source
+        .copy_to(
+            &node,
+            &mut file,
+            u64::MAX,
+            &transfer.cancelled,
+            |bytes, total| report_transfer_progress(&output, &plan.path, bytes, total),
+        )
+        .await;
+    let file = file.into_std().await;
+    copied.map_err(message)?;
+    blocking(move || {
+        let _workspace = workspace;
+        if let Some(modified) = modified.filter(|_| preserve_timestamps) {
+            file.set_modified(modified).map_err(message)?;
+        }
+        file.sync_all().map_err(message)?;
+        drop(file);
+        transfer.ensure_running().map_err(message)?;
+        if let Some(revision) = plan.replace {
+            revision.verify(&plan.path).map_err(message)?;
+            local::replace_file(&staged, &plan.path).map_err(message)?;
+        } else {
+            local::move_item(&staged, plan.path).map_err(message)?;
+        }
+        Ok(TransferOutcome::Completed)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -5009,6 +5166,7 @@ pub fn run() {
         .manage(crate::space_analyzer::Scans::default())
         .manage(Arc::new(crate::completion::CompletionQueue::default()))
         .manage(crate::processes::ProcessMonitor::default())
+        .manage(crate::extensions::ExtensionHost::default())
         .manage(crate::mcp::McpService::default())
         .manage(crate::image_edit::ImageEdits::default())
         .manage(crate::text_pages::Documents::default())
@@ -5037,6 +5195,7 @@ pub fn run() {
         crate::windows_environment::attach(app.handle());
         crate::desktop_share::restore_group_on_start(app.handle());
         crate::lan_pairing::start_discovery(app.handle());
+        crate::extensions::start(app.handle());
         Ok(())
     });
     #[cfg(feature = "ui-automation")]
@@ -5049,6 +5208,20 @@ pub fn run() {
         read_settings_archive,
         write_settings_archive,
         open_tool_window,
+        crate::extensions::list_extensions,
+        crate::extensions::read_extension_help,
+        crate::extensions::open_extension_source,
+        crate::extensions::open_extension_viewer,
+        crate::extensions::extension_connection_setup,
+        crate::extensions::add_extension_connection,
+        crate::extensions::list_extension_folder,
+        crate::extensions::stat_extension_node,
+        crate::extensions::retain_extension_sessions,
+        crate::extensions::read_extension_text,
+        crate::extensions::read_extension_preview_bytes,
+        crate::extensions::read_extension_byte_page,
+        crate::extensions::write_extension_text,
+        copy_extension_file,
         dismiss_document_window,
         document_drop_position,
         crate::netbox_connection::begin_netbox_request,
@@ -5322,8 +5495,15 @@ pub fn run() {
             diagnostics::remember_command(&invoke.message);
             dispatch(invoke)
         })
-        .run(context)
-        .expect("cannot start Dirlume");
+        .build(context)
+        .expect("cannot start Dirlume")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                tauri::async_runtime::block_on(
+                    app.state::<crate::extensions::ExtensionHost>().shutdown(),
+                );
+            }
+        });
 }
 
 #[cfg(test)]

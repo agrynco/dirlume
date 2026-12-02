@@ -66,12 +66,10 @@ export async function testDocumentReturn(page, root) {
   await show("right", "target.md");
   await switchMode(target, "Open in Editor");
   await switchMode(editor, "Open in Viewer");
+  assert.equal(await tabs.getByRole("button", { name: "Edit target.md", exact: true }).count(), 1);
   const menu = target.getByRole("menubar", { name: "Document menu", exact: true });
   await menu.getByRole("menuitem", { name: "File", exact: true }).click();
   await menu.getByRole("menuitem", { name: "Close", exact: true }).click();
-  await verifyFiles("right", "target.md");
-  await selectTab("Edit target.md");
-  await close(editor);
   await verifyFiles("right", "target.md");
 
   await show("left", "origin.md");

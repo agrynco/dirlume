@@ -69,17 +69,21 @@ export async function testDocumentHeaders(browser, platform) {
       const entries = ["doc.md", "photo.png"].map((name) =>
         ({ name, directory: false, hidden: false, link: false, size: 20, modified: null }));
       const bytes = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR2kAAAAASUVORK5CYII="), (char) => char.charCodeAt(0));
-      localStorage.setItem("dirlume.preferences.v1", JSON.stringify({
+      if (!localStorage.getItem("dirlume.preferences.v1")) localStorage.setItem("dirlume.preferences.v1", JSON.stringify({
         theme: "classic-blue",
         schemes: [
           { id: "legacy", name: "Legacy blue", base: "classic-blue", colors: {}, fonts: {} },
           { id: "override", name: "Legacy override", base: "classic-blue", colors: { "dialog-header": "#345678" }, fonts: {} },
+          ...["dark", "light", "midnight", "sunrise"].map((base) => ({ id: "toolbar-" + base, name: "Toolbar " + base, base, colors: {}, fonts: {} })),
         ],
       }));
       window.__TAURI_INTERNALS__ = {
         transformCallback: () => 1,
         invoke: async (command) => {
-          if (command === "locations") return [{ label: "Home", path }];
+          if (command === "locations") return [
+            { label: "Home", path }, { label: "Documents", path: path + (/Windows/.test(navigator.userAgent) ? "\\Documents" : "/Documents") },
+            { label: "D:", path: /Windows/.test(navigator.userAgent) ? "D:\\" : "/media/fixture" },
+          ];
           if (command === "list_directory") return { path, parent: null, entries, omitted: 0 };
           if (command === "file_icons") return [];
           if (command === "read_text") return { text: "# Header contrast", encoding: "utf8" };
@@ -243,6 +247,121 @@ export async function testDocumentHeaders(browser, platform) {
       await button(options, "Done").click();
       assert.equal(await background(target), classic);
       assert.equal(await background(unchanged), expected);
+    }
+    await close();
+
+    const action = button(page.locator(".top-actions"), "Show hidden files");
+    const glyph = action.locator("svg");
+    const menuTitle = page.locator(".topbar .main-menu-strip > .main-menu-group > button").first();
+    const panelGlyph = page.locator("#left-pane .pane-title > svg");
+    const color = (element) => element.evaluate((node) => getComputedStyle(node).color);
+    const toolbarColor = "Main toolbar icon color";
+    for (const [base, value, expected] of [
+      ["dark", "#baff35", "rgb(186, 255, 53)"], ["light", "#315b2a", "rgb(49, 91, 42)"],
+      ["midnight", "#baff35", "rgb(186, 255, 53)"], ["sunrise", "#315b2a", "rgb(49, 91, 42)"],
+    ]) {
+      await openOptions();
+      await button(options, "Appearance").click();
+      await scheme.selectOption(`custom:toolbar-${base}`);
+      await button(options, "Done").click();
+      const inherited = await color(glyph);
+      const unaffected = [await color(menuTitle), await color(panelGlyph)];
+      const normal = await background(action);
+      await openOptions();
+      await pickerButton(page).click();
+      await overlay(page).waitFor();
+      await glyph.click();
+      await heading(page, "Main toolbar icon").waitFor();
+      await hex(page, toolbarColor).fill(value);
+      assert.equal(await color(options.locator(".preview-picked-element > svg")), expected);
+      await button(options, "Done").click();
+      assert.equal(await color(glyph), expected);
+      assert.deepEqual([await color(menuTitle), await color(panelGlyph)], unaffected);
+      await action.hover();
+      assert.notEqual(await background(action), normal);
+      await button(page.locator(".top-actions"), "Swap panes").focus();
+      await page.keyboard.press("Tab");
+      assert.equal(await action.evaluate((node) => node.matches(":focus-visible") && getComputedStyle(node).outlineStyle !== "none"), true);
+      await action.press("Enter");
+      assert.equal(await action.getAttribute("aria-pressed"), "true");
+      await page.mouse.move(0, 0);
+      assert.notEqual(await background(action), normal);
+      await action.press("Enter");
+      await open("doc.md", "F3");
+      const disabled = button(page.locator(".top-actions"), "Find files");
+      assert.equal(await disabled.isDisabled(), true);
+      assert.equal(await disabled.evaluate((node) => getComputedStyle(node).opacity), "0.45");
+      assert.notEqual(await color(disabled.locator("svg")), expected);
+      await close();
+      await page.reload();
+      assert.equal(await color(glyph), expected);
+      await openOptions();
+      await button(options, "Appearance").click();
+      await button(options, "Reset main toolbar icon color").click();
+      await button(options, "Done").click();
+      assert.equal(await color(glyph), inherited);
+    }
+
+    const hoverColor = "Drive and place button hover color";
+    const border = (element) => element.evaluate((node) => getComputedStyle(node).borderTopColor);
+    const locations = (side, name) => button(page.locator(`#${side}-pane .drive-bar`), name);
+    for (const [base, layout, value, expected] of [
+      ["dark", "twin", "#baff35", "rgb(186, 255, 53)"], ["light", "classic", "#315b2a", "rgb(49, 91, 42)"],
+      ["midnight", "twin", "#baff35", "rgb(186, 255, 53)"], ["sunrise", "classic", "#315b2a", "rgb(49, 91, 42)"],
+    ]) {
+      await openOptions();
+      await button(options, "Appearance").click();
+      await scheme.selectOption(`custom:toolbar-${base}`);
+      await button(options, "Main File Panels").click();
+      await options.getByRole("combobox", { name: "Panel layout", exact: true }).selectOption(layout);
+      await button(options, "Done").click();
+      const headingColor = await background(page.locator("#left-pane .pane-heading"));
+      const current = locations("left", "Home");
+      const activeColor = await background(current);
+      const activeBorder = await border(current);
+      await openOptions();
+      await pickerButton(page).click();
+      await overlay(page).waitFor();
+      await locations("left", "Documents").click();
+      await heading(page, "Drive or place button").waitFor();
+      await hex(page, hoverColor).fill(value);
+      assert.equal(await border(options.locator(".preview-drive-hover")), expected);
+      await button(options, "Done").click();
+      for (const side of ["left", "right"]) {
+        for (const name of ["Documents", "D:"]) {
+          const item = locations(side, name);
+          await page.mouse.move(0, 0);
+          const normal = await background(item);
+          await item.hover();
+          assert.equal(await border(item), expected);
+          assert.notEqual(await background(item), normal);
+        }
+      }
+      await page.mouse.move(0, 0);
+      assert.equal(await current.getAttribute("aria-pressed"), "true");
+      assert.equal(await background(current), activeColor);
+      assert.equal(await border(current), activeBorder);
+      assert.equal(await background(page.locator("#left-pane .pane-heading")), headingColor);
+      await current.focus();
+      await page.keyboard.press("Tab");
+      const documents = locations("left", "Documents");
+      assert.equal(await documents.evaluate((node) => node.matches(":focus-visible") && getComputedStyle(node).outlineStyle !== "none"), true);
+      const drive = locations("left", "D:");
+      await drive.evaluate((node) => { node.disabled = true; });
+      await drive.hover();
+      assert.notEqual(await border(drive), expected);
+      await drive.evaluate((node) => { node.disabled = false; });
+      await page.reload();
+      await documents.hover();
+      assert.equal(await border(documents), expected);
+      await openOptions();
+      await pickerButton(page).click();
+      await overlay(page).waitFor();
+      await documents.click();
+      await button(options, "Reset drive and place button hover color").click();
+      await button(options, "Done").click();
+      await documents.hover();
+      assert.notEqual(await border(documents), expected);
     }
   } finally {
     await page.close();

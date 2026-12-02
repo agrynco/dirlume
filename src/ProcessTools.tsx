@@ -5,19 +5,20 @@ import { ColumnResizeHandle, clampColumnWidth } from "./ColumnResizeHandle";
 import { QuickSearch, useQuickSearch } from "./QuickSearch";
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDown, ArrowUp, Cpu } from "lucide-react";
-import { api, describeError, type ProcessInfo } from "./api";
+import { api, describeError, windowsClient, type ProcessInfo } from "./api";
 import { Dialog } from "./Dialog";
 import { FileContextMenu } from "./FileContextMenu";
 import { formatSize, type Side } from "./panes";
 import { bindingMatches, eventShortcut } from "./preferences";
 import { useWindowsIcons } from "./useWindowsIcons";
 
-type ElevationTarget = { directory: string; side?: Side; selected?: string };
+type LockElevation = { directory: string; side?: Side; selected?: string; beforeRestart?: () => Promise<void> };
+type ElevationTarget = LockElevation & { lockingPaths?: readonly string[] };
 
-export const ElevationContext = createContext<((target: ElevationTarget) => Promise<boolean>) | null>(null);
+export const ElevationContext = createContext<{ open: (target: ElevationTarget) => Promise<boolean>; administrator?: boolean } | null>(null);
 
 export function ElevationButton(target: ElevationTarget) {
-  const openAsAdministrator = useContext(ElevationContext);
+  const openAsAdministrator = useContext(ElevationContext)?.open;
   const button = useRef<HTMLButtonElement>(null);
   const [error, setError] = useState("");
   const [waiting, setWaiting] = useState(false);
@@ -32,7 +33,7 @@ export function ElevationButton(target: ElevationTarget) {
         }
         catch (failure) { setError(describeError(failure)); }
         finally { setWaiting(false); }
-      }}>{t("Open as administrator")}</Button>
+      }}>{t(target.lockingPaths ? "Restart as administrator" : "Open as administrator")}</Button>
       {error && <p role="alert">{errorText(error)}</p>}
     </div>
   );
@@ -51,7 +52,7 @@ function Processes({ items, selected, onChange }: {
       onChange={(event) => onChange(Array.from(event.currentTarget.selectedOptions, ({ value }) => value))}>
       {items.map((process) => (
         <option value={processKey(process)} key={processKey(process)} disabled={!process.canTerminate}>
-          {process.name || t("Process")} (PID {process.pid})
+          {process.name || t("Process")} (PID {process.pid}){process.accessDenied ? " · " + t("Access denied") : ""}
         </option>
       ))}
     </select>
@@ -451,7 +452,8 @@ function lockScanStatus(checked: number) {
   return checked ? t("Checking files… {0} checked.", countText(checked, "item")) : t("Checking files…");
 }
 
-export function LockDialog({ paths, onClose }: { paths: string[]; onClose: () => void }) {
+export function LockDialog({ paths, elevation, onClose }: { paths: readonly string[]; elevation?: LockElevation; onClose: () => void }) {
+  const administrator = useContext(ElevationContext)?.administrator;
   const [items, setItems] = useState<ProcessInfo[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [checked, setChecked] = useState(0);
@@ -481,13 +483,15 @@ export function LockDialog({ paths, onClose }: { paths: string[]; onClose: () =>
 
   return (
     <>
-      <Dialog title={t("Processes using these files")} onClose={onClose}>
+      <Dialog title={t("Processes using these files")} helpTopic="processes" onClose={onClose}>
         <div className="dialog-body end-processes">
           {error && <p role="alert" className="dialog-error">{errorText(error)}</p>}
           {!loaded && !error && <p role="status">{lockScanStatus(checked)}</p>}
           {loaded && !partial && !items.length && <p role="status">{t("Windows found no processes using these files.")}</p>}
           {items.length > 0 && <Processes items={items} selected={selected} onChange={setSelected} />}
           {partial && <p role="status">{t("Only some files could be checked.")}</p>}
+          {loaded && windowsClient && !administrator && elevation && items.some((process) => process.accessDenied) &&
+            <ElevationButton {...elevation} lockingPaths={paths} />}
           <div className="dialog-actions dialog-actions-end">
             <Button type="button" disabled={!items.some((process) => process.canTerminate)}
               onClick={() => setSelected(items.filter((process) => process.canTerminate).map(processKey))}>{t("Select all")}</Button>

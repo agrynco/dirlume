@@ -7,6 +7,30 @@ import { t } from "./i18n";
 import { breadcrumbPlaces, connectionSource, parentPath, placeKey, previousPath, type Side } from "./panes";
 import { PathField } from "./PathField";
 
+type Separator = "/" | "\\";
+const windowsPath = /^(?:[A-Za-z]:(?:[/\\]|$)|\\\\)/;
+
+function breadcrumbSeparator(place: PaneFolder | null): Separator {
+  if (place?.kind === "kswitcher") return "\\";
+  if (place?.kind === "local" || place?.kind === "smbRoot") {
+    return windowsPath.test(place.path) || windowsClient && /^\/\/[^/]/.test(place.path) ? "\\" : "/";
+  }
+  if (place?.kind === "server" && (windowsPath.test(place.segments[0] ?? "") || windowsPath.test(place.share))) return "\\";
+  return "/";
+}
+
+function breadcrumbLabel(place: PaneFolder, separator: Separator) {
+  if (separator === "\\" && place.kind === "smbRoot") return place.path.replaceAll("/", "\\").replace(/\\+$/, "");
+  if (separator === "\\" && (place.kind === "local" && !place.smb || place.kind === "kswitcher" && place.path)) {
+    return place.path.split(/[/\\]/).filter(Boolean).at(-1) ?? place.path;
+  }
+  return folderLabel(place);
+}
+
+function PathSeparator({ separator }: { separator: Separator }) {
+  return <span className="address-separator" aria-hidden="true">{separator}</span>;
+}
+
 function useBreadcrumbClip(location: string) {
   const clip = useRef<HTMLDivElement>(null);
   const track = useRef<HTMLDivElement>(null);
@@ -63,7 +87,7 @@ function useBreadcrumbClip(location: string) {
   return { clip, track, clipped, hidden, hiddenForward };
 }
 
-function BreadcrumbTrack({ clip, track, ancestors, current, goTo, hidden, descendants, hiddenForward, catalog }: {
+function BreadcrumbTrack({ clip, track, ancestors, current, goTo, hidden, descendants, hiddenForward, catalog, separator }: {
   clip: Ref<HTMLDivElement>;
   track: Ref<HTMLDivElement>;
   ancestors: readonly PaneFolder[];
@@ -73,22 +97,26 @@ function BreadcrumbTrack({ clip, track, ancestors, current, goTo, hidden, descen
   descendants: readonly PaneFolder[];
   hiddenForward: number;
   catalog: boolean;
+  separator: Separator;
 }) {
   return <div ref={clip} className="address-crumb-clip">
     <div ref={track} className="address-crumbs">
-      {ancestors.map((ancestor, index) => <div key={placeKey(ancestor)} className="address-ancestor" hidden={index < hidden}>
-        <button type="button" onClick={() => goTo(ancestor)}>{folderLabel(ancestor)}</button>
-        <ChevronRight aria-hidden="true" />
-      </div>)}
+      {ancestors.map((ancestor, index) => {
+        const label = breadcrumbLabel(ancestor, separator);
+        return <div key={placeKey(ancestor)} className="address-ancestor" hidden={index < hidden}>
+          <button type="button" onClick={() => goTo(ancestor)}>{label}</button>
+          {label !== separator && <PathSeparator separator={separator} />}
+        </div>;
+      })}
       <span aria-current="location" className="address-current">
         {catalog && <Server aria-hidden="true" />}{current}
       </span>
       {descendants.length > 0 && <div className="address-forward">
         {descendants.map((folder, index) => <div key={placeKey(folder)} className="address-ancestor"
           hidden={index >= descendants.length - hiddenForward}>
-          <ChevronRight aria-hidden="true" />
+          {(index !== 0 || current !== separator) && <PathSeparator separator={separator} />}
           <Button type="button" tooltip={placeAddress(folder)} data-tooltip-placement="above"
-            onClick={() => goTo(folder)}>{folderLabel(folder)}</Button>
+            onClick={() => goTo(folder)}>{breadcrumbLabel(folder, separator)}</Button>
         </div>)}
       </div>}
     </div>
@@ -114,6 +142,8 @@ export function AddressBreadcrumbs({ place: shown, path, label, trail, onNavigat
   const sourceLabel = driveAccount || sourceName;
   const openSource = source === "remote" ? t("Open Remote computers") : t("Open {0} connection list", sourceName);
   const forward = previousPath(shown, trail);
+  const separator = breadcrumbSeparator(!target || target.kind === "server" && !target.segments.length
+    ? forward.at(-1) ?? target : target);
   const ancestors = breadcrumbPlaces(target).slice(0, -1);
   const location = JSON.stringify([catalog?.source, target && placeKey(target), forward.map(placeKey)]);
   const { clip, track, clipped, hidden, hiddenForward } = useBreadcrumbClip(location);
@@ -147,15 +177,15 @@ export function AddressBreadcrumbs({ place: shown, path, label, trail, onNavigat
     if (!folders.length) return null;
     const leading = kind === "parents";
     const open = overflow === kind;
-    return <div className="address-ancestor address-overflow-segment">
-      {!leading && <ChevronRight aria-hidden="true" />}
+    return <div className="address-ancestor address-overflow-segment" data-previous={!leading || undefined}>
+      {!leading && <PathSeparator separator={separator} />}
       <Button ref={leading ? parentButton : previousButton} type="button" className="icon-button address-overflow"
         aria-label={t(leading ? "Show parent folders" : "Show previous path")} aria-expanded={open}
         onClick={() => setOverflow(open ? null : kind)}>…</Button>
-      {leading && <ChevronRight aria-hidden="true" />}
+      {leading && <PathSeparator separator={separator} />}
       {open && <div className={`location-popup address-${kind}`}>
         {folders.map((folder) => <Button type="button" key={placeKey(folder)} tooltip={placeAddress(folder)}
-          onClick={() => goTo(folder)}>{folderLabel(folder)}</Button>)}
+          onClick={() => goTo(folder)}>{breadcrumbLabel(folder, separator)}</Button>)}
       </div>}
     </div>;
   }
@@ -192,7 +222,7 @@ export function AddressBreadcrumbs({ place: shown, path, label, trail, onNavigat
     {overflowMenu("parents", parents)}
     <BreadcrumbTrack clip={clip} track={track} ancestors={ancestors} goTo={goTo}
       hidden={hidden} descendants={forward} hiddenForward={hiddenForward}
-      catalog={!!catalog} current={catalog ? t(folderLabel(catalog)) : place ? folderLabel(place) : t("Enter a path")} />
+      catalog={!!catalog} separator={separator} current={catalog ? t(folderLabel(catalog)) : place ? breadcrumbLabel(place, separator) : t("Enter a path")} />
     {overflowMenu("previous", nextFolders)}
     {(onEdit || onCopy) && <div className="address-actions" style={hoverX === undefined ? undefined : { left: hoverX }}>
       {onEdit && <Button type="button" className="icon-button" data-tooltip-placement="above" aria-label={t("Edit {0}", label)} onClick={onEdit}>

@@ -55,7 +55,7 @@ import { testNativeOptionalStatusBar } from "./status-bar-smoke.mjs";
 import { verifyFindResultsContext } from "./find-results-context-smoke.mjs";
 import { testContinuousLargeText } from "./large-text-navigation-smoke.mjs";
 import { appendDiagnosticFixture, checkDiagnosticLog } from "./diagnostic-log-smoke.mjs";
-import { checkResizeMarker, closeToolWindow, keepSuggestedColorSchemeName, openOptionsWindow, testMarkdownOptionsDismissal, testOptionsTitlebar } from "./tool-window-smoke.mjs";
+import { checkResizeMarker, closeToolWindow, keepSuggestedColorSchemeName, openOptionsWindow, openToolWindow, testMarkdownOptionsDismissal, testOptionsTitlebar } from "./tool-window-smoke.mjs";
 import { openSourcePicker, openSourceSubmenu, pickSource, selectSourceRow, sourcePicker } from "./pane-source-smoke-helpers.mjs";
 
 if (process.platform !== "win32") throw new Error("This smoke test uses Windows WebView2.");
@@ -1562,6 +1562,9 @@ try {
   const diagram = page.getByRole("img", { name: "Mermaid diagram" });
   await diagram.waitFor();
   assert.ok(await diagram.evaluate((image) => image.complete && image.naturalWidth > 0));
+  const diagramTool = await openToolWindow(page, () => page.getByRole("button", { name: "Open in new window", exact: true }).click(), "Mermaid diagram");
+  await diagramTool.getByRole("img", { name: "Mermaid diagram", exact: true }).waitFor();
+  await closeToolWindow(diagramTool, () => diagramTool.getByRole("button", { name: "Close window", exact: true }).click());
   const markdownSurface = ".text-window:not([hidden]) .markdown";
   assert.equal(await fontSize(markdownSurface), linkedMarkdownFont, "Unrelated Markdown files should open with the same saved preview size.");
   await showOptions(() => page.getByRole("button", { name: "Viewer options", exact: true }).click());

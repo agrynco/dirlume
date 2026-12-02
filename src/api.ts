@@ -16,6 +16,7 @@ export interface Entry extends Partial<PanelMetadata> {
   connection?: SavedConnection;
   collection?: CollectionEntry;
   googleDrive?: GoogleDriveItem;
+  extension?: ExtensionNode;
   description?: string | null;
   allocationId?: string;
   tree?: {
@@ -149,8 +150,60 @@ export type GoogleDriveChange =
   | { kind: "trash" | "delete"; item: string };
 export const googleDriveSignInRequired = "Sign in to this Google Drive account again.";
 
+export type ExtensionNode = {
+  reference: string;
+  name: string;
+  kind: "file" | "folder";
+  capabilities: ("read" | "write")[];
+  size: number | null;
+  modified: number | null;
+  mimeType: string | null;
+  revision: string | null;
+};
+export type ExtensionSource = { id: string; name: string; canAddConnection: boolean; help?: string | null };
+export type ExtensionViewer = { id: string; name: string; source: string; nodeKind?: "file" | "folder" | null; mimeType?: string | null; help?: string | null };
+export type ExtensionRegistration = {
+  id: string;
+  name: string;
+  version: string;
+  sources: ExtensionSource[];
+  viewers: ExtensionViewer[];
+  help: { id: string; title: string; documents: Record<string, string> }[];
+};
+export type ExtensionChoice = { plugin: string; source: ExtensionSource; viewers: ExtensionViewer[] };
+export type ExtensionConnection = { id: string; label: string };
+export type ExtensionSetupField = { id: string; label: string; required: boolean; secret: boolean };
+export type ExtensionPlace = {
+  kind: "extension";
+  plugin: string;
+  source: string;
+  connection: string;
+  address: string;
+  session: number;
+  root: string;
+  help?: string | null;
+  viewers?: ExtensionViewer[];
+  folders: { id: string; name: string }[];
+};
+
+export const extensionApi = {
+  catalog: () => invoke<{ plugins: ExtensionRegistration[]; problems: { plugin: string; reason: string }[] }>("list_extensions"),
+  open: (plugin: string, source: string, profile: string | null) =>
+    invoke<{ session: number; root: ExtensionNode }>("open_extension_source", { plugin, source, profile }),
+  list: (session: number, folder: string, cursor: string | null) =>
+    invoke<{ nodes: ExtensionNode[]; cursor: string | null }>("list_extension_folder", { session, folder, cursor }),
+  stat: (session: number, reference: string) => invoke<ExtensionNode>("stat_extension_node", { session, reference }),
+  retain: (sessions: number[]) => invoke<void>("retain_extension_sessions", { sessions }),
+  help: (plugin: string, topic: string, language: string) => invoke<string>("read_extension_help", { plugin, topic, language }),
+  setup: (plugin: string, source: string) => invoke<ExtensionSetupField[]>("extension_connection_setup", { plugin, source }),
+  addConnection: (plugin: string, source: string, values: Record<string, string>) =>
+    invoke<ExtensionConnection>("add_extension_connection", { plugin, source, values }),
+  openViewer: (session: number, viewer: string, reference: string) => invoke<void>("open_extension_viewer", { session, viewer, reference }),
+};
+
 export type FileLocation =
   | GoogleDrivePlace
+  | ExtensionPlace
   | { kind: "local"; path: string; parent: string | null; smb?: SmbMount }
   | { kind: "smbRoot"; path: string }
   | { kind: "server"; id: number; share: string; address: string; origin: string; segments: string[]; writable?: boolean; pairedComputer?: boolean; profileId?: string; groupPeer?: string }
@@ -200,7 +253,7 @@ export function isFileServer(place: Place | null | undefined): place is FileServ
   return place?.kind === "ftp" || place?.kind === "ssh";
 }
 export function supportsFileTree(place: Place | null | undefined): place is TreePlace {
-  return !!place && place.kind !== "connections" && place.kind !== "smbRoot" &&
+  return !!place && place.kind !== "connections" && place.kind !== "smbRoot" && place.kind !== "extension" &&
     (place.kind !== "kswitcher" || !!place.path) && (!isLanGroupPlace(place) || !!place.segments.length);
 }
 export type ArchivePlace = Extract<Place, { kind: "archive" }>;
@@ -364,6 +417,7 @@ export interface NamedFile {
   place: TextPlace;
   name: string;
   driveItem?: string;
+  extension?: ExtensionNode;
 }
 
 export interface KSwitcherPeer {
@@ -758,6 +812,7 @@ export type DeletionResult = { selection: DeletionSelection; counts: DeletionCou
 export type DeletionDecision = "retry" | "skip" | "skipRemaining";
 
 export type TransferSource =
+  | { kind: "extension"; session: number; reference: string }
   | { kind: "google_drive"; profile: string; item: string; name: string; parent: string; folder: boolean }
   | { kind: "local"; directory: string; name: string }
   | { kind: "server"; connection: number; segments: string[]; folder: boolean; modified?: number; writable_server?: true }
@@ -843,6 +898,7 @@ export interface ProcessInfo extends ProcessId {
   memory: number;
   executable: string | null;
   canTerminate: boolean;
+  accessDenied?: boolean;
 }
 
 export type McpConnection = { endpoint: string; token: string };
@@ -858,6 +914,7 @@ export type AdministratorWorkspace = {
   selected?: string | null;
   otherFolder?: string | null;
   otherAnalyzer?: string | null;
+  lockingPaths?: readonly string[];
   split: number;
   preferences: object;
 };
@@ -1023,7 +1080,7 @@ export const api = {
   panelMetadata: (items: PanelMetadataRequest[]) => invoke<PanelMetadata[]>("panel_metadata", { items }),
   fileIcons: (items: { directory: string; name: string }[]) => invoke<(string | null)[]>("file_icons", { items }),
   terminateProcesses: (ids: ProcessId[]) => invoke<string[]>("terminate_processes", { ids }),
-  lockingProcesses: (paths: string[], progress?: (update: { checked: number; processes: ProcessInfo[] }) => void) =>
+  lockingProcesses: (paths: readonly string[], progress?: (update: { checked: number; processes: ProcessInfo[] }) => void) =>
     invoke<{ processes: ProcessInfo[]; incomplete: boolean }>("locking_processes", {
       paths, output: new Channel(progress),
     }),
@@ -1244,12 +1301,24 @@ export const api = {
     googleDriveDestination?: { profile: string; parent: string };
     kswitcherDestination?: string; kswitcherBroker?: boolean; multiple: boolean; moving: boolean;
     policy: ConflictPolicy; askReadOnly: boolean; retry?: boolean; copyOptions?: CopyOptions;
-  }, output: Channel<TransferEvent>) => invoke<TransferOutcome>("transfer_item", { id, request, output }),
+  }, output: Channel<TransferEvent>) => {
+    const { source, destination, multiple, policy, askReadOnly, copyOptions } = request;
+    if (source.kind !== "extension") return invoke<TransferOutcome>("transfer_item", { id, request, output });
+    if (request.moving || request.ftpDestination || request.sshDestination || request.serverDestination ||
+        request.archiveDestination || request.googleDriveDestination || request.kswitcherDestination || request.kswitcherBroker) {
+      return Promise.reject(new Error(t("Choose a local folder to copy files from this extension.")));
+    }
+    return invoke<TransferOutcome>("copy_extension_file", { id, request: {
+      session: source.session, reference: source.reference, destination, multiple, policy, askReadOnly,
+      copyOptions: copyOptions ?? { access: "default", preserveTimestamps: true, followLinks: false },
+    }, output });
+  },
 };
 
 export function placePath(place: Place) {
   if (place.kind === "collection") return [t("Collections"), ...place.folders.map(({ name }) => name)].join("/");
   if (place.kind === "googleDrive") return [t("My Drive"), ...place.folders.map(({ name }) => name)].join("/");
+  if (place.kind === "extension") return [place.address, ...place.folders.map(({ name }) => name)].join("/");
   if (place.kind === "server" || isFileServer(place)) return "/" + place.segments.join("/");
   if (place.kind === "archive") return place.path + "!/" + place.segments.join("/");
   return place.kind === "connections" ? connectionSourceNames[place.source] : place.path;
@@ -1299,7 +1368,7 @@ type TextReadSurface = "viewer" | "editor" | "compare" | "sort_metadata" | "mcp"
 
 export function openPlaceTextPages({ place, name }: NamedFile, editing: boolean, sudoPassword?: string) {
   if (place.kind === "local") return api.openLocalTextPages(place.path, name, editing);
-  if (place.kind === "kswitcher" || place.kind === "googleDrive") return Promise.resolve(null);
+  if (place.kind === "kswitcher" || place.kind === "googleDrive" || place.kind === "extension") return Promise.resolve(null);
   const segments = [...place.segments, name];
   if (place.kind === "archive") return api.openArchiveTextPages(place.id, segments, editing);
   if (place.kind === "ftp") return api.openFtpTextPages(place.id, segments, editing);
@@ -1311,6 +1380,7 @@ export function readPlaceText(file: NamedFile, sudoPassword?: string, surface?: 
   const { place, name } = file;
   if (place.kind === "local") return api.readText(place.path, name, surface);
   if (place.kind === "googleDrive") return invoke<TextDocument>("read_google_drive_text", { id: place.id, item: file.driveItem });
+  if (place.kind === "extension") return invoke<TextDocument>("read_extension_text", { session: place.session, reference: file.extension?.reference });
   if (place.kind === "kswitcher") return rejectRetiredKSwitcher();
   const segments = [...place.segments, name];
   if (place.kind === "archive") return api.readArchiveText(place.id, segments);
@@ -1325,8 +1395,9 @@ export function readPlacePreviewText(file: NamedFile, sudoPassword?: string) {
   }) : readPlaceText(file, sudoPassword);
 }
 
-export function readPlacePreviewBytes({ place, name, driveItem }: NamedFile, sudoPassword?: string) {
+export function readPlacePreviewBytes({ place, name, driveItem, extension }: NamedFile, sudoPassword?: string) {
   if (place.kind === "googleDrive") return invoke<ArrayBuffer>("read_google_drive_image", { id: place.id, item: driveItem });
+  if (place.kind === "extension") return invoke<ArrayBuffer>("read_extension_preview_bytes", { session: place.session, reference: extension?.reference });
   if (place.kind === "kswitcher") return rejectRetiredKSwitcher();
   const source = place.kind === "local" ? { kind: place.kind, directory: place.path, name }
     : { kind: place.kind, id: place.id, segments: [...place.segments, name] };
@@ -1335,7 +1406,13 @@ export function readPlacePreviewBytes({ place, name, driveItem }: NamedFile, sud
 
 export const readPlacePreviewImage = readPlacePreviewBytes;
 
-export async function savePlaceText({ place, name, driveItem }: NamedFile, document: TextDocument, text: string, sudoPassword?: string): Promise<TextDocument> {
+export async function savePlaceText({ place, name, driveItem, extension }: NamedFile, document: TextDocument, text: string, sudoPassword?: string): Promise<TextDocument> {
+  if (place.kind === "extension") {
+    const revision = await invoke<string | null>("write_extension_text", {
+      session: place.session, reference: extension?.reference, revision: document.revision, encoding: document.encoding, text,
+    });
+    return { ...document, text, revision: revision ?? undefined };
+  }
   if (place.kind === "googleDrive") {
     if (!document.revision) throw new Error("Reopen the Google Drive file before saving again.");
     return invoke<TextDocument>("save_google_drive_text", { id: place.id, item: driveItem, revision: document.revision, encoding: document.encoding, text });
@@ -1363,8 +1440,9 @@ export async function savePlaceText({ place, name, driveItem }: NamedFile, docum
   return { ...document, text };
 }
 
-export function readPlaceBytes({ place, name, driveItem }: NamedFile, offset: number, sudoPassword?: string) {
+export function readPlaceBytes({ place, name, driveItem, extension }: NamedFile, offset: number, sudoPassword?: string) {
   if (place.kind === "googleDrive") return invoke<BytePage>("read_google_drive_bytes", { id: place.id, item: driveItem, offset });
+  if (place.kind === "extension") return invoke<BytePage>("read_extension_byte_page", { session: place.session, reference: extension?.reference, offset });
   if (place.kind === "local") return api.readBytes(place.path, name, offset);
   if (place.kind === "kswitcher") return rejectRetiredKSwitcher();
   const segments = [...place.segments, name];
@@ -1373,7 +1451,8 @@ export function readPlaceBytes({ place, name, driveItem }: NamedFile, offset: nu
   return place.kind === "ftp" ? api.readFtpBytes(place.id, segments, offset) : api.readServerBytes(place.id, segments, offset);
 }
 
-export function writableTextPlace(place: TextPlace) {
+export function writableTextPlace(place: TextPlace, node?: ExtensionNode) {
+  if (place.kind === "extension") return node?.capabilities.includes("write") ?? false;
   if (place.kind === "kswitcher") return false;
   return place.kind === "server" ? isWritableServerPlace(place) : place.kind !== "archive" || place.writable;
 }
@@ -1405,6 +1484,7 @@ export function isLockError(error: string) {
 export function folderLabel(place: Place) {
   if (place.kind === "collection") return place.folders.at(-1)?.name ?? t("Collections");
   if (place.kind === "googleDrive") return place.folders.at(-1)?.name ?? t("My Drive");
+  if (place.kind === "extension") return place.folders.at(-1)?.name ?? place.address;
   if (place.kind === "connections") return connectionSourceNames[place.source];
   if (place.kind === "server" || isFileServer(place)) return place.segments.at(-1) ?? place.address;
   if (place.kind === "archive" && place.segments.length) return place.segments.at(-1)!;

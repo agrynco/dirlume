@@ -50,6 +50,7 @@ pub struct AdministratorWorkspace {
     selected: Option<String>,
     other_folder: Option<String>,
     other_analyzer: Option<String>,
+    locking_paths: Option<Vec<String>>,
     split: f64,
     preferences: serde_json::Value,
 }
@@ -68,6 +69,17 @@ impl AdministratorWorkspace {
         }
         if let Some(name) = &self.selected {
             local::name_component(name)?;
+        }
+        if let Some(paths) = &self.locking_paths {
+            if paths.is_empty() || paths.len() > 4096 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "Invalid locking-process selection.",
+                ));
+            }
+            for path in paths {
+                local::absolute(path)?;
+            }
         }
         if !self.preferences.is_object() {
             return Err(io::Error::new(
@@ -237,6 +249,7 @@ mod tests {
         let key = Uuid::new_v4();
         let contents = serde_json::to_vec(&serde_json::json!({
             "side": "right", "directory": "C:\\fixture", "selected": "Original",
+            "lockingPaths": ["C:\\fixture\\Original", "D:\\scan\\Locked.txt"],
             "otherAnalyzer": "D:\\scan", "split": 60.0, "preferences": {"theme": "dark"},
         }))
         .unwrap();
@@ -246,6 +259,11 @@ mod tests {
         assert!(matches!(workspace.side, Side::Right));
         assert_eq!(workspace.selected.as_deref(), Some("Original"));
         assert_eq!(workspace.other_analyzer.as_deref(), Some("D:\\scan"));
+        assert_eq!(
+            workspace.locking_paths.as_deref().unwrap(),
+            ["C:\\fixture\\Original", "D:\\scan\\Locked.txt"]
+        );
+        assert!(workspace.validate().is_ok());
         assert_eq!(workspace.preferences["theme"], "dark");
         server.join().unwrap();
         assert!(receive_workspace(&format!("{port}:{key}")).is_none());

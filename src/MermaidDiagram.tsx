@@ -9,6 +9,7 @@ import { reportFrontendError } from "./diagnostics";
 import { openDiagramWindow, type DiagramWindowData, type RenderedDiagram } from "./diagramWindow";
 import type { Palette } from "./appearance";
 import { bindingMatches, eventShortcut, showShortcuts, type Bindings } from "./preferences";
+import { hasThemedWindowFrame, WindowControls } from "./WindowControls";
 
 let nextDiagram = 0;
 let renderQueue = Promise.resolve();
@@ -20,6 +21,7 @@ export function DiagramViewer({ diagram, shortcuts, onClose }: { diagram: Diagra
   const view = useImageViewport(shortcuts.zoomFont, diagram.scale);
   const naturalSize = diagram.width && diagram.height ? { width: diagram.width, height: diagram.height } : undefined;
   const canZoom = Boolean(view.natural && !view.failed);
+  const themed = hasThemedWindowFrame();
   const actions = {
     imageZoomOut: () => view.zoomBy(1 / zoomStep),
     imageZoomIn: () => view.zoomBy(zoomStep),
@@ -31,6 +33,7 @@ export function DiagramViewer({ diagram, shortcuts, onClose }: { diagram: Diagra
     { command: "imageFit", label: "Fit", Icon: Maximize },
   ] as const;
   return <Dialog title={t("Mermaid diagram")} onClose={onClose} standalone helpTopic="viewer" fontZoom="none"
+    windowControls={themed ? <WindowControls onClose={onClose} /> : undefined} windowResizeEdges={themed}
     onKeyDown={(event) => {
       const shortcut = eventShortcut(event);
       if (!canZoom || event.repeat || event.nativeEvent.isComposing) return;

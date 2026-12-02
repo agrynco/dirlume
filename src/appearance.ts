@@ -51,6 +51,7 @@ export const colorGroups = {
       canvas: "Window background",
       surface: "Toolbar and status bar",
       "titlebar-bg": "Main title bar background",
+      "main-toolbar-icon": "Main toolbar icon color",
       "command-strip-bg": "Command line strip background",
       "file-actions-bg": "File actions bar background",
       raised: "Raised surfaces",
@@ -71,6 +72,7 @@ export const colorGroups = {
       "panel-bg": "Panel background",
       "panel-alternate-row": "Alternate file row background",
       "panel-header": "Panel headers and footers",
+      "drive-place-hover": "Drive and place button hover color",
       "panel-ink": "File and folder names",
       "panel-muted": "Panel details",
       folder: "Folder icons",
@@ -554,6 +556,8 @@ export function basePalette(base: BaseTheme, scheme?: Scheme | null): Palette {
     }
   }
   result["titlebar-bg"] ??= modernThemes.has(base) ? result.canvas : result.surface;
+  result["main-toolbar-icon"] ??= result.muted;
+  result["drive-place-hover"] ??= result.accent;
   result["command-strip-bg"] ??= result.canvas;
   result["file-actions-bg"] ??= result.canvas;
   sample.remove();

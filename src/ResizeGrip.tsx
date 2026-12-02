@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type ComponentPropsWithoutRef } from "react";
+import { useEffect, useMemo, useRef, useState, type ComponentPropsWithoutRef } from "react";
 import { isTauri } from "@tauri-apps/api/core";
-import { LogicalSize, getCurrentWindow } from "@tauri-apps/api/window";
+import { LogicalSize, getCurrentWindow, type Window as NativeWindow } from "@tauri-apps/api/window";
 import { reportFrontendError } from "./diagnostics";
 
 type ResizeMarkerProps = Pick<ComponentPropsWithoutRef<"div">, "onPointerDown" | "onPointerMove" | "onLostPointerCapture"> & {
@@ -11,14 +11,20 @@ export function ResizeMarker({ edge, ...pointerEvents }: ResizeMarkerProps) {
   return <div className="window-resize-marker" data-resize-edge={edge} aria-hidden="true" {...pointerEvents} />;
 }
 
-export function WindowResizeMarker() {
+const resizeDirections = {
+  n: "North", ne: "NorthEast", e: "East", s: "South", sw: "SouthWest", w: "West", nw: "NorthWest",
+} as const;
+
+export function WindowResizeMarker({ handle: target, edges = false }: {
+  handle?: NativeWindow; edges?: boolean;
+} = {}) {
+  const handle = useMemo(() => target ?? (isTauri() ? getCurrentWindow() : null), [target]);
   const [canResize, setCanResize] = useState(false);
   const drag = useRef<{ id: number; x: number; y: number; width: number; height: number } | null>(null);
   const pendingSize = useRef<LogicalSize | undefined>(undefined);
   const resizing = useRef(false);
   useEffect(() => {
-    if (!isTauri()) return;
-    const handle = getCurrentWindow();
+    if (!handle) return;
     let active = true;
     let revision = 0;
     let frame = 0;
@@ -40,10 +46,10 @@ export function WindowResizeMarker() {
       cancelAnimationFrame(frame);
       void resize.then((unlisten) => unlisten()).catch(() => {});
     };
-  }, []);
+  }, [handle]);
 
-  if (!canResize) return null;
-  const handle = getCurrentWindow();
+  if (!canResize || !handle) return null;
+  const native = handle;
   const macOS = /Macintosh/.test(navigator.userAgent);
   async function resize() {
     resizing.current = true;
@@ -51,7 +57,7 @@ export function WindowResizeMarker() {
       while (pendingSize.current) {
         const size = pendingSize.current;
         pendingSize.current = undefined;
-        await handle.setSize(size);
+        await native.setSize(size);
       }
     } catch (error) {
       pendingSize.current = undefined;
@@ -60,11 +66,17 @@ export function WindowResizeMarker() {
       resizing.current = false;
     }
   }
-  return <ResizeMarker onPointerDown={(event) => {
+  return <>{edges && Object.entries(resizeDirections).map(([edge, direction]) =>
+    <div key={edge} className="tool-window-resize-edge" data-resize-edge={edge} aria-hidden="true"
+      onPointerDown={(event) => {
+        if (event.button !== 0 || !event.isPrimary) return;
+        event.preventDefault();
+        void native.startResizeDragging(direction).catch((error: unknown) => reportFrontendError("window_control", error));
+      }} />)}<ResizeMarker onPointerDown={(event) => {
     if (event.button !== 0 || !event.isPrimary) return;
     event.preventDefault();
     if (!macOS) {
-      void handle.startResizeDragging("SouthEast").catch((error: unknown) => reportFrontendError("window_control", error));
+      void native.startResizeDragging("SouthEast").catch((error: unknown) => reportFrontendError("window_control", error));
       return;
     }
     // Tao does not implement native resize dragging on macOS.
@@ -78,5 +90,5 @@ export function WindowResizeMarker() {
       Math.max(1, start.height + event.screenY - start.y),
     );
     if (!resizing.current) void resize();
-  }} onLostPointerCapture={() => { drag.current = null; }} />;
+  }} onLostPointerCapture={() => { drag.current = null; }} /></>;
 }

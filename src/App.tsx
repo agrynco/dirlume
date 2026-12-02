@@ -23,7 +23,9 @@ import { getCurrentWebview, type DragDropEvent } from "@tauri-apps/api/webview";
 import { getAllWebviewWindows } from "@tauri-apps/api/webviewWindow";
 import { listen } from "@tauri-apps/api/event";
 import { api, connectFtpLocation, describeError, folderLabel, isFileServer, isLockError, isPermissionError, kswitcherPath, placePath, smbHost, watchDirectory, writableTextPlace, windowsClient, type ArchivePlace, type Entry, type FtpPlace, type KSwitcherPlace, type Listing, type NamedFile, type Operation, type Place, type QuickLocation, type RemotePlace, type SizeResult, type SshPlace } from "./api";
-import { googleDriveSignInRequired, retiredKSwitcherLan, smbLocation, uncParts, type AdministratorWorkspace, type ConnectionSource, type FileLocation, type GoogleDrivePlace, type SavedConnection, type SshHostVerification } from "./api";
+import { extensionApi, googleDriveSignInRequired, retiredKSwitcherLan, smbLocation, uncParts, type AdministratorWorkspace, type ConnectionSource, type ExtensionChoice, type ExtensionConnection, type FileLocation, type GoogleDrivePlace, type SavedConnection, type SshHostVerification } from "./api";
+import { connectExtension, extensionDisconnected, extensionEntry } from "./panes";
+import type { ExtensionLinkAction } from "./ExtensionViewerWindow";
 import { isLanGroupPlace, isWritableServerPlace, supportsFileTree, type TreePlace, type WritableServerPlace } from "./api";
 import type { GitFileContext, GitFileLaunch } from "./api";
 import { GitCommitDiff, GitPaneInspection, gitDiffTitle, type GitCommitDiffTarget, type GitDiffTarget, type GitPaneTarget } from "./GitPaneInspection";
@@ -121,6 +123,7 @@ import { remoteShellScriptCommand, shellArgument, shellScriptCommand } from "./s
 
 const TerminalPanel = lazy(() => import("./TerminalPanel"));
 const HelpDialog = lazy(() => import("./HelpDialog"));
+const ExtensionConnections = lazy(() => import("./ExtensionConnections"));
 const QuickView = lazy(() => import("./QuickView"));
 const SpaceAnalyzer = lazy(() => import("./SpaceAnalyzer"));
 const GitView = lazy(() => import("./GitView"));
@@ -278,6 +281,11 @@ function treeRelativePath(root: Place | null, destination: FileLocation) {
 }
 
 function sameDocumentFile(left: NamedFile, right: NamedFile) {
+  if (left.place.kind === "extension" || right.place.kind === "extension") {
+    return left.place.kind === "extension" && right.place.kind === "extension" &&
+      left.place.plugin === right.place.plugin && left.place.source === right.place.source &&
+      left.place.connection === right.place.connection && left.extension?.reference === right.extension?.reference;
+  }
   if (left.place.kind === "googleDrive" || right.place.kind === "googleDrive") {
     return left.place.kind === "googleDrive" && right.place.kind === "googleDrive" &&
       left.place.id === right.place.id && left.driveItem === right.driveItem;
@@ -403,6 +411,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const fileTypes = useMemo(() => fileTypeIndex(scheme?.fileTypes), [scheme?.fileTypes]);
   const followSystem = preferences.theme === "system" && preferences.activeScheme === null;
   const [modal, setModal] = useState<Modal | null>(null);
+  const [reopenedLocks, setReopenedLocks] = useState(() => administrator ? administratorWorkspace?.lockingPaths : undefined);
   const [localAppearancePick, setLocalAppearancePick] = useState<((pick: AppearancePick | null) => void) | null>(null);
   const [fileMenu, setFileMenu] = useState<{ side: Side; x: number; y: number; entry?: Entry; git?: GitFileContext;
     paneGit?: Omit<GitPaneTarget, "action"> } | null>(null);
@@ -425,6 +434,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const manualUpdateCheck = useRef(false);
   const installingUpdate = useRef(false);
   const [documents, setDocuments] = useState<DocumentTab[]>(startup?.documents ?? []);
+  const [extensionConnections, setExtensionConnections] = useState<{ side: Side; choice: ExtensionChoice } | null>(null);
   const [fileBookmarks, setFileBookmarks] = useState(readFileBookmarks);
   const [fileBookmarksOpen, setFileBookmarksOpen] = useState(false);
   const bookmarkRequest = useRef(0);
@@ -619,7 +629,21 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   });
   const detachedDocuments = useMemo(() => Object.values(documentTabs.detached).map(({ content }) => content.ownerDocument), [documentTabs.detached]);
   const editingDocument = documents.find(({ id }) => id === activeDocument)?.editing;
-  const [helpRequest, setHelpTopic] = useHelpShortcut(shortcuts.help, contextHelpTopic(modal?.kind, editingDocument));
+  const usedExtensionSessions = JSON.stringify([...new Set([
+    panes.left.place, panes.right.place, ...documents.map(({ file }) => file.place),
+    ...(modal?.kind === "transfer" ? modal.transfer.items.map(({ place }) => place) : []),
+  ].flatMap((place) => place?.kind === "extension" ? [place.session] : []))].sort((left, right) => left - right));
+  const previousExtensionSessions = useRef("[]");
+  useEffect(() => {
+    if (previousExtensionSessions.current === usedExtensionSessions) return;
+    previousExtensionSessions.current = usedExtensionSessions;
+    void extensionApi.retain(JSON.parse(usedExtensionSessions) as number[]).catch(() => {});
+  }, [usedExtensionSessions]);
+  const [helpRequest, setHelpTopic] = useHelpShortcut(shortcuts.help, contextHelpTopic(modal?.kind, editingDocument), (topic, side) => {
+    if (modal || !["files", "paneSources", "paneNavigation", "paneSelection", "viewer", "editor"].includes(topic)) return;
+    const place = side ? panes[side].place : documents.find(({ id }) => id === activeDocument)?.file.place ?? panes[active].place;
+    return place?.kind === "extension" ? { plugin: place.plugin, topic: place.help } : undefined;
+  });
   const helpTopic = helpRequest?.topic;
   const terminalFocusHint = (terminalInputFocused || helpTopic === "terminalShortcuts") && terminalVisible && terminal && activeDocument === null
     ? <TerminalShortcutHint panelsHidden={panelsHidden} onHelp={() => setHelpTopic("terminalShortcuts")} /> : undefined;
@@ -886,7 +910,13 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       const cacheRevision = isFileServer(place) ? directoryCacheRevision(place) : undefined;
       const capabilities = !background && place.kind === "kswitcher" && place.path
         ? api.kswitcherCapabilities(place.peer).catch(() => undefined) : undefined;
-      const result = await waitForListing(readPlace(place, sudoPassword, !background, signal), signal);
+      const listing = readPlace(place, sudoPassword, !background, signal).catch(async (error: unknown) => {
+        if (place.kind !== "extension" || background || signal.aborted || !extensionDisconnected(error)) throw error;
+        const reopened = await connectExtension({ ...place, viewers: undefined });
+        signal.throwIfAborted();
+        return readPlace(reopened, undefined, false, signal);
+      });
+      const result = await waitForListing(listing, signal);
       if (capabilities && result?.place.kind === "kswitcher") result.place.capabilities = await capabilities;
       if (result && ticket === request.current[side] && isFileServer(place) && isFileServer(result.place) && !result.elevated) {
         cacheDirectory(place, result.place, result.listing, cacheRevision);
@@ -968,6 +998,21 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           const saved = startup?.panels[side];
           const savedFtp = !requestedFolder ? saved?.ftp : undefined;
           let failure: string | undefined;
+          if (!requestedFolder && saved?.extension) {
+            const { ticket, signal } = beginListing(side);
+            try {
+              const place = await waitForListing(connectExtension(saved.extension), signal);
+              if (cancelled || request.current[side] !== ticket) return;
+              if (place && await load(side, place, "startup")) return;
+              if (cancelled || request.current[side] !== ticket + 1) return;
+              failure = t("The saved extension folder is unavailable.");
+            } catch (error) {
+              if (cancelled || request.current[side] !== ticket) return;
+              failure = describeError(error);
+            } finally {
+              if (request.current[side] === ticket) delete pendingListings.current[side];
+            }
+          }
           if (savedFtp) {
             const { ticket, signal } = beginListing(side);
             updatePane(side, (pane) => ({ ...pane, loading: true, loadingPath: "/" + savedFtp.segments.join("/") }));
@@ -1005,8 +1050,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             ticket = request.current[side] + 1;
             await load(side, localPath(fallback), "startup");
           }
-          if (savedFtp && failure && !cancelled && request.current[side] === ticket) {
-            failedFtp.current[side] = savedFtp;
+          if (failure && !cancelled && request.current[side] === ticket) {
+            if (savedFtp) failedFtp.current[side] = savedFtp;
             updatePane(side, (pane) => ({ ...pane, error: failure }));
           }
         }));
@@ -1355,6 +1400,11 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     }
     if (source === "processes") showProcesses(side, true);
     else if (typeof source === "string") openConnections(side, source);
+    else if ("extension" in source) {
+      showProcesses(side, false);
+      if (source.extension.source.canAddConnection) setExtensionConnections({ side, choice: source.extension });
+      else void openExtension(side, source.extension);
+    }
     else if ("profile" in source) {
       showProcesses(side, false);
       void openSavedConnection(side, source.profile);
@@ -1371,6 +1421,26 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       void load(side, filesystemPlace(path));
     }
     focusRevealedSide(side);
+  }
+
+  async function openExtension(side: Side, choice: ExtensionChoice, connection?: ExtensionConnection) {
+    const { ticket, signal } = beginListing(side);
+    updatePane(side, (pane) => ({ ...pane, loading: true, loadingPath: connection?.label ?? choice.source.name, error: "" }));
+    try {
+      const place = await waitForListing(connectExtension({ kind: "extension", plugin: choice.plugin, source: choice.source.id,
+        connection: connection?.id ?? "default", address: connection?.label ?? choice.source.name, help: choice.source.help,
+        viewers: choice.viewers, folders: [] }), signal);
+      if (!place || request.current[side] !== ticket) return;
+      await load(side, place);
+      requestAnimationFrame(() => focusRevealedSide(side));
+    } catch (error) {
+      if (!signal.aborted && request.current[side] === ticket) setStatus({ text: describeError(error), error: true });
+    } finally {
+      if (request.current[side] === ticket) {
+        delete pendingListings.current[side];
+        updatePane(side, (pane) => ({ ...pane, loading: false, loadingPath: undefined }));
+      }
+    }
   }
 
   async function openLanGroupDrive(side: Side, peer: string, name: string, segments: string[]) {
@@ -1465,7 +1535,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         const link = action === "edit" ? driveEditorLink(entry) : undefined;
         const file = documentForItem({ place, entry });
         if (link) openGoogleDriveLink(link);
-        else if (file && (action === "view" || imageType(file.name) || writableTextPlace(place))) {
+        else if (file && (action === "view" || imageType(file.name) || writableTextPlace(place, file.extension))) {
           openDocument(file, action === "edit", { fromPane: side });
         } else {
           temporary.forEach(disconnect);
@@ -1706,12 +1776,26 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     }
   }
 
-  function openFileBookmark(bookmark: FileBookmark) {
+  async function openFileBookmark(bookmark: FileBookmark) {
     const file = bookmarkFile(bookmark.path);
     if (!file) return;
     const request = ++bookmarkRequest.current;
-    openDocument(file, false, { bookmarkJump: "anchor" in bookmark
-      ? { anchor: bookmark.anchor, request } : { line: bookmark.line, fingerprint: bookmark.fingerprint, request } });
+    const bookmarkJump = "anchor" in bookmark ? { anchor: bookmark.anchor, request }
+      : { line: bookmark.line, fingerprint: bookmark.fingerprint, request };
+    if (file.place.kind === "extension" && file.extension) {
+      try {
+        const place = await connectExtension(file.place);
+        const node = await extensionApi.stat(place.session, file.extension.reference);
+        if (bookmarkRequest.current !== request) return;
+        const opened = documentForItem({ place, entry: extensionEntry(node) });
+        if (!opened) throw new Error("Choose a readable file from the extension source.");
+        openDocument(opened, false, { bookmarkJump });
+      } catch (error) {
+        if (bookmarkRequest.current === request) setStatus({ text: describeError(error), error: true });
+      }
+      return;
+    }
+    openDocument(file, false, { bookmarkJump });
   }
 
   function followMarkdownLink(id: number, from: NamedFile, file: NamedFile, position: MarkdownPosition, scrollTop: number) {
@@ -2012,6 +2096,21 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         openGoogleDriveLink(item.webViewLink);
       } else {
         setStatus({ text: "Copy the remote file to a local folder to open it." });
+      }
+      return;
+    }
+    if (place.kind === "extension") {
+      const node = file.extension;
+      if (!node) return;
+      const viewer = place.viewers?.find(({ nodeKind, mimeType }) => (!nodeKind || nodeKind === node.kind) &&
+        (!mimeType || mimeType === node.mimeType || mimeType.endsWith("*") && node.mimeType?.startsWith(mimeType.slice(0, -1))));
+      if (viewer) {
+        void extensionApi.openViewer(place.session, viewer.id, node.reference).catch((error: unknown) =>
+          setStatus({ text: describeError(error), error: true }));
+      } else if (node.kind === "folder") {
+        void load(side, { ...place, folders: [...place.folders, { id: node.reference, name: node.name }] });
+      } else if (node.capabilities.includes("read")) {
+        openDocument({ place, name: node.name, extension: node }, false, { fromPane: side });
       }
       return;
     }
@@ -2418,6 +2517,18 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (location) {
       if (processPanels[side]) showProcesses(side, false);
       switch (location.kind) {
+        case "extension": {
+          const ticket = request.current[side];
+          try {
+            const place = await connectExtension(location);
+            if (request.current[side] !== ticket) return;
+            await load(side, place);
+            focusRevealedSide(side);
+          } catch (error) {
+            setStatus({ text: describeError(error), error: true });
+          }
+          return;
+        }
         case "smb": await openSavedConnection(side, { kind: "smb", id: location.url, label: entry.path, path: location.url }); return;
         case "lan": await openLanGroupDrive(side, location.peer, location.name, location.segments); return;
         case "collection": {
@@ -2727,13 +2838,22 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     });
   }
 
-  function openAdministrator({ directory, side = active, selected }: { directory: string; side?: Side; selected?: string }) {
+  async function openAdministrator({ directory, side = active, selected, lockingPaths, beforeRestart }: {
+    directory: string; side?: Side; selected?: string; lockingPaths?: readonly string[]; beforeRestart?: () => Promise<void>;
+  }) {
     const other = opposite(side);
     const otherPlace = visiblePanes.current[other].place;
     const otherAnalyzer = analysisPanes[other]?.root;
-    return flushWindowsPreferences().then(() => api.openElevated({ directory, side, selected, split, preferences: preferenceSnapshot(preferences),
+    if (lockingPaths && installingUpdate.current) throw new Error(t("Wait for the current operation to finish."));
+    await flushWindowsPreferences();
+    const opened = await api.openElevated({ directory, side, selected, split, lockingPaths, preferences: preferenceSnapshot(preferences),
       otherFolder: otherPlace?.kind === "local" ? otherPlace.path : undefined,
-      otherAnalyzer: otherAnalyzer?.kind === "local" ? otherAnalyzer.path : undefined }));
+      otherAnalyzer: otherAnalyzer?.kind === "local" ? otherAnalyzer.path : undefined });
+    if (opened && lockingPaths) {
+      await beforeRestart?.();
+      await requestExit();
+    }
+    return opened;
   }
 
   function openTransfer(kind: Transfer["kind"], source: Transfer["source"], items: Transfer["items"], target: Place | null,
@@ -2748,6 +2868,17 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     const serverDestination = isWritableServerPlace(target) ? target : undefined;
     const archiveDestination = target?.kind === "archive" ? target : undefined;
     const kswitcherDestination = target?.kind === "kswitcher" && target.path ? target : undefined;
+    if (items.some(({ place }) => place.kind === "extension")) {
+      if (kind !== "copy" || target && target.kind !== "local") {
+        setStatus({ text: "Choose a local folder to copy files from this extension.", error: true });
+        return;
+      }
+      if (items.some(({ place, entry }) => place.kind === "extension" &&
+          (entry.extension?.kind !== "file" || !entry.extension.capabilities.includes("read")))) {
+        setStatus({ text: "Choose a readable file from the extension source.", error: true });
+        return;
+      }
+    }
     const fromKSwitcher = source.kind === "kswitcher";
     const kswitcherBroker = Boolean(
       kswitcherDestination && source.kind === "local" ||
@@ -3441,8 +3572,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     const marked = marks.size ? entries[active].filter(({ name }) => marks.has(name)) : [];
     const items = trees[active].enabled && current ? selectedEntries(active, current, true, false) :
       marked.length ? marked : current ? [current] : [];
-    const names = items.map(({ name, tree, googleDrive, collection }) =>
-      pane.search?.matches.get(name)?.entry.name ?? tree?.segments.at(-1) ?? collection?.name ?? googleDrive?.name ?? name);
+    const names = items.map(({ name, tree, googleDrive, collection, extension }) =>
+      pane.search?.matches.get(name)?.entry.name ?? tree?.segments.at(-1) ?? collection?.name ?? googleDrive?.name ?? extension?.name ?? name);
     if (!names.length) return;
     void api.copyText(names.join("\n")).then(() => setStatus({ text: "Item names copied to the clipboard." }),
       (error: unknown) => setStatus({ text: describeError(error), error: true }));
@@ -3453,11 +3584,39 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   }
 
   function documentForItem(item: ReturnType<typeof paneItem>): NamedFile | null {
+    if (item?.place.kind === "extension") {
+      const node = item.entry.extension;
+      return node?.kind === "file" && node.capabilities.includes("read")
+        ? { place: item.place, name: node.name, extension: node } : null;
+    }
     if (item?.place.kind === "googleDrive") return item.entry.googleDrive?.download
       ? { place: item.place, name: item.entry.googleDrive.name, driveItem: item.entry.googleDrive.id } : null;
     return item && (item.place.kind !== "kswitcher" || item.place.capabilities?.revisionRead) && !item.entry.directory && !item.entry.link
       ? { place: item.place, name: item.entry.name } : null;
   }
+
+  const openExtensionLink = useEffectEvent(async ({ action, place, reference }: ExtensionLinkAction) => {
+    try {
+      const node = await extensionApi.stat(place.session, reference);
+      const entry = extensionEntry(node);
+      const file = documentForItem({ place, entry });
+      if (!file) throw new Error("Choose a readable file from the extension source.");
+      await getCurrentWindow().setFocus();
+      if (action === "view") openDocument(file, false);
+      else if (action === "copy" && !busy && !modal) {
+        const target = [panes[opposite(active)].place, panes[active].place].find((place) => place?.kind === "local");
+        openTransfer("copy", place, [{ place, entry }], target ?? null, false, active);
+      }
+    } catch (error) {
+      setStatus({ text: describeError(error), error: true });
+      void getCurrentWindow().setFocus().catch(() => {});
+    }
+  });
+  useEffect(() => {
+    if (!isTauri()) return;
+    const listening = listen<ExtensionLinkAction>("dirlume:extension-link", ({ payload }) => void openExtensionLink(payload));
+    return () => { void listening.then((stop) => stop()).catch(() => {}); };
+  }, []);
 
   function adjacentQuickViewFile(direction: -1 | 1) {
     if (quickViewSource === null || !filesAvailable) return undefined;
@@ -3979,7 +4138,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           break;
         }
         const file = fileFor(active);
-        if (file && (command === "view" || (imageType(file.name) ? file.place.kind !== "kswitcher" : writableTextPlace(file.place)))) {
+        if (file && (command === "view" || (imageType(file.name) ? file.place.kind !== "kswitcher" && file.place.kind !== "extension" : writableTextPlace(file.place, file.extension)))) {
           openDocument(file, command === "edit", { fromPane: active });
         }
         break;
@@ -4176,7 +4335,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       disabled: !collectionFile && !fileFor(active) && !measureEntries.length },
     { command: "edit", label: currentDriveEditor ? "Edit in browser" : "Edit", Icon: Pencil,
       disabled: !collectionFile && !currentDriveEditor && (!currentFile || !(imageType(currentFile.name)
-        ? currentFile.place.kind !== "kswitcher" : writableTextPlace(currentFile.place))) },
+        ? currentFile.place.kind !== "kswitcher" && currentFile.place.kind !== "extension" : writableTextPlace(currentFile.place, currentFile.extension))) },
     { command: "copy", label: "Copy", Icon: Copy, disabled: !current || !canTransfer || busy },
     { command: "move", label: "Move", Icon: ArrowLeftRight,
       disabled: !selectionActions.remove || !!pane.search && !localSearchRoot(pane) ||
@@ -4198,7 +4357,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const systemFolder = currentRow?.name === ".." ? pane.place :
     currentItem?.entry.directory && currentItem.place.kind === "local" ? childPlace(currentItem.place, currentItem.entry.name) : null;
   const systemFolderPath = systemFolder?.kind === "local" && !smbHost(systemFolder) ? systemFolder.path : null;
-  const canOpenInSystem = filesAvailable && (systemFolderPath !== null || !!currentItem && currentItem.place.kind !== "googleDrive" && !currentItem.entry.directory);
+  const canOpenInSystem = filesAvailable && (systemFolderPath !== null || !!currentItem && currentItem.place.kind !== "googleDrive" &&
+    currentItem.place.kind !== "extension" && !currentItem.entry.directory);
   const canToggleQuickView = panesAvailable && !showingEnvironment && !recentPanes.left && !recentPanes.right &&
     !collectionPanes.left && !collectionPanes.right && !gitView && !gitChanges && !showingAnalysis &&
     (quickViewSource !== null || filesAvailable && !!pane.place && !catalog && pane.place.kind !== "smbRoot");
@@ -4329,7 +4489,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     </section> : null;
 
   return (
-    <ElevationContext value={openAdministrator}>
+    <ElevationContext value={{ open: openAdministrator, administrator }}>
     <div data-font-zoom="ui" className={`app${terminalVisible ? " has-terminal" : ""}${commandLineVisible ? " has-command-line" : ""}${panelsHidden ? " panels-hidden" : ""}${activeDocument !== null ? " document-active" : ""}`}
       data-layout={preferences.layout} data-status-bar={preferences.showStatusBar ? undefined : "hidden"}
       style={{ "--terminal-height": `${terminalShare}fr`, "--panes-height": `${100 - terminalShare}fr` } as CSSProperties}
@@ -4500,7 +4660,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         </section>}>
           <GitView key={gitView.path} side={gitView.side} path={gitView.path} file={gitView.file} refresh={gitRefresh} menuShortcut={shortcuts.gitContextMenu}
             compareShortcuts={{ previousShortcut: shortcuts.previousChange, nextShortcut: shortcuts.nextChange, swapShortcut: shortcuts.swap }}
-            onOpen={openDocument} canEdit={(file) => imageType(file.name) ? canEditImage(file) : writableTextPlace(file.place)}
+            onOpen={openDocument} canEdit={(file) => imageType(file.name) ? canEditImage(file) : writableTextPlace(file.place, file.extension)}
             onOpenDiff={(target) => openGitDiff(opposite(gitView.side), target)}
             onOpenInspection={showGitInspection}
             onOpenWorktree={(path) => setGitView((current) => current && { ...current, path, file: undefined })}
@@ -4520,6 +4680,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           </section>}>
             <SpaceAnalyzer ref={(view) => { analysisHandles.current[side] = view; }} side={side} place={analyzer.root}
               currentFolder={analyzer.location.place} navigation={analyzer.navigation} active={active === side} layout={preferences.layout}
+              fontSize={preferences.viewFontSizes[side]}
               initialView={analyzer.initialView} onViewChoice={(view) => setPreferences((current) => ({ ...current, spaceAnalyzerView: view }))}
               shortcuts={shortcuts} fileRevision={fileRevision} operationsAvailable={!busy && !modal}
               rightClickSelection={preferences.rightClickSelection}
@@ -4639,9 +4800,15 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             fontSizes={preferences.viewFontSizes}
             textTabWidth={preferences.textTabWidth} showTextWhitespace={preferences.showTextWhitespace}
             onToggleTextWhitespace={() => setPreferences((previous) => ({ ...previous, showTextWhitespace: !previous.showTextWhitespace }))}
-            onOptions={() => openSettings(editing ? "editor" : "viewer")}
+            onOptions={(section) => openSettings(section ?? (editing ? "editor" : "viewer"))}
             onCopyPath={copyPath}
-            onSwitchMode={() => openDocument(file, !editing, { origin: returnTo })}
+            onSwitchMode={(withinTab) => {
+              if (!editing && withinTab) {
+                setDocuments((current) => current.map((tab) => tab.id === id
+                  ? { ...tab, editing: true, position: undefined, bookmarkJump: undefined, back: undefined, forward: undefined }
+                  : tab));
+              } else openDocument(file, !editing, { origin: returnTo });
+            }}
             position={position} canGoBack={!!back?.length} canGoForward={!!forward?.length}
             onNavigate={(direction, scrollTop) => navigateMarkdown(id, direction, scrollTop)}
             onOpenDocument={(target, newTab, next, scrollTop) => {
@@ -5014,7 +5181,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
               setFileMenu(null);
               openDocument(document, false, { fromPane: side });
             }}><Eye aria-hidden="true" />{t("View")}</ContextMenuAction>}
-            {document && !driveEditor && (imageType(document.name) ? canEditImage(document) : writableTextPlace(document.place)) &&
+            {document && !driveEditor && (imageType(document.name) ? canEditImage(document) : writableTextPlace(document.place, document.extension)) &&
               <ContextMenuAction bindings={shortcuts.edit} onClick={() => {
                 setFileMenu(null);
                 openDocument(document, true, { fromPane: side });
@@ -5216,7 +5383,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         showHidden={preferences.hidden} onClose={() => setModal(null)} onCreated={() => { refresh("left"); refresh("right"); }} />}
       {modal?.kind === "archivePassword" && <ArchivePasswordDialog onClose={() => setModal(null)}
         onOpen={async (password) => { await openArchive(modal.side, modal.path, password, modal.segments); setModal(null); }} />}
-      {modal?.kind === "deletion" && <DeletionDialog deletion={modal.deletion} onClose={() => setModal(null)}
+      {modal?.kind === "deletion" && <DeletionDialog deletion={modal.deletion} side={modal.sourceSide ?? modal.searchSide ?? active} onClose={() => setModal(null)}
         onItemRemoved={(segments) => {
           if (modal.sourceSide) completeOperationItem(modal.sourceSide, segments.join("/"), true);
         }} onFinished={(result) => {
@@ -5466,8 +5633,16 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           setModal(null);
         }} />
       )}
+      {ready && reopenedLocks?.length ? <LockDialog paths={reopenedLocks} onClose={() => setReopenedLocks(undefined)} /> : null}
+      {extensionConnections && <Suspense fallback={null}>
+        <ExtensionConnections choice={extensionConnections.choice} onClose={() => setExtensionConnections(null)} onOpen={(connection) => {
+          const { side, choice } = extensionConnections;
+          setExtensionConnections(null);
+          void openExtension(side, choice, connection);
+        }} />
+      </Suspense>}
       {helpRequest && <Suspense fallback={null}>
-        <HelpDialog initialTopic={helpRequest.topic} side={helpRequest.side} language={preferences.language}
+        <HelpDialog initialTopic={helpRequest.topic} extension={helpRequest.extension} side={helpRequest.side} language={preferences.language}
           copyShortcuts={shortcuts.copy} searchShortcuts={shortcuts.searchHelp} onClose={() => {
           setHelpTopic(null);
           if (helpTopic === "terminalShortcuts") focusTerminalInput();
@@ -5694,7 +5869,8 @@ function FileDialog({ modal, onClose, onSubmit, hasNonemptyFolders }: {
       path={`/${[...modal.remote.segments, sudoOperation.name].join("/")}`} operation={sudoOperation.kind === "rename" ? "rename" : "createFile"}
       onClose={() => setSudoOperation(undefined)} onConfirm={(password) =>
         onSubmit(sudoOperation, false, undefined, password)} />}
-    {lockPaths && <LockDialog paths={lockPaths} onClose={() => setLockPaths(null)} />}
+    {lockPaths && <LockDialog paths={lockPaths} elevation={{ directory: modal.path, selected: modal.kind === "rename" ? modal.name : undefined }}
+      onClose={() => setLockPaths(null)} />}
     </>
   );
 }

@@ -19,15 +19,27 @@ export async function checkResizeMarker(marker) {
   assert.fail("The resize marker detached before its geometry could be verified.");
 }
 
+export async function checkToolTitlebar(tool, title) {
+  const frame = tool.locator(".dialog-window-titlebar");
+  await frame.waitFor();
+  assert.equal(await frame.count(), 1);
+  assert.equal(await frame.locator(".window-title-text").textContent(), title);
+  assert.equal(await tool.evaluate(() => window.__TAURI_INTERNALS__.invoke("plugin:window|is_decorated")), false);
+  const buttons = frame.locator(".window-controls button");
+  await buttons.nth(2).waitFor();
+  assert.equal(await buttons.count(), 3);
+  assert.ok(await buttons.evaluateAll((items) => items.every((item) => item.getAttribute("aria-label")?.trim())));
+  return frame;
+}
+
 export async function openToolWindow(main, trigger, title) {
   const [tool] = await Promise.all([main.context().waitForEvent("page", { timeout: 20000 }), trigger()]);
   tool.setDefaultTimeout(8000);
   await tool.getByRole("dialog", { name: title, exact: true }).waitFor();
-  await tool.waitForFunction(() => {
-    const tauri = window.__TAURI_INTERNALS__;
-    return tauri.invoke("plugin:window|is_visible", { label: tauri.metadata.currentWindow.label });
-  });
+  const label = await tool.evaluate(() => window.__TAURI_INTERNALS__.metadata.currentWindow.label);
+  await main.waitForFunction((label) => window.__TAURI_INTERNALS__.invoke("plugin:window|is_visible", { label }), label);
   await checkResizeMarker(tool.locator(".dialog-window > .window-resize-marker"));
+  await checkToolTitlebar(tool, title);
   return tool;
 }
 

@@ -12,6 +12,7 @@ import { bindingMatches, eventShortcut, type Bindings, type PanelLayout, type Sp
 import { SpaceSunburst } from "./SpaceSunburst";
 import { useRightClickSelection } from "./useRightClickSelection";
 import { useSudoFolderScan } from "./useSudoFolderScan";
+import { viewFontStyle } from "./viewFonts";
 import {
   canAnalyze, initialSpaceResult, nearestSpaceNode, scanSpace, sortedSpaceChildren, spaceLocalItem, spaceLocation, spacePath, spaceSegments,
   spaceShare, unavailable, type Metric, type SpaceItemCommand, type SpaceLocalItem, type SpaceNode, type SpacePlace, type SpaceResult,
@@ -29,7 +30,6 @@ function rowNote(entry: SpaceNode, metric: Metric, running: boolean) {
   return "";
 }
 
-const rowHeight = 29;
 const rowKey = (node: SpaceNode) => node.parent ? JSON.stringify(spaceSegments(node)) : "..";
 
 function SpaceTree({ result, metric, selected, select, expanded, toggle, tree, itemContext, itemShortcut,
@@ -52,13 +52,21 @@ function SpaceTree({ result, metric, selected, select, expanded, toggle, tree, i
 }) {
   const id = useId();
   const viewport = useRef<HTMLDivElement>(null);
+  const rowProbe = useRef<HTMLDivElement>(null);
   const anchor = useRef<string | null>(null);
-  const [window, setWindow] = useState({ top: 0, height: rowHeight * 12 });
+  const [window, setWindow] = useState({ top: 0, height: 0, rowHeight: 29 });
+  const { rowHeight } = window;
   useLayoutEffect(() => {
     const element = viewport.current;
-    if (!element) return;
-    const resize = new ResizeObserver(() => setWindow({ top: element.scrollTop, height: element.clientHeight }));
+    const probe = rowProbe.current;
+    if (!element || !probe) return;
+    const measure = () => setWindow({
+      top: element.scrollTop, height: element.clientHeight, rowHeight: probe.getBoundingClientRect().height || 29,
+    });
+    measure();
+    const resize = new ResizeObserver(measure);
     resize.observe(element);
+    resize.observe(probe);
     return () => resize.disconnect();
   }, []);
   const rows = useMemo(() => {
@@ -92,7 +100,9 @@ function SpaceTree({ result, metric, selected, select, expanded, toggle, tree, i
     const top = selectedIndex * rowHeight;
     if (top < element.scrollTop) element.scrollTop = top;
     else if (top + rowHeight > element.scrollTop + element.clientHeight) element.scrollTop = top + rowHeight - element.clientHeight;
-  }, [selectedIndex]);
+    const scrollTop = element.scrollTop;
+    setWindow((current) => current.top === scrollTop ? current : { ...current, top: scrollTop });
+  }, [selectedIndex, rowHeight, window.height]);
 
   function choose(index: number) {
     const next = Math.max(0, Math.min(rows.length - 1, index));
@@ -155,8 +165,10 @@ function SpaceTree({ result, metric, selected, select, expanded, toggle, tree, i
       <span role="columnheader">{t("Name")}</span><span role="columnheader" aria-sort="descending">{t("Size")}</span>
     </div>
     <div className="space-tree-scroll" ref={viewport} onScroll={(event) => {
-      setWindow({ top: event.currentTarget.scrollTop, height: event.currentTarget.clientHeight });
+      const top = event.currentTarget.scrollTop;
+      setWindow((current) => current.top === top ? current : { ...current, top });
     }}>
+      <div ref={rowProbe} className="file-row-probe" aria-hidden="true" />
       <div style={{ height: rows.length * rowHeight, paddingTop: start * rowHeight }}>
         {visible.map(({ entry, level, name }, index) => {
           const Icon = entry.directory ? Folder : File;
@@ -302,7 +314,7 @@ export type SpaceAnalyzerHandle = { focus: () => void; runAction: (command: Spac
 type ItemMenu = { x: number; y: number } & ({ kind: "tree"; item: SpaceLocalItem } |
   { kind: "chart"; path: string[]; returnFocus?: HTMLElement });
 
-export default function SpaceAnalyzer({ ref, side, place, currentFolder, navigation, active, layout, fileRevision, shortcuts, operationsAvailable,
+export default function SpaceAnalyzer({ ref, side, place, currentFolder, navigation, active, layout, fontSize, fileRevision, shortcuts, operationsAvailable,
   rightClickSelection, initialView, onViewChoice, onItemAction, onClose, onFocus, onNavigate, onLocation, onReveal, resolvePlace }: {
   ref?: Ref<SpaceAnalyzerHandle>;
   side: Side;
@@ -311,6 +323,7 @@ export default function SpaceAnalyzer({ ref, side, place, currentFolder, navigat
   navigation: SpaceNavigation;
   active: boolean;
   layout: PanelLayout;
+  fontSize?: number;
   fileRevision: number;
   shortcuts: Bindings;
   operationsAvailable: boolean;
@@ -559,7 +572,8 @@ export default function SpaceAnalyzer({ ref, side, place, currentFolder, navigat
   }
 
   return <section className={`pane space-analyzer space-analyzer-${side}${active ? " active" : ""}`} aria-label={t("Space Analyzer")}
-    data-help-topic="spaceAnalyzer" data-pane-side={side} data-layout={layout} onFocusCapture={onFocus}
+    data-help-topic="spaceAnalyzer" data-pane-side={side} data-layout={layout} data-font-zoom={side}
+    style={viewFontStyle(fontSize)} onFocusCapture={onFocus}
     onKeyDown={(event) => {
       if (event.key === "Escape" && !event.defaultPrevented) {
         event.preventDefault();

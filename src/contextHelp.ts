@@ -3,7 +3,8 @@ import { helpTopics, type HelpTopic } from "./helpTopics";
 import type { Side } from "./panes";
 import { bindingMatches, eventShortcut } from "./preferences";
 
-type HelpTarget = { topic: HelpTopic; side?: Side };
+type ExtensionHelp = { plugin: string; topic?: string | null };
+type HelpTarget = { topic: HelpTopic; side?: Side; extension?: ExtensionHelp };
 const topicSelector = "[data-help-topic]";
 
 export function topicForControl(target: EventTarget | null, fallback: HelpTopic): HelpTopic {
@@ -11,11 +12,12 @@ export function topicForControl(target: EventTarget | null, fallback: HelpTopic)
   return topic && Object.hasOwn(helpTopics, topic) ? topic as HelpTopic : fallback;
 }
 
-export function helpIsOpen() {
-  return document.querySelector("dialog[data-context-help]") !== null;
+export function helpIsOpen(owner: Document = document) {
+  return owner.querySelector("dialog[data-context-help]") !== null;
 }
 
-export function useHelpShortcut(bindings: readonly string[], fallback: HelpTopic) {
+export function useHelpShortcut(bindings: readonly string[], fallback: HelpTopic,
+  extensionFor?: (topic: HelpTopic, side?: Side) => ExtensionHelp | undefined) {
   const [request, setRequest] = useState<HelpTarget | null>(null);
   const pointer = useRef<Element | null>(null);
   const open = useEffectEvent((focus: Element | null) => {
@@ -25,8 +27,11 @@ export function useHelpShortcut(bindings: readonly string[], fallback: HelpTopic
       dialog && !dialog.contains(focus) ? dialog : focus;
     const topic = topicForControl(target, fallback);
     const pane = target?.closest<HTMLElement>("[data-help-side], [data-pane-side]");
-    const side = pane?.dataset.helpSide ?? pane?.dataset.paneSide;
-    setRequest((current) => current ?? { topic, side: side === "left" || side === "right" ? side : undefined });
+    const paneSide = pane?.dataset.helpSide ?? pane?.dataset.paneSide;
+    const side = paneSide === "left" || paneSide === "right" ? paneSide : undefined;
+    const extensionTarget = target?.closest<HTMLElement>("[data-extension-plugin]")?.dataset;
+    const extension = extensionTarget?.extensionPlugin ? { plugin: extensionTarget.extensionPlugin, topic: extensionTarget.extensionHelp } : extensionFor?.(topic, side);
+    setRequest((current) => current ?? { topic, side, extension });
   });
 
   useLayoutEffect(() => {

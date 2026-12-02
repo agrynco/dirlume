@@ -1,7 +1,7 @@
 import { countText, errorText, locale, t } from "./i18n";
 import { Message } from "./Message";
 import { Button } from "./Button";
-import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bookmark, Copy, Search, Settings2, X } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauri } from "@tauri-apps/api/core";
@@ -17,8 +17,9 @@ import type { TaskMarker } from "./MarkdownPreview";
 import { useMarkdownSearch } from "./MarkdownSearch";
 import { useDocumentOwner } from "./documentOwner";
 import { MainMenu, type MenuAction, type MenuGroup } from "./MainMenu";
+import { ContextMenuAction, FileContextMenu } from "./FileContextMenu";
 import type { SourceActions, SourceStatus } from "./CodeSurface";
-import { bookmarkKey, bookmarkPath, lineFingerprint, type BookmarkJump, type BookmarkResult, type FileBookmark } from "./fileBookmarks";
+import { bookmarkKey, bookmarkPath, lineFingerprint, type BookmarkJump, type BookmarkResult, type FileBookmark, type MarkdownAnchor } from "./fileBookmarks";
 import { captureMarkdownAnchor, locateMarkdownAnchor, markdownSelection } from "./markdownBookmarks";
 import { bindingMatches, eventShortcut, showShortcut, type Bindings, type Command } from "./preferences";
 import { isLightTheme, type BaseTheme, type Palette } from "./appearance";
@@ -29,6 +30,7 @@ import { DiffRows } from "./DiffRows";
 import { SplitDivider } from "./SplitDivider";
 import { PathField } from "./PathField";
 import { ViewerEncoding } from "./ViewerEncoding";
+import { hasThemedWindowFrame, WindowControls } from "./WindowControls";
 import type { Sheet } from "read-excel-file/browser";
 
 const CodeSurface = lazy(() => import("./CodeSurface"));
@@ -135,9 +137,9 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   mermaidScale?: number;
   colors?: Palette;
   diagnosticLog?: boolean;
-  onOptions: () => void;
+  onOptions: (section?: "editor" | "viewer") => void;
   onCopyPath: (path: string) => void;
-  onSwitchMode: () => void;
+  onSwitchMode: (withinTab?: boolean) => void;
   position?: MarkdownPosition;
   canGoBack: boolean;
   canGoForward: boolean;
@@ -158,7 +160,10 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   const owner = useDocumentOwner();
   const [document, setDocument] = useState<TextDocument | null>(null);
   const [text, setText] = useState("");
-  const [preview, setPreview] = useState(!editing && (!bookmarkJump || "anchor" in bookmarkJump) && isMarkdownFile(file.name));
+  const [previewSelected, setPreview] = useState(!editing && (!bookmarkJump || "anchor" in bookmarkJump) && isMarkdownFile(file.name));
+  const [draftPreview, setDraftPreview] = useState(false);
+  const preview = previewSelected || draftPreview;
+  const editSurface = editing && !draftPreview;
   const [htmlFormatting, setHtmlFormatting] = useState(true);
   const [hex, setHex] = useState(false);
   const [hexControls, setHexControls] = useState<HTMLDivElement | null>(null);
@@ -179,6 +184,9 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   const [missingAnchor, setMissingAnchor] = useState<number>();
   const [hasBookmarkSelection, setHasBookmarkSelection] = useState(false);
   const menuSelection = useRef<Range | null>(null);
+  const [selectionMenu, setSelectionMenu] = useState<{
+    x: number; y: number; range: Range; text: string; anchor: MarkdownAnchor; path: string;
+  } | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [missingText, setMissingText] = useState(false);
@@ -199,7 +207,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   const dirty = Boolean(document && normalized(document.text) !== text);
   const markdownSource = document && !dirty ? document.text : text;
   const isMarkdown = isMarkdownFile(file.name);
-  const writable = !alternateText && writableTextPlace(file.place);
+  const writable = !alternateText && writableTextPlace(file.place, file.extension);
   const path = documentPath(file);
   const filenameStart = path.endsWith(file.name) ? path.length - file.name.length : path.lastIndexOf("/") + 1;
   const section = useRef<HTMLElement>(null);
@@ -208,7 +216,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   const [markdownContent, setMarkdownContent] = useState<HTMLDivElement | null>(null);
   const searchField = useRef<HTMLInputElement>(null);
   const markdownVisible = Boolean(document && preview && !hex);
-  const markdownViewer = markdownVisible && !editing;
+  const markdownViewer = markdownVisible && !editSurface;
   const contentWidth = markdownViewer ? viewerMarkdownContentWidth ?? viewerContentWidth : viewerContentWidth;
   const diagnosticVisible = Boolean(document && diagnosticLog && !diagnosticSource && !hex);
   const sourceVisible = Boolean(document && !preview && !hex && !diagnosticVisible);
@@ -232,6 +240,10 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
     if (active) section.current?.focus({ preventScroll: true });
   }, [active]);
 
+  useLayoutEffect(() => {
+    if (active && draftPreview && markdownContent) markdownScroll.current?.focus({ preventScroll: true });
+  }, [active, draftPreview, markdownContent]);
+
   useEffect(() => {
     if (position && isMarkdown) {
       setPreview(true);
@@ -248,6 +260,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   useEffect(() => {
     if (!active || !markdownViewer || !localBookmarkPath || !markdownContent) {
       menuSelection.current = null;
+      setSelectionMenu(null);
       setHasBookmarkSelection(false);
       return;
     }
@@ -494,7 +507,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   }
 
   function toggleTask({ start, end }: TaskMarker, checked: boolean) {
-    if (diskBusy.current || !writable) return;
+    if (diskBusy.current || !writable || draftPreview) return;
     const updated = markdownSource.slice(0, start) + (checked ? "x" : " ") + markdownSource.slice(end);
     if (editing && dirty) setText(updated);
     else void write(updated);
@@ -518,15 +531,56 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
     else markdownScroll.current?.focus({ preventScroll: true });
   }
 
+  function copyText(content: string) {
+    const copy = isTauri() ? api.copyText(content) : navigator.clipboard.writeText(content);
+    void copy.catch((failure: unknown) => setError(describeError(failure)));
+  }
+
   function copySelection() {
     const selection = owner.getSelection();
     const selectionText = sourceVisible ? sourceActions.current?.selection() : "";
     const content = selectionText ||
       (selection?.anchorNode && section.current?.contains(selection.anchorNode) ? selection.toString() : "");
-    if (content) {
-      const copy = isTauri() ? api.copyText(content) : navigator.clipboard.writeText(content);
-      void copy.catch((failure: unknown) => setError(describeError(failure)));
+    if (content) copyText(content);
+  }
+
+  function openSelectionMenu(event: MouseEvent<HTMLElement>) {
+    if (!markdownViewer || !markdownContent || !localBookmarkPath || file.place.kind !== "local" ||
+      !markdownContent.contains(event.target as Node)) return;
+    const range = markdownSelection(markdownContent);
+    if (!range || !Array.from(range.getClientRects()).some(({ left, right, top, bottom }) =>
+      event.clientX >= left && event.clientX < right && event.clientY >= top && event.clientY < bottom)) return;
+    const anchor = captureMarkdownAnchor(markdownContent, range);
+    const text = owner.getSelection()?.toString();
+    if (!anchor || !text) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setSelectionMenu({ x: event.clientX, y: event.clientY, range: range.cloneRange(), text, anchor, path: localBookmarkPath });
+  }
+
+  function returnToSelection(range: Range) {
+    markdownScroll.current?.focus({ preventScroll: true });
+    if (markdownContent?.contains(range.startContainer) && markdownContent.contains(range.endContainer)) {
+      const selection = owner.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
     }
+  }
+
+  function saveMarkdownBookmark(anchor: MarkdownAnchor) {
+    if (localBookmarkPath) onBookmark({ path: localBookmarkPath, anchor });
+    setHasBookmarkSelection(Boolean(markdownSelection(markdownContent)));
+  }
+
+  function switchTextMode() {
+    if (!isMarkdown || !editing) {
+      onSwitchMode(isMarkdown);
+      return;
+    }
+    setSearchOpen(false);
+    setHex(false);
+    setPreview(false);
+    setDraftPreview(!draftPreview);
   }
 
   function selectAllText() {
@@ -546,8 +600,8 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   const closeAction = action("Close", "closeText", close, saving);
   closeAction.shortcut ||= key("cancelText");
   const navigate = (direction: "back" | "forward") => onNavigate(direction, markdownScroll.current?.scrollTop ?? 0);
-  const back = action("Back", "documentBack", () => navigate("back"), !canGoBack);
-  const forward = action("Forward", "documentForward", () => navigate("forward"), !canGoForward);
+  const back = action("Back", "documentBack", () => navigate("back"), draftPreview || !canGoBack);
+  const forward = action("Forward", "documentForward", () => navigate("forward"), draftPreview || !canGoForward);
   const searchAction = action("Search", "documentSearch", find);
   const hexAction = action("Hex", "viewAsHex", () => setHex((active) => !active));
   const bookmarkAction = action("Bookmark line", "bookmarkLine", () => {
@@ -560,13 +614,12 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
     menuSelection.current = null;
     if (!range) return;
     const anchor = captureMarkdownAnchor(markdownContent, range);
-    if (anchor) onBookmark({ path: localBookmarkPath, anchor });
-    setHasBookmarkSelection(Boolean(markdownSelection(markdownContent)));
+    if (anchor) saveMarkdownBookmark(anchor);
   }, !hasBookmarkSelection);
   const bookmarksAction = action("File bookmarks", "fileBookmarks", onFileBookmarks);
-  const switchMode = action(editing ? "Open in Viewer" : "Open in Editor", "switchDocumentMode", onSwitchMode,
-    saving || sudoAction !== null || (!editing && (!writable || !document)));
-  const fileActions: Action[] = [...(editing ? [saveAction] : []), switchMode,
+  const switchMode = action(editSurface ? "Open in Viewer" : "Open in Editor", "switchDocumentMode", switchTextMode,
+    saving || sudoAction !== null || (!editing && (!writable || !document)) || (editing && isMarkdown && !document));
+  const fileActions: Action[] = [...(editSurface ? [saveAction] : []), switchMode,
     ...(diagnosticLog ? [{ label: "Clear error log", run: () => setClearLog({}) }] : []), closeAction];
   const selectionActions = [
     ...(editing && sourceVisible ? [
@@ -582,11 +635,11 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
     action("Go to end", "documentEnd", () => sourceActions.current?.goToEnd()),
   ] : []), ...(localBookmarkPath && document ? [
     ...(markdownViewer ? [bookmarkSelection] : sourceVisible ? [bookmarkAction] : []),
-  ] : []), ...(!editing ? [bookmarksAction] : [])];
+  ] : []), ...(!editSurface || isMarkdown ? [bookmarksAction] : [])];
   const menuGroups: MenuGroup[] = [
     { label: "File", items: fileActions },
-    { label: editing ? "Edit" : "Selection", items: selectionActions },
-    ...(navigationActions.length || !editing ? [
+    { label: editSurface ? "Edit" : "Selection", items: selectionActions },
+    ...(navigationActions.length || !editSurface ? [
       { label: "Navigate", items: [...navigationActions, ...(!editing && !markdownViewer ? [hexAction] : [])] },
     ] : []),
     ...(sourceVisible ? [{ label: "Display", items: [
@@ -623,7 +676,8 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
     {(markdownViewer || sourceVisible) && <Button type="button" shortcut={searchAction.shortcut} aria-expanded={searchOpen} onClick={searchAction.run}>
       <Search aria-hidden="true" /><span className="viewer-compact-label">{t(searchAction.label)}</span>
     </Button>}
-    {isMarkdown && document && !hex && <Button onClick={() => setPreview(!preview)}>{preview ? t("Source") : t("Preview")}</Button>}
+    {draftPreview ? <Button shortcut={switchMode.shortcut} disabled={switchMode.disabled} onClick={switchMode.run}>{t(switchMode.label)}</Button> :
+      isMarkdown && document && !hex && <Button onClick={() => setPreview(!preview)}>{preview ? t("Source") : t("Preview")}</Button>}
     {diagnosticLog && document && !hex && <div className="diagnostic-view-controls" role="group" aria-label={t("Error log view")}>
       <Button type="button" aria-pressed={!diagnosticSource} onClick={() => setDiagnosticSource(false)}>{t("Entries")}</Button>
       <Button type="button" aria-pressed={diagnosticSource} onClick={() => setDiagnosticSource(true)}>{t("Source")}</Button>
@@ -638,7 +692,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
       setHex(false);
       onEncodingChange(value);
     }} />}
-    {!editing && <Button type="button" shortcut={bookmarksAction.shortcut} onClick={bookmarksAction.run}>
+    {!editSurface && <Button type="button" shortcut={bookmarksAction.shortcut} onClick={bookmarksAction.run}>
       <Bookmark aria-hidden="true" /><span className="viewer-compact-label">{t(bookmarksAction.label)}</span>
     </Button>}
   </div>;
@@ -648,23 +702,23 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
       "--viewer-content-width": typeof contentWidth === "number" ? `${contentWidth}px` : undefined,
     } as CSSProperties}
       hidden={!active} className="text-window" data-text-surface={fontView} data-font-zoom={fontView}
-      data-help-topic={editing ? "editor" : "viewer"} data-editing={editing}
+      data-help-topic={editSurface ? "editor" : "viewer"} data-editing={editSurface}
       data-limited-width={typeof contentWidth === "number" || undefined}
-      aria-label={file.name} tabIndex={-1} onPointerDownCapture={(event) => {
-      const target = event.target instanceof Element ? event.target : null;
-      if (!markdownViewer || target?.closest("[role=menu]")) return;
-      menuSelection.current = target?.closest(".document-menu") ? markdownSelection(markdownContent)?.cloneRange() ?? null : null;
+      aria-label={file.name} tabIndex={-1} onContextMenu={openSelectionMenu} onPointerDownCapture={(event) => {
+      const target = event.target as Element;
+      if (!markdownViewer || target.closest?.("[role=menu]")) return;
+      menuSelection.current = target.closest?.(".document-menu") ? markdownSelection(markdownContent)?.cloneRange() ?? null : null;
     }} onKeyDownCapture={(event) => {
       if (confirm) return;
       const shortcut = eventShortcut(event);
       if (!shortcut) return;
-      const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest("[role=menubar], dialog[open]")) return;
+      const target = event.target as Element;
+      if (target.closest?.("[role=menu], [role=menubar], dialog[open]")) return;
       const cancel = bindingMatches(shortcuts.cancelText, shortcut);
-      if (cancel && target?.hasAttribute("data-history-open")) return;
+      if (cancel && target.hasAttribute?.("data-history-open")) return;
       const action = [
         ...fileActions, ...navigationActions, ...(!editing ? [hexAction] : []),
-        ...(!target?.closest("input, select, textarea") ? selectionActions : []),
+        ...(!target.closest?.("input, select, textarea") ? selectionActions : []),
       ].find(({ command }) => command && bindingMatches(shortcuts[command], shortcut));
       if (!cancel && !action) return;
       event.preventDefault();
@@ -672,15 +726,30 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
       if (cancel) (searchOpen && (markdownViewer || sourceVisible) ? closeSearch : close)();
       else if (action && !action.disabled && !(action === switchMode && event.repeat)) action.run();
     }}>
-      <header className={editing ? "document-heading text-document-heading" : "document-heading viewer-controls"}>
+      {selectionMenu && active && markdownViewer && selectionMenu.path === localBookmarkPath &&
+        <FileContextMenu x={selectionMenu.x} y={selectionMenu.y} label="Markdown selection" helpTopic="viewer"
+          container={owner.body} onClose={() => setSelectionMenu(null)} onReturn={() => returnToSelection(selectionMenu.range)}>
+          <ContextMenuAction bindings={shortcuts.documentCopy} onClick={() => {
+            copyText(selectionMenu.text);
+            setSelectionMenu(null);
+            returnToSelection(selectionMenu.range);
+          }}><Copy aria-hidden="true" />{t("Copy")}</ContextMenuAction>
+          <ContextMenuAction bindings={shortcuts.bookmarkLine} onClick={() => {
+            setSelectionMenu(null);
+            returnToSelection(selectionMenu.range);
+            saveMarkdownBookmark(selectionMenu.anchor);
+          }}><Bookmark aria-hidden="true" />{t("Bookmark selection")}</ContextMenuAction>
+        </FileContextMenu>}
+      <header className={editSurface ? "document-heading text-document-heading" : "document-heading viewer-controls"}>
         <div className="document-menu">
           <MainMenu key={sourceVisible ? "source" : markdownViewer ? "markdown" : "other"}
             groups={menuGroups} label="Document menu" />
-          <Button type="button" aria-label={t(editing ? "Editor options" : "Viewer options")} onClick={onOptions}>
+          <Button type="button" aria-label={t(editSurface ? "Editor options" : "Viewer options")}
+            onClick={() => onOptions(editSurface ? "editor" : "viewer")}>
             <Settings2 aria-hidden="true" /><span className="viewer-compact-label">{t("Options")}</span>
           </Button>
         </div>
-        {!editing && toolbar}
+        {!editSurface && toolbar}
         {!editing && <div className="viewer-hex-slot" ref={setHexControls} />}
         <div className="document-path">
           <h2 data-tooltip={path}><span className="document-directory">{path.slice(0, filenameStart)}</span><span className="document-filename">{path.slice(filenameStart)}</span></h2>
@@ -689,7 +758,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
           </Button>
         </div>
         <div className="document-status">
-          {!hex && <span>{t(editing ? "Edit" : "View")}</span>}
+          {!hex && <span>{t(editSurface ? "Edit" : "View")}</span>}
           {document && !hex && <span className="document-encoding">{alternateText?.encoding ?? textEncodingLabels[document.encoding]}</span>}
           {sourceVisible && <div className="syntax-toolbar">
             <Button ref={syntaxButton} aria-label={t("Syntax")} aria-haspopup="dialog" onClick={(event) => openSyntax(event.currentTarget)}>
@@ -705,7 +774,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
         <Button className="icon-button" type="button" data-close-document aria-label={t("Close document")} shortcut={closeAction.shortcut}
           onClick={close} disabled={saving}><X /></Button>
       </header>
-      {editing && toolbar}
+      {editSurface && toolbar}
       {markdownViewer && searchOpen && <form className="markdown-search document-search-toolbar" onSubmit={(event) => { event.preventDefault(); search.move(1); }}>
         <input ref={searchField} type="search" aria-label={t("Search rendered Markdown")} placeholder={t("Search rendered Markdown")}
           value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)}
@@ -732,7 +801,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
       </form>}
       {(error || (readError && !hex)) && <div className="pane-error">
         <span role="alert">{errorText(error || readError)}</span>
-        {file.place.kind === "ssh" && !saving && (deniedWrite !== null && (!editing || dirty)
+        {file.place.kind === "ssh" && !saving && !draftPreview && (deniedWrite !== null && (!editing || dirty)
           ? <Button type="button" onClick={() => setSudoAction("save")}>{t("Save with sudo…")}</Button>
           : !error && isPermissionError(readError) &&
             <Button type="button" onClick={() => setSudoAction("read")}>{t("Open with sudo…")}</Button>)}
@@ -754,7 +823,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
           <Suspense fallback={<p className="text-view" role="status">{t("Loading text tools…")}</p>}>
           <MarkdownPreview file={file} source={markdownSource} active={active} position={position} light={light} colors={colors}
             scroll={markdownScroll} onContent={setMarkdownContent} fontSize={fontSizes.markdown} mermaidScale={mermaidScale}
-            writable={writable} saving={saving} htmlFormatting={htmlFormatting} onToggleTask={toggleTask}
+            writable={writable && !draftPreview} saving={saving} htmlFormatting={htmlFormatting} onToggleTask={toggleTask}
             onOpenDocument={(target, newTab, next) => onOpenDocument(target, newTab, next, markdownScroll.current?.scrollTop ?? 0)} onError={setError} />
           </Suspense>
         )}
@@ -773,7 +842,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
           </Suspense>
         </div>
       </>}
-      {editing && <footer className="document-shortcuts" aria-label={t("Document shortcuts")}>
+      {editSurface && <footer className="document-shortcuts" aria-label={t("Document shortcuts")}>
         {fileActions.map((hint) => hint.shortcut && <Button type="button" key={hint.label} disabled={hint.disabled}
           shortcut={hint.shortcut} tooltip={t(hint.label)} onClick={hint.run}><kbd>{hint.shortcut}</kbd> {t(hint.label)}</Button>)}
       </footer>}
@@ -932,8 +1001,8 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
         setOriginals({ left: leftDocument, right: rightDocument });
         setDocuments({ left: normalized(leftDocument.text), right: normalized(rightDocument.text) });
         setDestinations({
-          left: writableTextPlace(left.place) ? null : "",
-          right: writableTextPlace(right.place) ? null : "",
+          left: writableTextPlace(left.place, left.extension) ? null : "",
+          right: writableTextPlace(right.place, right.extension) ? null : "",
         });
       },
         (error: unknown) => { if (!cancelled) setError(describeError(error)); });
@@ -1160,8 +1229,11 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
     onKeyDown={handleNavigation} onKeyDownCapture={handleSwap}>
     {content}
   </div>;
+  const themed = standalone && hasThemedWindowFrame();
   return <>
     <Dialog title={t("Compare files")} helpTopic="compare" fontZoom="compare" wide standalone={standalone} onClose={requestClose}
+      windowControls={themed ? <WindowControls onClose={requestClose} closeDisabled={saving} /> : undefined}
+      windowResizeEdges={themed}
       onKeyDownCapture={handleSwap} onKeyDown={handleNavigation}>
       {content}
     </Dialog>
@@ -1172,7 +1244,7 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
           <label className="field">{t("Save changes")}
             <select value={destinations[side] === null ? "original" : "copy"}
               onChange={(event) => setDestinations({ ...destinations, [side]: event.target.value === "original" ? null : "" })}>
-              <option value="original" disabled={!writableTextPlace(files[side].place)}>{t("Overwrite original")}</option>
+              <option value="original" disabled={!writableTextPlace(files[side].place, files[side].extension)}>{t("Overwrite original")}</option>
               <option value="copy">{t("Save as")}</option>
             </select>
           </label>

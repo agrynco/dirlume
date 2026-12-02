@@ -381,6 +381,8 @@ async function checkLocalResize(page, home, path) {
     await overflow.waitFor({ state: "hidden" });
     const separator = home.includes("\\") ? "\\" : "/";
     await checkParentNavigation(page, side, path, [home, ...folders.slice(0, -1)].join(separator));
+    const glyphs = await address.locator(".address-separator:visible").allTextContents();
+    assert.ok(glyphs.length >= 4 && glyphs.every((glyph) => glyph === separator));
     await button(address, root).waitFor();
     for (const name of ["fixture", ...folders.slice(0, -1)]) await button(address, name).waitFor();
     await button(crumbs(page, other), "Show parent folders").waitFor();
@@ -419,6 +421,20 @@ async function checkLocalResize(page, home, path) {
   await hiddenFolders.click();
   await dragTo(0.79);
   const first = button(forward, folders[0]);
+  const firstSeparator = forward.locator(".address-separator").first();
+  const color = (item) => item.evaluate((element) => getComputedStyle(element).color);
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme });
+    await page.mouse.move(2, 2);
+    const activeColor = await color(address.locator(".address-current"));
+    const idle = await color(first);
+    assert.notEqual(idle, activeColor);
+    assert.equal(await color(firstSeparator), idle);
+    await first.focus();
+    assert.equal(await color(first), activeColor);
+    assert.equal(await color(firstSeparator), activeColor);
+    await first.blur();
+  }
   await first.click();
   const separator = home.includes("\\") ? "\\" : "/";
   await waitPath(page, "left", home + separator + folders[0]);
@@ -693,6 +709,8 @@ try {
     for (const [source, saved, connectionName] of [["NetBox", "Saved FTP", "FTP fixture"],
       ["NetBox", "Saved SFTP", "SFTP fixture"]]) {
       await enterFromCatalog(page, side, source, saved);
+      const glyphs = await crumbs(page, side).locator(".address-separator:visible").allTextContents();
+      assert.ok(glyphs.length > 0 && glyphs.every((glyph) => glyph === "/"));
       await checkCatalog(page, side, deep, source, home, { key: "Space", root: "/", connectionName });
     }
     await enterFromCatalog(page, other, "NetBox", "Saved SFTP");
@@ -711,7 +729,7 @@ try {
       const address = pane(page, side).getByRole("combobox", { name: `${side} path`, exact: true });
       await address.fill(smbDeep);
       await address.press("Enter");
-      await checkCatalog(page, side, smbDeep, "SMB", home, { root: smbRoot, connectionName: "fixture" });
+      await checkCatalog(page, side, smbDeep, "SMB", home, { root: smbRoot, connectionName: smbRoot });
     }
     await enterFromCatalog(page, side, "NetBox", "Saved FTP");
     await waitPath(page, side, deep);

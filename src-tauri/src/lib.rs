@@ -19,6 +19,8 @@ mod disk_space;
 #[cfg(feature = "desktop")]
 pub mod environment;
 #[cfg(feature = "desktop")]
+mod extensions;
+#[cfg(feature = "desktop")]
 mod file_attributes;
 #[cfg(feature = "desktop")]
 mod file_clipboard;

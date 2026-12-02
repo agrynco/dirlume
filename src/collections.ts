@@ -1,11 +1,13 @@
 import { api, connectFtpLocation, mountedSmbPath, retiredKSwitcherLan, smbLocation, windowsClient,
   type CollectionPlace, type Entry, type FilePlace, type GoogleDrivePlace, type Listing, type TextPlace } from "./api";
-import { readPlace } from "./panes";
+import { connectExtension, extensionRowKey, readPlace } from "./panes";
+import type { ExtensionPlace } from "./api";
 import { readRemoteProfiles } from "./savedConnections";
 import { t } from "./i18n";
 import type { RecentLocation } from "./recentLocations";
 
 type Origin =
+  | { kind: "extension"; plugin: string; source: string; connection: string; address: string; item: string; folders: ExtensionPlace["folders"] }
   | { kind: "local"; path: string }
   | { kind: "archive"; path: string; segments: string[] }
   | { kind: "googleDrive"; profileId: string; account: string; item: string; folders: GoogleDrivePlace["folders"] }
@@ -113,6 +115,7 @@ export function collectionReferencePath({ origin, name: label, originalName: nam
       (origin.path.includes("\\") ? "\\" : "/") + name;
     case "archive": return origin.path + "!/" + [...origin.segments, name].join("/");
     case "googleDrive": return origin.account + ":/" + ["My Drive", ...origin.folders.map(({ name }) => name), name].join("/");
+    case "extension": return [origin.address, ...origin.folders.map(({ name }) => name), name].join("/");
     default: return origin.address + " · /" + [...origin.segments, name].join("/");
   }
 }
@@ -131,7 +134,8 @@ type OriginalFolder = { place: TextPlace; listing: Listing };
 
 export function collectionOriginalFolderKey({ origin }: CollectionReference) {
   return JSON.stringify(origin.kind === "googleDrive"
-    ? [origin.kind, origin.profileId, origin.folders.map(({ id }) => id)] : origin);
+    ? [origin.kind, origin.profileId, origin.folders.map(({ id }) => id)] : origin.kind === "extension"
+      ? [origin.kind, origin.plugin, origin.source, origin.connection, origin.folders.map(({ id }) => id)] : origin);
 }
 
 export function collectionOriginalFolderReader(reference: CollectionReference, register: (place: TextPlace) => void) {
@@ -153,6 +157,13 @@ async function readCollectionOrigin(
   let place: TextPlace;
   let listing: Listing;
   switch (origin.kind) {
+    case "extension": {
+      const { item: _, ...reference } = origin;
+      place = await connectExtension(reference);
+      register(place);
+      listing = (await readPlace(place)).listing;
+      break;
+    }
     case "googleDrive": {
       const profile = (await api.googleDriveProfiles()).find(({ id }) => id === origin.profileId);
       if (!profile || profile.signInNeeded) throw new Error("Reconnect the Google Drive account in the pane sources.");
@@ -239,7 +250,7 @@ async function readCollectionOrigin(
 
 function collectionOriginal(reference: CollectionReference, { place, listing }: OriginalFolder, byName?: ReadonlyMap<string, Entry>) {
   const { origin, originalName = reference.name } = reference;
-  const name = origin.kind === "googleDrive" ? origin.item : originalName;
+  const name = origin.kind === "googleDrive" ? origin.item : origin.kind === "extension" ? extensionRowKey(origin.item) : originalName;
   const entry = byName ? byName.get(name) : listing.entries.find((item) => item.name === name && item.directory === reference.directory);
   if (!entry || entry.directory !== reference.directory) throw new Error("The original item is unavailable.");
   return { place, entry, listing };
@@ -266,6 +277,8 @@ function isCollectionReference(value: unknown): value is CollectionReference {
     case "googleDrive": return typeof origin.profileId === "string" && typeof origin.account === "string" &&
       typeof origin.item === "string" && Array.isArray(origin.folders) &&
       origin.folders.every((folder) => folder && typeof folder.id === "string" && typeof folder.name === "string");
+    case "extension": return [origin.plugin, origin.source, origin.connection, origin.address, origin.item].every((value) => typeof value === "string") &&
+      Array.isArray(origin.folders) && origin.folders.every((folder) => folder && typeof folder.id === "string" && typeof folder.name === "string");
     case "ftp":
     case "ssh": return typeof origin.profileId === "string" && typeof origin.address === "string" && validSegments(origin.segments);
     case "server": return (typeof origin.share === "string" || typeof origin.profileId === "string") && typeof origin.address === "string" &&
@@ -295,13 +308,18 @@ export function createCollectionFolder(siblings: CollectionEntry[], value: strin
   return { kind: "folder", id: newId(), name: collectionName(siblings, value), children: [] };
 }
 
-export function collectionReference(place: TextPlace, entry: Pick<Entry, "name" | "directory" | "googleDrive">): CollectionReference {
+export function collectionReference(place: TextPlace, entry: Pick<Entry, "name" | "directory" | "googleDrive" | "extension">): CollectionReference {
   const origin: Origin = (() => {
     switch (place.kind) {
       case "local": return { kind: "local", path: place.smb ? mountedSmbPath(place.path, place.smb) : place.path };
       case "archive": return { kind: "archive", path: place.path, segments: place.segments };
       case "googleDrive": return { kind: "googleDrive", profileId: place.id, account: place.email ?? place.address,
         item: entry.name, folders: place.folders };
+      case "extension": {
+        if (!entry.extension) throw new Error("The extension item is unavailable.");
+        const { plugin, source, connection, address, folders } = place;
+        return { kind: "extension", plugin, source, connection, address, folders, item: entry.extension.reference };
+      }
       case "ftp":
       case "ssh": return { kind: place.kind, profileId: place.profileId, address: place.address, segments: place.segments };
       case "server": return { kind: "server", share: place.share, profileId: place.profileId, groupPeer: place.groupPeer,
@@ -309,7 +327,7 @@ export function collectionReference(place: TextPlace, entry: Pick<Entry, "name" 
       case "kswitcher": return { kind: "kswitcher", peer: place.peer, address: place.address, path: place.path };
     }
   })();
-  return { kind: "reference", id: newId(), name: entry.googleDrive?.name ?? entry.name, directory: entry.directory, origin };
+  return { kind: "reference", id: newId(), name: entry.googleDrive?.name ?? entry.extension?.name ?? entry.name, directory: entry.directory, origin };
 }
 
 export function collectionReferenceFromRecent(location: RecentLocation): CollectionReference | undefined {
@@ -346,6 +364,7 @@ function referenceKey(reference: CollectionReference) {
       : JSON.stringify([origin.kind, origin.path.replace(/\/+$/, ""), name]);
     case "archive": return JSON.stringify([origin.kind, origin.path, origin.segments, name]);
     case "googleDrive": return JSON.stringify([origin.kind, origin.profileId, origin.item]);
+    case "extension": return JSON.stringify([origin.kind, origin.plugin, origin.source, origin.connection, origin.item]);
     case "ftp":
     case "ssh": return JSON.stringify([origin.kind, origin.profileId, origin.segments, name]);
     case "server": return JSON.stringify([origin.kind, origin.groupPeer ?? origin.profileId ?? origin.share, origin.segments, name]);
