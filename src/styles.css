@@ -1086,18 +1086,26 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .disk-information:focus-visible { outline-offset: -3px; }
 .disk-information .pane-title svg { flex: none; width: 16px; height: 16px; }
 .disk-content { display: grid; align-content: start; gap: 14px; overflow: auto; padding: 14px; }
+.disk-section { display: grid; min-width: 0; gap: 8px; }
+.disk-section + .disk-section { padding-block-start: 12px; border-block-start: 1px solid var(--line); }
+.disk-section :is(h3, p) { margin: 0; }
+.disk-section h3 { font: 650 1em/1.35 var(--ui-font); }
 .disk-identity { display: grid; min-width: 0; gap: 4px; }
 .disk-identity > :is(strong, span) { overflow-wrap: anywhere; }
 .disk-identity small { color: var(--panel-muted); }
 .disk-capacity { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 135px), 1fr)); gap: 6px; margin: 0; }
 .disk-capacity > div { padding: 8px 10px; min-width: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised); }
 .disk-capacity dt { color: var(--panel-muted); font: .9em/1.35 var(--ui-font); }
-.disk-capacity dd { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; margin: 5px 0 0; font-weight: 650; }
+.disk-capacity dd { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; margin: 5px 0 0; font-weight: 650; overflow-wrap: anywhere; }
 .disk-capacity small { color: var(--panel-muted); font-weight: normal; }
 .disk-content meter { width: 100%; height: 10px; accent-color: var(--accent); }
 .disk-content meter::-webkit-meter-bar { background: var(--raised); border: 0; border-radius: 4px; }
 .disk-content meter::-webkit-meter-optimum-value { background: var(--accent); border-radius: 4px; }
 .disk-scan-action { display: flex; justify-content: flex-end; }
+.disk-readme-path { color: var(--panel-muted); overflow-wrap: anywhere; }
+.disk-readme-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
+.disk-readme-preview { max-block-size: 14rem; margin: 0; padding: 8px 10px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised); font: inherit; }
 .space-chart-selection { display: flex; justify-content: space-between; gap: 8px; padding: 4px 8px; color: var(--panel-muted); border-bottom: 1px solid var(--line); }
 .space-chart-selection > span:first-child { overflow-wrap: anywhere; }
 .space-chart-selection > span:last-child { flex: none; }

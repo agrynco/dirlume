@@ -1190,7 +1190,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         analysis[side] = { root: analyzer.root.path, location: analyzer.location.place.path,
           reveal: analyzer.location.reveal, view: analyzer.initialView };
       }
-      const disk = diskPanes[side];
+      const disk = currentDiskTarget(side);
       if (disk?.kind === "local") disks[side] = disk.path;
     }
     const views: WorkspaceViews = { terminalVisible, panelsHidden,
@@ -2097,6 +2097,13 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   function diskTarget(side: Side) {
     const place = analysisPanes[side]?.location.place ?? treeFolder(side) ?? panes[side].place;
     return place?.kind === "local" || place?.kind === "googleDrive" ? place : null;
+  }
+
+  function currentDiskTarget(side: Side) {
+    const open = diskPanes[side];
+    if (open?.kind !== "local") return open;
+    const source = diskTarget(opposite(side));
+    return source?.kind === "local" ? source : open;
   }
 
   function toggleDiskInformation(side: Side) {
@@ -4860,10 +4867,13 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             onRefresh={() => setGitRefresh((revision) => revision + 1)} onClose={closeGitView} />
         </Suspense>}
         {(["left", "right"] as const).map((side) => {
-          const target = diskPanes[side];
+          const target = currentDiskTarget(side);
           return target && <DiskInformation key={side + (target.kind === "local" ? target.path : target.id)}
             side={side} target={target} active={active === side} onFocus={() => setActive(side)}
-            onClose={() => closeDiskInformation(side)} onScan={(root) => openSpaceAnalyzer(side, root, true, root.kind === "googleDrive" ? "treemap" : "sunburst")} />;
+            onClose={() => closeDiskInformation(side)} onScan={(root) => openSpaceAnalyzer(side, root, true, root.kind === "googleDrive" ? "treemap" : "sunburst")}
+            onViewReadme={(name) => {
+              if (target.kind === "local") openDocument({ place: localPath(target.path), name }, false, { fromPane: opposite(side) });
+            }} />;
         })}
         {(["left", "right"] as const).map((side) => {
           const analyzer = analysisPanes[side];

@@ -5327,6 +5327,8 @@ pub fn run() {
         disk_space,
         crate::space_analyzer::space_mount,
         crate::space_analyzer::volume_information,
+        crate::disk_information::disk_system_information,
+        crate::disk_information::disk_folder_readme,
         crate::space_analyzer::scan_local_space,
         crate::space_analyzer::cancel_space_scan,
         crate::git_view::git_repository,

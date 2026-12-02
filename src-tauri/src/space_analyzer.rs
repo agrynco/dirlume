@@ -421,12 +421,23 @@ pub async fn space_mount(path: String) -> Result<Mount, String> {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct VolumeInformation {
     path: String,
     share: bool,
     label: Option<String>,
     filesystem: Option<String>,
+    drive_type: Option<&'static str>,
+    identifier: Option<String>,
     capacity: Option<crate::disk_space::DiskSpace>,
+}
+
+#[derive(Default)]
+struct VolumeMetadata {
+    label: Option<String>,
+    filesystem: Option<String>,
+    drive_type: Option<&'static str>,
+    identifier: Option<String>,
 }
 
 #[tauri::command]
@@ -434,12 +445,18 @@ pub async fn volume_information(path: String) -> Result<VolumeInformation, Strin
     crate::desktop::blocking(move || {
         let path = local::absolute(&path).map_err(|error| error.to_string())?;
         let (root, share) = platform::mount(path).map_err(|error| error.to_string())?;
-        let (label, filesystem) = platform::volume_details(&root);
+        let details = platform::volume_details(&root);
         Ok(VolumeInformation {
             path: local::display_path(&root).map_err(|error| error.to_string())?,
             share,
-            label,
-            filesystem,
+            label: details.label,
+            filesystem: details.filesystem,
+            drive_type: if share {
+                Some("network")
+            } else {
+                details.drive_type
+            },
+            identifier: details.identifier,
             capacity: crate::disk_space::query(path).ok(),
         })
     })
@@ -528,17 +545,27 @@ mod platform {
         Ok((root, share))
     }
 
-    pub(super) fn volume_details(root: &Path) -> (Option<String>, Option<String>) {
+    pub(super) fn volume_details(root: &Path) -> VolumeMetadata {
         let root = wide(root);
         let mut label = [0u16; 261];
         let mut filesystem = [0u16; 261];
+        let mut serial = 0;
+        // SAFETY: the path is a live, NUL-terminated volume root.
+        let drive_type = match unsafe { GetDriveTypeW(root.as_ptr()) } {
+            2 => Some("removable"),
+            3 => Some("fixed"),
+            4 => Some("network"),
+            5 => Some("optical"),
+            6 => Some("memory"),
+            _ => None,
+        };
         // SAFETY: the root is NUL-terminated, and the output buffers have the specified lengths.
         let found = unsafe {
             GetVolumeInformationW(
                 root.as_ptr(),
                 label.as_mut_ptr(),
                 label.len() as u32,
-                std::ptr::null_mut(),
+                &mut serial,
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
                 filesystem.as_mut_ptr(),
@@ -546,7 +573,10 @@ mod platform {
             )
         };
         if found == 0 {
-            return (None, None);
+            return VolumeMetadata {
+                drive_type,
+                ..VolumeMetadata::default()
+            };
         }
         let read = |buffer: &[u16]| {
             let length = buffer
@@ -555,7 +585,12 @@ mod platform {
                 .unwrap_or(buffer.len());
             (length > 0).then(|| String::from_utf16_lossy(&buffer[..length]))
         };
-        (read(&label), read(&filesystem))
+        VolumeMetadata {
+            label: read(&label),
+            filesystem: read(&filesystem),
+            drive_type,
+            identifier: Some(format!("{:04X}-{:04X}", serial >> 16, serial & 0xffff)),
+        }
     }
 
     #[test]
@@ -691,12 +726,12 @@ mod platform {
     }
 
     #[cfg(target_os = "linux")]
-    pub(super) fn volume_details(root: &Path) -> (Option<String>, Option<String>) {
+    pub(super) fn volume_details(root: &Path) -> VolumeMetadata {
         let Some(id) = mount_id(root) else {
-            return (None, None);
+            return VolumeMetadata::default();
         };
         let Ok(mounts) = fs::read_to_string("/proc/self/mountinfo") else {
-            return (None, None);
+            return VolumeMetadata::default();
         };
         for line in mounts.lines() {
             let Some((fields, volume)) = line.split_once(" - ") else {
@@ -709,21 +744,46 @@ mod platform {
             let device = fields.nth(1);
             let mut volume = volume.split_ascii_whitespace();
             let filesystem = volume.next().map(str::to_owned);
-            let label = device.and_then(|device| {
-                let info = fs::read_to_string(format!("/run/udev/data/b{device}")).ok()?;
-                info.lines().find_map(|line| {
-                    line.strip_prefix("E:ID_FS_LABEL=")
-                        .filter(|label| !label.is_empty())
+            let device_info = device
+                .and_then(|device| fs::read_to_string(format!("/run/udev/data/b{device}")).ok());
+            let property = |key: &str| {
+                device_info.as_ref()?.lines().find_map(|line| {
+                    line.strip_prefix(key)
+                        .filter(|value| !value.is_empty())
                         .map(str::to_owned)
                 })
-            });
-            return (label, filesystem);
+            };
+            let drive_type = if matches!(filesystem.as_deref(), Some("tmpfs" | "ramfs")) {
+                Some("memory")
+            } else {
+                device.and_then(|device| {
+                    let syspath = fs::canonicalize(format!("/sys/dev/block/{device}")).ok()?;
+                    let flag = fs::read_to_string(syspath.join("removable"))
+                        .or_else(|_| {
+                            fs::read_to_string(
+                                syspath.parent().unwrap_or(&syspath).join("removable"),
+                            )
+                        })
+                        .ok()?;
+                    match flag.trim() {
+                        "0" => Some("fixed"),
+                        "1" => Some("removable"),
+                        _ => None,
+                    }
+                })
+            };
+            return VolumeMetadata {
+                label: property("E:ID_FS_LABEL="),
+                filesystem,
+                drive_type,
+                identifier: property("E:ID_FS_UUID=").or_else(|| device.map(str::to_owned)),
+            };
         }
-        (None, None)
+        VolumeMetadata::default()
     }
 
     #[cfg(target_os = "macos")]
-    pub(super) fn volume_details(root: &Path) -> (Option<String>, Option<String>) {
+    pub(super) fn volume_details(root: &Path) -> VolumeMetadata {
         use std::ffi::CStr;
 
         let kind = filesystem(root).ok().map(|info| {
@@ -732,8 +792,15 @@ mod platform {
                 .to_string_lossy()
                 .into_owned()
         });
+        let identifier = fs::metadata(root)
+            .ok()
+            .map(|metadata| metadata.dev().to_string());
         let Ok(path) = CString::new(root.as_os_str().as_bytes()) else {
-            return (None, kind);
+            return VolumeMetadata {
+                filesystem: kind,
+                identifier,
+                ..VolumeMetadata::default()
+            };
         };
         let mut attributes = libc::attrlist {
             bitmapcount: libc::ATTR_BIT_MAP_COUNT,
@@ -765,12 +832,17 @@ mod platform {
                 (!name.is_empty()).then(|| name.to_string_lossy().into_owned())
             })
             .flatten();
-        (label, kind)
+        VolumeMetadata {
+            label,
+            filesystem: kind,
+            identifier,
+            ..VolumeMetadata::default()
+        }
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    pub(super) fn volume_details(_: &Path) -> (Option<String>, Option<String>) {
-        (None, None)
+    pub(super) fn volume_details(_: &Path) -> VolumeMetadata {
+        VolumeMetadata::default()
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]

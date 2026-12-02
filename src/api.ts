@@ -475,8 +475,24 @@ export interface VolumeInformation {
   share: boolean;
   label: string | null;
   filesystem: string | null;
+  driveType: "removable" | "fixed" | "network" | "optical" | "memory" | null;
+  identifier: string | null;
   capacity: DiskSpace | null;
 }
+
+export interface DiskSystemInformation {
+  computer: string | null;
+  user: string | null;
+  elevated: boolean;
+  memoryTotal: number | null;
+  memoryAvailable: number | null;
+  memoryInstalled: number | null;
+  commitUsed: number | null;
+  commitLimit: number | null;
+}
+
+export type DiskFolderReadme = { kind: "missing" } | { kind: "unreadable"; name: string } |
+  { kind: "preview"; name: string; text: string; truncated: boolean };
 
 export interface GitBranch {
   reference: string;
@@ -968,6 +984,8 @@ export const api = {
   userFolders: () => invoke<QuickLocation[]>("user_folders"),
   spaceMount: (path: string) => invoke<{ path: string; share: boolean }>("space_mount", { path }),
   volumeInformation: (path: string) => invoke<VolumeInformation>("volume_information", { path }),
+  diskSystemInformation: () => invoke<DiskSystemInformation>("disk_system_information"),
+  diskFolderReadme: (path: string) => invoke<DiskFolderReadme>("disk_folder_readme", { path }),
   scanLocalSpace: (root: string, id: string, output: Channel<SpaceScanEvent>) =>
     invoke<void>("scan_local_space", { root, id, output }),
   cancelSpaceScan: (id: string) => invoke<void>("cancel_space_scan", { id }),
