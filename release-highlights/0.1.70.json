@@ -1,0 +1,10 @@
+{
+  "version": "0.1.70",
+  "highlights": [
+    "Resume the previous workspace, including pane views, remote folders, and supported documents.",
+    "Reconnect Dirlume LAN computers from the source picker, see drives and user folders separately, and keep shared write access after restart.",
+    "Navigate code and see diagnostics in Editor. Keep your preferred line wrapping in Git diffs and file comparisons.",
+    "Check local system and volume details and preview the current folder's README in Disk information.",
+    "Create review collections through MCP and open Git Changes for the reference under the cursor."
+  ]
+}
