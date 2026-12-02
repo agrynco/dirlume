@@ -1005,7 +1005,7 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
   display: flex; flex-direction: column; flex: 1; min-height: 0;
 }
 .space-tree:focus-visible { outline-offset: -2px; }
-.space-tree-scroll { flex: 1; min-height: 0; overflow: auto; scrollbar-gutter: stable; }
+.space-tree-scroll { position: relative; flex: 1; min-height: 0; overflow: auto; overflow-anchor: none; scrollbar-gutter: stable; }
 .space-tree-columns, .space-tree-row {
   display: grid; grid-template-columns: var(--space-columns); align-items: center; padding-inline: 6px;
 }
@@ -1013,7 +1013,7 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
   flex: none; min-height: 23px; padding-inline: 10px; color: var(--panel-muted); border-block: 1px solid var(--line);
   background: var(--raised); font: .85em/1.25 var(--ui-font);
 }
-.space-tree-row { cursor: default; }
+.space-tree-row { cursor: default; line-height: 1.15; }
 .space-tree-name { display: flex; align-items: center; gap: 4px; min-width: 0; overflow: hidden; }
 .space-entry-label, .space-tree-name small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .space-tree-name small { flex: none; max-width: 48%; padding-inline-end: 3px; opacity: .88; font-family: var(--ui-font); }
@@ -1022,7 +1022,7 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .space-expand:has(svg) { cursor: pointer; }
 .space-size {
   display: flex; align-items: center; justify-content: space-between; gap: 4px; position: relative; isolation: isolate;
-  min-width: 0; margin-inline-start: 4px; padding: 2px 4px; font-variant-numeric: tabular-nums;
+  min-width: 0; margin-inline-start: 4px; padding: 1px 4px; font-variant-numeric: tabular-nums;
   background: color-mix(in srgb, currentColor 6%, transparent); white-space: nowrap;
 }
 .space-size::before {

@@ -98,6 +98,14 @@ async function fixture(browser, layout, source = "local", diskBinding) {
             const child = (parent, entry) => ({ parent, name: entry.name, directory: entry.directory,
               size: entry.size, allocated: entry.allocated ?? null, shared: false });
             const closed = (id, error = null) => ({ closed: id, error, partial: !!error });
+            if (window.spaceSizingFixture) {
+              send({ kind: "start", strategy: "walk" });
+              const entries = Array.from({ length: 180 }, (_, i) => file(`sample-${i}.dat`, 1024 + i, 4096 + i));
+              batch(child(0, dir("More files")), ...entries.map((entry) => child(0, entry)), closed(0),
+                child(1, file("Nested files.dat", 20_000, 24_576)), closed(1));
+              send({ kind: "finished" });
+              return;
+            }
             if (window.denseTreemap) {
               send({ kind: "start", strategy: "walk" });
               const media = Array.from({ length: 16 }, (_, i) => file(`media-${i}.dat`, Math.round(1.4 * gib), 2 * gib));
@@ -220,6 +228,66 @@ async function checkTreemapLabels(page, analyzer) {
 
 const browser = await chromium.launch({ channel: "chrome" });
 try {
+  for (const [layout, source] of [["standard", "local"], ["twin", "mounted"], ["classic", "local"]]) {
+    const page = await fixture(browser, layout, source);
+    await page.evaluate(() => { window.spaceSizingFixture = true; });
+    const left = pane(page, "left");
+    const right = pane(page, "right");
+    const listRow = (panel) => panel.locator(".file-row").first();
+    const metrics = (item) => item.evaluate((node) => ({
+      font: getComputedStyle(node).fontFamily, size: parseFloat(getComputedStyle(node).fontSize), height: node.getBoundingClientRect().height,
+    }));
+    await listRow(left).waitFor();
+    await listRow(right).waitFor();
+    const before = await metrics(listRow(left));
+    const rightBefore = await metrics(listRow(right));
+    await button(left, "Analyze space").click();
+    const analyzer = page.locator(".space-analyzer-left");
+    const grid = analyzer.getByRole("treegrid");
+    await row(grid, "More files").waitFor();
+    const gridRow = grid.locator(".space-tree-row").first();
+    assert.deepEqual(await metrics(gridRow), before);
+    await row(grid, "More files").click();
+    await grid.press("ArrowRight");
+    await row(grid, "Nested files.dat").waitFor();
+    await grid.press("End");
+    const target = await grid.getAttribute("aria-activedescendant");
+    assert.ok(target);
+    await grid.getByRole("columnheader", { name: "Name", exact: true }).hover();
+    await page.keyboard.down("Control");
+    for (let size = before.size + 1; size <= 20; size++) {
+      await page.mouse.wheel(0, -100);
+      await page.waitForFunction((size) => getComputedStyle(document.querySelector(".space-analyzer-left")).fontSize === `${size}px`, size);
+    }
+    await page.keyboard.up("Control");
+    const enlarged = await metrics(gridRow);
+    assert.equal(enlarged.size, 20);
+    assert.ok(enlarged.height > before.height);
+    assert.equal(await grid.getAttribute("aria-activedescendant"), target);
+    assert.deepEqual(await metrics(listRow(right)), rightBefore);
+    assert.equal(await grid.evaluate((node) => {
+      const scroll = node.querySelector(".space-tree-scroll").getBoundingClientRect();
+      const selected = document.getElementById(node.getAttribute("aria-activedescendant")).getBoundingClientRect();
+      const rows = [...node.querySelectorAll(".space-tree-row")];
+      return selected.top >= scroll.top - 1 && selected.bottom <= scroll.bottom + 1 && rows.every((row, index) => {
+        const bounds = row.getBoundingClientRect();
+        const size = row.querySelector(".space-size").getBoundingClientRect();
+        return size.top >= bounds.top && size.bottom <= bounds.bottom &&
+          (index === 0 || Math.abs(bounds.top - rows[index - 1].getBoundingClientRect().bottom) < .04);
+      });
+    }), true);
+    await grid.press("ArrowUp");
+    assert.notEqual(await grid.getAttribute("aria-activedescendant"), target);
+    await grid.press("Home");
+    await row(grid, "More files").click();
+    await grid.press("ArrowLeft");
+    await row(grid, "Nested files.dat").waitFor({ state: "hidden" });
+    await button(analyzer, "Close").click();
+    assert.deepEqual(await metrics(listRow(left)), enlarged);
+    await page.close();
+  }
+  console.log("Verified measured Space Analyzer rows, independent pane font sizes, virtual scrolling, and visible keyboard selection.");
+
   const local = await fixture(browser, "standard");
   const left = pane(local, "left");
   const files = left.getByRole("listbox", { name: "left files" });
