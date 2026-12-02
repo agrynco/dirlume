@@ -276,7 +276,7 @@ try {
       assert.deepEqual(await columns(remote), ["Name", "Free", "Total", "Key"]);
       assert.deepEqual(await sizes(button(remote, "Full disk")).allTextContents(), ["0 B", "100 GiB"]);
       assert.deepEqual(await sizes(button(remote, "Older disk")).allTextContents(), ["", ""]);
-      assert.ok(await width(remote) > rootWidth);
+      await noScroll(remote);
       assert.deepEqual(await remote.evaluate((popup) => {
         const header = [...popup.querySelectorAll(".source-columns > span")];
         return [...popup.querySelectorAll(".source-computer-drive")].flatMap((row) => {
@@ -1102,6 +1102,7 @@ try {
       ["light", [windows ? { label: "C:", path: "C:\\" } : { label: "File system", path: "/" }]],
       ["dark", windows ? [{ label: "C:", path: "C:\\" }, { label: "D:", path: "D:\\" }] : [{ label: "File system", path: "/" }]],
     ]) {
+      const expectedGroups = ["Local drives", "Other pane location", "Local places", "Connections", "Tools"];
       await page.evaluate(({ theme, drives }) => {
         const key = "dirlume.preferences.v1";
         const saved = JSON.parse(localStorage.getItem(key) ?? "{}");
@@ -1115,11 +1116,11 @@ try {
         await files(side).press(sourceKey(side));
         const root = sources(side).locator(".pane-source-popup:not(.pane-source-submenu)");
         assert.deepEqual(await root.locator(".location-source-group").evaluateAll((items) => items.map((item) => item.getAttribute("aria-label"))),
-          ["Local drives", "Local places", "Connections", "Tools"]);
+          expectedGroups);
         const drive = button(root, drives[0].label);
         assert.ok(await drive.evaluate((item) => item === document.activeElement));
         if (windows) assert.equal(await drive.locator("kbd").textContent(), "C");
-        for (const next of [...drives.slice(1).map(({ label }) => label), "User folders"]) {
+        for (const next of [...drives.slice(1).map(({ label }) => label), "Other pane location", "User folders"]) {
           await page.keyboard.press("ArrowDown");
           assert.ok(await button(root, next).evaluate((item) => item === document.activeElement));
         }
@@ -1143,7 +1144,7 @@ try {
           await page.keyboard.press("PageDown");
         }
         assert.equal(await nextPage.isEnabled(), false);
-        assert.deepEqual([...groups], ["Local drives", "Local places", "Connections", "Tools"]);
+        assert.deepEqual([...groups], expectedGroups);
         await page.keyboard.press("4");
         const remote = sources(side).locator(".pane-source-submenu");
         await remote.waitFor();
