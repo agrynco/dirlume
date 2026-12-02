@@ -329,6 +329,40 @@ fn response_error(error: io::Error) -> StatusCode {
     }
 }
 
+fn share_volume(
+    share: &Share,
+    path: RemotePath,
+) -> io::Result<Option<crate::disk_space::VolumeSpace>> {
+    #[cfg(feature = "desktop")]
+    if path.segments.is_empty() && matches!(share.roots, ShareRoots::Computer(_)) {
+        return Ok(None);
+    }
+    let (root, relative) = share.resolve(path)?;
+    let directory = root.open_dir(relative)?.into_std_file();
+    crate::disk_space::opened_volume(&directory).map(Some)
+}
+
+async fn storage(
+    State(share): State<Arc<Share>>,
+    headers: HeaderMap,
+    Json(path): Json<RemotePath>,
+) -> std::result::Result<Json<Option<crate::disk_space::VolumeSpace>>, StatusCode> {
+    share.authorize(&headers)?;
+    match spawn_blocking(move || share_volume(&share, path)).await {
+        Ok(Ok(space)) => Ok(Json(space)),
+        Ok(Err(error))
+            if matches!(
+                error.kind(),
+                io::ErrorKind::Unsupported | io::ErrorKind::NotFound
+            ) =>
+        {
+            Ok(Json(None))
+        }
+        Ok(Err(error)) => Err(response_error(error)),
+        Err(_) => Err(StatusCode::INTERNAL_SERVER_ERROR),
+    }
+}
+
 async fn list_directory(
     State(share): State<Arc<Share>>,
     headers: HeaderMap,
@@ -621,6 +655,7 @@ impl Drop for DesktopServer {
 fn router(share: Arc<Share>) -> Router {
     let router = Router::new()
         .route("/v1/list", post(list_directory))
+        .route("/v1/storage", post(storage))
         .route("/v1/download", post(download))
         .route("/v1/bytes", post(read_bytes))
         .route("/v1/lan/change", post(change_computer))
