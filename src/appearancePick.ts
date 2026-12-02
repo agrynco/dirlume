@@ -11,6 +11,7 @@ const targets = {
   diagram: "Mermaid diagrams", comparison: "Compare files", hex: "Hex Viewer", markdown: "Markdown preview",
   command: "Command line",
   commandStrip: "Command line strip", fileActions: "File actions",
+  mainToolbarIcon: "Main toolbar icon",
   documentSearchToolbar: "Document search toolbar", editorShortcuts: "Editor shortcuts",
 } as const;
 
@@ -159,6 +160,9 @@ export function resolvePick(element: Element): Target | null {
     }) ??
     match(".pane .file-list, .pane .pane-empty, .pane", { target: "panel", colors: ["panel-bg", "panel-ink", "panel-muted", "line", "accent"], font: "panel" }) ??
     match("button.primary", { target: "button", colors: ["accent-fill", "on-accent", "accent"], font: "ui" }) ??
+    match(".top-actions > button:is(.icon-button, .toolbar-button)", {
+      target: "mainToolbarIcon", colors: ["main-toolbar-icon", "titlebar-bg", "accent"], font: "ui",
+    }) ??
     match(".topbar", { target: "toolbar", colors: ["titlebar-bg", "raised", "ink", "muted", "line", "accent"], font: "ui" }) ??
     match(".actionbar-row", { target: "fileActions", colors: ["file-actions-bg", "surface", "ink", "muted", "line", "accent"], font: "ui" }) ??
     match(".document-bar", { target: "toolbar", colors: ["surface", "raised", "ink", "muted", "line", "accent"], font: "ui" }) ??
