@@ -4680,6 +4680,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           </section>}>
             <SpaceAnalyzer ref={(view) => { analysisHandles.current[side] = view; }} side={side} place={analyzer.root}
               currentFolder={analyzer.location.place} navigation={analyzer.navigation} active={active === side} layout={preferences.layout}
+              fontSize={preferences.viewFontSizes[side]}
               initialView={analyzer.initialView} onViewChoice={(view) => setPreferences((current) => ({ ...current, spaceAnalyzerView: view }))}
               shortcuts={shortcuts} fileRevision={fileRevision} operationsAvailable={!busy && !modal}
               rightClickSelection={preferences.rightClickSelection}
