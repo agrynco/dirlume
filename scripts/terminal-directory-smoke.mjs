@@ -197,10 +197,113 @@ async function testBrowserTerminalDirectory() {
       await page.getByRole("alert").filter({ hasText: "Fixture terminal write failed." }).waitFor();
       await page.close();
     }
-    console.log("Verified pane directory synchronization, a retained session, and visible write errors with Bash and Zsh prompt fixtures.");
+    await testQuietSshDirectory(browser);
+    console.log("Verified retained terminal directory synchronization and silent SSH navigation with manual commands in history.");
   } finally {
     await browser.close();
   }
+}
+
+async function testQuietSshDirectory(browser) {
+  const page = await browser.newPage({ userAgent: "Mozilla/5.0 (X11; Linux x86_64)", locale: "en-US" });
+  page.setDefaultTimeout(8000);
+  await page.route("http://dirlume.test/**", (route) => {
+    const pathname = new URL(route.request().url()).pathname;
+    return route.fulfill({ path: resolve("dist", pathname === "/" ? "index.html" : "." + pathname) });
+  });
+  const folder = "child's files";
+  await page.addInitScript((folder) => {
+    const entries = [{ name: folder, directory: true, hidden: false, link: false, size: null, modified: null }];
+    let terminal;
+    let path = "/home";
+    let draft = "";
+    let refresh = false;
+    const fixture = window.sshDirectoryFixture = { writes: [], finish: null };
+    const encode = (text) => btoa(Array.from(new TextEncoder().encode(text), (byte) => String.fromCharCode(byte)).join(""));
+    const print = (text) => terminal.output.onmessage({ event: "data", data: encode(text) });
+    const marker = (value) => "\x1b]2;" + terminal.token + ":" + value + "\x07";
+    const prompt = () => print(marker("0:" + encode(path) + ":::bash::") + path + " $ ");
+    window.__TAURI_INTERNALS__ = {
+      transformCallback: () => 1,
+      invoke: async (command, args) => {
+        if (command === "locations") return [{ label: "Home", path: "/fixture" }];
+        if (command === "list_directory") return { path: "/fixture", parent: null, entries: [], omitted: 0 };
+        if (command === "file_icons") return args.items.map(() => null);
+        if (command === "ftp_profiles") return [];
+        if (command === "ssh_profiles") return [{ id: "ssh", label: "SSH fixture", host: "fixture", port: 22 }];
+        if (command === "connect_ssh") return { kind: "connected", id: 17, address: "fixture", origin: "sftp://fixture",
+          segments: ["home"], listing: { entries, omitted: 0, elevated: false } };
+        if (command === "list_ssh") return { entries: args.segments.length === 1 ? entries : [], omitted: 0, elevated: false };
+        if (command === "open_terminal") {
+          if (args.request.ssh?.connection !== 17) throw new Error("Expected the remote shell.");
+          terminal = { token: args.request.promptToken, id: args.request.id, output: args.output };
+          print(marker("init"));
+          return true;
+        }
+        if (command !== "write_terminal") return null;
+        if (args.id !== terminal.id) throw new Error("Wrong terminal session.");
+        const { data } = args;
+        fixture.writes.push(data);
+        if (data.includes('eval "$DIRLUME_SHELL_INIT"')) {
+          print(marker("quiet-directory"));
+          prompt();
+        } else if (data === "\x1b[999~") {
+          print(marker("directory-input"));
+        } else if (data === encode("/home/" + folder) + ":") {
+          path = "/home/" + folder;
+          fixture.finish = () => {
+            refresh = true;
+            print(marker("directory-done"));
+          };
+        } else if (data === "\r" && refresh) {
+          refresh = false;
+          print("\r\n");
+          prompt();
+        } else if (data === "\r") {
+          print("\r\n" + marker("command:" + encode(draft)));
+          if (draft === "cd ..") path = "/home";
+          draft = "";
+          prompt();
+        } else if (!data.startsWith("\x1b")) {
+          draft += data;
+          print(data);
+        }
+      },
+    };
+  }, folder);
+  await page.goto("http://dirlume.test/");
+  const list = page.getByRole("listbox", { name: "left files", exact: true });
+  await list.press("Alt+F1");
+  await page.locator("#left-pane .location-popup").getByRole("button", { name: "NetBox", exact: true }).click();
+  await list.getByRole("option", { name: /SSH fixture/ }).dblclick();
+  const child = list.getByRole("option", { name: new RegExp(folder) });
+  await child.waitFor();
+  const commandBar = page.locator(".command-bar");
+  await commandBar.getByRole("button", { name: "Terminal", exact: true }).click();
+  const terminal = page.getByRole("region", { name: "Terminal", exact: true });
+  const home = terminal.locator('.terminal-location[data-tooltip="/home"]');
+  await home.waitFor();
+  await child.dblclick();
+  await page.waitForFunction(() => window.sshDirectoryFixture.finish !== null);
+  const input = terminal.locator(".xterm-helper-textarea");
+  await input.pressSequentially("cd ..");
+  await input.press("Enter");
+  assert.deepEqual(await page.evaluate(() => window.sshDirectoryFixture.writes.slice(1)), [
+    "\x1b[999~", Buffer.from("/home/" + folder).toString("base64") + ":",
+  ]);
+  await page.evaluate(() => window.sshDirectoryFixture.finish());
+  await child.waitFor();
+  await home.waitFor();
+  const output = await terminal.locator(".xterm-rows").innerText();
+  assert.match(output, /cd \.\./);
+  assert.ok(output.includes("/home/" + folder + " $"), output);
+  assert.doesNotMatch(output, /; cd --|directory-(?:input|done)/);
+  assert.ok(!output.includes(Buffer.from("/home/" + folder).toString("base64")), output);
+  await commandBar.getByRole("combobox", { name: "Command line", exact: true }).press("Alt+F8");
+  const history = page.getByRole("dialog", { name: "Command history", exact: true });
+  await history.getByRole("button", { name: "cd ..", exact: true }).waitFor();
+  assert.deepEqual(await history.locator(".command-history-group button").allTextContents(), ["cd .."]);
+  await page.close();
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) await testBrowserTerminalDirectory();

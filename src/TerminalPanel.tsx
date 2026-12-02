@@ -21,6 +21,8 @@ import "@xterm/xterm/css/xterm.css";
 const terminalReport = /^\x1b(?:\[(?:[IO]|\??[\d;]+[Rcnt])|\][\s\S]*(?:\x07|\x1b\\))$/;
 const macClient = /Macintosh/.test(navigator.userAgent);
 const windowsStartupTimeout = 15_000;
+const sshDirectoryKey = "\x1b[999~";
+const sshDirectoryTimeout = 8_000;
 
 function isWebLink(text: string) {
   if (!/^https?:\/\/[^/\\?#\s]/i.test(text) || /[\p{Cc}\s\\]|%(?![\da-f]{2})/iu.test(text)) return false;
@@ -242,6 +244,8 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     const decoder = new TextDecoder();
     const internalPrefix = windows ? "$null = '" + promptToken + "'; " : ": '" + promptToken + "'; ";
     let lastCommand = 0;
+    let quietDirectorySupported = false;
+    let quietDirectory: { path: string; phase: "request" | "payload" | "prompt"; deferredInput: string[]; timer: number } | null = null;
     const submitted = new Map<string, { original: string; pending: number }>();
     const applicationQueue: Exclude<TerminalCommand, null>[] = [];
     // Keep the accessibility receiver beside the xterm input so a request
@@ -446,6 +450,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       if (closed || stopped) return;
       closed = true;
       clearTimeout(startupTimer);
+      if (quietDirectory) clearTimeout(quietDirectory.timer);
       setSessionError(windows ? reason : null);
       reportCompletion.current(null);
       editable = null;
@@ -461,9 +466,13 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       const dnsFlush = windows && command.match(/^[ \t]*(ipconfig(?:\.exe)?)[ \t]+(\/flushdns)[ \t]*$/i);
       if (dnsFlush) return "Invoke-DirlumeDnsFlush '" + dnsFlush[1] + "' '" + dnsFlush[2] + "'";
       if (!/\p{Cc}/u.test(command)) return command;
-      const encoded = btoa(Array.from(new TextEncoder().encode(command), (byte) => String.fromCharCode(byte)).join(""));
+      const encoded = encode(command);
       if (windows) return ". ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encoded + "'))))";
       return "__dirlume_command=$(printf '%s' '" + encoded + "' | base64 -d; printf .); eval -- \"${__dirlume_command%.}\"";
+    }
+
+    function encode(value: string) {
+      return btoa(Array.from(new TextEncoder().encode(value), (byte) => String.fromCharCode(byte)).join(""));
     }
 
     function decode(value: string) {
@@ -501,7 +510,23 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       nextDirectory = null;
       if (currentDirectory !== next) {
         followingPane = true;
-        send(internalPrefix + changeShellDirectory(next, windows) + "\r");
+        if (!quietDirectorySupported) {
+          send(internalPrefix + changeShellDirectory(next, windows) + "\r");
+          return;
+        }
+        atPrompt = false;
+        editable = null;
+        hideSuggestions();
+        const timer = window.setTimeout(() => {
+          if (!quietDirectory) return;
+          quietDirectorySupported = false;
+          quietDirectory.phase = "prompt";
+          // The shell-side read also has a deadline. Cancel any pending input and request a fresh prompt.
+          writeTerminal("\x03\r");
+          reportError.current(t("Could not synchronize the SSH terminal directory."));
+        }, sshDirectoryTimeout);
+        quietDirectory = { path: next, phase: "request", deferredInput: [], timer };
+        writeTerminal(sshDirectoryKey);
       }
     }
     function prompt(title: string) {
@@ -514,8 +539,28 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
         }
         return true;
       }
+      if (remote && title === promptPrefix + "quiet-directory") {
+        quietDirectorySupported = true;
+        return true;
+      }
+      if (remote && title === promptPrefix + "directory-input") {
+        if (quietDirectory?.phase === "request") {
+          quietDirectory.phase = "payload";
+          writeTerminal(encode(quietDirectory.path) + ":");
+        }
+        return true;
+      }
+      if (remote && title === promptPrefix + "directory-done") {
+        if (quietDirectory?.phase === "payload") {
+          quietDirectory.phase = "prompt";
+          // An empty line refreshes the shell prompt without adding a history entry.
+          writeTerminal("\r");
+        }
+        return true;
+      }
       const separator = title.indexOf(":", promptPrefix.length);
       if (separator < 0) return false;
+      if (quietDirectory && quietDirectory.phase !== "prompt") return true;
       const path = title.slice(separator + 1);
       const previousDirectory = currentDirectory;
       const previousSearchPath = sshSearchPath;
@@ -549,6 +594,9 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       if (atPrompt && editable?.text && editorSupported && currentDirectory === previousDirectory && sshSearchPath === previousSearchPath && environmentMarker === previousEnvironmentMarker) {
         return true;
       }
+      const deferredInput = quietDirectory?.deferredInput;
+      if (quietDirectory) clearTimeout(quietDirectory.timer);
+      quietDirectory = null;
       atPrompt = true;
       draft = false;
       hideSuggestions();
@@ -559,6 +607,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
         reportDirectory.current(currentDirectory);
       }
       followingPane = false;
+      for (const data of deferredInput ?? []) send(data);
       if (!runQueuedCommand()) synchronize();
       return true;
     }
@@ -636,6 +685,10 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
         }
       }
       syncSnippetInput();
+      writeTerminal(data, onFailure);
+      if (canceledDraft && !runQueuedCommand()) synchronize();
+    }
+    function writeTerminal(data: string, onFailure?: (error: unknown) => void) {
       queued = queued.then(async () => {
         await opening;
         if (stopped) return;
@@ -646,11 +699,14 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
         if (onFailure) onFailure(error);
         else if (remote) endSession(t("This terminal session has closed."), error, true);
       });
-      if (canceledDraft && !runQueuedCommand()) synchronize();
+    }
+    function receiveInput(data: string) {
+      if (quietDirectory) quietDirectory.deferredInput.push(data);
+      else send(data);
     }
     enqueue.current = (entry) => {
       if (!entry) {
-        send("\r");
+        receiveInput("\r");
         return;
       }
       if (closed) {
@@ -660,7 +716,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       applicationQueue.push(entry);
       if (!runQueuedCommand()) setCommandsWaiting(true);
     };
-    const data = term.onData((data) => send(data));
+    const data = term.onData(receiveInput);
     let pasting = Promise.resolve();
     function paste() {
       pasting = pasting.then(async () => {
@@ -758,6 +814,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     return () => {
       stopped = true;
       clearTimeout(startupTimer);
+      if (quietDirectory) clearTimeout(quietDirectory.timer);
       clearTimeout(returnSnippetFocusTimer);
       hideLinkTooltip();
       hideSuggestions();
