@@ -12,8 +12,8 @@ export function topicForControl(target: EventTarget | null, fallback: HelpTopic)
   return topic && Object.hasOwn(helpTopics, topic) ? topic as HelpTopic : fallback;
 }
 
-export function helpIsOpen() {
-  return document.querySelector("dialog[data-context-help]") !== null;
+export function helpIsOpen(owner: Document = document) {
+  return owner.querySelector("dialog[data-context-help]") !== null;
 }
 
 export function useHelpShortcut(bindings: readonly string[], fallback: HelpTopic,

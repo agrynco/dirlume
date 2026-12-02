@@ -25,6 +25,7 @@ try {
         "Second copy before [linked text](https://example.invalid) and `formatted code` second copy after.",
     };
     window.bookmarkWrites = 0;
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => { window.bookmarkClipboard = text; } } });
     window.__TAURI_INTERNALS__ = {
       transformCallback: () => 1,
       invoke: async (command, args) => {
@@ -159,9 +160,9 @@ try {
     const bookmarks = JSON.parse(localStorage.getItem("dirlume.file-bookmarks.v1"));
     return bookmarks.filter((bookmark) => bookmark.anchor?.quote === quote).length === 1;
   }, quote);
-  const selectPassage = () => markdown.evaluate(async (surface) => {
+  const selectPassage = (prefix = "Second copy before") => markdown.evaluate(async (surface, prefix) => {
     surface.focus({ preventScroll: true });
-    const paragraph = Array.from(surface.querySelectorAll("p")).find((item) => item.textContent.startsWith("Second copy before"));
+    const paragraph = Array.from(surface.querySelectorAll("p")).find((item) => item.textContent.startsWith(prefix));
     const link = paragraph.querySelector("a").firstChild;
     const code = paragraph.querySelector("code").firstChild;
     paragraph.scrollIntoView({ block: "center" });
@@ -174,8 +175,40 @@ try {
     selection.addRange(range);
     await selectionChanged;
     await new Promise(requestAnimationFrame);
-  });
+    const rect = range.getClientRects()[0];
+    return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+  }, prefix);
   await markdown.getByText(/Second copy before/).waitFor();
+  const selectionMenu = page.getByRole("menu", { name: "Markdown selection", exact: true });
+  const openSelectionMenu = async () => {
+    const { x, y } = await selectPassage();
+    await page.mouse.click(x, y, { button: "right" });
+    await selectionMenu.waitFor();
+  };
+  await openSelectionMenu();
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await selectionMenu.getByRole("menuitem", { name: "Bookmark selection", exact: true })
+    .evaluate((item) => item === document.activeElement), true);
+  await page.keyboard.press("Escape");
+  await selectionMenu.waitFor({ state: "hidden" });
+  assert.equal(await markdown.evaluate((surface) => document.activeElement === surface && getSelection().toString()), quote);
+  assert.equal(await markdown.evaluate((surface) => {
+    const viewport = surface.getBoundingClientRect();
+    return surface.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true,
+      clientX: viewport.right - 4, clientY: viewport.top + 4 }));
+  }), true, "Right-clicking outside the selection keeps the native menu available.");
+  await openSelectionMenu();
+  const setOtherSelection = () => markdown.evaluate((surface) => {
+    const current = getSelection();
+    current.selectAllChildren(surface.querySelector("h1"));
+  });
+  await setOtherSelection();
+  await selectionMenu.getByRole("menuitem", { name: "Copy", exact: true }).click();
+  assert.equal(await page.evaluate(() => window.bookmarkClipboard), quote);
+  await openSelectionMenu();
+  await setOtherSelection();
+  await selectionMenu.getByRole("menuitem", { name: "Bookmark selection", exact: true }).click();
+  await storedPreview();
   await selectPassage();
   await page.keyboard.press(addKey);
   await storedPreview();
@@ -184,6 +217,7 @@ try {
   await documentNav.getByRole("menuitem", { name: "Navigate", exact: true }).click();
   await viewer.getByRole("menuitem", { name: "Bookmark selection", exact: true }).click();
   await storedPreview();
+  assert.equal((await store()).filter((bookmark) => bookmark.anchor).length, 1);
   await button(viewer, "File bookmarks").click();
   assert.equal(await options.getByRole("group").count(), 2);
   const previewBookmark = options.getByRole("option").filter({ has: page.getByText("Preview", { exact: true }) });
