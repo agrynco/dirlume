@@ -16,9 +16,9 @@ export async function editPaneAddress(page, side = "left") {
     await page.waitForFunction((side) => document.activeElement?.id === side + "-files" &&
       document.getElementById(side + "-pane")?.classList.contains("active"), side);
     const mac = await page.evaluate(() => /Macintosh/.test(navigator.userAgent));
-    // Chromium on macOS may take Command+L for its own address bar.
-    if (mac) await files.dispatchEvent("keydown", { key: "l", code: "KeyL", metaKey: true, bubbles: true, cancelable: true });
-    else await page.keyboard.press("Control+l");
+    // Chromium on macOS may take Command+Shift+L for its own address bar.
+    if (mac) await files.dispatchEvent("keydown", { key: "l", code: "KeyL", metaKey: true, shiftKey: true, bubbles: true, cancelable: true });
+    else await page.keyboard.press("Control+Shift+l");
     await address.waitFor();
   }
   return address;
