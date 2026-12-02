@@ -1,5 +1,6 @@
-import { api, isFileServer, supportsFileTree, placePath, smbHost, smbLocation, uncParts, windowsClient, type ConnectionSource, type Entry, type FileLocation, type FilePlace, type Listing, type Place, type SizeResult, type SshPlace } from "./api";
+import { api, extensionApi, isFileServer, supportsFileTree, placePath, smbHost, smbLocation, uncParts, windowsClient, type ConnectionSource, type Entry, type ExtensionPlace, type FileLocation, type FilePlace, type Listing, type Place, type SizeResult, type SshPlace } from "./api";
 import { locale, t } from "./i18n";
+import type { ExtensionNode } from "./api";
 import { connectionEntries } from "./savedConnections";
 
 export type Side = "left" | "right";
@@ -74,7 +75,7 @@ export function folderMeasurement(pane: PaneState, entry: Entry) {
 }
 
 export function entryLabel(entry: Entry) {
-  return entry.collection?.name ?? entry.googleDrive?.name ?? (entry.connection?.kind === "googleDrive" ? entry.connection.label : entry.name);
+  return entry.collection?.name ?? entry.googleDrive?.name ?? entry.extension?.name ?? (entry.connection?.kind === "googleDrive" ? entry.connection.label : entry.name);
 }
 
 export function visibleEntries(pane: PaneState, hidden: boolean, settings: SortSettings,
@@ -205,7 +206,7 @@ export function filesystemPlace(path: string): FileLocation {
 }
 
 export function childPlace(place: FileLocation, name: string): FileLocation {
-  if (place.kind === "googleDrive") return place;
+  if (place.kind === "googleDrive" || place.kind === "extension") return place;
   if (!windowsClient && place.kind === "smbRoot") {
     return { kind: "smbRoot", path: place.path.replace(/\/+$/, "") + "/" + encodeURIComponent(name) };
   }
@@ -223,7 +224,7 @@ export function parentPlace(place: FileLocation | null): FileLocation | null;
 export function parentPlace(place: Place | null): PaneFolder | null;
 export function parentPlace(place: Place | null): PaneFolder | null {
   if (!place || place.kind === "connections") return null;
-  if (place.kind === "googleDrive") return place.folders.length ? { ...place, folders: place.folders.slice(0, -1) } : null;
+  if (place.kind === "googleDrive" || place.kind === "extension") return place.folders.length ? { ...place, folders: place.folders.slice(0, -1) } : null;
   if (place.kind === "collection") return place.folders.length ? { ...place, folders: place.folders.slice(0, -1) } : null;
   if (place.kind === "archive") return place.segments.length
     ? { ...place, segments: place.segments.slice(0, -1) } : localPath(place.parent);
@@ -257,6 +258,7 @@ export function parentPath(path: string, windows: boolean) {
 export function placeKey(place: PaneFolder) {
   if (place.kind === "collection") return JSON.stringify([place.kind, ...place.folders.map(({ id }) => id)]);
   if (place.kind === "googleDrive") return JSON.stringify([place.kind, place.id, ...place.folders.map(({ id }) => id)]);
+  if (place.kind === "extension") return JSON.stringify([place.kind, place.plugin, place.source, place.connection, extensionFolder(place)]);
   const source = place.kind === "local" || place.kind === "smbRoot" ? [] :
     place.kind === "kswitcher" ? [place.directory, place.peer] : [place.id];
   const path = placePath(place);
@@ -311,6 +313,11 @@ export class SmbCredentialsRequired extends Error {
 }
 
 function folderInAncestor(from: Place | null, to: Place) {
+  if (from?.kind === "extension" && to.kind === "extension" &&
+    from.plugin === to.plugin && from.source === to.source && from.connection === to.connection) {
+    const next = from.folders[to.folders.length];
+    return next && to.folders.every(({ id }, index) => id === from.folders[index]?.id) ? extensionRowKey(next.id) : undefined;
+  }
   if ((from?.kind === "googleDrive" && to.kind === "googleDrive" && from.id === to.id) ||
       (from?.kind === "collection" && to.kind === "collection")) {
     return to.folders.every((folder, index) => folder.id === from.folders[index]?.id) ? from.folders[to.folders.length]?.id : undefined;
@@ -329,10 +336,64 @@ function folderInAncestor(from: Place | null, to: Place) {
 }
 
 type PlaceListing<Location extends Place> = { place: Location; listing: Listing; elevated?: boolean };
+export function extensionFolder(place: ExtensionPlace) {
+  return place.folders.at(-1)?.id ?? place.root;
+}
+
+export function extensionRowKey(reference: string) {
+  return "extension:" + reference;
+}
+
+export function extensionEntry(node: ExtensionNode): Entry {
+  return { name: extensionRowKey(node.reference), directory: node.kind === "folder", size: node.size,
+    modified: node.modified, hidden: false, link: false, extension: node };
+}
+
+export async function connectExtension(place: Omit<ExtensionPlace, "session" | "root">): Promise<ExtensionPlace> {
+  const viewerData = place.viewers === undefined ? extensionApi.catalog().then(({ plugins }) => {
+    const plugin = plugins.find(({ id }) => id === place.plugin);
+    return plugin?.viewers.filter(({ source }) => source === place.source) ?? [];
+  }) : place.viewers;
+  const [{ session, root }, viewers] = await Promise.all([
+    extensionApi.open(place.plugin, place.source, place.connection === "default" ? null : place.connection), viewerData,
+  ]);
+  return { ...place, session, root: root.reference, viewers };
+}
+
+export function extensionDisconnected(error: unknown) {
+  const cause = error instanceof Error ? error.cause : error;
+  return typeof cause === "object" && cause !== null && "code" in cause &&
+    (cause.code === "workerUnavailable" || cause.code === "sourceClosed");
+}
+
+async function readExtension(place: ExtensionPlace, signal?: AbortSignal): Promise<Listing> {
+  const entries = new Map<string, Entry>();
+  const cursors = new Set<string>();
+  let cursor: string | null = null;
+  do {
+    signal?.throwIfAborted();
+    const page = await extensionApi.list(place.session, extensionFolder(place), cursor);
+    for (const node of page.nodes) {
+      const entry = extensionEntry(node);
+      entries.set(entry.name, entry);
+    }
+    cursor = page.cursor;
+    if (cursor !== null) {
+      if (cursors.has(cursor)) throw new Error(t("The extension repeated a folder page."));
+      if (entries.size >= 100_000 || cursors.size >= 1_000) {
+        return { entries: [...entries.values()], omitted: 1 };
+      }
+      cursors.add(cursor);
+    }
+  } while (cursor !== null);
+  return { entries: [...entries.values()], omitted: 0 };
+}
+
 export function readPlace(place: FileLocation, sudoPassword?: string, reuseSudo?: boolean, signal?: AbortSignal): Promise<PlaceListing<FileLocation>>;
 export function readPlace(place: Place, sudoPassword?: string, reuseSudo?: boolean, signal?: AbortSignal): Promise<PlaceListing<Place>>;
 export async function readPlace(place: Place, sudoPassword?: string, reuseSudo?: boolean, signal?: AbortSignal): Promise<PlaceListing<Place>> {
   if (place.kind === "collection") throw new Error("Open this folder through the Collections source.");
+  if (place.kind === "extension") return { place, listing: await readExtension(place, signal) };
   if (place.kind === "googleDrive") {
     const items = await api.listGoogleDrive(place.id, place.folders.at(-1)?.id ?? "root");
     return { place, listing: { omitted: 0, entries: items.map((item) => ({

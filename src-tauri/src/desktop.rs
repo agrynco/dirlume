@@ -155,6 +155,41 @@ async fn open_tool_window(
     diagram: Option<DiagramWindowData>,
     git_diff: Option<serde_json::Value>,
 ) -> Result<()> {
+    launch_tool_window(
+        main,
+        title,
+        size,
+        comparison,
+        initial_page,
+        diagram,
+        git_diff,
+        None,
+    )
+    .await
+}
+
+pub(crate) async fn open_extension_window(
+    main: WebviewWindow,
+    title: String,
+    data: serde_json::Value,
+) -> Result<()> {
+    launch_tool_window(main, title, None, None, None, None, None, Some(data)).await
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each document tool provides one independent window payload"
+)]
+async fn launch_tool_window(
+    main: WebviewWindow,
+    title: String,
+    size: Option<ToolWindowSize>,
+    comparison: Option<serde_json::Value>,
+    initial_page: Option<String>,
+    diagram: Option<DiagramWindowData>,
+    git_diff: Option<serde_json::Value>,
+    extension_view: Option<serde_json::Value>,
+) -> Result<()> {
     let git_inspection = git_diff.as_ref().is_some_and(|data| {
         matches!(
             data.get("kind").and_then(serde_json::Value::as_str),
@@ -189,6 +224,10 @@ async fn open_tool_window(
             };
             format!("{prefix}-{}", NEXT_WINDOW.fetch_add(1, Ordering::Relaxed))
         }
+        _ if extension_view.is_some() => format!(
+            "extension-view-{}",
+            NEXT_WINDOW.fetch_add(1, Ordering::Relaxed)
+        ),
         _ => "options".to_owned(),
     };
     if let Some(window) = app.get_webview_window(&label) {
@@ -251,7 +290,7 @@ async fn open_tool_window(
         config.visible = false;
     }
     let mut builder = WebviewWindowBuilder::from_config(app, &config).map_err(message)?;
-    let wait_for_close = comparison.is_some() || diagram.is_some();
+    let wait_for_close = comparison.is_some() || diagram.is_some() || extension_view.is_some();
     if let Some(comparison) = comparison {
         builder = builder
             .parent(&main)
@@ -262,6 +301,8 @@ async fn open_tool_window(
         builder = builder.initialization_script(format!("window.__dirlumeDiagram = {diagram};"));
     } else if let Some(git_diff) = git_diff {
         builder = builder.initialization_script(format!("window.__dirlumeGitDiff = {git_diff};"));
+    } else if let Some(view) = extension_view {
+        builder = builder.initialization_script(format!("window.__dirlumeExtensionView = {view};"));
     } else if let Some(page) = initial_page {
         let page = serde_json::to_string(&page).map_err(message)?;
         builder = builder.initialization_script(format!("window.__dirlumeOptionsPage = {page};"));
@@ -2476,7 +2517,7 @@ async fn copy_extension_file(
         return Ok(TransferOutcome::Skipped);
     };
     let mut file = tokio::fs::File::from_std(file);
-    source
+    let copied = source
         .copy_to(
             &node,
             &mut file,
@@ -2484,9 +2525,9 @@ async fn copy_extension_file(
             &transfer.cancelled,
             |bytes, total| report_transfer_progress(&output, &plan.path, bytes, total),
         )
-        .await
-        .map_err(message)?;
+        .await;
     let file = file.into_std().await;
+    copied.map_err(message)?;
     blocking(move || {
         let _workspace = workspace;
         if let Some(modified) = modified.filter(|_| preserve_timestamps) {
@@ -5171,10 +5212,15 @@ pub fn run() {
         crate::extensions::list_extensions,
         crate::extensions::read_extension_help,
         crate::extensions::open_extension_source,
+        crate::extensions::open_extension_viewer,
+        crate::extensions::extension_connection_setup,
+        crate::extensions::add_extension_connection,
         crate::extensions::list_extension_folder,
         crate::extensions::stat_extension_node,
         crate::extensions::retain_extension_sessions,
         crate::extensions::read_extension_text,
+        crate::extensions::read_extension_preview_bytes,
+        crate::extensions::read_extension_byte_page,
         crate::extensions::write_extension_text,
         copy_extension_file,
         dismiss_document_window,
@@ -5450,8 +5496,15 @@ pub fn run() {
             diagnostics::remember_command(&invoke.message);
             dispatch(invoke)
         })
-        .run(context)
-        .expect("cannot start Dirlume");
+        .build(context)
+        .expect("cannot start Dirlume")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                tauri::async_runtime::block_on(
+                    app.state::<crate::extensions::ExtensionHost>().shutdown(),
+                );
+            }
+        });
 }
 
 #[cfg(test)]

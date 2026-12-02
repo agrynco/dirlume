@@ -28,6 +28,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const WRITE_TIMEOUT: Duration = Duration::from_secs(2);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 const ABANDONED_LIMIT: usize = 128;
+const PENDING_LIMIT: usize = 256;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub(crate) struct Failure {
@@ -279,6 +280,18 @@ impl Worker {
         payload: Vec<u8>,
         cancel: &CancellationToken,
     ) -> Reply {
+        self.request_with_timeout(method, args, payload, cancel, REQUEST_TIMEOUT)
+            .await
+    }
+
+    pub(super) async fn request_with_timeout(
+        &self,
+        method: &str,
+        args: Value,
+        payload: Vec<u8>,
+        cancel: &CancellationToken,
+        deadline: Duration,
+    ) -> Reply {
         if cancel.is_cancelled() {
             return Err(Failure::cancelled());
         }
@@ -288,6 +301,12 @@ impl Worker {
             let mut pending = self.pending();
             if !self.is_running() {
                 return Err(Failure::unavailable());
+            }
+            if pending.waiting.len() >= PENDING_LIMIT {
+                return Err(Failure::new(
+                    "busy",
+                    "The extension is busy. Retry the operation.",
+                ));
             }
             pending.waiting.insert(id, sender);
         }
@@ -303,7 +322,7 @@ impl Worker {
             return Err(failure);
         }
         tokio::select! {
-            response = timeout(REQUEST_TIMEOUT, receiver) => match response {
+            response = timeout(deadline, receiver) => match response {
                 Ok(Ok(result)) => result,
                 Ok(Err(_)) => Err(Failure::unavailable()),
                 Err(_) => {

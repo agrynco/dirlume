@@ -22,7 +22,7 @@ function connectionPrefix(place: FilePlace) {
   if (place.kind === "server") return place.origin.replace(/\/+$/, "") + "/" + place.share + "/";
   if (place.kind === "kswitcher") return "kswitcher://" + encodeURIComponent(place.peer) + "/";
   if (place.kind === "archive") return place.path + "!/";
-  if (place.smb) return placeAddress({ ...place, path: place.smb.root }).replace(/\/+$/, "") + "/";
+  if (place.kind === "local" && place.smb) return placeAddress({ ...place, path: place.smb.root }).replace(/\/+$/, "") + "/";
 }
 
 export function movePath(place: FilePlace) {
@@ -40,6 +40,7 @@ export function isLocalMovePath(path: string) {
 }
 
 function routePlace(place: FilePlace, source: FilePlace): MoveDestination {
+  if (place.kind === "extension") throw new Error(t("This source is read-only."));
   const path = placePath(place);
   if (place.kind === "googleDrive") {
     return { path: movePath(place), googleDrive: { profile: place.id, parent: place.folders.at(-1)?.id ?? "root" } };
@@ -82,7 +83,7 @@ function connectedPlace(path: string, places: readonly FilePlace[]): FilePlace |
   const matches = new Map<string, FilePlace>();
   let matchLength = 0;
   for (const place of places) {
-    if (place.kind === "googleDrive" || place.kind === "local" && !place.smb) continue;
+    if (place.kind === "googleDrive" || place.kind === "extension" || place.kind === "local" && !place.smb) continue;
     const prefix = connectionPrefix(place);
     if (!prefix || !(path === prefix.slice(0, -1) || path.startsWith(prefix))) continue;
     if (prefix.length < matchLength) continue;

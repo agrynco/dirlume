@@ -1338,6 +1338,15 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .git-diff-window .comparison-toolbar > select { width: fit-content; max-width: min(100%, 17rem); }
 .git-diff-window > .git-working-comparison-result { flex: 1; border: 0; }
 .git-inspection-window { display: flex; flex-direction: column; height: 100%; min-width: 0; overflow: hidden; }
+.extension-view-window { height: 100%; box-sizing: border-box; overflow: auto; overflow-wrap: anywhere; }
+.extension-view-window h1 { margin-block: 0 1rem; font-size: 1.25em; }
+.extension-view-fields { margin-block: 0 1rem; }
+.extension-view-fields > div { display: grid; grid-template-columns: minmax(7rem, 1fr) 3fr; gap: 1rem; padding-block: .35rem; border-block-end: 1px solid var(--line); }
+.extension-view-fields dt { font-weight: 600; }
+.extension-view-fields dd { margin: 0; }
+.extension-view-text { white-space: pre-wrap; }
+.extension-view-links { list-style: none; padding: 0; }
+.extension-view-links li { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: .5rem; align-items: center; margin-block: .35rem; }
 .git-inspection-window > .git-pane-inspection { flex: 1; overflow: auto; }
 .git-inspection-window > .git-working-comparison-result { flex: 1; }
 .git-inspection-window > .git-file-version-heading { flex: none; border-block-end: 1px solid var(--line); }

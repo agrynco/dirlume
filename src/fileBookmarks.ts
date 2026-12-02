@@ -1,7 +1,9 @@
 import { documentPath, smbHost, windowsClient, type NamedFile } from "./api";
 import { localPath } from "./panes";
+import { validExtensionLocation } from "./workspace";
 
 const storageKey = "dirlume.file-bookmarks.v1";
+const extensionPrefix = "extension:";
 export const maxBookmarkNameLength = 100;
 
 export type MarkdownAnchor = { quote: string; before: string; after: string; offset: number };
@@ -12,10 +14,22 @@ export type BookmarkJump = LineBookmarkJump | { anchor: MarkdownAnchor; request:
 export type BookmarkResult = { request: number; requested: number; shown: number; changed: boolean };
 
 export function bookmarkPath(file: NamedFile) {
+  if (file.place.kind === "extension" && file.extension) {
+    const { kind, plugin, source, connection, address, folders, help } = file.place;
+    return extensionPrefix + JSON.stringify({ place: { kind, plugin, source, connection, address, folders, help },
+      name: file.name, reference: file.extension.reference });
+  }
   return file.place.kind === "local" && !smbHost(file.place) ? documentPath(file) : null;
 }
 
 export function bookmarkKey(path: string, line?: number) {
+  if (path.startsWith(extensionPrefix)) {
+    const file = bookmarkFile(path);
+    if (file?.place.kind === "extension") {
+      const { plugin, source, connection } = file.place;
+      return JSON.stringify([extensionPrefix, plugin, source, connection, file.extension?.reference, line]);
+    }
+  }
   const normalized = windowsClient ? path.replaceAll("/", "\\").toLowerCase() : path;
   return JSON.stringify([normalized, line]);
 }
@@ -27,10 +41,24 @@ export function fileBookmarkKey(bookmark: FileBookmark) {
 }
 
 export function bookmarkFile(path: string): NamedFile | null {
+  if (path.startsWith(extensionPrefix)) {
+    try {
+      const { place, name, reference } = JSON.parse(path.slice(extensionPrefix.length));
+      if (!validExtensionLocation(place) || typeof name !== "string" || !name || name.length > 512 ||
+          typeof reference !== "string" || !reference || reference.length > 4096) return null;
+      return { place: { ...place, session: 0, root: "" }, name,
+        extension: { reference, name, kind: "file", capabilities: ["read"], size: null, modified: null, mimeType: null, revision: null } };
+    } catch { return null; }
+  }
   const end = windowsClient ? Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/")) : path.lastIndexOf("/");
   if (end < 0 || end === path.length - 1 || !(windowsClient ? /^[a-z]:[\\/]/i.test(path) : path.startsWith("/"))) return null;
   const directory = path.slice(0, end === 0 || windowsClient && end === 2 ? end + 1 : end);
   return { place: localPath(directory), name: path.slice(end + 1) };
+}
+
+export function bookmarkDisplayPath(path: string) {
+  const file = path.startsWith(extensionPrefix) ? bookmarkFile(path) : null;
+  return file ? documentPath(file) : path;
 }
 
 export function lineFingerprint(text: string) {

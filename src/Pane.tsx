@@ -520,7 +520,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
           {!processView && pane.place && pane.place.kind !== "connections" && pane.place.kind !== "local" &&
             pane.place.kind !== "smbRoot" && pane.place.kind !== "collection" && <span className="remote-name"
             data-tooltip={pane.place.kind === "archive" ? t(pane.place.address) : pane.place.address}>
-            {pane.place.kind === "googleDrive" ? pane.place.address : pane.place.kind === "archive" ? t(pane.place.address) : t("Remote")}</span>}
+            {pane.place.kind === "googleDrive" || pane.place.kind === "extension" ? pane.place.address : pane.place.kind === "archive" ? t(pane.place.address) : t("Remote")}</span>}
           {!processView && host && <span className="remote-name" data-tooltip={path}>SMB · {host}</span>}
         </div>
         {layout === "standard" && viewControls}
@@ -662,7 +662,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
             const gitFolder = !!(entry.directory && gitPath !== undefined && gitListing?.folders.has(gitPath));
             const gitLabel = gitFolder ? t("Changes in this folder") : gitChanges?.map(gitChangeLabel).join(" · ");
             const marked = markedSet.has(entry.name);
-            const appearance = fileAppearance(entry.googleDrive || entry.collection ? { ...entry, name: entryLabel(entry) } : entry, fileTypes);
+            const appearance = fileAppearance(entry.googleDrive || entry.collection || entry.extension ? { ...entry, name: entryLabel(entry) } : entry, fileTypes);
             const branchError = entry.tree?.error && (entry.tree.stale
               ? t("Folder contents may be out of date. {0}", errorText(entry.tree.error)) : errorText(entry.tree.error));
             return <Fragment key={entry.name}>

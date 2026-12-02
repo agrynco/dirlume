@@ -137,7 +137,7 @@ fn verified_path(root: &Path, path: &str) -> Result<PathBuf, Error> {
     let mut resolved = root.to_owned();
     for part in relative_path(path)?.components() {
         resolved.push(part);
-        if fs::symlink_metadata(&resolved)?.file_type().is_symlink() {
+        if crate::local::is_link(&fs::symlink_metadata(&resolved)?) {
             return Err(Error::Path(path.into()));
         }
     }
@@ -260,8 +260,9 @@ fn verify_tree(root: &Path, payloads: &BTreeMap<String, String>) -> Result<(), E
                 .collect::<Result<Vec<_>, _>>()?
                 .join("/");
             relative_path(&name)?;
-            let kind = entry.file_type()?;
-            if kind.is_symlink() {
+            let metadata = fs::symlink_metadata(&path)?;
+            let kind = metadata.file_type();
+            if crate::local::is_link(&metadata) {
                 return Err(Error::Path(name));
             }
             if kind.is_dir() {
@@ -281,7 +282,7 @@ fn verify_tree(root: &Path, payloads: &BTreeMap<String, String>) -> Result<(), E
 
 impl Package {
     pub(super) fn open(root: &Path, id: &str, key: &[u8; 32]) -> Result<Self, Error> {
-        if !valid_id(id) || fs::symlink_metadata(root)?.file_type().is_symlink() {
+        if !valid_id(id) || crate::local::is_link(&fs::symlink_metadata(root)?) {
             return Err(Error::Path(id.into()));
         }
         let root = fs::canonicalize(root)?;
@@ -316,11 +317,11 @@ impl Package {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use ring::{rand::SystemRandom, signature::KeyPair};
 
-    struct Fixture {
+    pub(crate) struct Fixture {
         _temp: tempfile::TempDir,
         root: PathBuf,
         manifest: Manifest,
@@ -328,7 +329,7 @@ mod tests {
     }
 
     impl Fixture {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let temp = tempfile::tempdir().unwrap();
             let root = temp.path().join("example");
             fs::create_dir_all(root.join("help")).unwrap();
@@ -387,12 +388,47 @@ mod tests {
             fs::write(self.root.join(SIGNATURE), self.key.sign(&bytes).as_ref()).unwrap();
         }
 
-        fn open(&self) -> Result<Package, Error> {
+        pub(in crate::extensions) fn open(&self) -> Result<Package, Error> {
             Package::open(
                 &self.root,
                 "example",
                 self.key.public_key().as_ref().try_into().unwrap(),
             )
+        }
+
+        pub(crate) fn compile_worker(&mut self) {
+            let executable = if cfg!(windows) {
+                "worker.exe"
+            } else {
+                "worker"
+            };
+            let target = self.root.join(executable);
+            let build = self._temp.path().join(executable);
+            let source =
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/extension_worker.rs");
+            assert!(std::process::Command::new("rustc")
+                .args(["--edition=2021", "--crate-name", "dirlume_test_extension"])
+                .arg(source)
+                .arg("-o")
+                .arg(&build)
+                .status()
+                .unwrap()
+                .success());
+            fs::copy(build, &target).unwrap();
+            if cfg!(windows) {
+                fs::remove_file(self.root.join("worker")).unwrap();
+            }
+            self.manifest.executable = executable.into();
+            self.manifest.payloads.remove("worker");
+            let hash = file_digest(&target).unwrap();
+            self.manifest.payloads.insert(
+                executable.into(),
+                hash.as_ref()
+                    .iter()
+                    .map(|byte| format!("{byte:02x}"))
+                    .collect(),
+            );
+            self.sign_manifest();
         }
     }
 

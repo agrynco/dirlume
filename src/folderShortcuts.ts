@@ -1,9 +1,11 @@
 import { isFileServer, mountedSmbPath, placePath, smbHost, windowsClient, type GoogleDrivePlace, type KSwitcherPeer, type Place } from "./api";
 import type { RecentLocation } from "./recentLocations";
+import { validExtensionLocation, type SavedExtensionLocation } from "./workspace";
 
 export const folderGroups = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
 export type FolderGroup = typeof folderGroups[number];
 export type FolderShortcutLocation =
+  | SavedExtensionLocation
   | { kind: "smb"; url: string }
   | { kind: "archive"; file: string; segments: string[] }
   | { kind: "googleDrive"; id: string; account: string; folders: GoogleDrivePlace["folders"] }
@@ -59,6 +61,10 @@ export function shortcutFromPlace(place: Place | null): FolderShortcut | undefin
   }
   if (place?.kind === "archive") return { title: "", path: placePath(place),
     location: { kind: "archive", file: place.path, segments: place.segments } };
+  if (place?.kind === "extension") {
+    const { kind, plugin, source, connection, address, folders, help } = place;
+    return { title: "", path: placePath(place), location: { kind, plugin, source, connection, address, folders, help } };
+  }
   if (place?.kind === "googleDrive") {
     const account = place.email ?? place.address;
     return { title: "", path: `${account} · ${placePath(place)}`,
@@ -90,6 +96,7 @@ export function shortcutFromRecent(location: RecentLocation): FolderShortcut {
 
 function locationIdentity(location: FolderShortcutLocation) {
   switch (location.kind) {
+    case "extension": return [location.kind, location.plugin, location.source, location.connection, location.folders.at(-1)?.id];
     case "smb": return [location.kind, location.url.replaceAll("\\", "/").replace(/\/+$/, "").toLowerCase()];
     case "archive": return [location.kind, windowsClient ? location.file.toLowerCase() : location.file, location.segments];
     case "googleDrive": return [location.kind, location.id, location.folders.at(-1)?.id ?? "root"];
@@ -117,6 +124,7 @@ function readLocation(value: unknown): FolderShortcutLocation | undefined {
     identifier(part) && part !== "." && part !== ".." && !part.includes("/"));
   const { kind, url, file, segments, id, account, folders, peer, name } = fields;
   switch (kind) {
+    case "extension": if (validExtensionLocation(value)) return value; break;
     case "smb": if (identifier(url) && /^(smb:\/\/[^/@]+\/|\\\\[^\\@]+\\)/i.test(url)) return { kind, url }; break;
     case "archive": if (identifier(file) && normalizeFolderPath(file, false) && components(segments)) return { kind, file, segments }; break;
     case "googleDrive": if (identifier(id) && identifier(account) && Array.isArray(folders) &&

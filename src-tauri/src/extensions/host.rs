@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeSet, HashMap},
     sync::{
-        atomic::{AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
         Arc, Mutex, MutexGuard,
     },
     time::{Duration, Instant},
@@ -70,6 +70,13 @@ pub(crate) struct OpenedSource {
 pub(crate) struct Session {
     pub(super) worker: Arc<Worker>,
     pub(super) remote: String,
+    pub(super) plugin: String,
+    pub(super) source: String,
+    pub(super) root: String,
+    pub(super) address: String,
+    pub(super) connection: String,
+    pub(super) byte_preview: AsyncMutex<Option<super::streams::BytePreview>>,
+    pub(super) byte_generation: AtomicU64,
 }
 
 struct SessionEntry {
@@ -90,6 +97,7 @@ pub struct ExtensionHost {
     slots: Mutex<Slots>,
     sessions: Mutex<HashMap<u32, SessionEntry>>,
     next: AtomicU32,
+    closing: AtomicBool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -131,16 +139,25 @@ fn unpack<T: DeserializeOwned>(reply: Frame) -> Result<T, Failure> {
 
 impl ExtensionHost {
     pub(super) async fn worker(&self, package: &Package) -> Result<Arc<Worker>, Failure> {
-        let slot = lock(&self.slots)
-            .entry(package.manifest.id.clone())
-            .or_insert_with(|| {
-                Arc::new(AsyncMutex::new(Slot {
-                    worker: None,
-                    checked_out: Instant::now(),
-                }))
-            })
-            .clone();
+        let slot = {
+            let mut slots = lock(&self.slots);
+            if self.closing.load(Ordering::Acquire) {
+                return Err(Failure::new("cancelled", "Dirlume is closing."));
+            }
+            slots
+                .entry(package.manifest.id.clone())
+                .or_insert_with(|| {
+                    Arc::new(AsyncMutex::new(Slot {
+                        worker: None,
+                        checked_out: Instant::now(),
+                    }))
+                })
+                .clone()
+        };
         let mut slot = slot.lock().await;
+        if self.closing.load(Ordering::Acquire) {
+            return Err(Failure::new("cancelled", "Dirlume is closing."));
+        }
         slot.checked_out = Instant::now();
         if let Some(worker) = &slot.worker {
             if worker.is_running() {
@@ -192,6 +209,13 @@ impl ExtensionHost {
             session: Arc::new(Session {
                 worker,
                 remote: opened.session,
+                plugin: package.manifest.id.clone(),
+                source: source.into(),
+                root: opened.root.reference.clone(),
+                address: opened.root.name.clone(),
+                connection: profile.as_str().unwrap_or("default").into(),
+                byte_preview: AsyncMutex::new(None),
+                byte_generation: AtomicU64::new(0),
             }),
             retained: false,
             touched: Instant::now(),
@@ -208,7 +232,7 @@ impl ExtensionHost {
         let mut sessions = lock(&self.sessions);
         let session = sessions.get_mut(&id).ok_or_else(|| {
             Failure::new(
-                "staleReference",
+                "sourceClosed",
                 "This extension source is closed. Open it again to reconnect.",
             )
         })?;
@@ -248,17 +272,17 @@ impl ExtensionHost {
         };
         for session in expired {
             let cancel = CancellationToken::new();
-            let close = session.worker.request(
+            let close = session.worker.request_with_timeout(
                 "closeSource",
                 json!({ "session": session.remote }),
                 vec![],
                 &cancel,
+                Duration::from_secs(2),
             );
-            if tokio::time::timeout(Duration::from_secs(2), close)
+            if close
                 .await
-                .is_err()
+                .is_err_and(|error| error.code == "requestTimeout")
             {
-                cancel.cancel();
                 session.worker.shutdown().await;
             }
         }
@@ -273,6 +297,24 @@ impl ExtensionHost {
                 }
             }
         }
+    }
+
+    pub(crate) async fn shutdown(&self) {
+        self.closing.store(true, Ordering::Release);
+        lock(&self.sessions).clear();
+        let slots = std::mem::take(&mut *lock(&self.slots));
+        let mut closing = tokio::task::JoinSet::new();
+        for slot in slots.into_values() {
+            closing.spawn(async move {
+                if let Some(worker) = slot.lock().await.worker.take() {
+                    worker.shutdown().await;
+                }
+            });
+        }
+        let _ = tokio::time::timeout(Duration::from_secs(5), async {
+            while closing.join_next().await.is_some() {}
+        })
+        .await;
     }
 }
 
@@ -319,5 +361,145 @@ impl Session {
             return Err(invalid_response());
         }
         Ok(node)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::extensions::package::tests::Fixture;
+
+    #[tokio::test]
+    async fn signed_worker_shares_startup_streams_files_and_recovers_from_a_crash() {
+        let mut fixture = Fixture::new();
+        fixture.compile_worker();
+        let package = fixture.open().unwrap();
+        let host = ExtensionHost::default();
+        assert!(lock(&host.slots).is_empty());
+        assert!(package.help_text("help/en.md").unwrap().contains("Example"));
+        assert!(lock(&host.slots).is_empty());
+        let (left, right) = tokio::join!(
+            host.open_source(&package, "source", Value::Null),
+            host.open_source(&package, "source", Value::Null)
+        );
+        let left = host.session(left.unwrap().session).unwrap();
+        let right = host.session(right.unwrap().session).unwrap();
+        assert!(Arc::ptr_eq(&left.worker, &right.worker));
+        let first = left.list("root", None).await.unwrap();
+        let second = left.list("root", first.cursor.as_deref()).await.unwrap();
+        assert!(second.nodes.is_empty());
+        assert!(second.cursor.is_none());
+        let node = &first.nodes[0];
+        assert_eq!(node.reference, "ref/opaque");
+        let page = left.byte_page(&node.reference, 3).await.unwrap();
+        assert_eq!(page.data, b"ple");
+        assert_eq!(page.length, 6);
+        let canceled_read = CancellationToken::new();
+        let mut partial = Vec::new();
+        let stopped = left
+            .copy_to(node, &mut partial, 8192, &canceled_read, |_, _| {
+                canceled_read.cancel()
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(stopped.code, "cancelled");
+        assert_eq!(partial, b"sam");
+        let mut bytes = Vec::new();
+        let token = CancellationToken::new();
+        let revision = left
+            .copy_to(node, &mut bytes, 8192, &token, |_, _| {})
+            .await
+            .unwrap();
+        assert_eq!(bytes, b"sample");
+        let updated = left
+            .write_file(&node.reference, revision.as_deref(), b"changed", &token)
+            .await
+            .unwrap();
+        assert_eq!(updated.as_deref(), Some("2"));
+        let conflict = left
+            .write_file(
+                &node.reference,
+                revision.as_deref(),
+                b"unsaved draft",
+                &token,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(conflict.code, "conflict");
+        let cancel = CancellationToken::new();
+        let (result, ()) = tokio::join!(
+            left.worker.request("wait", Value::Null, vec![], &cancel),
+            async {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                cancel.cancel();
+            }
+        );
+        assert_eq!(result.unwrap_err().code, "cancelled");
+        assert_eq!(
+            right.stat("ref/opaque").await.unwrap().revision.as_deref(),
+            Some("2")
+        );
+        let failure = left
+            .worker
+            .request("crash", Value::Null, vec![], &token)
+            .await
+            .unwrap_err();
+        assert_eq!(failure.code, "workerUnavailable");
+        let reopened = host
+            .open_source(&package, "source", Value::Null)
+            .await
+            .unwrap();
+        let replacement = host.session(reopened.session).unwrap();
+        assert!(!Arc::ptr_eq(&left.worker, &replacement.worker));
+        assert_eq!(
+            replacement
+                .stat("ref/opaque")
+                .await
+                .unwrap()
+                .revision
+                .as_deref(),
+            Some("1")
+        );
+        host.shutdown().await;
+        assert!(!replacement.worker.is_running());
+    }
+
+    #[tokio::test]
+    async fn retained_source_survives_idle_reaping_and_closes_after_release() {
+        let mut fixture = Fixture::new();
+        fixture.compile_worker();
+        let package = fixture.open().unwrap();
+        let host = ExtensionHost::default();
+        let session = host
+            .open_source(&package, "source", Value::Null)
+            .await
+            .unwrap()
+            .session;
+        let worker = Arc::downgrade(&host.session(session).unwrap().worker);
+        lock(&host.sessions).get_mut(&session).unwrap().touched = Instant::now() - SESSION_GRACE;
+        host.retain(&[session]);
+        host.reap().await;
+        assert!(host.session(session).is_ok());
+        host.retain(&[]);
+        lock(&host.sessions).get_mut(&session).unwrap().touched = Instant::now() - SESSION_GRACE;
+        let slot = lock(&host.slots).get("example").unwrap().clone();
+        slot.lock().await.checked_out = Instant::now() - WORKER_GRACE;
+        host.reap().await;
+        assert!(host.session(session).is_err());
+        assert!(worker.upgrade().is_none_or(|worker| !worker.is_running()));
+        let reopened = host
+            .open_source(&package, "source", Value::Null)
+            .await
+            .unwrap();
+        assert_eq!(
+            host.session(reopened.session)
+                .unwrap()
+                .stat("ref/opaque")
+                .await
+                .unwrap()
+                .name,
+            "sample.txt"
+        );
+        host.shutdown().await;
     }
 }

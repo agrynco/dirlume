@@ -208,6 +208,9 @@ jobs:
       - name: Verify contextual offline Help
         if: github.event.action != 'closed'
         run: node scripts/contextual-help-smoke.mjs
+      - name: Verify virtual file source extensions
+        if: github.event.action != 'closed'
+        run: node scripts/extension-sources-smoke.mjs
       - name: Verify local Viewer file bookmarks
         if: github.event.action != 'closed'
         run: node scripts/file-bookmarks-smoke.mjs

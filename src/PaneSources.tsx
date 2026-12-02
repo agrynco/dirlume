@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { Activity, ChevronDown, ChevronLeft, ChevronRight, Cloud, Clock3, Folder, HardDrive, Info, LibraryBig, Monitor, Network, Server, TriangleAlert } from "lucide-react";
-import { api, describeError, type ComputerDrive, type ConnectionSource, type DiskSpace, type LanPeer, type QuickLocation, type SavedConnection } from "./api";
+import { Activity, ChevronDown, ChevronLeft, ChevronRight, Cloud, Clock3, Folder, HardDrive, Info, LibraryBig, Monitor, Network, Puzzle, Server, TriangleAlert } from "lucide-react";
+import { api, describeError, extensionApi, type ComputerDrive, type ConnectionSource, type DiskSpace, type ExtensionChoice, type LanPeer, type QuickLocation, type SavedConnection } from "./api";
 import { Button } from "./Button";
 import { helpIsOpen } from "./contextHelp";
 import { errorText, locale, t } from "./i18n";
@@ -10,8 +10,8 @@ import { readRemoteProfiles } from "./savedConnections";
 
 type RemoteDrive = { host: LanPeer; drive: string };
 type LanComputer = { host: LanPeer; drives?: ComputerDrive[]; error?: string };
-export type PaneSource = QuickLocation | RemoteDrive | { profile: SavedConnection } | ConnectionSource | "processes" | "recent" | "collections";
-type Submenu = "folders" | "remote";
+export type PaneSource = QuickLocation | RemoteDrive | { profile: SavedConnection } | { extension: ExtensionChoice } | ConnectionSource | "processes" | "recent" | "collections";
+type Submenu = "folders" | "remote" | "extensions";
 const minimumRowHeight = 28;
 const focusableSource = "button:not(:disabled), [data-source-status]";
 
@@ -74,8 +74,20 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
   const [submenu, setSubmenu] = useState<Submenu | null>(null);
   const [focusParent, setFocusParent] = useState<Submenu | null>(null);
   const [narrow, setNarrow] = useState(false);
+  const [extensions, setExtensions] = useState<Awaited<ReturnType<typeof extensionApi.catalog>> | null>(null);
+  const [extensionError, setExtensionError] = useState("");
   const pageFocus = useRef<"first" | "last">("first");
   const dismiss = useEffectEvent(() => onClose(false));
+  useEffect(() => {
+    if (!open || submenu !== "extensions") return;
+    let current = true;
+    void extensionApi.catalog().then((catalog) => {
+      if (current) { setExtensions(catalog); setExtensionError(""); }
+    }, (error: unknown) => {
+      if (current) setExtensionError(describeError(error));
+    });
+    return () => { current = false; };
+  }, [open, submenu]);
   useLayoutEffect(() => {
     if (!open) return;
     setPage(0);
@@ -215,7 +227,7 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
   }
 
   function branch(kind: Submenu, label: string, bindings: readonly string[]) {
-    const Icon = kind === "remote" ? Network : Folder;
+    const Icon = kind === "remote" ? Network : kind === "extensions" ? Puzzle : Folder;
     const keyLabel = showShortcut(bindings[0]);
     return { key: kind, content: <Button data-source-submenu={kind} className="source-action"
       aria-expanded={submenu === kind} shortcut={keyLabel}
@@ -235,6 +247,7 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
       ...sources.slice(0, 3).map(sourceRow),
       branch("remote", remoteLabel, shortcuts.remoteSources),
       sourceRow(sources[3]),
+      branch("extensions", t("Extensions"), []),
     ] }] },
   ];
 
@@ -282,7 +295,28 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
   if (!remote.length) remote.push({ label: t("Sources"), blocks: [{ key: "empty", rows: [{
     key: "empty", content: <span role="status" className="source-row-heading">{t("No remote computers available.")}</span>,
   }] }] });
-  const submenuSections = submenu === "folders" ? [{ label: t("Folders"), blocks: [{ key: "folders", rows: userFolders.map(sourceRow) }] }] : remote;
+  const extensionSections: SourceSection[] = (extensions?.plugins ?? []).filter(({ sources }) => sources.length).map((plugin) => ({
+    label: plugin.name,
+    blocks: [{ key: plugin.id, rows: [
+      { key: "heading", content: <strong className="source-row-heading">{plugin.name}</strong> },
+      ...plugin.sources.map((source) => ({ key: source.id, content: <Button className="source-action" data-extension-plugin={plugin.id}
+        data-extension-help={source.help} onClick={() =>
+        onPick({ extension: { plugin: plugin.id, source, viewers: plugin.viewers.filter((item) => item.source === source.id) } })}>
+        <SourceCells name={source.name} icon={<Puzzle aria-hidden="true" />} />
+      </Button> })),
+    ] }],
+  }));
+  const problems = extensions?.problems ?? [];
+  if (extensionError || problems.length || !extensionSections.length) extensionSections.push({ label: t("Extensions"), blocks: [{ key: "status", rows: [
+    ...(extensionError || !extensionSections.length && !problems.length ? [{ key: "status", content: <span role="status" className="source-row-heading">
+      {extensionError ? errorText(extensionError) : extensions ? t("No extensions installed.") : t("Loading…")}
+    </span> }] : []),
+    ...problems.map(({ plugin, reason }) => ({ key: plugin, content: <div className="source-row-heading source-computer-name">
+      <span>{plugin}</span><SourceStatus message={errorText(reason)} warning />
+    </div> })),
+  ] }] });
+  const submenuSections = submenu === "folders" ? [{ label: t("Folders"), blocks: [{ key: "folders", rows: userFolders.map(sourceRow) }] }]
+    : submenu === "extensions" ? extensionSections : remote;
 
   const topHeight = (countRows(top) + 1) * metrics.row + 9 * (top.length - 1);
   const opensAbove = topHeight + 10 > metrics.below && metrics.above > metrics.below;

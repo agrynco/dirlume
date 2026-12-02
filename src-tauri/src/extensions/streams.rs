@@ -1,8 +1,12 @@
-use std::time::Duration;
+use std::{
+    io::SeekFrom,
+    sync::atomic::Ordering,
+    time::{Duration, Instant},
+};
 
 use serde::Deserialize;
 use serde_json::json;
-use tokio::io::{AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWrite, AsyncWriteExt};
 use tokio_util::sync::CancellationToken;
 
 use super::{
@@ -10,6 +14,16 @@ use super::{
     wire::{Frame, PAYLOAD_LIMIT},
     worker::Failure,
 };
+use crate::protocol::{BytePage, BYTE_PAGE_SIZE};
+
+pub(super) struct BytePreview {
+    reference: String,
+    revision: Option<String>,
+    generation: u64,
+    created: Instant,
+    file: tokio::fs::File,
+    length: u64,
+}
 
 #[derive(Deserialize)]
 struct Stream {
@@ -49,15 +63,74 @@ fn write_failure() -> Failure {
 }
 
 impl Session {
+    pub(super) async fn byte_page(
+        &self,
+        reference: &str,
+        offset: u64,
+    ) -> Result<BytePage, Failure> {
+        let node = self.stat(reference).await?;
+        let mut preview = self.byte_preview.lock().await;
+        let generation = self.byte_generation.load(Ordering::Acquire);
+        if !preview.as_ref().is_some_and(|cached| {
+            cached.reference == reference
+                && cached.revision == node.revision
+                && cached.generation == generation
+                && cached.created.elapsed()
+                    < Duration::from_secs(if node.revision.is_some() { 60 } else { 5 })
+        }) {
+            let staged = tokio::task::spawn_blocking(tempfile::tempfile)
+                .await
+                .map_err(|_| write_failure())?
+                .map_err(|_| write_failure())?;
+            let mut file = tokio::fs::File::from_std(staged);
+            let revision = self
+                .copy_to(
+                    &node,
+                    &mut file,
+                    u64::MAX,
+                    &CancellationToken::new(),
+                    |_, _| {},
+                )
+                .await?;
+            let length = file.metadata().await.map_err(|_| write_failure())?.len();
+            *preview = Some(BytePreview {
+                reference: reference.into(),
+                revision,
+                generation,
+                created: Instant::now(),
+                file,
+                length,
+            });
+        }
+        let preview = preview.as_mut().expect("preview is available");
+        let offset = offset.min(preview.length);
+        let mut data = vec![0; BYTE_PAGE_SIZE.min(preview.length - offset) as usize];
+        preview
+            .file
+            .seek(SeekFrom::Start(offset))
+            .await
+            .map_err(|_| write_failure())?;
+        preview
+            .file
+            .read_exact(&mut data)
+            .await
+            .map_err(|_| write_failure())?;
+        Ok(BytePage {
+            length: preview.length,
+            data,
+        })
+    }
+
     async fn close_stream(&self, method: &str, stream: &str) {
         let cancel = CancellationToken::new();
-        let cleanup = self.worker.request(
+        let cleanup = self.worker.request_with_timeout(
             method,
             json!({ "session": self.remote, "stream": stream }),
             vec![],
             &cancel,
+            Duration::from_secs(2),
         );
-        let _ = tokio::time::timeout(Duration::from_secs(2), cleanup).await;
+        let _ = cleanup.await;
     }
 
     pub(crate) async fn copy_to(
@@ -223,6 +296,7 @@ impl Session {
         {
             return Err(unknown_commit());
         }
+        self.byte_generation.fetch_add(1, Ordering::AcqRel);
         Ok(saved.revision)
     }
 }

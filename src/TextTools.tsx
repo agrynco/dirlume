@@ -199,7 +199,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   const dirty = Boolean(document && normalized(document.text) !== text);
   const markdownSource = document && !dirty ? document.text : text;
   const isMarkdown = isMarkdownFile(file.name);
-  const writable = !alternateText && writableTextPlace(file.place);
+  const writable = !alternateText && writableTextPlace(file.place, file.extension);
   const path = documentPath(file);
   const filenameStart = path.endsWith(file.name) ? path.length - file.name.length : path.lastIndexOf("/") + 1;
   const section = useRef<HTMLElement>(null);
@@ -932,8 +932,8 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
         setOriginals({ left: leftDocument, right: rightDocument });
         setDocuments({ left: normalized(leftDocument.text), right: normalized(rightDocument.text) });
         setDestinations({
-          left: writableTextPlace(left.place) ? null : "",
-          right: writableTextPlace(right.place) ? null : "",
+          left: writableTextPlace(left.place, left.extension) ? null : "",
+          right: writableTextPlace(right.place, right.extension) ? null : "",
         });
       },
         (error: unknown) => { if (!cancelled) setError(describeError(error)); });
@@ -1172,7 +1172,7 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
           <label className="field">{t("Save changes")}
             <select value={destinations[side] === null ? "original" : "copy"}
               onChange={(event) => setDestinations({ ...destinations, [side]: event.target.value === "original" ? null : "" })}>
-              <option value="original" disabled={!writableTextPlace(files[side].place)}>{t("Overwrite original")}</option>
+              <option value="original" disabled={!writableTextPlace(files[side].place, files[side].extension)}>{t("Overwrite original")}</option>
               <option value="copy">{t("Save as")}</option>
             </select>
           </label>
