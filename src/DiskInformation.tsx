@@ -80,12 +80,12 @@ function ComputerDetails({ value }: { value: DiskSystemInformation }) {
   </div>;
 }
 
-function CapacityDetails({ capacity }: { capacity: VolumeCapacity | null | undefined }) {
+function CapacityDetails({ capacity, remote = false }: { capacity: VolumeCapacity | null | undefined; remote?: boolean }) {
   const available = capacity && capacity.total > 0 ? Math.min(1, capacity.available / capacity.total) : null;
   const free = available === null ? "" : new Intl.NumberFormat(locale(), { style: "percent", maximumFractionDigits: 1 }).format(available);
   return <div className="disk-summary">
     <dl className="disk-figures">
-      <div><dt>{t("Total capacity")}</dt><dd>{capacity ? formatSize(capacity.total) : t("Unavailable")}</dd></div>
+      <div><dt>{t(remote && capacity?.used == null ? "Reported limit" : "Total capacity")}</dt><dd>{capacity ? formatSize(capacity.total) : t("Unavailable")}</dd></div>
       {capacity?.used != null && <div><dt>{t("Used space")}</dt><dd>{formatSize(capacity.used)}</dd></div>}
       <div><dt>{t("Available to you")}</dt><dd>{capacity ? formatSize(capacity.available) : t("Unavailable")}{free && <small>{free}</small>}</dd></div>
     </dl>
@@ -122,14 +122,16 @@ function RemoteCapacity({ target, onScan }: {
   return <div className="disk-content disk-local-content">
     <section className="disk-section" aria-label={t("Volume details")}>
       <header className="disk-section-heading">
-        <div className="disk-identity"><h3>{name}</h3><span className="disk-location" data-tooltip={location}>{location}</span></div>
+        <div className="disk-identity"><h3>{name}</h3>
+          {location !== name && <span className="disk-location" data-tooltip={location}>{location}</span>}
+        </div>
         {canAnalyze(target) && <Button className="primary" onClick={() => onScan(target)}>
           <FolderTree aria-hidden="true" />{t("Scan folder")}
         </Button>}
       </header>
       {error ? <p className="space-error" role="alert">{t("Could not read disk information.")} {errorText(error)}</p> :
         connection !== null && capacity === undefined ? <p role="status">{t("Reading disk information…")}</p> :
-        capacity ? <CapacityDetails capacity={capacity} /> :
+        capacity ? <CapacityDetails capacity={capacity} remote /> :
         <p role="status">{t(noVolume ? "This location does not represent a single filesystem." : "This source does not report filesystem capacity.")}</p>}
     </section>
   </div>;
@@ -166,12 +168,12 @@ export function DiskInformation({ side, target, active, light, markdownSize, mer
     return () => { current = false; };
   }, [folder, googleId, smbUri]);
   useEffect(() => {
-    if (!localFolder) return;
+    if (!folder) return;
     let current = true;
-    void api.diskFolderReadme(localFolder).then((next) => { if (current) setReadme(next ?? false); },
+    void api.diskFolderReadme(folder).then((next) => { if (current) setReadme(next ?? false); },
       () => { if (current) setReadme(false); });
     return () => { current = false; };
-  }, [localFolder]);
+  }, [folder]);
   const showSystem = localFolder !== null;
   useEffect(() => {
     if (!showSystem) return;
@@ -230,7 +232,7 @@ export function DiskInformation({ side, target, active, light, markdownSize, mer
           </header>
           {(target.smb || information.share) && !information.capacity
             ? <p role="status">{t("This source does not report filesystem capacity.")}</p>
-            : <CapacityDetails capacity={information.capacity} />}
+            : <CapacityDetails capacity={information.capacity} remote={information.share} />}
           <dl className="disk-figures disk-metadata">
             {information.label && <div><dt>{t("Volume label")}</dt><dd>{information.label}</dd></div>}
             {information.filesystem && <div><dt>{t("File system")}</dt><dd>{information.filesystem}</dd></div>}
@@ -240,15 +242,15 @@ export function DiskInformation({ side, target, active, light, markdownSize, mer
         </> : error ? <p className="space-error" role="alert">{t("Could not read disk information.")} {errorText(error)}</p> :
           <p role="status">{t("Reading disk information…")}</p>}
       </section>
-      {windowsClient && localFolder !== null && <FolderLocks key={localFolder} folder={localFolder} />}
-      {showSystem && <section className="disk-section" aria-label={t("This computer")}>
+      {windowsClient && folder !== null && <FolderLocks key={folder} folder={folder} />}
+      {showSystem && !information?.share && <section className="disk-section" aria-label={t("This computer")}>
         <h3>{t("This computer")}</h3>
         {computer ? <ComputerDetails value={computer} /> :
           <p role="status">{t(computer === null ? "Reading system information…" : "System information is unavailable.")}</p>}
       </section>}
-      {localFolder !== null && <section className={`disk-section${readme && readme.kind === "preview" ? " disk-readme-section" : ""}`} aria-label={t("Folder README")}>
+      {folder !== null && <section className={`disk-section${readme && readme.kind === "preview" ? " disk-readme-section" : ""}`} aria-label={t("Folder README")}>
         <h3>{t("Folder README")}</h3>
-        <span className="disk-readme-path" data-tooltip={localFolder}>{localFolder}</span>
+        <span className="disk-readme-path" data-tooltip={folder}>{folder}</span>
         {readme && readme.kind === "preview" ? <>
           <header className="disk-readme-actions"><strong>{readme.name}</strong>
             <Button onClick={() => onViewReadme(readme.name)}><Eye aria-hidden="true" />{t("Open README in Viewer")}</Button>

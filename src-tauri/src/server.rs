@@ -1114,6 +1114,49 @@ pub fn invitation(directory: &Path) -> Result<String> {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn storage_requires_share_access_and_uses_the_requested_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::create_dir(folder.path().join("nested")).unwrap();
+        let share = make_share(folder.path(), "storage-token", false).unwrap();
+        let path = || {
+            Json(RemotePath {
+                segments: vec!["nested".to_owned()],
+            })
+        };
+        assert_eq!(
+            storage(State(Arc::clone(&share)), HeaderMap::new(), path())
+                .await
+                .unwrap_err(),
+            StatusCode::UNAUTHORIZED,
+        );
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            header::AUTHORIZATION,
+            "Bearer storage-token".parse().unwrap(),
+        );
+        let values = storage(State(Arc::clone(&share)), headers.clone(), path())
+            .await
+            .unwrap()
+            .0
+            .unwrap();
+        let details = serde_json::to_value(values).unwrap();
+        assert!(details["total"].as_u64().unwrap() > 0);
+        assert!(details["available"].as_u64().unwrap() <= details["total"].as_u64().unwrap());
+        assert_eq!(
+            storage(
+                State(share),
+                headers,
+                Json(RemotePath {
+                    segments: vec!["..".to_owned()]
+                })
+            )
+            .await
+            .unwrap_err(),
+            StatusCode::BAD_REQUEST,
+        );
+    }
+
     #[test]
     fn writable_folder_shares_require_opt_in_and_stay_inside_the_root() {
         use crate::{

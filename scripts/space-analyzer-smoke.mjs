@@ -78,8 +78,18 @@ async function fixture(browser, layout, source = "local", diskBinding) {
           case "locations":
           case "user_folders": return [{ label: "Home", userFolder: true, path: folder }, { label: "Downloads", userFolder: true, path: other }];
           case "disk_space": return source === "local" ? { available: 1_000_000, total: 2_000_000 } : null;
+          case "ssh_volume_space":
+            window.spaceCalls.push({ command, ...args });
+            if (window.diskSpaceFailure) throw new Error("Storage request failed.");
+            if (window.waitDiskSpace) await new Promise((resolve) => { window.finishDiskSpace = resolve; });
+            return args.segments.at(-1) === "nested" ? null : { total: 32 * gib, available: 8 * gib, used: 20 * gib };
+          case "server_volume_space":
+            window.spaceCalls.push({ command, ...args });
+            return { total: 64 * gib, available: 16 * gib, used: 48 * gib };
           case "volume_information":
-            window.spaceCalls.push({ command, path: args.path });
+            window.spaceCalls.push({ command, path: args.path, smbUri: args.smbUri });
+            if (args.smbUri) return { path: args.smbUri, share: true, filesystem: "SMB",
+              capacity: { total: 128 * gib, available: 32 * gib, used: 96 * gib }, driveType: "network" };
             if (args.path === other) return { path: other, share: false, label: "Other fixture disk", filesystem: windows ? "NTFS" : "ext4",
               capacity: { total: 8192, available: 4096 } };
             return { path: base, share: source === "unc" || source === "mounted", label: "Fixture disk",
@@ -123,6 +133,9 @@ async function fixture(browser, layout, source = "local", diskBinding) {
             return { path: args.path, parent: null, ...listing(args.path === folder
               ? [dir("branch"), ...Array.from({ length: 135 }, (_, i) => file("row-" + i, i))] : [fileA]) };
           case "connect_smb":
+            if (window.diskSmbFixture) return { kind: "opened", warning: null,
+              listing: { path: folder, parent: base, ...listing([dir("nested")]) },
+              mount: { server: "smb://fixture/", root: base, share: "smb://fixture/storage" } };
             return { kind: "opened", warning: null, listing: { path: args.path, parent: null, ...listing([dir("open")]) } };
           case "scan_local_space": {
             window.spaceCalls.push({ command, root: args.root });
@@ -424,7 +437,8 @@ try {
     assert.equal(await files.isVisible(), true);
     assert.equal(await disk.getByText(source === "mounted" ? "/mnt/samba" : source === "unc" ? "\\\\fixture\\storage" : "C:\\fixture\\mount", { exact: true }).count(), 1);
     assert.deepEqual(await page.evaluate(() => window.spaceCalls.map(({ command }) => command)), ["volume_information"]);
-    assert.equal(await disk.getByText(source === "unc" ? "Unavailable" : "25%", { exact: true }).count(), source === "unc" ? 2 : 1);
+    const usage = source === "unc" ? "This source does not report filesystem capacity." : "25%";
+    await disk.getByText(usage, { exact: true }).waitFor();
     if (source === "local") await page.evaluate(() => { window.spaceOperationFixture = { beta: "same.txt", hold: false }; });
     await button(disk, source === "local" ? "Scan volume" : "Scan share").click();
     await finished(chart);
@@ -754,6 +768,67 @@ try {
     await left.locator("summary[aria-label='Analysis scope']").click();
     await left.getByRole("button", { name: new RegExp("^" + label) }).click();
     await row(remote, "outside-root").waitFor();
+    await page.close();
+  }
+
+  {
+    const page = await fixture(browser, "standard", "sftp");
+    const left = pane(page, "left");
+    const files = left.getByRole("listbox");
+    const disk = page.getByRole("region", { name: "Disk information", exact: true });
+    const unavailable = disk.getByText("This source does not report filesystem capacity.", { exact: true });
+    await openSource(page, "NetBox", "SFTP fixture");
+    await files.getByRole("option", { name: /^nested/ }).waitFor();
+    await files.press("Control+l");
+    await disk.getByRole("heading", { name: "SFTP", exact: true }).waitFor();
+    await disk.getByText("32 GiB", { exact: true }).waitFor();
+    await disk.getByText("20 GiB", { exact: true }).waitFor();
+    assert.equal(await disk.getAttribute("data-pane-side"), "right");
+    await files.getByRole("option", { name: /^nested/ }).dblclick();
+    await unavailable.waitFor();
+    assert.equal(await disk.getByText("32 GiB", { exact: true }).count(), 0);
+    await page.evaluate(() => { window.waitDiskSpace = true; });
+    await files.getByRole("option", { name: /^\.\./ }).dblclick();
+    await page.waitForFunction(() => window.finishDiskSpace);
+    await disk.getByText("Reading disk information…", { exact: true }).waitFor();
+    await openSource(page, "NetBox", "FTP fixture");
+    await disk.getByRole("heading", { name: "FTP", exact: true }).waitFor();
+    await unavailable.waitFor();
+    await page.evaluate(() => window.finishDiskSpace());
+    assert.equal(await disk.getByText("32 GiB", { exact: true }).count(), 0);
+    await openSource(page, "Remote computers", "Server fixture");
+    await disk.getByRole("heading", { name: "Dirlume Server", exact: true }).waitFor();
+    await disk.getByText("64 GiB", { exact: true }).waitFor();
+    assert.equal(await disk.getByRole("region", { name: "This computer" }).count(), 0);
+    await files.press("Control+l");
+    await disk.waitFor({ state: "hidden" });
+    await page.evaluate(() => { window.diskSpaceFailure = true; window.waitDiskSpace = false; });
+    await openSource(page, "NetBox", "SFTP fixture");
+    await files.press("Control+l");
+    await disk.getByRole("alert").filter({ hasText: "Storage request failed." }).waitFor();
+    assert.ok(await files.isVisible());
+    await button(left, "Locations for left pane").click();
+    await pickSource(sourcePicker(page, "left"), "Collections");
+    await disk.getByRole("heading", { name: "Collections", exact: true }).waitFor();
+    await disk.getByText("This location does not represent a single filesystem.", { exact: true }).waitFor();
+    await page.close();
+  }
+
+  {
+    const page = await fixture(browser, "standard", "mounted");
+    await page.evaluate(() => { window.diskSmbFixture = true; });
+    const address = await editPaneAddress(page, "right");
+    await address.fill("smb://fixture/storage/open");
+    await address.press("Enter");
+    const files = pane(page, "right").getByRole("listbox");
+    await files.getByRole("option", { name: /^nested/ }).waitFor();
+    await files.press("Control+l");
+    const disk = page.getByRole("region", { name: "Disk information", exact: true });
+    await disk.getByText("128 GiB", { exact: true }).waitFor();
+    assert.equal(await disk.getAttribute("data-pane-side"), "left");
+    assert.equal(await disk.getByRole("region", { name: "This computer" }).count(), 0);
+    const request = await page.evaluate(() => window.spaceCalls.find(({ command }) => command === "volume_information"));
+    assert.equal(request.smbUri, "smb://fixture/storage/open");
     await page.close();
   }
   for (const source of ["mac", "mounted"]) {
