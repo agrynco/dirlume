@@ -411,6 +411,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const fileTypes = useMemo(() => fileTypeIndex(scheme?.fileTypes), [scheme?.fileTypes]);
   const followSystem = preferences.theme === "system" && preferences.activeScheme === null;
   const [modal, setModal] = useState<Modal | null>(null);
+  const [reopenedLocks, setReopenedLocks] = useState(() => administrator ? administratorWorkspace?.lockingPaths : undefined);
   const [localAppearancePick, setLocalAppearancePick] = useState<((pick: AppearancePick | null) => void) | null>(null);
   const [fileMenu, setFileMenu] = useState<{ side: Side; x: number; y: number; entry?: Entry; git?: GitFileContext;
     paneGit?: Omit<GitPaneTarget, "action"> } | null>(null);
@@ -2837,13 +2838,22 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     });
   }
 
-  function openAdministrator({ directory, side = active, selected }: { directory: string; side?: Side; selected?: string }) {
+  async function openAdministrator({ directory, side = active, selected, lockingPaths, beforeRestart }: {
+    directory: string; side?: Side; selected?: string; lockingPaths?: readonly string[]; beforeRestart?: () => Promise<void>;
+  }) {
     const other = opposite(side);
     const otherPlace = visiblePanes.current[other].place;
     const otherAnalyzer = analysisPanes[other]?.root;
-    return flushWindowsPreferences().then(() => api.openElevated({ directory, side, selected, split, preferences: preferenceSnapshot(preferences),
+    if (lockingPaths && installingUpdate.current) throw new Error(t("Wait for the current operation to finish."));
+    await flushWindowsPreferences();
+    const opened = await api.openElevated({ directory, side, selected, split, lockingPaths, preferences: preferenceSnapshot(preferences),
       otherFolder: otherPlace?.kind === "local" ? otherPlace.path : undefined,
-      otherAnalyzer: otherAnalyzer?.kind === "local" ? otherAnalyzer.path : undefined }));
+      otherAnalyzer: otherAnalyzer?.kind === "local" ? otherAnalyzer.path : undefined });
+    if (opened && lockingPaths) {
+      await beforeRestart?.();
+      await requestExit();
+    }
+    return opened;
   }
 
   function openTransfer(kind: Transfer["kind"], source: Transfer["source"], items: Transfer["items"], target: Place | null,
@@ -4479,7 +4489,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     </section> : null;
 
   return (
-    <ElevationContext value={openAdministrator}>
+    <ElevationContext value={{ open: openAdministrator, administrator }}>
     <div data-font-zoom="ui" className={`app${terminalVisible ? " has-terminal" : ""}${commandLineVisible ? " has-command-line" : ""}${panelsHidden ? " panels-hidden" : ""}${activeDocument !== null ? " document-active" : ""}`}
       data-layout={preferences.layout} data-status-bar={preferences.showStatusBar ? undefined : "hidden"}
       style={{ "--terminal-height": `${terminalShare}fr`, "--panes-height": `${100 - terminalShare}fr` } as CSSProperties}
@@ -5366,7 +5376,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         showHidden={preferences.hidden} onClose={() => setModal(null)} onCreated={() => { refresh("left"); refresh("right"); }} />}
       {modal?.kind === "archivePassword" && <ArchivePasswordDialog onClose={() => setModal(null)}
         onOpen={async (password) => { await openArchive(modal.side, modal.path, password, modal.segments); setModal(null); }} />}
-      {modal?.kind === "deletion" && <DeletionDialog deletion={modal.deletion} onClose={() => setModal(null)}
+      {modal?.kind === "deletion" && <DeletionDialog deletion={modal.deletion} side={modal.sourceSide ?? modal.searchSide ?? active} onClose={() => setModal(null)}
         onItemRemoved={(segments) => {
           if (modal.sourceSide) completeOperationItem(modal.sourceSide, segments.join("/"), true);
         }} onFinished={(result) => {
@@ -5616,6 +5626,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           setModal(null);
         }} />
       )}
+      {ready && reopenedLocks?.length ? <LockDialog paths={reopenedLocks} onClose={() => setReopenedLocks(undefined)} /> : null}
       {extensionConnections && <Suspense fallback={null}>
         <ExtensionConnections choice={extensionConnections.choice} onClose={() => setExtensionConnections(null)} onOpen={(connection) => {
           const { side, choice } = extensionConnections;
@@ -5851,7 +5862,8 @@ function FileDialog({ modal, onClose, onSubmit, hasNonemptyFolders }: {
       path={`/${[...modal.remote.segments, sudoOperation.name].join("/")}`} operation={sudoOperation.kind === "rename" ? "rename" : "createFile"}
       onClose={() => setSudoOperation(undefined)} onConfirm={(password) =>
         onSubmit(sudoOperation, false, undefined, password)} />}
-    {lockPaths && <LockDialog paths={lockPaths} onClose={() => setLockPaths(null)} />}
+    {lockPaths && <LockDialog paths={lockPaths} elevation={{ directory: modal.path, selected: modal.kind === "rename" ? modal.name : undefined }}
+      onClose={() => setLockPaths(null)} />}
     </>
   );
 }

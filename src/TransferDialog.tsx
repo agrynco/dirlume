@@ -765,7 +765,8 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
         </footer>
       </Dialog>
     )}
-    {lockPaths && <LockDialog paths={lockPaths} onClose={() => setLockPaths(null)} />}
+    {lockPaths && <LockDialog paths={lockPaths} elevation={phase === "done" && blocked?.place.kind === "local"
+      ? { directory: blocked.place.path, side, selected: blocked.entry.name } : undefined} onClose={() => setLockPaths(null)} />}
     </>
   );
 }

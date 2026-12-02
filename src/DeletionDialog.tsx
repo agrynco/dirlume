@@ -6,7 +6,7 @@ import { api, describeError, isPermissionError, windowsClient, type Deletion, ty
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import { countText, errorText, locale, t } from "./i18n";
-import { formatSize } from "./panes";
+import { formatSize, type Side } from "./panes";
 import { ElevationButton, LockDialog } from "./ProcessTools";
 
 type Locked = Extract<DeletionEvent, { phase: "locked" }>;
@@ -71,8 +71,8 @@ function LockDecision({ locked, suspended, onCancel, onInspect, onDecide, waitin
   </Dialog>;
 }
 
-export function DeletionDialog({ deletion, onClose, onItemRemoved, onFinished }: {
-  deletion: Deletion; onClose: () => void; onFinished: (result: DeletionResult | null) => void;
+export function DeletionDialog({ deletion, side, onClose, onItemRemoved, onFinished }: {
+  deletion: Deletion; side: Side; onClose: () => void; onFinished: (result: DeletionResult | null) => void;
   onItemRemoved?: (segments: string[]) => void;
 }) {
   const [id] = useState(() => ++nextDeletion);
@@ -85,6 +85,7 @@ export function DeletionDialog({ deletion, onClose, onItemRemoved, onFinished }:
   const [cancelling, setCancelling] = useState(false);
   const cancelRequested = useRef(false);
   const finished = useRef(false);
+  const operation = useRef<Promise<DeletionResult> | null>(null);
   const close = useRef<HTMLButtonElement>(null);
   const itemRemoved = useEffectEvent((segments: string[]) => onItemRemoved?.(segments));
   const complete = useEffectEvent((next: DeletionResult | null) => {
@@ -109,7 +110,9 @@ export function DeletionDialog({ deletion, onClose, onItemRemoved, onFinished }:
       else if (next.phase === "locked") setLocked(next);
       else setEvent(next);
     };
-    void api.deleteSelection(id, deletion, output).then((next) => {
+    const running = api.deleteSelection(id, deletion, output);
+    operation.current = running;
+    void running.then((next) => {
       finished.current = true;
       if (!active) return;
       setResult(next);
@@ -145,6 +148,20 @@ export function DeletionDialog({ deletion, onClose, onItemRemoved, onFinished }:
       setCancelling(false);
       cancelRequested.current = false;
     });
+  }
+
+  async function stopForRestart() {
+    if (finished.current) return;
+    cancelRequested.current = true;
+    setCancelling(true);
+    try {
+      await api.cancelDeletion(id);
+      await operation.current;
+    } catch (error) {
+      cancelRequested.current = false;
+      setCancelling(false);
+      throw error;
+    }
   }
 
   async function decide(decision: DeletionDecision) {
@@ -200,6 +217,7 @@ export function DeletionDialog({ deletion, onClose, onItemRemoved, onFinished }:
     </Dialog>
     {locked && <LockDecision key={locked.token} locked={locked} suspended={Boolean(lockPaths)} waiting={answering}
       onInspect={() => setLockPaths([locked.path])} onCancel={cancel} onDecide={(choice) => { void decide(choice); }} />}
-    {lockPaths && <LockDialog paths={lockPaths} onClose={() => setLockPaths(null)} />}
+    {lockPaths && <LockDialog paths={lockPaths} elevation={{ directory: deletion.directory, side, beforeRestart: stopForRestart }}
+      onClose={() => setLockPaths(null)} />}
   </>;
 }

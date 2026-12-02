@@ -27,6 +27,7 @@ pub struct ProcessInfo {
     pub memory: u64,
     pub executable: Option<String>,
     pub can_terminate: bool,
+    pub access_denied: bool,
 }
 
 impl ProcessInfo {
@@ -45,6 +46,7 @@ impl ProcessInfo {
                 .filter(|path| path.is_absolute())
                 .map(|path| path.to_string_lossy().into_owned()),
             can_terminate: terminable(pid),
+            access_denied: false,
         }
     }
 }
@@ -128,6 +130,7 @@ pub fn refresh_lock_owners(
                 };
                 let mut details = ProcessInfo::from_sample(process, logical_processors);
                 details.can_terminate &= owner.can_terminate;
+                details.access_denied = owner.access_denied;
                 details
             })
             .collect()
