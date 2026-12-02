@@ -396,7 +396,7 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, use
     observer.observe(parent);
     observer.observe(child);
     return () => observer.disconnect();
-  }, [open, submenu, metrics, rootPage.current, childPage.current, narrow]);
+  }, [open, submenu, metrics, rootPage.current, rootPage.pageSize, childPage.current, childPage.pageSize, narrow]);
 
   useLayoutEffect(() => {
     if (!open) return;

@@ -324,7 +324,11 @@ export async function testDocumentHeaders(browser, platform) {
       await overlay(page).waitFor();
       await locations("left", "Documents").click();
       await heading(page, "Drive or place button").waitFor();
-      await hex(page, hoverColor).fill(value);
+      await overlay(page).waitFor({ state: "hidden" });
+      await page.locator(".preview-drive-hover").waitFor();
+      const input = hex(page, hoverColor);
+      await input.click();
+      await input.fill(value);
       await page.waitForFunction((expected) => {
         const preview = document.querySelector(".preview-drive-hover");
         return preview && getComputedStyle(preview).borderTopColor === expected;
