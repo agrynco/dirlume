@@ -613,6 +613,10 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
             </label>}
           </div>}
           {page === "filePanels" && <div className="dialog-body settings-general">
+            <label className="field-checkbox"><SettingSearchLabel label="Show User folders" />
+              <input type="checkbox" checked={preferences.showUserFolders} onChange={(event) =>
+                onChange({ ...preferences, showUserFolders: event.target.checked })} />
+            </label>
             <label className="field-checkbox"><SettingSearchLabel label="Show hidden files" />
               <input type="checkbox" checked={preferences.hidden} onChange={(event) => onChange({ ...preferences, hidden: event.target.checked })} />
             </label>

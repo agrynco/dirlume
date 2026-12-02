@@ -112,7 +112,7 @@ export async function testTerminalPaste() {
         window.__TAURI_INTERNALS__ = {
           transformCallback: () => 1,
           invoke: async (command, args) => {
-            if (command === "locations") return [{ label: "Home", path }];
+            if (command === "locations" || command === "user_folders") return [{ label: "Home", userFolder: true, path }];
             if (command === "list_directory") return { path, parent: null, entries: [file], omitted: 0 };
             if (command === "file_icons") return args.items.map(() => null);
             if (command === "ftp_profiles") return [];

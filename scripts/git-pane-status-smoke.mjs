@@ -462,7 +462,8 @@ try {
       sessionStorage.setItem("git-pane-status-loaded", "yes");
       window.__TAURI_INTERNALS__ = { transformCallback: () => 1, invoke: async (command, args) => {
         switch (command) {
-          case "locations": return [{ label: "Home", path: root }, { label: "Downloads", path: other }];
+          case "locations":
+          case "user_folders": return [{ label: "Home", userFolder: true, path: root }, { label: "Downloads", userFolder: true, path: other }];
           case "list_directory": return { path: args.path, parent: null,
             entries: window.fixture.reviewTree && /[\\/](Controllers|Models)$/.test(args.path) ? [entry("same.txt")] :
               args.path === nested ? [entry("nested.txt")] : entries, omitted: 0 };

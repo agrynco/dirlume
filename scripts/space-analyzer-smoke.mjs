@@ -74,7 +74,8 @@ async function fixture(browser, layout, source = "local", diskBinding) {
       transformCallback: () => 1,
       invoke: async (command, args = {}) => {
         switch (command) {
-          case "locations": return [{ label: "Home", path: folder }, { label: "Downloads", path: other }];
+          case "locations":
+          case "user_folders": return [{ label: "Home", userFolder: true, path: folder }, { label: "Downloads", userFolder: true, path: other }];
           case "disk_space": return source === "local" ? { available: 1_000_000, total: 2_000_000 } : null;
           case "volume_information":
             window.spaceCalls.push({ command, path: args.path });

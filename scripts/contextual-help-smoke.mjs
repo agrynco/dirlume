@@ -18,7 +18,7 @@ async function openFixture(browser, language = "en", userAgent) {
     window.__TAURI_INTERNALS__ = {
       transformCallback: () => 1,
       invoke: async (command, args) => {
-        if (command === "locations") return [{ label: "Home", path: root }, { label: "Downloads", path: root + "/other" }];
+        if (command === "locations" || command === "user_folders") return [{ label: "Home", userFolder: true, path: root }, { label: "Downloads", userFolder: true, path: root + "/other" }];
         if (command === "list_directory") return { path: args.path, parent: null, entries: [file], omitted: 0 };
         if (command === "space_mount") return { path: root, share: false };
         if (command === "scan_local_space") {

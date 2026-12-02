@@ -39,7 +39,7 @@ try {
     window.__TAURI_INTERNALS__ = {
       transformCallback: () => 1,
       invoke: async (command, args = {}) => {
-        if (command === "locations") return [{ label: "Home", path: "/fixture" }, { label: "Downloads", path: "/destination" }];
+        if (command === "locations" || command === "user_folders") return [{ label: "Home", userFolder: true, path: "/fixture" }, { label: "Downloads", userFolder: true, path: "/destination" }];
         if (command === "list_directory") {
           fixture.calls.push([command, args.path]);
           return { path: args.path, parent: null, omitted: 0, entries: files[args.path] ?? [] };

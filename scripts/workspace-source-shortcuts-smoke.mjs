@@ -56,7 +56,10 @@ try {
         transformCallback: () => 1,
         invoke: async (command, args = {}) => {
           switch (command) {
-            case "locations": return [{ label: "Home", path: home }, { label: "Downloads", path: downloads }];
+            case "locations": return [{ label: "Home", userFolder: true, path: home }, { label: "Downloads", userFolder: true, path: downloads }];
+            case "user_folders": return sessionStorage.getItem("extra-user-folder") === "yes"
+              ? [{ label: "Vidéos", userFolder: true, path: bookmark }]
+              : [{ label: "Home", userFolder: true, path: home }, { label: "Downloads", userFolder: true, path: downloads }];
             case "server_profile_fingerprints":
               return { "duplicate-server": "first", "saved-first": "first", "saved-second": "second" };
             case "remove_server_invitation":
@@ -982,6 +985,36 @@ try {
         const longOrigin = files("right").locator(".collection-filename").filter({ hasText: "long source path" });
         assert.ok(await longOrigin.first().locator(".collection-origin").evaluate((node) => node.scrollWidth > node.clientWidth));
       }
+    }
+    await page.evaluate(() => sessionStorage.setItem("extra-user-folder", "yes"));
+    await page.setViewportSize({ width: 1400, height: 760 });
+    await page.reload();
+    await waitForPath("left", home);
+    async function setUserFolderVisibility(visible) {
+      await button(page, "Options").click();
+      await button(options, "Main File Panels").click();
+      await options.getByRole("checkbox", { name: "Show User folders", exact: true }).setChecked(visible);
+      await button(options, "Done").click();
+    }
+    async function checkHiddenUserFolders() {
+      for (const side of ["left", "right"]) {
+        await files(side).press(sourceKey(side));
+        assert.equal(await button(sources(side), "User folders").count(), 0);
+        await button(sources(side), "Recent").waitFor();
+        await page.keyboard.press("Escape");
+      }
+    }
+    await setUserFolderVisibility(false);
+    await checkHiddenUserFolders();
+    await page.reload();
+    await waitForPath("left", home);
+    await checkHiddenUserFolders();
+    await setUserFolderVisibility(true);
+    for (const side of ["left", "right"]) {
+      await files(side).press(sourceKey(side));
+      const folders = await openSourceSubmenu(sources(side), "User folders");
+      await button(folders, "Vidéos").click();
+      await waitForPath(side, bookmark);
     }
     console.log(`Verified workspace sources and numbered bookmarks with ${client} bindings.`);
     console.log(`Verified one-row bookmark controls, localized labels, focus and remapped shortcuts with ${client} settings.`);

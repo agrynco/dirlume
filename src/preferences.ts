@@ -54,8 +54,8 @@ const driveSourceCommands = Object.fromEntries(driveLetters.map((letter) => [
   `drive${letter}Sources`, { label: "Select drive {0} in the sources menu", key: windowsClient ? letter : "" },
 ])) as Record<DriveSourceCommand, { label: string; key: string }>;
 
-export function driveSourceCommand({ path, label }: QuickLocation): DriveSourceCommand | undefined {
-  const letter = windowsClient && /^([a-z]):[\\/]$/i.exec(path)?.[1]?.toUpperCase();
+export function driveSourceCommand({ path, label, userFolder }: QuickLocation): DriveSourceCommand | undefined {
+  const letter = !userFolder && windowsClient && /^([a-z]):[\\/]$/i.exec(path)?.[1]?.toUpperCase();
   return letter && label.toUpperCase() === `${letter}:` ? `drive${letter}Sources` as DriveSourceCommand : undefined;
 }
 
@@ -348,6 +348,7 @@ export interface Preferences {
   selectedPanelModes: Record<"left" | "right", PanelModeId>;
   actionButtonWidth: ActionButtonWidth;
   hideActionButtonIcons: boolean;
+  showUserFolders: boolean;
   mainMenuAlignment: MenuPosition;
   showMainMenu: boolean;
   systemLightScheme: string;
@@ -615,6 +616,7 @@ export const preferenceDefinitions: { [K in keyof Preferences]-?: PreferenceDefi
   selectedPanelModes: { group: "filePanels", portable: true, read: readSelectedPanelModes },
   actionButtonWidth: { group: "filePanels", portable: true, read: (value) => value === "full" ? "full" : "compact" },
   hideActionButtonIcons: { group: "filePanels", portable: true, read: (value) => value === true },
+  showUserFolders: { group: "filePanels", portable: true, read: (value) => value !== false },
   hidden: { group: "filePanels", portable: true, read: (value) => value === true },
   rightClickSelection: { group: "filePanels", portable: true, read: (value) => value === true },
   spaceAnalyzerView: { group: "filePanels", portable: true, read: (value) =>
