@@ -2389,6 +2389,123 @@ pub(crate) fn verify_ssh_moves(remote: &mut ssh::Session, local_root: &Path, rem
     assert_eq!(fs::read(&target).unwrap(), b"another file");
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ExtensionTransfer {
+    session: u32,
+    reference: String,
+    destination: String,
+    multiple: bool,
+    policy: local_transfer::Policy,
+    ask_read_only: bool,
+    copy_options: local::CopyOptions,
+}
+
+#[tauri::command]
+async fn copy_extension_file(
+    id: u32,
+    request: ExtensionTransfer,
+    output: Channel<TransferEvent>,
+    transfers: State<'_, TransferSessions>,
+    extensions: State<'_, crate::extensions::ExtensionHost>,
+) -> Result<TransferOutcome> {
+    use crate::extensions::{Capability, NodeKind};
+
+    let transfer = transfers.get(id)?;
+    let source = extensions.session(request.session).map_err(message)?;
+    let node = source.stat(&request.reference).await.map_err(message)?;
+    if node.kind != NodeKind::File || !node.capabilities.contains(&Capability::Read) {
+        return Err("Choose a readable file from the extension source.".into());
+    }
+    let preserve_timestamps = request.copy_options.preserve_timestamps;
+
+    let planned = blocking({
+        let transfer = transfer.clone();
+        let output = output.clone();
+        let node = node.clone();
+        move || {
+            transfer.ensure_running().map_err(message)?;
+            let target = transfer_target(
+                &request.destination,
+                &node.name,
+                None,
+                request.multiple,
+                true,
+            )
+            .map_err(message)?;
+            let parent = target
+                .parent()
+                .ok_or("Choose a local destination folder.")?
+                .canonicalize()
+                .map_err(message)?;
+            let target = parent.join(target.file_name().ok_or("Enter a destination name.")?);
+            let modified = node.modified.and_then(|timestamp| {
+                let duration = std::time::Duration::from_secs(timestamp.unsigned_abs());
+                if timestamp >= 0 {
+                    std::time::UNIX_EPOCH.checked_add(duration)
+                } else {
+                    std::time::UNIX_EPOCH.checked_sub(duration)
+                }
+            });
+            let incoming =
+                local_transfer::Incoming::remote_metadata(node.size, modified, false, true);
+            let options = local_transfer::Options {
+                moving: false,
+                policy: request.policy,
+                ask_read_only: request.ask_read_only,
+                copy: request.copy_options,
+            };
+            let Some(plan) =
+                local_transfer::plan_target(&target, incoming, None, &options, &mut |conflict| {
+                    transfer.ask(conflict, &output)
+                })
+                .map_err(message)?
+            else {
+                return Ok(None);
+            };
+            let workspace = local::staging_directory(&parent).map_err(message)?;
+            let staged = workspace
+                .path()
+                .join(local::name_component(&node.name).map_err(message)?);
+            let file = fs::File::create_new(&staged).map_err(message)?;
+            Ok(Some((plan, workspace, staged, file, modified)))
+        }
+    })
+    .await?;
+    let Some((plan, workspace, staged, file, modified)) = planned else {
+        return Ok(TransferOutcome::Skipped);
+    };
+    let mut file = tokio::fs::File::from_std(file);
+    source
+        .copy_to(
+            &node,
+            &mut file,
+            u64::MAX,
+            &transfer.cancelled,
+            |bytes, total| report_transfer_progress(&output, &plan.path, bytes, total),
+        )
+        .await
+        .map_err(message)?;
+    let file = file.into_std().await;
+    blocking(move || {
+        let _workspace = workspace;
+        if let Some(modified) = modified.filter(|_| preserve_timestamps) {
+            file.set_modified(modified).map_err(message)?;
+        }
+        file.sync_all().map_err(message)?;
+        drop(file);
+        transfer.ensure_running().map_err(message)?;
+        if let Some(revision) = plan.replace {
+            revision.verify(&plan.path).map_err(message)?;
+            local::replace_file(&staged, &plan.path).map_err(message)?;
+        } else {
+            local::move_item(&staged, plan.path).map_err(message)?;
+        }
+        Ok(TransferOutcome::Completed)
+    })
+    .await
+}
+
 #[tauri::command]
 #[expect(
     clippy::too_many_arguments,
@@ -5009,6 +5126,7 @@ pub fn run() {
         .manage(crate::space_analyzer::Scans::default())
         .manage(Arc::new(crate::completion::CompletionQueue::default()))
         .manage(crate::processes::ProcessMonitor::default())
+        .manage(crate::extensions::ExtensionHost::default())
         .manage(crate::mcp::McpService::default())
         .manage(crate::image_edit::ImageEdits::default())
         .manage(crate::text_pages::Documents::default())
@@ -5037,6 +5155,7 @@ pub fn run() {
         crate::windows_environment::attach(app.handle());
         crate::desktop_share::restore_group_on_start(app.handle());
         crate::lan_pairing::start_discovery(app.handle());
+        crate::extensions::start(app.handle());
         Ok(())
     });
     #[cfg(feature = "ui-automation")]
@@ -5049,6 +5168,15 @@ pub fn run() {
         read_settings_archive,
         write_settings_archive,
         open_tool_window,
+        crate::extensions::list_extensions,
+        crate::extensions::read_extension_help,
+        crate::extensions::open_extension_source,
+        crate::extensions::list_extension_folder,
+        crate::extensions::stat_extension_node,
+        crate::extensions::retain_extension_sessions,
+        crate::extensions::read_extension_text,
+        crate::extensions::write_extension_text,
+        copy_extension_file,
         dismiss_document_window,
         document_drop_position,
         crate::netbox_connection::begin_netbox_request,
