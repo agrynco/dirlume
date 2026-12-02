@@ -60,8 +60,31 @@ async function verifyRepositoryReview(page, leftFiles, rightFiles) {
   await page.waitForFunction(() => document.getElementById("right-path")?.dataset.path === window.fixture.root);
   await rightFiles.getByRole("option", { name: /^folder/ }).dblclick();
   await page.waitForFunction(() => document.getElementById("right-path")?.dataset.path === window.fixture.nested);
-  await rightFiles.getByRole("option", { name: /^nested\.txt/ }).click({ button: "right" });
+  const nested = rightFiles.getByRole("option", { name: /^nested\.txt/ });
   const fileMenu = page.getByRole("menu", { name: "File actions", exact: true });
+  const gitMenu = fileMenu.getByRole("menu", { name: "Git", exact: true });
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 540, height: 710 });
+  await page.evaluate(() => document.documentElement.style.setProperty("--font-zoom-ui", "24px"));
+  await nested.evaluate((row) => row.dispatchEvent(new MouseEvent("contextmenu", {
+    bubbles: true, cancelable: true, clientX: innerWidth - 4, clientY: innerHeight - 4,
+  })));
+  await fileMenu.getByRole("menuitem", { name: "Git", exact: true }).press("ArrowRight");
+  await gitMenu.getByRole("menuitem", { name: "Git Changes", exact: true }).waitFor();
+  for (const menu of [fileMenu, gitMenu]) {
+    const box = await menu.evaluate((element) => {
+      const { left, right, top, bottom } = element.getBoundingClientRect();
+      return { left, right, top, bottom, menu: element.getAttribute("aria-label"), style: element.getAttribute("style") };
+    });
+    assert.ok(box.left >= 0 && box.top >= 0 && box.right <= 540 && box.bottom <= 710, JSON.stringify(box));
+  }
+  assert.match(await gitMenu.getByRole("menuitem", { name: "Git Changes", exact: true }).locator("kbd").textContent(), /Ctrl\+K|⌃K/);
+  await page.keyboard.press("ArrowLeft");
+  await gitMenu.waitFor({ state: "hidden" });
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => document.documentElement.style.removeProperty("--font-zoom-ui"));
+  await page.setViewportSize(viewport);
+  await nested.click({ button: "right" });
   await fileMenu.getByRole("menuitem", { name: "Git", exact: true }).hover();
   await fileMenu.getByRole("menuitem", { name: "Git Changes", exact: true }).click();
   assert.equal(await review.getAttribute("data-pane-side"), "left");
