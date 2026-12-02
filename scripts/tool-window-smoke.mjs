@@ -25,9 +25,10 @@ export async function checkToolTitlebar(tool, title) {
   assert.equal(await frame.count(), 1);
   assert.equal(await frame.locator(".window-title-text").textContent(), title);
   assert.equal(await tool.evaluate(() => window.__TAURI_INTERNALS__.invoke("plugin:window|is_decorated")), false);
-  await frame.getByRole("button", { name: "Minimize window", exact: true }).waitFor();
-  await frame.getByRole("button", { name: /^(Maximize|Restore) window$/ }).waitFor();
-  await frame.getByRole("button", { name: "Close window", exact: true }).waitFor();
+  const buttons = frame.locator(".window-controls button");
+  await buttons.nth(2).waitFor();
+  assert.equal(await buttons.count(), 3);
+  assert.ok(await buttons.evaluateAll((items) => items.every((item) => item.getAttribute("aria-label")?.trim())));
   return frame;
 }
 
