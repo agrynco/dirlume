@@ -139,7 +139,19 @@ function global:prompt {
 fn quiet_ssh_directory(shell: &str) -> String {
     let binding = match shell {
         "bash" => {
-            r#"if [[ -o emacs || -o vi ]] && builtin bind -m emacs-standard -x '"\e[999~":__dirlume_directory' && builtin bind -m vi-insert -x '"\e[999~":__dirlume_directory' && builtin bind -m vi-command -x '"\e[999~":__dirlume_directory'; then"#
+            // Readline in Bash 3.2 can dispatch a shell command through one prefix map.
+            // Keep the same terminal sequence by mapping it to a shorter binding there.
+            r#"__dirlume_bind_directory() {
+                local map;
+                for map in emacs-standard vi-insert vi-command; do
+                    if (( BASH_VERSINFO[0] < 4 )); then
+                        builtin bind -m "$map" -x '"\C-x\C-^":__dirlume_directory' &&
+                            builtin bind -m "$map" '"\e[999~":"\C-x\C-^"' || return 1;
+                    else
+                        builtin bind -m "$map" -x '"\e[999~":__dirlume_directory' || return 1;
+                    fi;
+                done;
+            }; if [[ -o emacs || -o vi ]] && __dirlume_bind_directory; then"#
         }
         "zsh" => {
             r#"if [[ -o zle ]] && zle -N __dirlume_directory && bindkey -M main '\e[999~' __dirlume_directory && bindkey -M emacs '\e[999~' __dirlume_directory && bindkey -M viins '\e[999~' __dirlume_directory && bindkey -M vicmd '\e[999~' __dirlume_directory; then"#
@@ -187,7 +199,8 @@ pub(crate) fn unix_prompt(shell: &str, remote: bool) -> String {
             r#"command=$(HISTTIMEFORMAT= builtin history 1; printf .); command=${command%.}; command=${command%$'\n'};"#,
             r#"if [[ ! $command =~ $pattern || -z ${BASH_REMATCH[2]} ]]; then return; fi;"#,
             r#"id=${BASH_REMATCH[1]}; command=${BASH_REMATCH[2]};"#,
-            r#"local previous=${__dirlume_history_id-}; __dirlume_history_id=$id; [[ $1 != baseline && ${__dirlume_history_ready-} && $previous != "$id" && -o history ]] || return;"#,
+            // Bash 3 can temporarily disable history while evaluating PROMPT_COMMAND.
+            r#"local previous=${__dirlume_history_id-}; __dirlume_history_id=$id; [[ $1 != baseline && ${__dirlume_history_ready-} && $previous != "$id" ]] && { [[ -o history ]] || (( BASH_VERSINFO[0] < 4 )); } || return;"#,
             r#"printf '\033]2;%s:command:%s\007' "$DIRLUME_PROMPT_TOKEN" "$(printf '%s' "$command" | base64 | tr -d '\n')"; };"#,
             r#"__dirlume_prompt() { local status=$?; __dirlume_history "$__dirlume_prompt_mode"; __dirlume_history_ready=1;"#,
             &marker,
@@ -781,7 +794,8 @@ fn zsh_initializes_from_files_before_the_first_pty_prompt() {
 #[cfg(all(test, unix))]
 #[test]
 fn ssh_directory_widget_preserves_bash_history() {
-    check_ssh_directory_widget("/bin/bash", &["--noprofile", "--norc", "-i"]);
+    let shell = std::env::var("DIRLUME_TEST_BASH").unwrap_or_else(|_| "/bin/bash".to_owned());
+    check_ssh_directory_widget(&shell, &["--noprofile", "--norc", "-i"]);
 }
 
 #[cfg(all(test, unix))]
