@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
+import { Fragment, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -18,6 +18,14 @@ type Tab = { id: number; file: NamedFile; editing: boolean; diagnosticLog?: true
 const tabTitle = (tab: Tab) => tab.diagnosticLog ? t("Log Viewer") : tab.file.name;
 type Group = 0 | 1;
 type Edge = "left" | "right" | "top" | "bottom";
+export type DocumentLayout = {
+  locations: Record<number, Group>;
+  selected: Partial<Record<Group, number>>;
+  edge: Edge;
+  size: number;
+  maximized: Group | null;
+  detached: number[];
+};
 type Drop = { group: Group; edge?: Edge };
 type Detached = { popup: Window; content: HTMLElement; heading: HTMLElement; frame?: HTMLElement; handle?: NativeWindow; dispose: () => void };
 type Drag = { id: number; pointer: number; x: number; y: number; dragging: boolean; sampling?: boolean };
@@ -181,14 +189,15 @@ export function DocumentTabSurface({ slot, owner, visible, foreground, id, captu
 }
 
 export function useDocumentTabs(tabs: readonly Tab[], active: number | null, updateActive: (id: number | null) => void,
-  shortcuts: Bindings, fail: () => void) {
+  shortcuts: Bindings, fail: () => void, saved?: DocumentLayout) {
   const workspace = useRef<HTMLDivElement>(null);
   const captureRef = useRef(new Map<number, () => void>()).current;
-  const [locations, setLocations] = useState<Record<number, Group>>({});
-  const [selected, setSelected] = useState<Partial<Record<Group, number>>>({});
-  const [edge, setEdge] = useState<Edge>("right");
-  const [size, setSize] = useState(50);
-  const [maximized, setMaximized] = useState<Group | null>(null);
+  const [locations, setLocations] = useState<Record<number, Group>>(() => Object.fromEntries(tabs.map(({ id }) =>
+    [id, saved?.locations?.[id] === 1 ? 1 : 0])));
+  const [selected, setSelected] = useState<Partial<Record<Group, number>>>(saved?.selected ?? {});
+  const [edge, setEdge] = useState<Edge>(() => saved && Object.hasOwn(splitLabels, saved.edge) ? saved.edge : "right");
+  const [size, setSize] = useState(() => saved && Number.isFinite(saved.size) ? Math.max(15, Math.min(85, saved.size)) : 50);
+  const [maximized, setMaximized] = useState<Group | null>(saved?.maximized === 0 || saved?.maximized === 1 ? saved.maximized : null);
   const [detached, setDetached] = useState<Record<number, Detached>>({});
   const opening = useRef(new Set<number>());
   const liveTabs = useRef(tabs);
@@ -293,7 +302,7 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
     return () => { void registered.then((dispose) => dispose(), () => {}); };
   }, []);
 
-  async function detach(tab: Tab) {
+  async function detach(tab: Tab, focus = true) {
     if (detached[tab.id] || opening.current.has(tab.id)) return;
     opening.current.add(tab.id);
     try {
@@ -304,10 +313,18 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
       if (active === tab.id) updateActive((members(groupOf(tab.id)).find(({ id }) => id !== tab.id) ??
         members(other(groupOf(tab.id)))[0])?.id ?? null);
       if (members(groupOf(tab.id)).length === 1) setMaximized(null);
-      child.popup.focus();
+      if (focus) child.popup.focus();
     } catch { fail(); }
     finally { opening.current.delete(tab.id); }
   }
+
+  const restoreDetached = useEffectEvent(() => {
+    for (const id of Array.isArray(saved?.detached) ? saved.detached : []) {
+      const tab = liveTabs.current.find((item) => item.id === id);
+      if (tab) void detach(tab, false);
+    }
+  });
+  useEffect(() => { restoreDetached(); }, []);
 
   function toggleMaximize(group: Group) {
     if (!split) return;
@@ -463,6 +480,8 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
     </>;
   }
 
-  return { register, select, remove, mount, render, bar, detached, captureRef,
+  const layout = useMemo<DocumentLayout>(() => ({ locations, selected, edge, size, maximized, detached: Object.keys(detached).map(Number) }),
+    [locations, selected, edge, size, maximized, detached]);
+  return { register, select, remove, mount, render, bar, detached, captureRef, layout,
     local, isVisible: (id: number) => !!detached[id] || active !== null && visible(groupOf(id)) && selectedTab(groupOf(id)) === id };
 }
