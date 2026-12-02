@@ -82,10 +82,9 @@ try {
   await editable.click();
   await left.press("F4");
   const editor = page.locator(".text-window[data-editing=true] .cm-content");
-  await editor.click();
-  await editor.press("Control+A");
-  await page.keyboard.insertText("Updated permissioned file");
-  await editor.press("Control+S");
+  const modifier = await page.evaluate(() => /Macintosh/.test(navigator.userAgent) ? "Meta" : "Control");
+  await editor.fill("Updated permissioned file");
+  await editor.press(`${modifier}+s`);
   await page.waitForFunction(() => window.extensionFixture.writes.length === 1);
   assert.deepEqual(await page.evaluate(() => window.extensionFixture.writes[0]), {
     session: 71, reference: "opaque/write", revision: "one", encoding: "utf8", text: "Updated permissioned file",

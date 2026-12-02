@@ -251,6 +251,11 @@ try {
     await grid.press("ArrowRight");
     await row(grid, "Nested files.dat").waitFor();
     await grid.press("End");
+    await page.waitForFunction(() => {
+      const tree = document.querySelector(".space-analyzer-left .space-tree");
+      const selected = document.getElementById(tree.getAttribute("aria-activedescendant"));
+      return selected?.getAttribute("aria-rowindex") === tree.getAttribute("aria-rowcount");
+    });
     const target = await grid.getAttribute("aria-activedescendant");
     assert.ok(target);
     await grid.getByRole("columnheader", { name: "Name", exact: true }).hover();
@@ -260,7 +265,19 @@ try {
       await page.waitForFunction((size) => getComputedStyle(document.querySelector(".space-analyzer-left")).fontSize === `${size}px`, size);
     }
     await page.keyboard.up("Control");
-    const enlarged = await metrics(gridRow);
+    const measured = await page.waitForFunction((id) => {
+      const tree = document.querySelector(".space-analyzer-left .space-tree");
+      const selected = document.getElementById(id);
+      if (!selected || tree.getAttribute("aria-activedescendant") !== id) return false;
+      const probe = tree.querySelector(".file-row-probe").getBoundingClientRect();
+      const scroll = tree.querySelector(".space-tree-scroll").getBoundingClientRect();
+      const { top, bottom, height } = selected.getBoundingClientRect();
+      const style = getComputedStyle(selected);
+      if (style.fontSize !== "20px" || Math.abs(height - probe.height) > .04 || top < scroll.top - 1 || bottom > scroll.bottom + 1) return false;
+      return { font: style.fontFamily, size: parseFloat(style.fontSize), height };
+    }, target);
+    const enlarged = await measured.jsonValue();
+    await measured.dispose();
     assert.equal(enlarged.size, 20);
     assert.ok(enlarged.height > before.height);
     assert.equal(await grid.getAttribute("aria-activedescendant"), target);
