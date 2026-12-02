@@ -1,19 +1,28 @@
 use std::{
     cell::RefCell,
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     fs::{self, OpenOptions},
     io::Write,
     panic::{self, AssertUnwindSafe, PanicHookInfo},
     path::{Path, PathBuf},
     sync::{Mutex, OnceLock},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
 
-pub(super) fn log_path() -> Option<&'static Path> {
-    LOG.get().map(|log| log.path.as_path())
+const LOG_LIMIT: u64 = 8 * 1024 * 1024;
+const ARCHIVE_COUNT: u8 = 3;
+const BACKGROUND_WINDOW: Duration = Duration::from_secs(60);
+
+pub(super) fn log_path(archive: Option<u8>) -> Option<PathBuf> {
+    let log = LOG.get()?;
+    match archive {
+        None => Some(log.path.clone()),
+        Some(slot) if (1..=ARCHIVE_COUNT).contains(&slot) => Some(log.archive_path(slot)),
+        _ => None,
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -122,12 +131,12 @@ pub async fn error_log() -> crate::desktop::Result<Option<String>> {
         let log = LOG
             .get()
             .ok_or("The diagnostics directory is unavailable.")?;
-        let metadata = match fs::metadata(&log.path) {
-            Ok(metadata) => metadata,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        let length = match fs::metadata(&log.path) {
+            Ok(metadata) => metadata.len(),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
             Err(error) => return Err(crate::desktop::message(error)),
         };
-        if metadata.len() == 0 {
+        if length == 0 && log.archives().is_empty() {
             return Ok(None);
         }
         crate::local::display_path(&log.path)
@@ -135,6 +144,11 @@ pub async fn error_log() -> crate::desktop::Result<Option<String>> {
             .map_err(crate::desktop::message)
     })
     .await
+}
+
+#[tauri::command]
+pub async fn diagnostic_archives() -> crate::desktop::Result<Vec<u8>> {
+    crate::desktop::blocking(|| Ok(LOG.get().map(Diagnostics::archives).unwrap_or_default())).await
 }
 
 #[tauri::command]
@@ -182,6 +196,9 @@ const ACTIONS: &[&str] = &[
     "delete_selection",
     "connect_server",
     "list_server",
+    "list_google_drive",
+    "list_extension_folder",
+    "connect_smb",
     "list_connected_computer_drives",
     "connect_ftp",
     "list_ftp",
@@ -261,7 +278,7 @@ static LOG: OnceLock<Diagnostics> = OnceLock::new();
 static FRONTEND_ASSETS: OnceLock<HashSet<String>> = OnceLock::new();
 pub const PANIC_REJECTION: &str = "An internal operation panicked.";
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FailureCode {
     NativeError,
@@ -307,6 +324,39 @@ enum EntryDetail<'a> {
     Frontend(&'a FrontendDetails),
     FileRead(&'a FileReadDetails),
     UpdateCheck(&'a crate::updates::UpdateCheckDetails),
+    Background(&'a BackgroundDetails),
+}
+
+#[derive(Deserialize)]
+pub(crate) struct BackgroundFailure {
+    scope: u32,
+    fingerprint: u32,
+}
+
+#[derive(Clone, Copy, Eq, Hash, PartialEq)]
+struct BackgroundKey {
+    scope: u32,
+    fingerprint: u32,
+    operation: &'static str,
+    code: FailureCode,
+    os_code: Option<i32>,
+}
+
+#[derive(Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BackgroundDetails {
+    scope: u32,
+    fingerprint: u32,
+    first_timestamp_ms: u64,
+    last_timestamp_ms: u64,
+    count: u32,
+    summary: bool,
+}
+
+struct BackgroundWindow {
+    started: Instant,
+    details: BackgroundDetails,
+    actions: VecDeque<Action>,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq)]
@@ -506,24 +556,27 @@ fn panic_source(file: &str, line: u32) -> Option<PanicSource> {
 
 struct Diagnostics {
     path: PathBuf,
-    file: Mutex<()>,
+    rotate_at: u64,
     actions: Mutex<VecDeque<Action>>,
+    background: Mutex<HashMap<BackgroundKey, BackgroundWindow>>,
 }
 
 impl Diagnostics {
     fn new(path: PathBuf) -> Self {
         Self {
             path,
-            file: Mutex::new(()),
+            rotate_at: LOG_LIMIT,
             actions: Mutex::new(VecDeque::with_capacity(HISTORY_SIZE)),
+            background: Mutex::new(HashMap::new()),
         }
     }
 
     fn clear(&self) -> std::io::Result<()> {
-        let _file = self
-            .file
+        self.background
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        let _lock = self.lock_file()?;
         match OpenOptions::new()
             .write(true)
             .truncate(true)
@@ -535,21 +588,146 @@ impl Diagnostics {
         }
     }
 
+    fn archive_path(&self, slot: u8) -> PathBuf {
+        self.path
+            .with_file_name(format!("diagnostics.{slot}.jsonl"))
+    }
+
+    fn archives(&self) -> Vec<u8> {
+        (1..=ARCHIVE_COUNT)
+            .filter(|&slot| self.archive_path(slot).is_file())
+            .collect()
+    }
+
+    fn lock_file(&self) -> std::io::Result<fs::File> {
+        if let Some(parent) = self.path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        let lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(self.path.with_extension("lock"))?;
+        lock.lock()?;
+        Ok(lock)
+    }
+
+    fn rotate(&self) -> std::io::Result<()> {
+        for slot in (1..ARCHIVE_COUNT).rev() {
+            match fs::rename(self.archive_path(slot), self.archive_path(slot + 1)) {
+                Ok(()) => {}
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        fs::rename(&self.path, self.archive_path(1))
+    }
+
     fn append(&self, entry: &Entry<'_>) -> std::io::Result<()> {
         let mut line = serde_json::to_vec(entry)?;
         line.push(b'\n');
-        let _file = self
-            .file
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(parent) = self.path.parent() {
-            fs::create_dir_all(parent)?;
+        let _lock = self.lock_file()?;
+        if fs::metadata(&self.path).is_ok_and(|metadata| {
+            metadata.len() > 0 && metadata.len().saturating_add(line.len() as u64) > self.rotate_at
+        }) {
+            // Keep recording in the active file if an archive is temporarily locked.
+            let _ = self.rotate();
         }
         OpenOptions::new()
             .create(true)
             .append(true)
             .open(&self.path)?
             .write_all(&line)
+    }
+
+    fn background_failure(&self, key: BackgroundKey, now: u64) -> Option<Instant> {
+        let started = Instant::now();
+        let actions = self.actions.lock().ok()?.clone();
+        let details = BackgroundDetails {
+            scope: key.scope,
+            fingerprint: key.fingerprint,
+            first_timestamp_ms: now,
+            last_timestamp_ms: now,
+            count: 1,
+            summary: false,
+        };
+        let evicted = {
+            let mut windows = self.background.lock().ok()?;
+            if let Some(window) = windows.get_mut(&key) {
+                window.details.last_timestamp_ms = now;
+                window.details.count = window.details.count.saturating_add(1);
+                window.actions = actions;
+                return None;
+            }
+            let evicted = (windows.len() >= 64).then(|| {
+                let key = *windows
+                    .iter()
+                    .min_by_key(|(_, value)| value.started)
+                    .expect("background window")
+                    .0;
+                (key, windows.remove(&key).expect("background window"))
+            });
+            windows.insert(
+                key,
+                BackgroundWindow {
+                    started,
+                    details,
+                    actions: actions.clone(),
+                },
+            );
+            evicted
+        };
+        if let Some((old_key, old_window)) = evicted {
+            self.write_background_summary(old_key, old_window);
+        }
+        self.write_background(key, details, &actions);
+        Some(started)
+    }
+
+    fn finish_background(&self, key: BackgroundKey, started: Instant) {
+        let window = self.background.lock().ok().and_then(|mut windows| {
+            if windows
+                .get(&key)
+                .is_some_and(|window| window.started == started)
+            {
+                windows.remove(&key)
+            } else {
+                None
+            }
+        });
+        if let Some(window) = window {
+            self.write_background_summary(key, window);
+        }
+    }
+
+    fn write_background_summary(&self, key: BackgroundKey, window: BackgroundWindow) {
+        if window.details.count > 1 {
+            self.write_background(
+                key,
+                BackgroundDetails {
+                    summary: true,
+                    ..window.details
+                },
+                &window.actions,
+            );
+        }
+    }
+
+    fn write_background(
+        &self,
+        key: BackgroundKey,
+        details: BackgroundDetails,
+        actions: &VecDeque<Action>,
+    ) {
+        let _ = self.append(&Entry {
+            timestamp_ms: details.last_timestamp_ms,
+            operation: key.operation,
+            code: key.code,
+            os_code: key.os_code,
+            recent_actions: actions,
+            detail: Some(EntryDetail::Background(&details)),
+        });
     }
 
     fn remember(&self, operation: &'static str) {
@@ -850,17 +1028,45 @@ pub(crate) async fn report_diagnostic(
     os_code: Option<i32>,
     detail: Option<String>,
     frontend: Option<FrontendReport>,
+    background: Option<BackgroundFailure>,
 ) {
     let operation = if operation == "operate" {
         operation_detail(detail.as_deref())
     } else {
         &operation
     };
+    let os_code = os_code.filter(|code| matches!(code, 1..=65535));
+    if let (Some(background), Some(log), Some(operation)) =
+        (background, LOG.get(), operation_name(operation))
+    {
+        let key = BackgroundKey {
+            scope: background.scope,
+            fingerprint: background.fingerprint,
+            operation,
+            code,
+            os_code,
+        };
+        let started =
+            tauri::async_runtime::spawn_blocking(move || log.background_failure(key, timestamp()))
+                .await
+                .ok()
+                .flatten();
+        if let Some(started) = started {
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(BACKGROUND_WINDOW.saturating_sub(started.elapsed())).await;
+                let _ = tauri::async_runtime::spawn_blocking(move || {
+                    log.finish_background(key, started)
+                })
+                .await;
+            });
+        }
+        return;
+    }
     let frontend = frontend.map(|report| FrontendDetails::from_report(report, &window));
     record_failure(
         operation,
         code,
-        os_code.filter(|code| matches!(code, 1..=65535)),
+        os_code,
         frontend.as_ref().map(EntryDetail::Frontend),
     );
 }
@@ -868,6 +1074,105 @@ pub(crate) async fn report_diagnostic(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn records_first_background_failure_and_coalesces_each_signature() {
+        let directory = tempfile::tempdir().unwrap();
+        let log = Diagnostics::new(directory.path().join("diagnostics.jsonl"));
+        let entries = || {
+            fs::read_to_string(&log.path)
+                .unwrap()
+                .lines()
+                .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let first = BackgroundKey {
+            scope: 1,
+            fingerprint: 12,
+            operation: "list_server",
+            code: FailureCode::NativeError,
+            os_code: None,
+        };
+        log.remember("list_server");
+        let first_window = log.background_failure(first, 10_000).unwrap();
+        assert_eq!(entries()[0]["background"]["count"], 1);
+        assert!(log.background_failure(first, 20_000).is_none());
+        assert!(log.background_failure(first, 40_000).is_none());
+        assert_eq!(entries().len(), 1);
+
+        let other_location = BackgroundKey { scope: 2, ..first };
+        let other_error = BackgroundKey {
+            fingerprint: 13,
+            ..first
+        };
+        let location_window = log.background_failure(other_location, 15_000).unwrap();
+        let error_window = log.background_failure(other_error, 25_000).unwrap();
+        assert!(log.background_failure(other_location, 25_000).is_none());
+        log.finish_background(first, first_window);
+        log.finish_background(other_location, location_window);
+        log.finish_background(other_error, error_window);
+        let entries = entries();
+        assert_eq!(entries.len(), 5);
+        assert_eq!(
+            entries[3]["background"],
+            serde_json::json!({
+                "scope": 1, "fingerprint": 12, "count": 3, "summary": true,
+                "firstTimestampMs": 10_000, "lastTimestampMs": 40_000,
+            })
+        );
+        assert_eq!(entries[3]["recentActions"][0]["operation"], "list_server");
+        assert_eq!(entries[4]["background"]["scope"], 2);
+        assert_eq!(entries[4]["background"]["count"], 2);
+    }
+
+    #[test]
+    fn rotates_complete_entries_and_keeps_three_readable_archives() {
+        let directory = tempfile::tempdir().unwrap();
+        let log = Diagnostics {
+            rotate_at: 80,
+            ..Diagnostics::new(directory.path().join("diagnostics.jsonl"))
+        };
+        fs::write(&log.path, b"{\"legacy\":true}\n").unwrap();
+        log.write(
+            "list_ftp",
+            FailureCode::NativeError,
+            Some(1),
+            &VecDeque::new(),
+            None,
+        );
+        let mut first_archive = fs::File::open(log.archive_path(1)).unwrap();
+        let length = first_archive.metadata().unwrap().len();
+        for code in 2..=6 {
+            log.write(
+                "list_ftp",
+                FailureCode::NativeError,
+                Some(code),
+                &VecDeque::new(),
+                None,
+            );
+        }
+        assert_eq!(log.archives(), [1, 2, 3]);
+        assert!(!log.archive_path(4).exists());
+        for slot in 0..=ARCHIVE_COUNT {
+            let path = if slot == 0 {
+                log.path.clone()
+            } else {
+                log.archive_path(slot)
+            };
+            let raw = fs::read_to_string(path).unwrap();
+            assert!(raw.ends_with('\n'));
+            let entry = serde_json::from_str::<serde_json::Value>(&raw).unwrap();
+            assert_eq!(entry["osCode"], 6 - slot);
+        }
+        let retained = read_entries(&mut first_archive, length, None).unwrap();
+        assert_eq!(
+            retained.entries[0].text.as_deref(),
+            Some("{\"legacy\":true}")
+        );
+        log.clear().unwrap();
+        assert_eq!(log.path.metadata().unwrap().len(), 0);
+        assert_eq!(log.archives(), [1, 2, 3]);
+    }
 
     #[test]
     fn reads_diagnostic_log_backwards_in_bounded_pages() {

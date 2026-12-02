@@ -2352,6 +2352,19 @@ try {
   await errorLogViewer.getByText("No errors have been logged yet.", { exact: true }).waitFor();
   await appendDiagnosticFixture(diagnosticsFile);
   await errorLogViewer.locator(".diagnostic-entry > summary").first().waitFor();
+  await writeFile(join(diagnostics, "diagnostics.1.jsonl"), JSON.stringify({
+    timestampMs: Date.UTC(2080, 0, 1), operation: "archived_entry", code: "native_error",
+  }) + "\n");
+  await errorLogViewer.getByRole("button", { name: "Refresh", exact: true }).click();
+  const logFiles = errorLogViewer.getByRole("combobox", { name: "Error log file", exact: true });
+  await logFiles.selectOption("1");
+  await errorLogViewer.getByText("archived_entry", { exact: true }).waitFor();
+  assert.equal(await clearLogAction.isDisabled(), true);
+  await errorLogViewer.getByRole("button", { name: "Source", exact: true }).click();
+  await errorLogViewer.locator(".cm-scroller").getByText("archived_entry", { exact: false }).waitFor();
+  await logFiles.selectOption("");
+  await errorLogViewer.getByRole("button", { name: "Entries", exact: true }).click();
+  await errorLogViewer.getByText("javascript", { exact: true }).first().waitFor();
   await errorLogViewer.getByRole("button", { name: "Close document", exact: true }).click();
   await errorLogViewer.waitFor({ state: "hidden" });
   await openMainMenu(page, "Files");
