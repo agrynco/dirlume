@@ -1,10 +1,13 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Eye, FolderTree, HardDrive, RefreshCw, Search } from "lucide-react";
 import { api, connectionSourceNames, describeError, placeAddress, placePath, smbHost, windowsClient, type DiskFolderReadme, type DiskSystemInformation, type GoogleDriveQuota, type Place, type ProcessInfo, type VolumeCapacity, type VolumeInformation } from "./api";
 import { Button } from "./Button";
 import { errorText, locale, t } from "./i18n";
+import { isMarkdownFile } from "./markdown";
 import { formatSize, localPath, type Side } from "./panes";
 import { canAnalyze, type SpacePlace } from "./spaceScan";
+
+const ReadOnlyMarkdown = lazy(() => import("./MarkdownPreview").then(({ ReadOnlyMarkdown }) => ({ default: ReadOnlyMarkdown })));
 
 export type DiskInformationTarget = Place;
 const driveLabels = { removable: "Removable drive", fixed: "Fixed drive", network: "Network share", optical: "Optical drive", memory: "Memory-backed volume" } as const;
@@ -132,10 +135,13 @@ function RemoteCapacity({ target, onScan }: {
   </div>;
 }
 
-export function DiskInformation({ side, target, active, onClose, onFocus, onScan, onViewReadme }: {
+export function DiskInformation({ side, target, active, light, markdownSize, mermaidScale, onClose, onFocus, onScan, onViewReadme }: {
   side: Side;
   target: DiskInformationTarget;
   active: boolean;
+  light: boolean;
+  markdownSize?: number;
+  mermaidScale?: number;
   onClose: () => void;
   onFocus: () => void;
   onScan: (root: SpacePlace) => void;
@@ -240,14 +246,19 @@ export function DiskInformation({ side, target, active, onClose, onFocus, onScan
         {computer ? <ComputerDetails value={computer} /> :
           <p role="status">{t(computer === null ? "Reading system information…" : "System information is unavailable.")}</p>}
       </section>}
-      {localFolder !== null && <section className="disk-section" aria-label={t("Folder README")}>
+      {localFolder !== null && <section className={`disk-section${readme && readme.kind === "preview" ? " disk-readme-section" : ""}`} aria-label={t("Folder README")}>
         <h3>{t("Folder README")}</h3>
         <span className="disk-readme-path" data-tooltip={localFolder}>{localFolder}</span>
         {readme && readme.kind === "preview" ? <>
           <header className="disk-readme-actions"><strong>{readme.name}</strong>
             <Button onClick={() => onViewReadme(readme.name)}><Eye aria-hidden="true" />{t("Open README in Viewer")}</Button>
           </header>
-          <pre className="disk-readme-preview" tabIndex={0} aria-label={t("README preview")}>{readme.text || t("This file is empty.")}</pre>
+          {readme.text && isMarkdownFile(readme.name) ?
+            <Suspense fallback={<div className="disk-readme-preview" role="status">{t("Loading preview…")}</div>}>
+              <ReadOnlyMarkdown source={readme.text} light={light} fontSize={markdownSize} mermaidScale={mermaidScale}
+                label={t("README preview")} />
+            </Suspense> :
+            <pre className="disk-readme-preview disk-readme-text" tabIndex={0} aria-label={t("README preview")}>{readme.text || t("This file is empty.")}</pre>}
           {readme.truncated && <p>{t("Only the beginning of this README is shown.")}</p>}
         </> : <p role="status">{readme === null ? t("Reading folder README…") : readme && readme.kind === "missing"
           ? t("No README.md or README.txt in this folder.") : t("Could not read the folder README.")}</p>}
