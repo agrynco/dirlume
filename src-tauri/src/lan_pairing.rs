@@ -371,7 +371,7 @@ impl Inner {
         } else {
             peers.remove(&id);
         }
-        self.database.save(&peers)?;
+        self.database.save(&peers, self.database.writable)?;
         access.update(
             self.local.as_ref().map(|card| card.certificate.as_str()),
             &peers,
@@ -392,6 +392,10 @@ impl State {
     fn new(database: Database) -> Result<Self> {
         let signer = database.identity.signer()?;
         let id = URL_SAFE_NO_PAD.encode(signer.public_key().as_ref());
+        let access = Arc::new(PairAccess {
+            writable: Arc::new(AtomicBool::new(database.writable)),
+            ..PairAccess::default()
+        });
         Ok(Self {
             signer,
             id,
@@ -404,8 +408,19 @@ impl State {
                 pending: None,
                 notice: None,
             }),
-            access: Arc::default(),
+            access,
         })
+    }
+
+    async fn set_writable(&self, writable: bool) -> Result<()> {
+        let mut inner = self.inner.lock().await;
+        let database = &mut inner.database;
+        if database.writable != writable {
+            database.save(&database.peers, writable)?;
+            database.writable = writable;
+        }
+        self.access.writable.store(writable, Ordering::Release);
+        Ok(())
     }
 
     fn verify<T: Serialize>(&self, route: &str, value: &Signed<Control<T>>) -> Result<()> {
@@ -673,6 +688,10 @@ impl Pairing {
         self.discovery_requested.load(Ordering::Acquire) || !inner.database.peers.is_empty()
     }
 
+    pub(crate) fn refresh_discovery(&self) {
+        self.discovery_changed.notify_one();
+    }
+
     async fn network(&self, ip: Option<Ipv4Addr>) -> Result<()> {
         let state = self.state().await?;
         let mut network = self.network.lock().await;
@@ -845,7 +864,7 @@ pub(crate) async fn start_lan_pairing_discovery(
         .pairing
         .discovery_requested
         .store(true, Ordering::Release);
-    sharing.pairing.discovery_changed.notify_one();
+    sharing.pairing.refresh_discovery();
     Ok(())
 }
 
@@ -1062,12 +1081,5 @@ pub(crate) async fn set_lan_pairing_writable(
     writable: bool,
     sharing: TauriState<'_, crate::desktop_share::DesktopShare>,
 ) -> Result<()> {
-    sharing
-        .pairing
-        .state()
-        .await?
-        .access
-        .writable
-        .store(writable, Ordering::Release);
-    Ok(())
+    sharing.pairing.state().await?.set_writable(writable).await
 }

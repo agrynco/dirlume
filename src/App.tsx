@@ -14,7 +14,7 @@ import { commandHistoryGroups, commandHistoryParts, historyLimit, readCommandHis
 import { Fragment, lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type PointerEvent } from "react";
 import {
   ArrowLeftRight, Bookmark, Braces, CheckSquare, ClipboardCopy, ClipboardPaste, Coffee, Copy, Eye, EyeOff, FileDiff,
-  FileClock, FilePlus, FolderPlus, FolderTree, Calculator, CircleHelp, GitBranch, GitCompareArrows, History, Moon, Pencil, Plug, Redo2, RefreshCw,
+  FileClock, FilePlus, FolderPlus, FolderTree, Calculator, CircleHelp, GitBranch, GitCompareArrows, History, LockKeyhole, Moon, Pencil, Plug, Redo2, RefreshCw,
   ScanEye, Search, Settings2, ShieldAlert, Sun, Terminal as TerminalIcon, TextCursorInput, Trash2, Undo2, type LucideIcon,
 } from "lucide-react";
 import { Channel, isTauri } from "@tauri-apps/api/core";
@@ -67,6 +67,7 @@ import { FileOpenFeedback, FileOpensTerminal, useFileOpens } from "./FileOpens";
 import { topicForControl, useHelpShortcut } from "./contextHelp";
 import { AboutDialog, DonationButton, donationUrl, InstalledVersion, MainMenu, type MainMenuHandle, type MenuGroup } from "./MainMenu";
 import { McpDialog, McpRequests } from "./McpDialog";
+import type { McpCollectionReference } from "./mcp";
 import { Pane } from "./Pane";
 import { PaneSources, type PaneSource } from "./PaneSources";
 import { RecentLocationsPane } from "./RecentLocationsPane";
@@ -116,7 +117,9 @@ import { acceptWindowsPreferences, commandNames, commands, commandScope, driveSo
 import { countText, errorText, setLanguage, t } from "./i18n";
 import type { TerminalCompletionContext } from "./api";
 import { Message } from "./Message";
-import { readWorkspace, restorePane, saveWorkspace, type DocumentWindow, type SavedFtpLocation } from "./workspace";
+import { readWorkspace, restorePane, restoreWorkspaceListing, saveWorkspace, type DocumentWindow, type SavedFtpLocation, type SavedRemoteLocation, type WorkspaceViews } from "./workspace";
+import type { EditorJump } from "./editorAnalysis";
+import type { EditorTarget } from "./editorProject";
 import { resizeViewFont } from "./viewFonts";
 import { useFontZoom } from "./useFontZoom";
 import { remoteShellScriptCommand, shellArgument, shellScriptCommand } from "./shell";
@@ -160,6 +163,7 @@ type DocumentTab = DocumentWindow & {
   returnTo?: DocumentOrigin;
   position?: MarkdownPosition;
   bookmarkJump?: BookmarkJump;
+  codeJump?: EditorJump;
   back?: MarkdownLocation[];
   forward?: MarkdownLocation[];
   imageIndex?: number;
@@ -324,6 +328,31 @@ function swapSides<T>(panes: Record<Side, T>): Record<Side, T> {
   return { left: panes.right, right: panes.left };
 }
 
+async function connectWorkspaceRemote(location: SavedRemoteLocation, signal: AbortSignal):
+  Promise<{ place: Extract<RemotePlace, { kind: "ssh" | "server" }>; listing: Listing }> {
+  const { segments, address } = location;
+  if (location.kind === "lan") {
+    const { peer } = location;
+    const { listing, ...connection } = await api.connectLanGroupPeer(peer, segments).catch(async () => {
+      if (signal.aborted) throw signal.reason;
+      await api.listLanGroupDrives(peer, true);
+      if (signal.aborted) throw signal.reason;
+      return api.connectLanGroupPeer(peer, segments);
+    });
+    return { place: { ...connection, kind: "server", address, segments, pairedComputer: true, groupPeer: peer }, listing };
+  }
+  if (location.kind === "ssh") {
+    const result = await api.connectSsh(location.profileId, undefined, segments, undefined, signal);
+    if (result.kind === "verifyHost") throw new Error(t("Open this connection again to verify its host key."));
+    const { id, address, origin, segments: path, listing, directories, environment } = result;
+    return { place: { kind: "ssh", id, address, origin, segments: path, directories, environment, profileId: location.profileId }, listing };
+  }
+  const profile = readRemoteProfiles().find((entry) => entry.kind === "server" && entry.id === location.profileId);
+  if (profile?.kind !== "server") throw new Error(t("The saved connection is unavailable."));
+  const { listing, ...connection } = await api.connectSavedServer(profile.credential, segments);
+  return { place: { ...connection, kind: "server", segments, profileId: profile.id }, listing };
+}
+
 export default function App({ initialPreferences, portableUpdateError, windowsSettingsError, administrator,
   administratorWorkspace, administratorWorkspaceUnavailable }: {
   initialPreferences: Preferences;
@@ -348,8 +377,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const [userFolders, setUserFolders] = useState<QuickLocation[]>([]);
   const [sourceMenu, setSourceMenu] = useState<{ side: Side; returnFocus: HTMLElement | null; remote?: boolean } | null>(null);
   const [focusedSide, setActive] = useState<Side>(administratorWorkspace?.side ?? (startup?.active === "right" ? "right" : "left"));
-  const [quickViewSource, setQuickViewSource] = useState<Side | null>(null);
-  const [quickViewSourceText, setQuickViewSourceText] = useState(false);
+  const [quickViewSource, setQuickViewSource] = useState<Side | null>(startup?.views?.quickView?.source ?? null);
+  const [quickViewSourceText, setQuickViewSourceText] = useState(startup?.views?.quickView?.text ?? false);
   const [analysisPanes, setAnalysisPanes] = useState<Record<Side, AnalysisPane | null>>(() => {
     const panes: Record<Side, AnalysisPane | null> = { left: null, right: null };
     if (administratorWorkspace?.otherAnalyzer) {
@@ -357,25 +386,37 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       panes[opposite(administratorWorkspace.side)] = { id: 1, root: place, location: { place },
         navigation: { segments: [], focus: false }, initialView: initialPreferences.spaceAnalyzerView ?? "tree" };
     }
+    for (const [index, side] of (["left", "right"] as const).entries()) {
+      const saved = startup?.views?.analysis[side];
+      if (!saved) continue;
+      const root = localPath(saved.root);
+      const place = localPath(saved.location);
+      const segments = spaceRelativePath(root, place);
+      if (segments) panes[side] = { id: index + 1, root, location: { place, reveal: saved.reveal },
+        navigation: { segments, focus: false }, initialView: saved.view };
+    }
     return panes;
   });
-  const [diskPanes, setDiskPanes] = useState<Record<Side, DiskInformationTarget | null>>({ left: null, right: null });
+  const [diskPanes, setDiskPanes] = useState<Record<Side, DiskInformationTarget | null>>(() => {
+    const disks = startup?.views?.disks;
+    return { left: disks?.left ? localPath(disks.left) : null, right: disks?.right ? localPath(disks.right) : null };
+  });
   const analysisHandles = useRef<Record<Side, SpaceAnalyzerHandle | null>>({ left: null, right: null });
-  const nextAnalysis = useRef(administratorWorkspace?.otherAnalyzer ? 1 : 0);
+  const nextAnalysis = useRef(Math.max(analysisPanes.left?.id ?? 0, analysisPanes.right?.id ?? 0));
   const treeNavigation = useRef<Record<Side, number>>({ left: 0, right: 0 });
   const [fileRevision, setFileRevision] = useState(0);
   const [sshUploadRefresh, setSshUploadRefresh] = useState<number | null>(null);
   const [folderSizesEnabled, setFolderSizesEnabled] = useState({ left: false, right: false });
   const folderScanSudo = useSudoFolderScan();
   const treeBrowseSudo = useSudoFolderScan("browse");
-  const [gitView, setGitView] = useState<{ side: Side; source: Side; path: string; file?: GitFileLaunch; terminal?: { path: string; request: number } } | null>(null);
-  const [gitChanges, setGitChanges] = useState<{ source: Side; path: string } | null>(null);
+  const [gitView, setGitView] = useState<{ side: Side; source: Side; path: string; file?: GitFileLaunch; terminal?: { path: string; request: number } } | null>(startup?.views?.gitView ?? null);
+  const [gitChanges, setGitChanges] = useState<{ source: Side; path: string } | null>(startup?.views?.gitChanges ?? null);
   const gitChangesSide = gitChanges ? opposite(gitChanges.source) : null;
   const [gitRefresh, setGitRefresh] = useState(0);
   const [swappedPanes, setSwappedPanes] = useState(false);
-  const [environmentPanels, setEnvironmentPanels] = useState<Record<Side, EnvironmentMode | null>>({ left: null, right: null });
+  const [environmentPanels, setEnvironmentPanels] = useState<Record<Side, EnvironmentMode | null>>(startup?.views?.environment ?? { left: null, right: null });
   const [environmentRevision, setEnvironmentRevision] = useState(0);
-  const [recentPanes, setRecentPanes] = useState({ left: false, right: false });
+  const [recentPanes, setRecentPanes] = useState(startup?.views?.recent ?? { left: false, right: false });
   const [recentLocations, setRecentLocations] = useState(readRecentLocations);
   const recentSelection = useRef<Partial<Record<Side, RecentLocation>>>({});
   const [collectionState, setCollectionState] = useState(() => {
@@ -435,6 +476,10 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const manualUpdateCheck = useRef(false);
   const installingUpdate = useRef(false);
   const [documents, setDocuments] = useState<DocumentTab[]>(startup?.documents ?? []);
+  const [codeHistory, setCodeHistory] = useState<{ file: NamedFile; offset: number }[]>([]);
+  const [editorSymbolsOpen, setEditorSymbolsOpen] = useState(false);
+  const [editorProblemsOpen, setEditorProblemsOpen] = useState(false);
+  const codeJumpRequest = useRef(0);
   const [extensionConnections, setExtensionConnections] = useState<{ side: Side; choice: ExtensionChoice } | null>(null);
   const [fileBookmarks, setFileBookmarks] = useState(readFileBookmarks);
   const [fileBookmarksOpen, setFileBookmarksOpen] = useState(false);
@@ -454,17 +499,17 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const fileOpens = useFileOpens();
   const [terminalCompletion, setTerminalCompletion] = useState<Record<number, TerminalCompletionContext & { id: number }>>({});
   const [terminalInputFocused, setTerminalInputFocused] = useState(false);
-  const [terminalShare, setTerminalShare] = useState(0);
   const [terminalHeight, setTerminalHeight] = useState(() => {
     const height = startup?.terminalHeight;
     if (typeof height === "number" && Number.isFinite(height) && height > 0 && height < 100) return height;
     return previousTerminalHeights[startup?.terminalHeightStep ?? 1] ?? 28;
   });
+  const [terminalShare, setTerminalShare] = useState(startup?.views?.terminalVisible ? terminalHeight : 0);
   const terminalRowHeight = useRef(0);
   const terminalFocus = useRef<number | null>(null);
   const scriptOpenRequest = useRef(0);
   const terminalDrag = useRef<{ y: number; height: number; available: number; minimum: number; maximum: number } | null>(null);
-  const [panelsHidden, setPanelsHidden] = useState(false);
+  const [panelsHidden, setPanelsHidden] = useState(startup?.views?.panelsHidden ?? false);
   const terminalVisible = panelsHidden || terminalShare > 0;
   const initialSplit = administratorWorkspace?.split ?? startup?.split;
   const [split, setSplit] = useState(initialSplit !== undefined && Number.isFinite(initialSplit) ? clampSplit(initialSplit) : 50);
@@ -502,6 +547,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   latest.current = panes;
   const connected = useRef<Record<Side, NetworkPlace | null>>({ left: null, right: null });
   const failedFtp = useRef<Partial<Record<Side, SavedFtpLocation>>>({});
+  const failedRemote = useRef<Partial<Record<Side, SavedRemoteLocation>>>({});
   const activeModal = useRef(modal);
   activeModal.current = modal;
   const [comparisons, setComparisons] = useState<{ left: NamedFile; right: NamedFile }[]>([]);
@@ -523,6 +569,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   };
   const catalog = pane.place?.kind === "connections" ? pane.place : null;
   const panesAvailable = !panelsHidden && activeDocument === null;
+  const environmentCommandAvailable = panesAvailable && !gitView && (gitChangesActive || (!gitChanges && !showingAnalysis));
   const canSwapPanes = panesAvailable && !gitChanges && (gitView !== null || !panes.left.loading && !panes.right.loading && !busy);
   const showingSortMenu = modal?.kind === "sortMenu" ? modal.side : undefined;
   const leftSort = useFileSortMetadata(panes.left, preferences.sortSettings, showingSortMenu === "left");
@@ -631,7 +678,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const shortcuts = shortcutBindings(preferences);
   const documentTabs = useDocumentTabs(documents, activeDocument, setActiveDocument, shortcuts, () => {
     setStatus({ text: "Could not open the document window.", error: true });
-  });
+  }, startup?.documentLayout);
   const detachedDocuments = useMemo(() => Object.values(documentTabs.detached).map(({ content }) => content.ownerDocument), [documentTabs.detached]);
   const editingDocument = documents.find(({ id }) => id === activeDocument)?.editing;
   const usedExtensionSessions = JSON.stringify([...new Set([
@@ -892,7 +939,10 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         retry.retryAt = 0;
         retry.error = undefined;
       }
-      if (action === "push" || typeof action === "number") delete failedFtp.current[side];
+      if (action === "push" || typeof action === "number") {
+        delete failedFtp.current[side];
+        delete failedRemote.current[side];
+      }
       const revealed = reveal !== undefined ? openedListing.entries.find((entry) => entry.name === reveal) : undefined;
       const found = reveal === ".." ? hasParentRow(openedPlace) : !!revealed;
       if (reveal !== undefined && reveal !== ".." && !found) setStatus({ text: t("Item no longer found: {0}", reveal), error: true });
@@ -1032,7 +1082,16 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           const requestedFolder = elevationFolder ? localPath(elevationFolder) : side === "left" && requested ? filesystemPlace(requested) : null;
           const saved = startup?.panels[side];
           const savedFtp = !requestedFolder ? saved?.ftp : undefined;
+          const savedRemote = !requestedFolder ? saved?.remote : undefined;
           let failure: string | undefined;
+          if (!requestedFolder && saved?.collection) {
+            const { place, listing } = collectionListing(collectionsRef.current.items, saved.collection.map(({ id }) => id));
+            if (place.folders.length === saved.collection.length) {
+              updatePane(side, (pane) => restoreWorkspaceListing(pane, place, listing, saved));
+              return;
+            }
+            failure = t("The collection folder is unavailable.");
+          }
           if (!requestedFolder && saved?.extension) {
             const { ticket, signal } = beginListing(side);
             try {
@@ -1048,11 +1107,14 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
               if (request.current[side] === ticket) delete pendingListings.current[side];
             }
           }
-          if (savedFtp) {
+          const restoreConnection = savedRemote ? (signal: AbortSignal) => connectWorkspaceRemote(savedRemote, signal) :
+            savedFtp ? (signal: AbortSignal) => connectFtpLocation(savedFtp.profileId, savedFtp.segments, undefined, signal) : undefined;
+          if (restoreConnection && saved) {
             const { ticket, signal } = beginListing(side);
-            updatePane(side, (pane) => ({ ...pane, loading: true, loadingPath: "/" + savedFtp.segments.join("/") }));
+            const segments = savedRemote?.segments ?? savedFtp?.segments ?? [];
+            updatePane(side, (pane) => ({ ...pane, loading: true, loadingPath: "/" + segments.join("/") }));
             try {
-              const connection = connectFtpLocation(savedFtp.profileId, savedFtp.segments, undefined, signal).then((result) => {
+              const connection = restoreConnection(signal).then((result) => {
                 if (signal.aborted || cancelled) {
                   disconnect(result.place);
                   return;
@@ -1067,13 +1129,15 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
                 return;
               }
               connected.current[side] = place;
-              registerDirectorySession(place);
-              cacheDirectory(place, place, listing);
-              updatePane(side, (pane) => applyListing(pane, place, listing, "push"));
+              if (isFileServer(place)) {
+                registerDirectorySession(place);
+                cacheDirectory(place, place, listing);
+              }
+              updatePane(side, (pane) => restoreWorkspaceListing(pane, place, listing, saved));
               return;
             } catch (error) {
               if (cancelled || request.current[side] !== ticket) return;
-              failure = t("Could not restore the FTP folder.") + " " + errorText(describeError(error));
+              failure = t(savedRemote ? "Could not restore the remote folder." : "Could not restore the FTP folder.") + " " + errorText(describeError(error));
             } finally {
               if (request.current[side] === ticket) delete pendingListings.current[side];
             }
@@ -1082,11 +1146,13 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           let ticket = request.current[side] + 1;
           if (!local || !await load(side, local, requestedFolder ? "startup" : "refresh", elevationTarget?.selected ?? undefined)) {
             if (cancelled || (local && request.current[side] !== ticket)) return;
+            if (local && !requestedFolder) failure ??= t("Could not restore {0}.", placePath(local));
             ticket = request.current[side] + 1;
             await load(side, localPath(fallback), "startup");
           }
           if (failure && !cancelled && request.current[side] === ticket) {
             if (savedFtp) failedFtp.current[side] = savedFtp;
+            if (savedRemote) failedRemote.current[side] = savedRemote;
             updatePane(side, (pane) => ({ ...pane, error: failure }));
           }
         }));
@@ -1114,9 +1180,32 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (administratorTitle && isTauri()) void getCurrentWindow().setTitle(administratorTitle).catch(() => {});
   }, [administratorTitle]);
 
+  function persistCurrentWorkspace() {
+    if (!ready) return;
+    const analysis: WorkspaceViews["analysis"] = {};
+    const disks: WorkspaceViews["disks"] = {};
+    for (const side of ["left", "right"] as const) {
+      const analyzer = analysisPanes[side];
+      if (analyzer?.root.kind === "local" && analyzer.location.place.kind === "local") {
+        analysis[side] = { root: analyzer.root.path, location: analyzer.location.place.path,
+          reveal: analyzer.location.reveal, view: analyzer.initialView };
+      }
+      const disk = currentDiskTarget(side);
+      if (disk?.kind === "local") disks[side] = disk.path;
+    }
+    const views: WorkspaceViews = { terminalVisible, panelsHidden,
+      quickView: quickViewSource ? { source: quickViewSource, text: quickViewSourceText } : null,
+      gitView: gitView ? { source: gitView.source, side: gitView.side, path: gitView.path, file: gitView.file } : null,
+      gitChanges, analysis, disks, recent: recentPanes, environment: environmentPanels };
+    saveWorkspace({ panes, active, split, terminalHeight, documents, activeDocument, failedFtp: failedFtp.current,
+      failedRemote: failedRemote.current, views, documentLayout: documentTabs.layout });
+  }
+
+  const saveCurrentWorkspace = useEffectEvent(persistCurrentWorkspace);
   useEffect(() => {
-    if (ready) saveWorkspace(panes, active, split, terminalHeight, documents, activeDocument, failedFtp.current);
-  }, [ready, panes, active, split, terminalHeight, documents, activeDocument]);
+    saveCurrentWorkspace();
+  }, [ready, panes, active, split, terminalHeight, documents, activeDocument, terminalVisible, panelsHidden, quickViewSource,
+    quickViewSourceText, gitView, gitChanges, analysisPanes, diskPanes, recentPanes, environmentPanels, documentTabs.layout]);
 
   useEffect(() => {
     try { saveFileBookmarks(fileBookmarks); }
@@ -1320,6 +1409,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       if (!exitConfirmed.current && dirtyDocuments.current.size) {
         event.preventDefault();
         requestWindowExit();
+      } else {
+        saveCurrentWorkspace();
       }
     });
     return () => {
@@ -1496,6 +1587,22 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     }
   }
 
+  function retryWorkspaceLocation(side: Side) {
+    const remote = failedRemote.current[side];
+    const ftp = failedFtp.current[side];
+    if (remote?.kind === "lan") {
+      void openLanGroupDrive(side, remote.peer, remote.address, remote.segments);
+    } else if (remote?.kind === "server") {
+      const profile = readRemoteProfiles().find((entry) => entry.kind === "server" && entry.id === remote.profileId);
+      if (profile) void openSavedConnection(side, profile, { segments: remote.segments });
+      else updatePane(side, (pane) => ({ ...pane, error: t("The saved connection is unavailable.") }));
+    } else if (remote?.kind === "ssh") {
+      void openSavedConnection(side, { kind: "ssh", id: remote.profileId, label: remote.address }, { segments: remote.segments });
+    } else if (ftp) {
+      void openSavedConnection(side, { kind: "ftp", id: ftp.profileId, label: t("FTP connection") }, { segments: ftp.segments });
+    }
+  }
+
   function paneSources(side: Side, overlay = false) {
     return <PaneSources side={side} overlay={overlay} open={sourceMenu?.side === side && (overlay || !paneCovered(side))}
       locations={locations} userFolders={preferences.showUserFolders ? userFolders : undefined}
@@ -1522,6 +1629,14 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       }
       return { left: refresh(current.left), right: refresh(current.right) };
     });
+  }
+
+  function createMcpCollection(name: string, references: McpCollectionReference[]) {
+    const { items } = collectionsRef.current;
+    const collection = addCollectionReferences(createCollectionFolder(items, name), references.map((reference) =>
+      collectionReference(localPath(reference.directoryPath), reference)));
+    saveCollections([...items, collection]);
+    return { id: collection.id, name: collection.name, location: ["Collections", collection.name], referenceCount: collection.children.length };
   }
 
   function confirmCollectionTransfer(target: Extract<Modal, { kind: "collect" | "collectionTransfer" }>, path: string[], name?: string) {
@@ -1760,12 +1875,13 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 
-  function openDocument(file: NamedFile, editing: boolean, { position, fromPane, origin, diagnosticLog, bookmarkJump }: {
+  function openDocument(file: NamedFile, editing: boolean, { position, fromPane, origin, diagnosticLog, bookmarkJump, codeJump }: {
     position?: MarkdownPosition;
     fromPane?: Side;
     origin?: DocumentOrigin;
     diagnosticLog?: true;
     bookmarkJump?: BookmarkJump;
+    codeJump?: EditorJump;
   } = {}) {
     const image = !!imageType(file.name);
     const existing = documents.find((item) => item.diagnosticLog === diagnosticLog &&
@@ -1777,16 +1893,37 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       origin?.kind === "document" && origin.id === id ? existing?.returnTo : origin;
     const canEdit = editing && (!image || canEditImage(file));
     if (!existing) {
-      setDocuments((current) => [...current, { id, file, editing: canEdit, position, imageOrigin, imageIndex, diagnosticLog, bookmarkJump, returnTo }]);
+      setDocuments((current) => [...current, { id, file, editing: canEdit, position, imageOrigin, imageIndex, diagnosticLog, bookmarkJump, codeJump, returnTo }]);
       documentTabs.register(id);
     } else {
       setDocuments((current) => current.map((tab) => tab.id === id
         ? { ...tab, position: bookmarkJump ? undefined : position ?? tab.position,
-          bookmarkJump: position || bookmarkJump || image ? bookmarkJump : tab.bookmarkJump, returnTo,
+          bookmarkJump: position || bookmarkJump || image ? bookmarkJump : tab.bookmarkJump, codeJump, returnTo,
           imageOrigin: imageOrigin ?? tab.imageOrigin, imageIndex: imageIndex ?? tab.imageIndex,
           editing: canEdit, imageEditorOpened: image && (tab.imageEditorOpened || tab.editing) }
         : tab));
       selectDocument(id);
+    }
+  }
+
+  function followCodeTarget(id: number, file: NamedFile, target: EditorTarget, offset: number) {
+    if (sameDocumentFile(file, target.file) && target.offset === offset) return;
+    const jump = { request: ++codeJumpRequest.current, offset: target.offset };
+    setCodeHistory((history) => [...history.slice(-99), { file, offset }]);
+    openDocument(target.file, true, { origin: { kind: "document", id }, codeJump: jump });
+  }
+
+  function navigateCodeBack() {
+    const previous = codeHistory.at(-1);
+    if (!previous) return;
+    const jump = { request: ++codeJumpRequest.current, offset: previous.offset };
+    setCodeHistory((history) => history.slice(0, -1));
+    const tab = documents.find((item) => item.editing && sameDocumentFile(item.file, previous.file));
+    if (tab) {
+      setDocuments((items) => items.map((item) => item.id === tab.id ? { ...item, codeJump: jump } : item));
+      selectDocument(tab.id);
+    } else {
+      openDocument(previous.file, true, { codeJump: jump });
     }
   }
 
@@ -1924,6 +2061,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     cancelScan(side);
     invalidateListing(side);
     delete failedFtp.current[side];
+    delete failedRemote.current[side];
     const previous = connected.current[side];
     if (previous && !sameConnection(previous, place) && !sameConnection(connected.current[opposite(side)], previous)) {
       if (previous.kind === "ssh") dropTerminal("ssh:" + previous.id);
@@ -1959,6 +2097,13 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   function diskTarget(side: Side) {
     const place = analysisPanes[side]?.location.place ?? treeFolder(side) ?? panes[side].place;
     return place?.kind === "local" || place?.kind === "googleDrive" ? place : null;
+  }
+
+  function currentDiskTarget(side: Side) {
+    const open = diskPanes[side];
+    if (open?.kind !== "local") return open;
+    const source = diskTarget(opposite(side));
+    return source?.kind === "local" ? source : open;
   }
 
   function toggleDiskInformation(side: Side) {
@@ -2024,14 +2169,22 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     requestAnimationFrame(() => focus(source));
   }
 
-  function gitChangesPath(side: Side) {
-    const place = treeFolder(side) ?? panes[side].place;
-    return panesAvailable && !paneCovered(side) && !processPanels[side] && !panes[side].loading && !panes[side].search &&
-      place?.kind === "local" && !smbHost(place) && !place.smb ? place.path : null;
+  function gitChangesPath(side: Side, row?: Entry | null) {
+    const state = panes[side];
+    if (!panesAvailable || paneCovered(side) || processPanels[side] || state.loading || state.search) return null;
+    if (state.place?.kind === "collection") {
+      const item = (row === undefined ? entries[side][paneCursorIndex(state, entries[side])] : row)?.collection;
+      if (item?.kind !== "reference" || !item.directory || item.origin.kind !== "local") return null;
+      const parent = localPath(item.origin.path);
+      if (smbHost(parent) || /^smb:\/\//i.test(parent.path)) return null;
+      return placePath(childPlace(parent, item.originalName ?? item.name));
+    }
+    const place = treeFolder(side) ?? state.place;
+    return place?.kind === "local" && !smbHost(place) && !place.smb ? place.path : null;
   }
 
-  function openGitChanges(side: Side) {
-    const path = gitChangesPath(side);
+  function openGitChanges(side: Side, row?: Entry | null) {
+    const path = gitChangesPath(side, row);
     if (!path) return;
     setFileMenu(null);
     setGitChanges({ source: side, path });
@@ -3444,8 +3597,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
 
   const followTerminal = useEffectEvent(() => { openTerminal(false); });
   useEffect(() => {
-    if (terminalVisible && !fileOpensVisible && terminalKey && !terminal && activeDocument === null) followTerminal();
-  }, [terminalVisible, fileOpensVisible, terminalKey, terminal, activeDocument]);
+    if (ready && terminalVisible && !fileOpensVisible && terminalKey && !terminal && activeDocument === null) followTerminal();
+  }, [ready, terminalVisible, fileOpensVisible, terminalKey, terminal, activeDocument]);
   useEffect(() => {
     const syncFocus = () => setTerminalInputFocused(document.hasFocus() && hasTerminalShortcutFocus(document.activeElement));
     window.addEventListener("focus", syncFocus);
@@ -3804,6 +3957,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     setRowRename((rename) => rename && { ...rename, side: opposite(rename.side) });
     connected.current = swapSides(connected.current);
     failedFtp.current = { left: failedFtp.current.right, right: failedFtp.current.left };
+    failedRemote.current = { left: failedRemote.current.right, right: failedRemote.current.left };
     selectionAnchor.current = swapSides(selectionAnchor.current);
     operationMarks.current = swapSides(operationMarks.current);
     scans.current = swapSides(scans.current);
@@ -3847,7 +4001,14 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       return;
     }
     if (command === "environmentVariables") {
-      if (panesAvailable && !gitView && !gitChanges && !showingAnalysis) showEnvironment(active, environmentPanels[active] ? null : "root");
+      if (!environmentCommandAvailable) return;
+      if (gitChangesActive) {
+        revealWorkspaceSide(active);
+        showEnvironment(active, "root");
+        requestAnimationFrame(() => document.getElementById(active + "-environment")?.focus({ preventScroll: true }));
+      } else {
+        showEnvironment(active, environmentPanels[active] ? null : "root");
+      }
       return;
     }
     const bookmark = folderGroupCommand(command);
@@ -4243,7 +4404,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       return;
     }
     if (inGitChanges) {
-      if (command && ["switchPane", "leftLocations", "rightLocations", "menu", "help", "close", "shrinkLeft", "growLeft"].includes(command)) {
+      if (command && ["switchPane", "leftLocations", "rightLocations", "menu", "help", "close", "shrinkLeft", "growLeft",
+        "environmentVariables"].includes(command)) {
         event.preventDefault();
         if (!event.repeat) perform(command);
       }
@@ -4485,7 +4647,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       { ...commandWithIcon(ScanEye, "quickView", !canToggleQuickView), checked: quickViewSource !== null },
       { ...commandWithIcon(GitBranch, "gitView", !canToggleGitView), checked: showingGit },
       { ...commandWithIcon(FileDiff, "gitChanges", !gitChanges && !gitChangesPath(active)), checked: !!gitChanges },
-      { ...commandWithIcon(Braces, "environmentVariables", !panesAvailable || !!gitView || !!gitChanges || showingAnalysis), checked: environmentActive },
+      { ...commandWithIcon(Braces, "environmentVariables", !environmentCommandAvailable), checked: environmentActive },
       commandWithIcon(FolderTree, "analyzeSpace", !analysis && (!filesAvailable || showingEnvironment || !canAnalyze(pane.place))),
       commandWithIcon(Bookmark, "fileBookmarks"),
       commandWithIcon(Search, "search", !filesAvailable || !pane.place || pane.place.kind === "smbRoot"),
@@ -4643,6 +4805,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             }}
             onCopyPath={copyPath}
             onHistory={(offset) => history(side, offset)} onParent={parentAction(side)} onRefresh={() => refresh(side, true)}
+            onRetryWorkspaceLocation={failedRemote.current[side] || failedFtp.current[side] ? () => retryWorkspaceLocation(side) : undefined}
             onDismissError={() => {
               updatePane(side, (pane) => ({ ...pane, error: "", elevationPath: undefined, deniedSshListing: undefined }));
               requestAnimationFrame(() => focus(side));
@@ -4704,10 +4867,13 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             onRefresh={() => setGitRefresh((revision) => revision + 1)} onClose={closeGitView} />
         </Suspense>}
         {(["left", "right"] as const).map((side) => {
-          const target = diskPanes[side];
+          const target = currentDiskTarget(side);
           return target && <DiskInformation key={side + (target.kind === "local" ? target.path : target.id)}
             side={side} target={target} active={active === side} onFocus={() => setActive(side)}
-            onClose={() => closeDiskInformation(side)} onScan={(root) => openSpaceAnalyzer(side, root, true, root.kind === "googleDrive" ? "treemap" : "sunburst")} />;
+            onClose={() => closeDiskInformation(side)} onScan={(root) => openSpaceAnalyzer(side, root, true, root.kind === "googleDrive" ? "treemap" : "sunburst")}
+            onViewReadme={(name) => {
+              if (target.kind === "local") openDocument({ place: localPath(target.path), name }, false, { fromPane: opposite(side) });
+            }} />;
         })}
         {(["left", "right"] as const).map((side) => {
           const analyzer = analysisPanes[side];
@@ -4717,7 +4883,11 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             <SpaceAnalyzer ref={(view) => { analysisHandles.current[side] = view; }} side={side} place={analyzer.root}
               currentFolder={analyzer.location.place} navigation={analyzer.navigation} active={active === side} layout={preferences.layout}
               fontSize={preferences.viewFontSizes[side]}
-              initialView={analyzer.initialView} onViewChoice={(view) => setPreferences((current) => ({ ...current, spaceAnalyzerView: view }))}
+              initialView={analyzer.initialView} onViewChoice={(view) => {
+                setPreferences((current) => ({ ...current, spaceAnalyzerView: view }));
+                setAnalysisPanes((current) => current[side]?.id === analyzer.id ?
+                  { ...current, [side]: { ...current[side], initialView: view } } : current);
+              }}
               shortcuts={shortcuts} fileRevision={fileRevision} operationsAvailable={!busy && !modal}
               rightClickSelection={preferences.rightClickSelection}
               onItemAction={(items, command) => spaceItemAction(side, items, command)}
@@ -4774,7 +4944,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           }} />}
         <SplitDivider label={t("Pane divider")} className="pane-divider" value={split} onResize={setSplit} />
       </main>
-      {documentTabs.render(documents.map(({ id, file, editing, position, bookmarkJump, back, forward, imageOrigin, imageIndex, imageEditorOpened, imageRevision = 0, diagnosticLog, returnTo }) => {
+      {documentTabs.render(documents.map(({ id, file, editing, position, bookmarkJump, codeJump, back, forward, imageOrigin, imageIndex, imageEditorOpened, imageRevision = 0, diagnosticLog, returnTo }) => {
           const documentKey = JSON.stringify([id, placePath(file.place), file.name]);
           const documentActive = documentTabs.isVisible(id);
           const mount = (contents: React.ReactNode) => <DocumentTabSurface key={documentKey}
@@ -4827,6 +4997,11 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           <TextWindow
             file={file} editing={editing} active={documentActive} theme={theme}
             diagnosticLog={diagnosticLog}
+            editorNavigation={editing ? { jump: codeJump, canBack: codeHistory.length > 0, back: navigateCodeBack,
+              symbolsOpen: editorSymbolsOpen, setSymbolsOpen: setEditorSymbolsOpen,
+              problemsOpen: editorProblemsOpen, setProblemsOpen: setEditorProblemsOpen,
+              shellCheck: preferences.shellCheckEnabled, roslynChecks: preferences.roslynChecksEnabled,
+              follow: (target, origin) => followCodeTarget(id, file, target, origin) } : undefined}
             fileBookmarks={fileBookmarks} bookmarkJump={bookmarkJump} onBookmark={addFileBookmark}
             onFileBookmarks={showFileBookmarks}
             viewerContentWidth={preferences.viewerContentWidth} viewerMarkdownContentWidth={preferences.viewerMarkdownContentWidth}
@@ -5100,7 +5275,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       {fileMenu && !modal && (() => {
         const { side, x, y, entry, git, paneGit } = fileMenu;
         const state = panes[side];
-        const canReviewGit = !!gitChangesPath(side);
+        const canReviewGit = !!gitChangesPath(side, entry ?? null);
         const item = entry ? paneItem(state, entry) : null;
         const useMarks = !!entry && state.marked.includes(entry.name);
         const itemCount = useMarks ? state.marked.length : 1;
@@ -5252,7 +5427,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             {single && windowsClient && item.place.kind === "local" && <Button role="menuitem" onClick={() => {
               setFileMenu(null);
               showLockingProcesses(side, item);
-            }}>{t("Find locking processes")}</Button>}
+            }}><span className="file-menu-icon locking-process-icon" aria-hidden="true"><Search /><LockKeyhole /></span>
+              {t("Find locking processes")}</Button>}
           </>}
           {!entry && !busy && !state.loading && !state.search && canCreateIn(state.place) && state.place.kind !== "local" && <>
             <ContextMenuAction bindings={shortcuts.mkdir} onClick={() => { setFileMenu(null); perform("mkdir"); }}>{t("New folder")}</ContextMenuAction>
@@ -5269,9 +5445,9 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           {(canReviewGit || single && (git || paneGit)) && <>
             <div role="separator" className="main-menu-separator" />
             <FileContextSubmenu label="Git" icon={<GitBranch aria-hidden="true" />}>
-              {canReviewGit && <Button role="menuitem" shortcut={keyLabel("gitChanges")} onClick={() => openGitChanges(side)}>
+              {canReviewGit && <ContextMenuAction bindings={shortcuts.gitChanges} onClick={() => openGitChanges(side, entry ?? null)}>
                 <FileDiff aria-hidden="true" />{t("Git Changes")}
-              </Button>}
+              </ContextMenuAction>}
               {(paneGit || git?.hasHistory) && <Button role="menuitem" onClick={() => paneGit ? inspectGitPane("history") : openGitFile("history")}><FileClock aria-hidden="true" />{t("Show history")}</Button>}
               {git?.hasBlame && <Button role="menuitem" onClick={() => openGitFile("blame")}><Search aria-hidden="true" />{t("Show blame")}</Button>}
               {paneGit && <Button role="menuitem" onClick={() => inspectGitPane("compare")}><GitCompareArrows aria-hidden="true" />{t("Compare with HEAD")}</Button>}
@@ -5283,7 +5459,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             if (item.place.kind !== "local") return;
             setFileMenu(null);
             void api.windowsItemMenu(item.place.path, item.entry.name).catch((error) => setStatus({ text: describeError(error), error: true }));
-          }}>{t("Windows context menu…")}</Button>}
+          }}><span className="file-menu-icon windows-context-icon" aria-hidden="true" />{t("Windows context menu…")}</Button>}
           <ContextMenuAction bindings={shortcuts.refresh} onClick={() => { setFileMenu(null); refresh(side, true); focus(side); }}><RefreshCw aria-hidden="true" />{t("Refresh")}</ContextMenuAction>
         </FileContextMenu>;
       })()}
@@ -5692,6 +5868,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         },
         setPreferences: async (next) => { await applyPreferences(next); },
         setShortcuts: (next) => { persistFolderShortcuts(next); setFolderShortcuts(next); },
+        createCollection: createMcpCollection,
       }} />
     </div>
     </ElevationContext>

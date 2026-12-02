@@ -21,7 +21,9 @@ try {
     const cloned = windows ? "C:\\cloned repo ł" : "/cloned repo ł";
     const file = { name: "note.txt", directory: false, link: false, hidden: false, size: 1, modified: null };
     const fileContextFixture = sessionStorage.getItem("git-file-context-fixture") === "yes";
-    if (sessionStorage.getItem("git-collection-fixture") === "yes") localStorage.removeItem("dirlume.workspace.v1");
+    const resetWorkspace = sessionStorage.getItem("fresh-git-workspace") === "yes";
+    sessionStorage.removeItem("fresh-git-workspace");
+    if (resetWorkspace || sessionStorage.getItem("git-collection-fixture") === "yes") localStorage.removeItem("dirlume.workspace.v1");
     const hash = (value) => value.repeat(40);
     const commit = (value, subject) => ({
       subject, hash: hash(value), shortHash: value.repeat(7), author: "Fixture Author", date: "2026-11-21T01:00:00Z",
@@ -1302,6 +1304,7 @@ try {
         shortcutSchemes: [{ id: "fixture-swap", name: "Fixture swap", bindings: {
           swap, gitContextMenu: swap.length ? ["Ctrl+Alt+K"] : [],
         } }] }));
+      sessionStorage.setItem("fresh-git-workspace", "yes");
     }, binding);
     await page.reload();
     await right.getByRole("option", { name: /^note\.txt/ }).click();
@@ -1328,7 +1331,10 @@ try {
     await filter.press("Control+Alt+j");
     assert.equal(await branches.and(page.locator(binding.length ? ".git-pane-left" : ".git-pane-right")).count(), 1);
   }
-  await page.evaluate(() => sessionStorage.setItem("git-file-context-fixture", "yes"));
+  await page.evaluate(() => {
+    sessionStorage.setItem("git-file-context-fixture", "yes");
+    sessionStorage.setItem("fresh-git-workspace", "yes");
+  });
   await page.reload();
   const noteRow = right.getByRole("option", { name: /^note\.txt/ });
   const anotherRow = right.getByRole("option", { name: /^another\.txt/ });
@@ -1442,7 +1448,12 @@ try {
   await fileActions.waitFor();
   await gitTrigger.hover();
   await gitActions.waitFor();
-  assert.deepEqual(await gitActions.getByRole("menuitem").allTextContents(), ["Git Changes"]);
+  assert.equal(await gitActions.getByRole("menuitem").count(), 1);
+  const changesAction = menuItem(gitActions, "Git Changes");
+  await changesAction.waitFor();
+  const macClient = await page.evaluate(() => /Mac/i.test(navigator.userAgent));
+  assert.equal(await changesAction.getAttribute("aria-keyshortcuts"), "Ctrl+K");
+  assert.equal(await changesAction.locator("kbd").textContent(), macClient ? "⌃K" : "Ctrl+K");
   assert.equal(await page.evaluate(() => window.nativeFileMenus?.length ?? 0), windowsClient ? 1 : 0);
   await page.keyboard.press("Escape");
   await outside.hover();

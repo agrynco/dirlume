@@ -75,6 +75,91 @@ async fn check_drives(sender: &Pairing, receiver: &Pairing) {
 }
 
 #[tokio::test]
+async fn saved_direct_pairing_permissions_match_the_reopened_share() {
+    let fixture = tempfile::tempdir().unwrap();
+    let database = fixture.path().join("pairing.enc");
+    let share = fixture.path().join("shared");
+    std::fs::create_dir(&share).unwrap();
+    let key = [39; 32];
+    let secret = [17; 32];
+    let new_state =
+        || State::new(Database::open_file(database.clone(), &key, None).unwrap()).unwrap();
+    let initial = new_state();
+    assert!(!initial.access.writable.load(Ordering::Acquire));
+    initial
+        .inner
+        .lock()
+        .await
+        .save(
+            &initial.access,
+            "fixture-peer".into(),
+            Some(PairPeer {
+                name: "Fixture peer".into(),
+                attempt: Uuid::new_v4(),
+                secret,
+            }),
+        )
+        .unwrap();
+    for (writable, folder) in [(true, "created"), (false, "denied")] {
+        new_state().set_writable(writable).await.unwrap();
+        let restored = new_state();
+        assert_eq!(restored.access.writable.load(Ordering::Acquire), writable);
+        let directory = share.clone();
+        let mut server = DesktopServer::start_pairing(
+            move || {
+                vec![crate::local::SharedLocation {
+                    label: "Fixture".into(),
+                    path: directory.clone(),
+                    user_folder: true,
+                }]
+            },
+            Ipv4Addr::LOCALHOST.into(),
+            Arc::clone(&restored.access),
+            Router::new(),
+        )
+        .await
+        .unwrap();
+        let invitation = Invitation::parse(&server.invitation).unwrap();
+        restored
+            .access
+            .update(
+                Some(&invitation.certificate),
+                &restored.inner.lock().await.database.peers,
+            )
+            .unwrap();
+        let token = bearer(&secret, &invitation.certificate);
+        let card = Card {
+            id: restored.id.clone(),
+            name: "Fixture".into(),
+            address: invitation.address,
+            certificate: invitation.certificate,
+            time: now(),
+        };
+        assert_eq!(
+            drives(&card, &token).await.status(),
+            reqwest::StatusCode::OK
+        );
+        let result: Result<()> = client(&card)
+            .unwrap()
+            .post(card.address.join("v1/lan/change").unwrap())
+            .bearer_auth(token)
+            .json(&crate::protocol::LanChangeRequest {
+                segments: vec!["Fixture".into(), folder.into()],
+                change: crate::protocol::LanChange::Folder,
+            })
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(result.is_ok(), writable);
+        assert_eq!(share.join(folder).is_dir(), writable);
+        server.stop().await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn discovers_pairs_and_restores_both_ends_without_reusing_an_approval() {
     let _network = crate::lan_group::DISCOVERY_TEST_LOCK.lock().await;
     let a_dir = tempfile::tempdir().unwrap();
@@ -188,6 +273,19 @@ async fn discovers_pairs_and_restores_both_ends_without_reusing_an_approval() {
     assert!(!a.status().await.unwrap().writable && !b.status().await.unwrap().writable);
     check_drives(&a, &b).await;
     check_drives(&b, &a).await;
+
+    b.network(None).await.unwrap();
+    let restore = async {
+        tokio::time::sleep(Duration::from_millis(350)).await;
+        b.network(ip).await.unwrap();
+    };
+    let (reconnected, ()) = tokio::join!(
+        crate::desktop::reconnect_lan_drives(|| a.invitation(&bid)),
+        restore
+    );
+    assert!(!reconnected.unwrap().is_empty());
+    assert_eq!(a.status().await.unwrap().paired[0].id, bid);
+    assert!(!b.status().await.unwrap().writable);
 
     a.network(None).await.unwrap();
     drop(a);

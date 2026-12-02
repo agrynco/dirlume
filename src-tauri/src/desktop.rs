@@ -3694,10 +3694,37 @@ async fn list_connected_computer_drives(
 #[tauri::command]
 async fn list_lan_group_drives(
     peer: String,
+    reconnect: Option<bool>,
     sharing: State<'_, crate::desktop_share::DesktopShare>,
 ) -> Result<Vec<crate::server::ComputerDrive>> {
-    let invitation = sharing.group_invitation(&peer).await?;
-    computer_drive_metadata(&Connection::connect(&invitation)?).await
+    if reconnect != Some(true) {
+        let invitation = sharing.group_invitation(&peer).await?;
+        return computer_drive_metadata(&Connection::connect(&invitation)?).await;
+    }
+    sharing.refresh_peer_discovery(&peer);
+    reconnect_lan_drives(|| sharing.group_invitation(&peer)).await
+}
+
+pub(crate) async fn reconnect_lan_drives<F>(
+    invitation: impl Fn() -> F,
+) -> Result<Vec<crate::server::ComputerDrive>>
+where
+    F: Future<Output = Result<zeroize::Zeroizing<String>>>,
+{
+    let list = || async {
+        let invitation = invitation().await?;
+        computer_drive_metadata(&Connection::connect(&invitation)?).await
+    };
+    tokio::time::timeout(Duration::from_secs(12), async {
+        loop {
+            if let Ok(drives) = list().await {
+                return drives;
+            }
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    })
+    .await
+    .map_err(|_| "Check that Dirlume is running on that computer and try again.".to_owned())
 }
 
 #[tauri::command]
@@ -3867,7 +3894,13 @@ mod server_download_tests {
 
         let root = source.path().to_owned();
         let mut host = crate::server::DesktopServer::start_computer(
-            move || vec![("Drive".into(), root.clone())],
+            move || {
+                vec![local::SharedLocation {
+                    label: "Drive".into(),
+                    path: root.clone(),
+                    user_folder: false,
+                }]
+            },
             "127.0.0.1".parse().unwrap(),
         )
         .await
@@ -3916,7 +3949,11 @@ mod server_download_tests {
         fs::create_dir(&second).unwrap();
         fs::write(first.join("first.txt"), "first drive").unwrap();
         fs::write(second.join("second.txt"), "second drive").unwrap();
-        let roots = Arc::new(Mutex::new(vec![("C:".into(), first)]));
+        let roots = Arc::new(Mutex::new(vec![local::SharedLocation {
+            label: "C:".into(),
+            path: first,
+            user_folder: false,
+        }]));
         let host_roots = Arc::clone(&roots);
         let ip = "127.0.0.1".parse().unwrap();
         let mut host = crate::server::DesktopServer::start_computer(
@@ -3944,7 +3981,11 @@ mod server_download_tests {
         assert_eq!(drives[0]["name"], "C:");
         assert_eq!(drives.as_array().unwrap().len(), 1);
         assert!(drives[0]["total"].as_u64().is_some_and(|total| total > 0));
-        roots.lock().unwrap().push(("D:".into(), second));
+        roots.lock().unwrap().push(local::SharedLocation {
+            label: "D:".into(),
+            path: second,
+            user_folder: false,
+        });
         let devices = guest.list(Vec::new()).await.unwrap().entries;
         assert_eq!(
             devices
@@ -3961,7 +4002,10 @@ mod server_download_tests {
         }
         assert!(guest.list(vec!["E:".into()]).await.is_err());
         assert!(guest.list(vec!["C:".into(), "..".into()]).await.is_err());
-        roots.lock().unwrap().retain(|(drive, _)| drive != "C:");
+        roots
+            .lock()
+            .unwrap()
+            .retain(|location| location.label != "C:");
         assert_eq!(guest.list(Vec::new()).await.unwrap().entries[0].name, "D:");
         assert_eq!(
             guest.list(vec!["C:".into()]).await.err().as_deref(),
@@ -5283,6 +5327,8 @@ pub fn run() {
         disk_space,
         crate::space_analyzer::space_mount,
         crate::space_analyzer::volume_information,
+        crate::disk_information::disk_system_information,
+        crate::disk_information::disk_folder_readme,
         crate::space_analyzer::scan_local_space,
         crate::space_analyzer::cancel_space_scan,
         crate::git_view::git_repository,
@@ -5451,6 +5497,7 @@ pub fn run() {
         crate::text_pages::open_diagnostic_text,
         crate::text_pages::read_diagnostic_entries,
         crate::text_pages::search_local_file_text,
+        crate::editor_analyzer::analyze_editor_text,
         crate::text_pages::open_ftp_text_pages,
         crate::text_pages::open_ssh_text_pages,
         crate::archives::open_archive_text_pages,

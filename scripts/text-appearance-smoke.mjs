@@ -560,7 +560,7 @@ try {
     if (await documentWindow.isVisible()) await closeDocument();
     await pickSource(await openSourcePicker(page, "left"), "Home");
     await file(left, "sample.rs").click();
-    await left.press("F12");
+    if (!await terminal.isVisible()) await left.press("F12");
     await terminalRows.waitFor();
     const shell = await Promise.all([style(terminalRows, "font-family"), style(terminalRows, "color")]);
     const sources = await openSourcePicker(page, "right");

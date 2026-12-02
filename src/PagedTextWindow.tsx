@@ -5,7 +5,7 @@ import { EditorView, type Command as EditorCommand } from "@codemirror/view";
 import { ArrowDown, Copy, Search, Settings2, X } from "lucide-react";
 import { api, describeError, documentPath, isPermissionError, textEncodingLabels, writableTextPlace, type NamedFile, type TextPages, type TextPoint } from "./api";
 import { Button } from "./Button";
-import CodeSurface from "./CodeSurface";
+import CodeSurface, { runStructureCommand } from "./CodeSurface";
 import { Dialog } from "./Dialog";
 import { HexViewer } from "./HexViewer";
 import { errorText, locale, t } from "./i18n";
@@ -316,6 +316,10 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
         bindingMatches(shortcuts.cancelText, shortcut) || bindingMatches(shortcuts.closeText, shortcut) ? searchOpen ? closeSearch : close :
         bindingMatches(shortcuts.switchDocumentMode, shortcut) ? switchMode :
         !hex && bindingMatches(shortcuts.documentSearch, shortcut) ? () => { setSearchOpen(true); searchField.current?.focus(); } :
+        editing && event.target !== searchField.current && bindingMatches(shortcuts.documentMatchDelimiter, shortcut) ?
+          () => runStructureCommand(editor.current, "documentMatchDelimiter") :
+        editing && event.target !== searchField.current && bindingMatches(shortcuts.documentExpandSelection, shortcut) ?
+          () => runStructureCommand(editor.current, "documentExpandSelection") :
         !hex && event.target !== searchField.current && (bindingMatches(shortcuts.documentStart, shortcut) || bindingMatches(shortcuts.documentStart, base)) ?
           () => goTo(documentStart, event.shiftKey) :
         !hex && event.target !== searchField.current && (bindingMatches(shortcuts.documentEnd, shortcut) || bindingMatches(shortcuts.documentEnd, base)) ?
@@ -350,7 +354,12 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
     }}>
     <header className={editing ? "document-heading text-document-heading" : "document-heading viewer-controls"}>
       <div className="document-menu">
-        {!hex && <MainMenu label="Document menu" groups={[{ label: "Display", items: [
+        {!hex && <MainMenu label="Document menu" groups={[...(editing ? [{ label: "Navigate", items: [
+          { label: "Go to matching delimiter", shortcut: showShortcut(shortcuts.documentMatchDelimiter[0]),
+            run: () => runStructureCommand(editor.current, "documentMatchDelimiter") },
+          { label: "Expand selection", shortcut: showShortcut(shortcuts.documentExpandSelection[0]),
+            run: () => runStructureCommand(editor.current, "documentExpandSelection") },
+        ] }] : []), { label: "Display", items: [
           { label: "Show whitespace", checked: showTextWhitespace, checkbox: true, run: onToggleTextWhitespace },
         ] }, { label: "Syntax", items: [
           { label: "Automatic", run: () => setSyntax("auto") },

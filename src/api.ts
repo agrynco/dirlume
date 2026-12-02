@@ -111,6 +111,7 @@ export interface QuickLocation {
 export interface ComputerDrive {
   name: string;
   type?: number | null;
+  userFolder?: boolean;
   total: number | null;
   available: number | null;
 }
@@ -474,8 +475,24 @@ export interface VolumeInformation {
   share: boolean;
   label: string | null;
   filesystem: string | null;
+  driveType: "removable" | "fixed" | "network" | "optical" | "memory" | null;
+  identifier: string | null;
   capacity: DiskSpace | null;
 }
+
+export interface DiskSystemInformation {
+  computer: string | null;
+  user: string | null;
+  elevated: boolean;
+  memoryTotal: number | null;
+  memoryAvailable: number | null;
+  memoryInstalled: number | null;
+  commitUsed: number | null;
+  commitLimit: number | null;
+}
+
+export type DiskFolderReadme = { kind: "missing" } | { kind: "unreadable"; name: string } |
+  { kind: "preview"; name: string; text: string; truncated: boolean };
 
 export interface GitBranch {
   reference: string;
@@ -967,6 +984,8 @@ export const api = {
   userFolders: () => invoke<QuickLocation[]>("user_folders"),
   spaceMount: (path: string) => invoke<{ path: string; share: boolean }>("space_mount", { path }),
   volumeInformation: (path: string) => invoke<VolumeInformation>("volume_information", { path }),
+  diskSystemInformation: () => invoke<DiskSystemInformation>("disk_system_information"),
+  diskFolderReadme: (path: string) => invoke<DiskFolderReadme>("disk_folder_readme", { path }),
   scanLocalSpace: (root: string, id: string, output: Channel<SpaceScanEvent>) =>
     invoke<void>("scan_local_space", { root, id, output }),
   cancelSpaceScan: (id: string) => invoke<void>("cancel_space_scan", { id }),
@@ -1102,6 +1121,8 @@ export const api = {
   listLocal: (path: string, background?: BackgroundListing) => invoke<LocalListing>("list_directory", { path }, undefined, background),
   searchLocalFileText: (directory: string, name: string, text: string, signal: AbortSignal) =>
     netBoxRequest(signal, (request) => invoke<boolean>("search_local_file_text", { directory, name, text, request })),
+  analyzeEditorText: (analyzer: "sh" | "bash" | "roslyn", source: string, signal: AbortSignal) =>
+    netBoxRequest(signal, (request) => invoke<unknown>("analyze_editor_text", { analyzer, source, request })),
   formatTimestamps: (timestamps: number[], style: "date" | "time" | "date_time") =>
     invoke<(string | null)[]>("format_timestamps", { timestamps, style }),
   createFolders: (directory: string, request: { name: string; multiple: boolean; linkType: FolderLinkType; target: string }) =>
@@ -1161,7 +1182,7 @@ export const api = {
   cancelLanPairing: (id: string) => invoke<void>("cancel_lan_pairing", { id }),
   forgetLanPairing: (peer: string) => invoke<void>("forget_lan_pairing", { peer }),
   setLanPairingWritable: (writable: boolean) => invoke<void>("set_lan_pairing_writable", { writable }),
-  listLanGroupDrives: (peer: string) => invoke<ComputerDrive[]>("list_lan_group_drives", { peer }),
+  listLanGroupDrives: (peer: string, reconnect = false) => invoke<ComputerDrive[]>("list_lan_group_drives", { peer, reconnect }),
   connectLanGroupPeer: (peer: string, segments: string[]) =>
     invoke<Connection & { share: string }>("connect_lan_group_peer", { peer, segments }),
   changeServerItem: (place: WritableServerPlace, relative: string[], change: LanChange) =>

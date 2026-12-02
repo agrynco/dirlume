@@ -203,7 +203,6 @@ async function checkOpenFeedback(page, directory, parent, separator) {
   await received.waitFor({ state: "hidden" });
   assert.deepEqual(await page.evaluate(() => window.fileOpenFixture.shellWrites), []);
   await page.reload();
-  await toggleTerminal.click();
   await terminal.getByRole("button", { name: "File opens", exact: true }).click();
   await history.getByText("No file opens in this session.", { exact: true }).waitFor();
 }

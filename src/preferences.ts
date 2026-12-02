@@ -182,6 +182,12 @@ export const commands = {
   documentOutdent: { label: "Outdent lines in Editor", key: "Shift+Tab" },
   documentStart: { label: "Go to start of document", key: macDocumentKeys ? "Meta+ArrowUp" : "Ctrl+Home" },
   documentEnd: { label: "Go to end of document", key: macDocumentKeys ? "Meta+ArrowDown" : "Ctrl+End" },
+  documentMatchDelimiter: { label: "Go to matching delimiter", key: `${documentModifier}+Shift+M` },
+  documentExpandSelection: { label: "Expand selection", key: `${documentModifier}+I` },
+  documentSymbols: { label: "Symbols", key: "" },
+  documentFollowReference: { label: "Go to implementation", key: "" },
+  documentCodeBack: { label: "Navigate back in Editor", key: "Alt+ArrowLeft" },
+  documentProblems: { label: "Problems", key: "" },
   bookmarkLine: { label: "Bookmark line", key: `${documentModifier}+Alt+B` },
   fileBookmarks: { label: "File bookmarks", key: `${documentModifier}+Shift+B` },
   previousChange: { label: "Previous difference", key: "F7" },
@@ -282,6 +288,7 @@ export function commandScope(command: Command) {
 }
 
 export function shortcutScopesOverlap(left: Command, right: Command) {
+  if ([left, right].includes("documentBack") && [left, right].includes("documentCodeBack")) return false;
   const leftScope = commandScope(left);
   const rightScope = commandScope(right);
   if (leftScope === rightScope) return true;
@@ -378,6 +385,8 @@ export interface Preferences {
   viewFontSizes: ViewFontSizes;
   textTabWidth: number;
   showTextWhitespace: boolean;
+  shellCheckEnabled: boolean;
+  roslynChecksEnabled: boolean;
   viewerContentWidth?: number;
   viewerMarkdownContentWidth?: number | "full";
   mermaidScale?: number;
@@ -645,6 +654,8 @@ export const preferenceDefinitions: { [K in keyof Preferences]-?: PreferenceDefi
   viewerContentWidth: { group: "viewer", portable: true, read: (value) => readInteger(value, minViewerContentWidth, maxViewerContentWidth) },
   textTabWidth: { group: "viewer", portable: true, read: (value) => readInteger(value, 1, maxTextTabWidth) ?? defaultTextTabWidth },
   showTextWhitespace: { group: "viewer", portable: true, read: (value) => value === true },
+  shellCheckEnabled: { group: "viewer", portable: false, read: (value) => value === true },
+  roslynChecksEnabled: { group: "viewer", portable: false, read: (value) => value === true },
   viewerMarkdownContentWidth: { group: "viewer", portable: true, read: (value) => value === "full" ? "full" :
     readInteger(value, minViewerContentWidth, maxViewerContentWidth) },
   mermaidScale: { group: "viewer", portable: true, read: (value) => readInteger(value, minMermaidScale, maxMermaidScale) },

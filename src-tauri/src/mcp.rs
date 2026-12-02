@@ -444,6 +444,15 @@ impl Session {
                 }
             }
             _ => {
+                let args = if name == "create_collection" {
+                    blocking(move || {
+                        let references = collection_references(&args["paths"])?;
+                        Ok(json!({ "name": args["name"], "references": references }))
+                    })
+                    .await?
+                } else {
+                    args
+                };
                 let (complete, reply) = oneshot::channel();
                 let _request = self.show_request(
                     Pending::Action(complete),
@@ -458,6 +467,52 @@ impl Session {
             }
         }
     }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CollectionReference {
+    directory_path: String,
+    name: String,
+    directory: bool,
+}
+
+fn collection_references(paths: &Value) -> Result<Vec<CollectionReference>> {
+    let paths = paths
+        .as_array()
+        .filter(|paths| !paths.is_empty())
+        .ok_or("Choose at least one file or folder path.")?;
+    paths
+        .iter()
+        .map(|path| {
+            let path = path.as_str().ok_or("Choose an absolute path.")?;
+            let resolve = || -> Result<CollectionReference> {
+                let input = local::absolute(path).map_err(message)?;
+                if !local::is_local_location(input) {
+                    return Err("Choose a local file or folder.".to_owned());
+                }
+                let original = input.canonicalize().map_err(message)?;
+                if !local::is_local_location(&original) {
+                    return Err("Choose a local file or folder.".to_owned());
+                }
+                let metadata = original.metadata().map_err(message)?;
+                if !(metadata.is_file() || metadata.is_dir()) {
+                    return Err("Choose a regular file or folder.".to_owned());
+                }
+                let parent = original.parent().ok_or("Choose an item within a drive.")?;
+                let name = original
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .ok_or("This item's name cannot be represented as text.")?;
+                Ok(CollectionReference {
+                    directory_path: local::display_path(parent).map_err(message)?,
+                    name: name.to_owned(),
+                    directory: metadata.is_dir(),
+                })
+            };
+            resolve().map_err(|problem| format!("Could not reference {path}. {problem}"))
+        })
+        .collect()
 }
 
 struct DeleteTarget {
@@ -524,4 +579,32 @@ fn delete_targets(paths: &Value) -> Result<Vec<DeleteTarget>> {
         targets.push(DeleteTarget::capture(target)?);
     }
     Ok(targets)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_local_collection_paths_and_rejects_invalid_batches() {
+        let home = tempfile::tempdir().unwrap();
+        let nested = home.path().join("folder");
+        fs::create_dir(&nested).unwrap();
+        let first = home.path().join("same.txt");
+        let second = nested.join("same.txt");
+        fs::write(&first, "first").unwrap();
+        fs::write(&second, "second").unwrap();
+        let names = collection_references(&json!([first, nested, second])).unwrap();
+        let original_parent = local::display_path(&home.path().canonicalize().unwrap()).unwrap();
+        assert_eq!(names[0].directory_path, original_parent);
+        assert_eq!(names[0].name, names[2].name);
+        assert_ne!(names[0].directory_path, names[2].directory_path);
+        assert!(names[1].directory);
+        assert!(!names[0].directory && !names[2].directory);
+        assert!(collection_references(&json!([first, nested.join("missing.txt")])).is_err());
+        assert!(collection_references(&json!(["relative.txt"])).is_err());
+        assert!(collection_references(&json!([])).is_err());
+        assert_eq!(fs::read_to_string(&first).unwrap(), "first");
+        assert_eq!(fs::read_to_string(&second).unwrap(), "second");
+    }
 }

@@ -325,7 +325,10 @@ export async function testDocumentHeaders(browser, platform) {
       await locations("left", "Documents").click();
       await heading(page, "Drive or place button").waitFor();
       await hex(page, hoverColor).fill(value);
-      assert.equal(await border(options.locator(".preview-drive-hover")), expected);
+      await page.waitForFunction((expected) => {
+        const preview = document.querySelector(".preview-drive-hover");
+        return preview && getComputedStyle(preview).borderTopColor === expected;
+      }, expected);
       await button(options, "Done").click();
       for (const side of ["left", "right"]) {
         for (const name of ["Documents", "D:"]) {

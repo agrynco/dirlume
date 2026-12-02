@@ -75,15 +75,18 @@ async function checkRetiredLocations(page, local, downloads) {
   const collection = { kind: "folder", id: "old-collection", name: "Old collection", children: [reference] };
   await page.setViewportSize({ width: 1180, height: 740 });
   await page.evaluate(({ keys, profile, recent, shortcut, collection, local }) => {
-    for (const [key, value] of Object.entries({
-      connections: [profile], recent: [recent], shortcuts: [[shortcut]], collections: [collection],
-    })) localStorage.setItem(keys[key], JSON.stringify(value));
     const old = { kind: "kswitcher", path: recent.path, peer: recent.peer };
-    const workspace = JSON.parse(localStorage.getItem(keys.workspace));
-    workspace.panels.left = { ...workspace.panels.left, place: old, position: 1,
-      history: [{ kind: "local", path: local, parent: null }, old] };
-    workspace.panels.right = { ...workspace.panels.right, place: old, position: 0, history: [old] };
-    localStorage.setItem(keys.workspace, JSON.stringify(workspace));
+    const workspace = {
+      panels: {
+        left: { place: old, position: 1, history: [{ kind: "local", path: local, parent: null }, old] },
+        right: { place: old, position: 0, history: [old] },
+      },
+      active: "left", split: 50, documents: [], activeDocument: null,
+    };
+    sessionStorage.setItem("retired-location-fixture", JSON.stringify({
+      [keys.connections]: [profile], [keys.recent]: [recent], [keys.shortcuts]: [[shortcut]],
+      [keys.collections]: [collection], [keys.workspace]: workspace,
+    }));
   }, { keys, profile, recent, shortcut, collection, local });
   await page.reload();
   await waitPath(page, "left", local);
@@ -166,6 +169,13 @@ try {
       return route.fulfill({ path: resolve("dist", path === "/" ? "index.html" : "." + path) });
     });
     await page.addInitScript(({ home, local, downloads, sep, smb }) => {
+      const retiredFixture = sessionStorage.getItem("retired-location-fixture");
+      if (retiredFixture !== null) {
+        sessionStorage.removeItem("retired-location-fixture");
+        for (const [key, value] of Object.entries(JSON.parse(retiredFixture))) {
+          localStorage.setItem(key, JSON.stringify(value));
+        }
+      }
       const state = window.recentFixture = { calls: [], retiredCalls: [], offline: false, verifySsh: false, smbCredentials: false };
       if (!localStorage.getItem("dirlume.remote-connections")) {
         localStorage.setItem("dirlume.remote-connections", JSON.stringify([
@@ -397,6 +407,8 @@ try {
     await chooseRecent(page, "left", "/nested Dirlume server");
     await leftRecent.getByRole("alert").filter({ hasText: "This saved connection is missing." }).waitFor();
     assert.ok((await stored(page)).some(({ kind, segments }) => kind === "server" && segments.join("/") === "nested"));
+    await button(leftRecent, "Back to files").click();
+    await leftRecent.waitFor({ state: "hidden" });
 
     await page.evaluate(({ key, home, sep }) => {
       localStorage.setItem(key, JSON.stringify(Array.from({ length: 100 }, (_, index) => ({
@@ -418,6 +430,8 @@ try {
     await page.reload();
     await waitPath(page, "left", local);
     assert.deepEqual(await stored(page), []);
+    await leftRecent.getByText("No recent locations yet.", { exact: true }).waitFor();
+    await button(leftRecent, "Back to files").click();
     await page.setViewportSize({ width: 1180, height: 700 });
     await page.evaluate(() => {
       window.recentFixture.walkSmb = true;

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { pickSource, sourcePicker } from "./pane-source-smoke-helpers.mjs";
+import { openMainMenu } from "./menu-header-smoke.mjs";
 
 const browser = await chromium.launch({ channel: "chrome" });
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
@@ -60,8 +61,37 @@ async function verifyRepositoryReview(page, leftFiles, rightFiles) {
   await page.waitForFunction(() => document.getElementById("right-path")?.dataset.path === window.fixture.root);
   await rightFiles.getByRole("option", { name: /^folder/ }).dblclick();
   await page.waitForFunction(() => document.getElementById("right-path")?.dataset.path === window.fixture.nested);
-  await rightFiles.getByRole("option", { name: /^nested\.txt/ }).click({ button: "right" });
+  const nested = rightFiles.getByRole("option", { name: /^nested\.txt/ });
   const fileMenu = page.getByRole("menu", { name: "File actions", exact: true });
+  const gitMenu = fileMenu.getByRole("menu", { name: "Git", exact: true });
+  const viewport = page.viewportSize();
+  // The menu closes on resize. Let the browser deliver the event before opening it.
+  await page.evaluate(() => {
+    window.gitMenuViewportChanged = false;
+    window.addEventListener("resize", () => { window.gitMenuViewportChanged = true; }, { once: true });
+  });
+  await page.setViewportSize({ width: 540, height: 710 });
+  await page.evaluate(() => document.documentElement.style.setProperty("--font-zoom-ui", "24px"));
+  await page.waitForFunction(() => window.gitMenuViewportChanged && document.activeElement?.id === "right-files");
+  await nested.evaluate((row) => row.dispatchEvent(new MouseEvent("contextmenu", {
+    bubbles: true, cancelable: true, clientX: innerWidth - 4, clientY: innerHeight - 4,
+  })));
+  await fileMenu.getByRole("menuitem", { name: "Git", exact: true }).press("ArrowRight");
+  await gitMenu.getByRole("menuitem", { name: "Git Changes", exact: true }).waitFor();
+  for (const menu of [fileMenu, gitMenu]) {
+    const box = await menu.evaluate((element) => {
+      const { left, right, top, bottom } = element.getBoundingClientRect();
+      return { left, right, top, bottom, menu: element.getAttribute("aria-label"), style: element.getAttribute("style") };
+    });
+    assert.ok(box.left >= 0 && box.top >= 0 && box.right <= 540 && box.bottom <= 710, JSON.stringify(box));
+  }
+  assert.match(await gitMenu.getByRole("menuitem", { name: "Git Changes", exact: true }).locator("kbd").textContent(), /Ctrl\+K|⌃K/);
+  await page.keyboard.press("ArrowLeft");
+  await gitMenu.waitFor({ state: "hidden" });
+  await page.keyboard.press("Escape");
+  await page.evaluate(() => document.documentElement.style.removeProperty("--font-zoom-ui"));
+  await page.setViewportSize(viewport);
+  await nested.click({ button: "right" });
   await fileMenu.getByRole("menuitem", { name: "Git", exact: true }).hover();
   await fileMenu.getByRole("menuitem", { name: "Git Changes", exact: true }).click();
   assert.equal(await review.getAttribute("data-pane-side"), "left");
@@ -88,6 +118,159 @@ async function verifyRepositoryReview(page, leftFiles, rightFiles) {
   assert.equal(await selection(leftFiles), "note ł.txt");
   assert.equal(await selection(rightFiles), "nested.txt");
   await page.evaluate(() => { window.fixture.reviewExtra = false; window.fixture.clean = false; });
+}
+
+async function verifyCollectionReview(page, leftFiles, rightFiles) {
+  const review = page.getByRole("region", { name: "Git Changes", exact: true });
+  const rootFile = review.getByRole("treeitem", { name: /^fresh\.txt/ });
+  const close = () => button(review, "Close Git Changes").click();
+  for (const bindings of [["Alt+9"], []]) {
+    await page.evaluate((gitChanges) => {
+      const { root } = window.fixture;
+      const reference = (id, name, path) => ({ id, name, kind: "reference", directory: true, origin: { kind: "local", path } });
+      localStorage.setItem("dirlume.collections.v1", JSON.stringify([{ id: "repo", name: "Review", kind: "folder", children: [
+        reference("nested", "folder", root), reference("missing", "missing", root),
+        { id: "virtual", name: "Virtual folder", kind: "folder", children: [] },
+      ] }]));
+      const settings = JSON.parse(localStorage.getItem("dirlume.preferences.v1") ?? "{}");
+      settings.shortcutSchemes = [{ id: "collection-review", name: "Collection review", bindings: { gitChanges } }];
+      settings.activeShortcutScheme = "collection-review";
+      localStorage.setItem("dirlume.preferences.v1", JSON.stringify(settings));
+    }, bindings);
+    await page.reload();
+    await button(page.locator("#left-pane"), "Locations for left pane").click();
+    await pickSource(sourcePicker(page, "left"), "Collections");
+    await leftFiles.getByRole("option", { name: "Review", exact: true }).dblclick();
+    const nested = leftFiles.getByRole("option", { name: /^folder/ });
+    await nested.click();
+    await leftFiles.press("Control+k");
+    assert.equal(await review.count(), 0);
+    if (bindings.length) {
+      await leftFiles.press("Alt+9");
+      await rootFile.waitFor();
+      assert.equal(await review.getAttribute("data-pane-side"), "right");
+      await close();
+      await rightFiles.waitFor();
+      await page.waitForFunction(() => document.activeElement?.id === "left-files");
+      await leftFiles.getByRole("option", { name: "Virtual folder", exact: true }).click();
+      await leftFiles.press("Alt+9");
+      assert.equal(await review.count(), 0);
+      await leftFiles.getByRole("option", { name: /^missing/ }).click();
+      await leftFiles.press("Alt+9");
+      await review.getByRole("alert").waitFor();
+      assert.equal(await rootFile.count(), 0);
+      await close();
+    }
+    await nested.click({ button: "right" });
+    const fileMenu = page.getByRole("menu", { name: "File actions", exact: true });
+    await fileMenu.getByRole("menuitem", { name: "Git", exact: true }).hover();
+    await fileMenu.getByRole("menuitem", { name: "Git Changes", exact: true }).click();
+    await rootFile.waitFor();
+    await close();
+  }
+}
+
+async function verifyDiffWrapping(page, files) {
+  await page.evaluate(() => { window.fixture.longDiff = true; });
+  await files.getByRole("option", { name: /^note ł\.txt/ }).click();
+  await files.press("Control+k");
+  const review = page.getByRole("region", { name: "Git Changes", exact: true });
+  const staged = review.getByRole("group", { name: "Staged", exact: true }).getByRole("treeitem", { name: /^note ł\.txt/ });
+  const diff = page.getByRole("dialog", { name: "Show diff", exact: true });
+  const options = button(diff, "Options");
+  const comparison = diff.getByLabel("File differences", { exact: true });
+  const wrap = diff.getByRole("checkbox", { name: "Wrap long lines", exact: true });
+  const layout = diff.getByRole("combobox", { name: "Layout", exact: true });
+  const scroller = diff.getByRole("region", { name: "Scroll comparison horizontally", exact: true });
+  const content = comparison.locator(".diff-line-content").filter({ hasText: "End of the line" });
+  await staged.dblclick();
+  await content.waitFor();
+  await options.click();
+  await layout.selectOption("side-by-side");
+  assert.ok(await wrap.isChecked());
+  const wrappedHeight = (await content.boundingBox()).height;
+  await wrap.uncheck();
+  await scroller.waitFor();
+  assert.equal(await comparison.getAttribute("data-wrap"), "false");
+  assert.ok((await content.boundingBox()).height < wrappedHeight);
+  const alignment = () => comparison.locator(".diff-row").first().evaluate((row) => {
+    const left = row.querySelector('[data-diff-side="left"]').getBoundingClientRect();
+    const right = row.querySelector('[data-diff-side="right"]').getBoundingClientRect();
+    const connector = row.parentElement.querySelector(".diff-connector svg").getBoundingClientRect();
+    return Math.abs(left.top - right.top) < 1 && Math.abs(left.bottom - right.bottom) < 1 &&
+      Math.abs(left.right - connector.left) < 1 && Math.abs(right.left - connector.right) < 1;
+  });
+  assert.ok(await alignment());
+  await scroller.evaluate((bar) => { bar.scrollLeft = bar.scrollWidth; });
+  await page.waitForFunction(() => parseFloat(document.querySelector('[data-wrap="false"]').style.getPropertyValue("--diff-scroll-x")) > 0);
+  const tail = await content.evaluate((line) => {
+    const lineBounds = line.getBoundingClientRect();
+    const parent = line.parentElement.getBoundingClientRect();
+    return lineBounds.right <= parent.right + 1 && lineBounds.right > parent.left;
+  });
+  assert.ok(tail);
+  const viewport = page.viewportSize();
+  await page.setViewportSize({ width: 690, height: 520 });
+  assert.ok(await alignment());
+  await layout.selectOption("unified");
+  assert.equal(await wrap.isChecked(), false);
+  assert.equal(await comparison.getAttribute("data-wrap"), "false");
+  assert.ok(await scroller.isVisible());
+  await button(diff, "Close").click();
+  await staged.dblclick();
+  await content.waitFor();
+  await options.click();
+  assert.equal(await wrap.isChecked(), false);
+  assert.equal(await layout.inputValue(), "unified");
+  await wrap.check();
+  await scroller.waitFor({ state: "hidden" });
+  await layout.selectOption("side-by-side");
+  await button(diff, "Close").click();
+  await button(review, "Close Git Changes").click();
+  await page.setViewportSize(viewport);
+  await page.evaluate(() => { window.fixture.longDiff = false; });
+}
+
+async function verifyEnvironmentSwitch(page) {
+  await button(page, "Options").click();
+  const options = page.getByRole("dialog", { name: "Options", exact: true });
+  await button(options, "Keyboard shortcuts").click();
+  await button(options, "Add shortcut for Environment variables").click();
+  await options.locator("[data-shortcut-capture]").press("Control+Alt+e");
+  await button(options, "Done").click();
+  await options.waitFor({ state: "hidden" });
+
+  const review = page.getByRole("region", { name: "Git Changes", exact: true });
+  for (const side of ["left", "right"]) {
+    const source = side === "left" ? "right" : "left";
+    const files = page.locator("#" + source + "-files");
+    const row = files.getByRole("option", { name: source === "left" ? /^note ł\.txt/ : /^nested\.txt/ });
+    const folder = await page.locator("#" + source + "-path").getAttribute("data-path");
+    for (const useShortcut of [false, true]) {
+      await row.click();
+      await page.locator("#" + source + "-pane.active").waitFor();
+      await files.press("Control+k");
+      await review.getByRole("treeitem").first().waitFor();
+      assert.equal(await review.getAttribute("data-pane-side"), side);
+      if (useShortcut) {
+        await page.keyboard.press("Control+Alt+e");
+      } else {
+        const commands = await openMainMenu(page, "Commands");
+        const command = commands.getByRole("menuitemradio", { name: "Environment variables", exact: true });
+        assert.ok(await command.isEnabled());
+        await command.click();
+      }
+      const environment = page.locator(".environment-" + side);
+      await button(environment, "Dirlume process environment").waitFor();
+      await review.waitFor({ state: "hidden" });
+      await page.waitForFunction((side) => document.activeElement?.id === side + "-environment", side);
+      assert.ok(await row.isVisible());
+      assert.equal(await row.getAttribute("data-current"), "true");
+      assert.equal(await page.locator("#" + source + "-path").getAttribute("data-path"), folder);
+      await button(environment, "Back to files").click();
+      await page.waitForFunction((side) => document.activeElement?.id === side + "-files", side);
+    }
+  }
 }
 
 async function verifyChangeTrees(page, leftFiles) {
@@ -503,7 +686,8 @@ try {
             if (readRoot !== (source.kind === "ssh" ? "/remote" : root)) throw "wrong root";
             if (request.kind === "diff") return (window.fixture.reviewTree ? [...changes, ...treeChanges] : changes)
               .filter(({ path }) => path === request.path).map((change) => ({ change,
-              versions: change.group === "staged" ? { left: content("Committed line"), right: content("Staged line") } :
+              versions: change.group === "staged" ? { left: content("Committed line"),
+                right: content(window.fixture.longDiff ? "Staged line ".repeat(80) + "End of the line" : "Staged line") } :
                 { left: change.group === "untracked" ? { state: "missing" } : content("Staged line"), right: content("Working line") } }));
             if (request.kind === "compare") return { left: content("Committed line"), right: content("Working line") };
             if (request.kind === "history") return { commits: [{ hash: head, shortHash: "aaaaaaa", subject: "Initial file",
@@ -544,6 +728,8 @@ try {
     }
     assert.equal(await leftFiles.getByRole("option", { name: /ignored.*Untracked/ }).count(), 0);
     await verifyRepositoryReview(page, leftFiles, rightFiles);
+    await verifyDiffWrapping(page, leftFiles);
+    await verifyEnvironmentSwitch(page);
     await verifyChangeTrees(page, leftFiles);
     await verifyGitChangeActions(page, leftFiles, platform.startsWith("Macintosh"));
     await button(right, "Locations for right pane").click();
@@ -618,6 +804,7 @@ try {
     await left.getByText("local-main", { exact: true }).waitFor();
     assert.equal(await left.locator(".file-columns .col-git").count(), 0);
     await verifyGitColors(page, leftFiles);
+    await verifyCollectionReview(page, leftFiles, rightFiles);
     await page.close();
   }
   console.log("Verified local and SSH Git pane statuses, repository-wide review from both panes, shared comparisons, focus restoration, and unavailable states.");

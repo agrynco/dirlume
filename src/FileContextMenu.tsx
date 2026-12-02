@@ -99,13 +99,23 @@ export function FileContextSubmenu({ label, icon, children }: { label: string; i
 
   useLayoutEffect(() => {
     const menu = submenu.current;
-    if (!open || !menu || !trigger.current) return;
-    const bounds = trigger.current.getBoundingClientRect();
-    const x = bounds.right + menu.offsetWidth <= innerWidth - 4 ? bounds.right - 1 : bounds.left - menu.offsetWidth + 1;
-    menu.style.left = `${Math.max(4, x)}px`;
-    menu.style.top = `${Math.max(4, Math.min(bounds.top, innerHeight - menu.offsetHeight - 4))}px`;
+    const button = trigger.current;
+    const view = menu?.ownerDocument.defaultView;
+    if (!open || !menu || !button || !view) return;
+    const position = () => {
+      const bounds = button.getBoundingClientRect();
+      const available = view.innerWidth - menu.offsetWidth - 4;
+      const x = bounds.right <= available ? bounds.right - 1 : bounds.left - menu.offsetWidth + 1;
+      menu.style.left = `${Math.max(4, Math.min(x, available))}px`;
+      menu.style.top = `${Math.max(4, Math.min(bounds.top, view.innerHeight - menu.offsetHeight - 4))}px`;
+    };
+    position();
     if (focusOnOpen.current) (menuItems(menu)[0] ?? menu).focus({ preventScroll: true });
     focusOnOpen.current = false;
+    const observer = new ResizeObserver(position);
+    observer.observe(menu);
+    observer.observe(button);
+    return () => observer.disconnect();
   }, [open]);
 
   function openAndFocus() {

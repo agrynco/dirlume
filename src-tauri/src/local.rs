@@ -385,18 +385,30 @@ fn platform_user_folders(home: &Path) -> Vec<(String, PathBuf)> {
 }
 
 #[cfg(feature = "desktop")]
-pub(crate) fn local_share_locations() -> Vec<(String, PathBuf)> {
+#[derive(Clone)]
+pub(crate) struct SharedLocation {
+    pub label: String,
+    pub path: PathBuf,
+    pub user_folder: bool,
+}
+
+#[cfg(feature = "desktop")]
+pub(crate) fn local_share_locations() -> Vec<SharedLocation> {
     locations()
         .into_iter()
         .filter_map(|location| {
             let path = fs::canonicalize(location.path).ok()?;
-            is_local_location(&path).then_some((location.label, path))
+            is_local_location(&path).then_some(SharedLocation {
+                label: location.label,
+                path,
+                user_folder: location.user_folder,
+            })
         })
         .collect()
 }
 
 #[cfg(all(feature = "desktop", windows))]
-fn is_local_location(path: &Path) -> bool {
+pub(crate) fn is_local_location(path: &Path) -> bool {
     matches!(drive_type(path), Some(2 | 3 | 5 | 6))
 }
 
@@ -417,7 +429,7 @@ pub(crate) fn drive_type(path: &Path) -> Option<u32> {
 }
 
 #[cfg(all(feature = "desktop", not(windows)))]
-fn is_local_location(_path: &Path) -> bool {
+pub(crate) fn is_local_location(_path: &Path) -> bool {
     true
 }
 

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import type { DiffBlock, DiffLine } from "./compare.worker";
 
 function DiffText({ line }: { line: DiffLine | null }) {
@@ -6,6 +6,50 @@ function DiffText({ line }: { line: DiffLine | null }) {
   return line.fragments ? line.fragments.map(({ text, changed, syntax }, index) =>
     changed ? <mark key={index}>{syntax ? <span className={syntax}>{text}</span> : text}</mark> :
       syntax ? <span className={syntax} key={index}>{text}</span> : text) : line.text;
+}
+
+function DiffLineText({ line }: { line: DiffLine | null }) {
+  return <span className="diff-text"><span className="diff-line-content"><DiffText line={line} /></span></span>;
+}
+
+export function DiffHorizontalScroll({ output, scroll, label, revision, layout }: {
+  output: RefObject<HTMLDivElement | null>;
+  scroll: RefObject<HTMLDivElement | null>;
+  label: string;
+  revision: readonly unknown[];
+  layout: string;
+}) {
+  useLayoutEffect(() => {
+    const rows = output.current;
+    const scrollbar = scroll.current;
+    const track = scrollbar?.firstElementChild as HTMLElement | null;
+    if (!rows || !scrollbar || !track) return;
+    const lines = [...rows.querySelectorAll<HTMLElement>(".diff-line-content")];
+    const first = lines[0]?.parentElement;
+    const last = lines[1]?.parentElement;
+    const measure = () => {
+      const padding = first ? getComputedStyle(first) : undefined;
+      const inset = padding ? parseFloat(padding.paddingLeft) + parseFloat(padding.paddingRight) : 0;
+      let overflow = 0;
+      for (const line of lines) {
+        const width = line.getBoundingClientRect().width;
+        overflow = Math.max(overflow, width + inset - (line.parentElement?.clientWidth ?? 0));
+      }
+      track.style.inlineSize = `calc(100% + ${Math.ceil(overflow)}px)`;
+      scrollbar.hidden = overflow <= 1;
+      rows.style.setProperty("--diff-scroll-x", scrollbar.scrollLeft + "px");
+    };
+    const observer = new ResizeObserver(measure);
+    observer.observe(rows);
+    if (first) observer.observe(first);
+    if (last) observer.observe(last);
+    measure();
+    return () => observer.disconnect();
+  }, [output, scroll, revision, layout]);
+  return <div className="comparison-horizontal" ref={scroll} tabIndex={0} role="region" dir="ltr" aria-label={label}
+    onScroll={(event) => output.current?.style.setProperty("--diff-scroll-x", event.currentTarget.scrollLeft + "px")}>
+    <div aria-hidden="true" />
+  </div>;
 }
 
 function ChangeConnector({ block, ratio }: { block: DiffBlock; ratio: number }) {
@@ -56,12 +100,12 @@ export function DiffRows({ block, current, split, connectors, ratio }: {
       <span className="diff-number">{left?.number}</span>
       <span className="diff-number">{right?.number}</span>
       <span className="diff-sign" aria-hidden="true">{kind === "added" ? "+" : kind === "removed" ? "−" : ""}</span>
-      <span className="diff-text"><DiffText line={right ?? left} /></span>
+      <DiffLineText line={right ?? left} />
     </div>;
   const half = (line: DiffLine | null, side: "left" | "right") =>
     <div className={`diff-half ${changed && line ? side === "left" ? "removed" : "added" : ""}`} data-diff-side={side}>
       <span className="diff-number">{line?.number}</span>
-      <span className="diff-text"><DiffText line={line} /></span>
+      <DiffLineText line={line} />
     </div>;
   return <div className={`diff-block${changed && block.group === current ? " current" : ""}`}
     data-change={block.group ?? undefined}>

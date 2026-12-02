@@ -15,7 +15,11 @@ mod desktop_share;
 #[cfg(feature = "desktop")]
 mod diagnostics;
 #[cfg(feature = "desktop")]
+mod disk_information;
+#[cfg(feature = "desktop")]
 mod disk_space;
+#[cfg(feature = "desktop")]
+mod editor_analyzer;
 #[cfg(feature = "desktop")]
 pub mod environment;
 #[cfg(feature = "desktop")]

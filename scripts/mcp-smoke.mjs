@@ -6,6 +6,96 @@ import { join } from "node:path";
 import { close, withServer } from "./server-smoke.mjs";
 import { closeToolWindow, openOptionsWindow } from "./tool-window-smoke.mjs";
 import { openMainMenu } from "./menu-header-smoke.mjs";
+import { openSourcePicker, pickSource } from "./pane-source-smoke-helpers.mjs";
+
+const collectionRows = (page, side) => page.locator(`#${side}-files`);
+const reviewCollection = (page, side) => collectionRows(page, side).getByRole("option", { name: "MCP change review", exact: true });
+
+export async function testMcpCollection({ page, root, tools, data, call }) {
+  const repository = join(root, "review-repository");
+  const subfolder = join(repository, "nested");
+  const outside = join(root, "review-outside");
+  await mkdir(subfolder, { recursive: true });
+  await mkdir(outside);
+  execFileSync("git", ["-c", "init.templateDir=", "init", "-q", repository], { windowsHide: true });
+  // Mask the repository containing .smoke when the desktop suite runs from a checkout.
+  execFileSync("git", ["-c", "init.templateDir=", "init", "--bare", "-q", outside], { windowsHide: true });
+  const first = join(repository, "same.txt");
+  const second = join(subfolder, "same.txt");
+  await writeFile(first, "first original");
+  await writeFile(second, "second original");
+  const collectionTool = tools.find(({ name }) => name === "create_collection");
+  assert.deepEqual(collectionTool.annotations, { readOnlyHint: false, destructiveHint: false });
+  assert.deepEqual(collectionTool.inputSchema.required, ["name", "paths"]);
+
+  for (const side of ["left", "right"]) await pickSource(await openSourcePicker(page, side), "Collections");
+  const created = await data("create_collection", { name: " MCP change review ", paths: [first, second, first, repository] });
+  assert.ok(created.id);
+  assert.equal(created.name, "MCP change review");
+  assert.deepEqual(created.location, ["Collections", "MCP change review"]);
+  assert.equal(created.referenceCount, 3);
+  await reviewCollection(page, "left").waitFor();
+  await reviewCollection(page, "right").waitFor();
+  const badPath = join(root, "missing-original");
+  for (const [name, paths, message] of [
+    [" ", [first], /valid name/],
+    ["mcp change review", [first], /already exists/],
+    ["Rejected collection", [first, badPath], /Could not reference/],
+    ["Relative collection", ["same.txt"], /absolute path/],
+  ]) {
+    const rejected = await call("create_collection", { name, paths });
+    assert.equal(rejected.result.isError, true);
+    assert.match(rejected.result.content[0].text, message);
+  }
+  await data("create_collection", { name: "Additional folders", paths: [subfolder, outside] });
+  const left = collectionRows(page, "left");
+  const right = collectionRows(page, "right");
+  assert.equal(await left.getByRole("option", { name: /Rejected collection|Relative collection/ }).count(), 0);
+  await reviewCollection(page, "left").dblclick();
+  await right.getByRole("option", { name: "Additional folders", exact: true }).dblclick();
+  await left.getByRole("option", { name: /^review-repository/ }).click();
+  const review = page.getByRole("region", { name: "Git Changes", exact: true });
+  const file = review.getByRole("treeitem", { name: /^same\.txt/ });
+  const close = () => review.getByRole("button", { name: "Close Git Changes", exact: true }).click();
+  await left.press("Control+k");
+  await file.first().waitFor();
+  assert.equal(await review.getAttribute("data-pane-side"), "right");
+  await close();
+  await page.waitForFunction(() => document.activeElement?.id === "left-files");
+  const direct = right.getByRole("option", { name: /^nested/ });
+  await direct.click({ button: "right" });
+  const menu = page.getByRole("menu", { name: "File actions", exact: true });
+  await menu.getByRole("menuitem", { name: "Git", exact: true }).press("ArrowRight");
+  await menu.getByRole("menuitem", { name: "Git Changes", exact: true }).press("Enter");
+  await file.first().waitFor();
+  assert.equal(await review.getAttribute("data-pane-side"), "left");
+  await close();
+  await page.waitForFunction(() => document.activeElement?.id === "right-files");
+  await right.getByRole("option", { name: /^review-outside/ }).click();
+  await right.press("Control+k");
+  await review.getByRole("alert").filter({ hasText: "outside a Git working tree" }).waitFor();
+  assert.equal(await file.count(), 0);
+  await close();
+
+  const originals = left.getByRole("option", { name: /^same\.txt/ });
+  assert.equal(await originals.count(), 2);
+  const paths = await originals.evaluateAll((rows) => rows.map((row) => row.dataset.tooltip));
+  for (const original of [first, second]) assert.ok(paths.some((row) => row?.endsWith(original)));
+  for (const [original, parent] of [[first, repository], [second, subfolder]]) {
+    await originals.and(left.locator(`[data-tooltip$=${JSON.stringify(original)}]`)).click({ button: "right" });
+    await menu.getByRole("menuitem", { name: "Open original location", exact: true }).click();
+    await page.waitForFunction((path) => document.querySelector("#left-path")?.dataset.path?.replaceAll("\\", "/") === path, parent.replaceAll("\\", "/"));
+    await left.locator('[data-current="true"][data-tooltip="same.txt"]').waitFor();
+    await pickSource(await openSourcePicker(page, "left"), "Collections");
+    await reviewCollection(page, "left").dblclick();
+    await originals.first().waitFor();
+  }
+  await left.getByRole("option", { name: /^review-repository/ }).dblclick();
+  await page.waitForFunction((path) => document.querySelector("#left-path")?.dataset.path?.replaceAll("\\", "/") === path, repository.replaceAll("\\", "/"));
+  assert.equal(await readFile(first, "utf8"), "first original");
+  assert.equal(await readFile(second, "utf8"), "second original");
+  console.log("Verified MCP collection creation, atomic validation, distinct originals, and repository-wide Git Changes from both pane positions.");
+}
 
 export async function testMcp({ page, root, startDesktop, exitDesktop, pid }) {
   const source = join(root, "mcp-source");
@@ -172,6 +262,7 @@ if ([McpFixtureWindow]::IsIconic($fixture) -ne (${state} -eq 6)) { throw 'Test w
   }
   assert.deepEqual(await data("list_appearance_schemes"), saved);
   await writeFile(join(target, "keep.txt"), "not touched");
+  await testMcpCollection({ page, root, tools, data, call });
   const controls = await serverDialog();
   await button(controls, "Stop server").click();
   await button(controls, "Start server").waitFor();
@@ -186,6 +277,8 @@ if ([McpFixtureWindow]::IsIconic($fixture) -ne (${state} -eq 6)) { throw 'Test w
   }, scheme.id);
   await exitDesktop(page);
   page = await startDesktop();
+  await pickSource(await openSourcePicker(page, "left"), "Collections");
+  await reviewCollection(page, "left").waitFor();
   const optionsWindow = await openOptionsWindow(page);
   const options = optionsWindow.getByRole("dialog", { name: "Options", exact: true });
   if (!await options.getByRole("button", { name: "Window", exact: true }).isVisible()) {
@@ -231,6 +324,8 @@ if ([McpFixtureWindow]::IsIconic($fixture) -ne (${state} -eq 6)) { throw 'Test w
   await setFixtureLanguage("en");
   await exitDesktop(page);
   page = await startDesktop();
+  // The next desktop scenarios start from local folders, even when Collections is restored.
+  for (const side of ["left", "right"]) await pickSource(await openSourcePicker(page, side), "Home");
   console.log("Verified local MCP connection, file and remote operations, approval, refusal, unavailable confirmation, and saved color schemes.");
   return page;
 }
