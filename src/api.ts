@@ -111,6 +111,7 @@ export interface QuickLocation {
 export interface ComputerDrive {
   name: string;
   type?: number | null;
+  userFolder?: boolean;
   total: number | null;
   available: number | null;
 }

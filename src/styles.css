@@ -689,7 +689,7 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .pane-source-popup {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, max-content));
-  column-gap: 5px;
+  column-gap: clamp(8px, .7em, 14px);
   width: max-content;
   min-width: 0;
   max-width: calc(100vw - 8px);
@@ -703,6 +703,7 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
   grid-template-columns: subgrid;
   min-width: 0;
 }
+.pane-source-popup .source-action { column-gap: normal; }
 .pane-source-popup :is(.source-row-heading, .source-pages) { grid-column: 1 / -1; min-width: 0; }
 .pane-source-surface { z-index: 1; position: absolute; inset: calc(100% + 5px) 0 auto auto; width: max-content; }
 .pane-source-surface[data-above] { inset-block: auto calc(100% + 5px); }
@@ -741,13 +742,14 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .source-columns :nth-child(4) { text-align: center; }
 .source-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .source-name > svg, .source-computer-name > svg { width: 15px; height: 15px; flex: none; stroke-width: 1.8; }
-.source-reconnect { margin-inline-start: auto; flex: none; }
+.pane-source-popup .source-reconnect { margin-inline-start: auto; flex: none; width: 28px; min-height: 0; justify-content: center; }
 .source-reconnect[aria-disabled="true"] { color: var(--muted); cursor: wait; }
 .source-reconnect:focus { outline-offset: -2px; }
 @media (prefers-reduced-motion: no-preference) {
   .source-reconnect[aria-disabled="true"] svg { animation: spin 1.2s linear infinite; }
 }
 .source-computer-drive .source-name { padding-inline-start: .5em; }
+.source-subheading { padding-inline-start: calc(8px + .5em); color: var(--muted); }
 .source-size { font-variant-numeric: tabular-nums; }
 .source-name > span, .source-size, .source-row-heading > span, .source-columns > span, .source-action > kbd {
   min-width: 0;

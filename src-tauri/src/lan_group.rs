@@ -1,7 +1,6 @@
 use std::{
     collections::BTreeMap,
     net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4},
-    path::PathBuf,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -242,7 +241,7 @@ impl LanGroup {
         ip: Ipv4Addr,
         code: Option<&str>,
         identity: &GroupIdentity,
-        locations: impl Fn() -> Vec<(String, PathBuf)> + Send + Sync + 'static,
+        locations: impl Fn() -> Vec<crate::local::SharedLocation> + Send + Sync + 'static,
     ) -> Result<Self> {
         if !valid_ip(ip) {
             return Err("Enter a local network IP address.".to_owned());
@@ -423,7 +422,20 @@ mod tests {
             let name = name.to_owned();
             let root = fixture.path().join(&name);
             std::fs::create_dir(&root).unwrap();
-            move || vec![(name.clone(), root.clone())]
+            move || {
+                vec![
+                    crate::local::SharedLocation {
+                        label: name.clone(),
+                        path: root.clone(),
+                        user_folder: false,
+                    },
+                    crate::local::SharedLocation {
+                        label: "Vidéos".to_owned(),
+                        path: root.clone(),
+                        user_folder: true,
+                    },
+                ]
+            }
         };
         let ip = Ipv4Addr::LOCALHOST;
         let a = LanGroup::start(
@@ -488,6 +500,9 @@ mod tests {
                 let drive = identities[&peer.id];
                 assert_ne!(drive, own_drive);
                 assert_eq!(drives[0]["name"], drive);
+                assert_eq!(drives[0]["userFolder"], false);
+                assert_eq!(drives[1]["name"], "Vidéos");
+                assert_eq!(drives[1]["userFolder"], true);
 
                 if drive == "Drive B" && own_drive == "Drive A" {
                     use crate::{

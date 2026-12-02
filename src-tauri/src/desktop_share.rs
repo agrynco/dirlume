@@ -102,7 +102,7 @@ impl GroupSession {
     async fn reconnect(
         &mut self,
         address: impl FnOnce() -> Result<Ipv4Addr>,
-        locations: impl Fn() -> Vec<(String, PathBuf)> + Send + Sync + 'static,
+        locations: impl Fn() -> Vec<local::SharedLocation> + Send + Sync + 'static,
     ) -> bool {
         let Some(code) = self.remembered.as_ref().filter(|_| {
             self.active.is_none() && !self.restore_disabled && self.storage_error.is_none()
@@ -422,7 +422,13 @@ mod tests {
         let _network = crate::lan_group::DISCOVERY_TEST_LOCK.lock().await;
         let directory = tempfile::tempdir().unwrap();
         let drive = directory.path().to_owned();
-        let locations = move || vec![("Fixture drive".to_owned(), drive.clone())];
+        let locations = move || {
+            vec![local::SharedLocation {
+                label: "Fixture drive".to_owned(),
+                path: drive.clone(),
+                user_folder: false,
+            }]
+        };
         let ip = Ipv4Addr::LOCALHOST;
         let identity = GroupIdentity::generate().unwrap();
         let group = LanGroup::start(ip, None, &identity, locations.clone())

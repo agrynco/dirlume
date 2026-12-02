@@ -136,6 +136,12 @@ try {
                 window.fixturePickerOffline = false;
               }
               if (window.fixturePickerError) throw "Could not connect to the file server.";
+              if (window.fixturePickerTyped) return [
+                { ...drive("Vidéos", 777, 222), userFolder: true },
+                drive("Documents", 777, 222),
+                { ...drive("Data C:", 99999, 88888), userFolder: false },
+                { ...drive("Home", 777, 222), userFolder: false },
+              ];
               return [...pairedDrives(), ...Array.from({ length: window.fixturePickerDriveCount ?? 0 },
                 (_, index) => drive("Shared drive " + (index + 1), 100, 20))];
             case "connect_lan_group_peer":
@@ -271,18 +277,19 @@ try {
       assert.deepEqual(await sizes(button(remote, "Full disk")).allTextContents(), ["0 B", "100 GiB"]);
       assert.deepEqual(await sizes(button(remote, "Older disk")).allTextContents(), ["", ""]);
       assert.ok(await width(remote) > rootWidth);
-      assert.ok(await remote.evaluate((popup) => {
+      assert.deepEqual(await remote.evaluate((popup) => {
         const header = [...popup.querySelectorAll(".source-columns > span")];
-        return [...popup.querySelectorAll(".source-computer-drive")].every((row) => {
+        return [...popup.querySelectorAll(".source-computer-drive")].flatMap((row) => {
           const cells = [...row.querySelectorAll(".source-size")];
-          return cells.every((cell, index) => {
+          return cells.flatMap((cell, index) => {
             const cellEnd = cell.getBoundingClientRect().right;
             const headingEnd = header[index + 1].getBoundingClientRect().right;
-            return Math.abs(cellEnd - headingEnd) < 1 && getComputedStyle(cell).textAlign === "end" &&
+            const valid = Math.abs(cellEnd - headingEnd) < 1 && getComputedStyle(cell).textAlign === "end" &&
               cell.scrollWidth <= cell.clientWidth + 1;
+            return valid ? [] : [{ row: row.getAttribute("aria-label"), cellEnd, headingEnd, client: cell.clientWidth, scroll: cell.scrollWidth }];
           });
         });
-      }));
+      }), []);
       await root.evaluate((element) => { element.closest(".location-menu").style.fontSize = "23px"; });
       await page.setViewportSize({ width: 450, height: 485 });
       const next = button(remote, "Next page");
@@ -315,6 +322,50 @@ try {
       await checkSourcePicker(side);
     }
     await page.evaluate(() => { window.fixturePickerDriveCount = 0; });
+    {
+      await page.evaluate(() => { window.fixturePickerTyped = true; });
+      for (const side of ["left", "right"]) {
+        await page.emulateMedia({ colorScheme: side === "left" ? "light" : "dark" });
+        await files(side).press(sourceKey(side));
+        const remote = await openSourceSubmenu(sources(side), "Remote computers");
+        const peer = remote.getByRole("group", { name: "Dirlume test PC", exact: true });
+        await button(peer, "Vidéos").waitFor();
+        assert.deepEqual(await peer.locator(".source-subheading").allTextContents(), ["Remote drives", "User folders"]);
+        assert.deepEqual(await peer.locator(".source-computer-drive").evaluateAll((rows) => rows.map((row) => row.getAttribute("aria-label"))),
+          ["Data C:", "Home", "Vidéos", "Documents"]);
+        for (const name of ["Vidéos", "Documents"]) {
+          assert.equal(await button(peer, name).getAttribute("data-user-folder"), "true");
+          assert.deepEqual(await button(peer, name).locator(".source-size").allTextContents(), ["", ""]);
+        }
+        for (const size of ["", "23px"]) {
+          await remote.evaluate((popup, size) => { popup.closest(".location-menu").style.fontSize = size; }, size);
+          assert.ok(await remote.evaluate((popup) => {
+            const columns = [...popup.querySelectorAll(".source-columns > span")].map((node) => node.getBoundingClientRect());
+            const cells = [...popup.querySelectorAll('.source-computer-drive[aria-label="Data C:"] .source-size')];
+            return columns[2].left - columns[1].right >= 7 && columns[3].left - columns[2].right >= 7 &&
+              cells.every((cell) => cell.clientWidth >= cell.scrollWidth - 1 && getComputedStyle(cell).textAlign === "end");
+          }));
+        }
+        await button(peer, "Home").focus();
+        await page.keyboard.press("ArrowDown");
+        await waitForFocus(button(peer, "Vidéos"));
+        if (side === "right") {
+          await page.keyboard.press("Enter");
+          await page.waitForFunction(() => window.dirlumeDrive?.[0] === "Vidéos");
+          await files(side).getByRole("option", { name: /^nested/ }).waitFor();
+          await files(side).press(sourceKey(side));
+          await pickSource(sources(side), "Downloads");
+          await page.waitForFunction((path) => document.querySelector("#right-path")?.dataset.path === path, downloads);
+        } else {
+          await page.keyboard.press("Escape");
+          await page.keyboard.press("Escape");
+          await sources(side).waitFor({ state: "hidden" });
+        }
+        await page.evaluate(() => document.querySelectorAll(".location-menu").forEach((menu) => menu.style.fontSize = ""));
+      }
+      await page.evaluate(() => { window.fixturePickerTyped = false; });
+      await page.emulateMedia({ colorScheme: null });
+    }
     const savedProfiles = await page.evaluate(() => {
       const key = "dirlume.remote-connections";
       const previous = localStorage.getItem(key);
