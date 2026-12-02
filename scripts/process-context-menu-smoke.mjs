@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
-import { openMainMenu } from "./menu-header-smoke.mjs";
 
 const platforms = ["Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "Mozilla/5.0 (X11; Linux x86_64)", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"];
 const markModifier = process.platform === "darwin" ? "Meta" : "Control";
@@ -14,7 +13,7 @@ const menu = (page) => page.getByRole("menu", { name: "Process actions", exact: 
 const item = (page, name) => menu(page).getByRole("menuitem", { name, exact: true });
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
 
-async function fixture(browser, userAgent, shortcuts) {
+async function fixture(browser, userAgent, shortcuts, language = "en") {
   const page = await browser.newPage({ viewport: { width: 1100, height: 660 }, userAgent, locale: "en-US" });
   page.setDefaultTimeout(8000);
   await page.route("http://dirlume.test/**", (route) => {
@@ -24,12 +23,16 @@ async function fixture(browser, userAgent, shortcuts) {
   const windows = userAgent === platforms[0];
   const directory = windows ? "C:\\Program Files\\Fixture" : "/opt/Fixture App";
   const executable = directory + (windows ? "\\" : "/") + "worker.exe";
-  await page.addInitScript(({ windows, directory, executable, shortcuts }) => {
+  await page.addInitScript(({ windows, directory, executable, shortcuts, language }) => {
     const home = windows ? "C:\\fixture" : "/fixture";
     const entry = (name) => ({ name, directory: false, hidden: false, link: false, size: 5, modified: null });
     const process = (pid, cpu, canTerminate, path) => ({ pid, started: 10, name: "worker", cpu, memory: 4096, canTerminate, executable: path });
-    if (shortcuts) localStorage.setItem("dirlume.preferences.v1", JSON.stringify({ bindingDefaults: 9, activeShortcutScheme: "fixture",
-      shortcutSchemes: [{ id: "fixture", name: "Fixture keys", bindings: { processContextMenu: shortcuts } }] }));
+    if (shortcuts || language !== "en") localStorage.setItem("dirlume.preferences.v1", JSON.stringify({
+      language, bindingDefaults: 9, activeShortcutScheme: "fixture",
+      shortcutSchemes: [{ id: "fixture", name: "Fixture keys", bindings: {
+        ...(shortcuts ? { processContextMenu: shortcuts } : {}), copyClipboard: ["Ctrl+Alt+Shift+Insert"],
+      } }],
+    }));
     const separator = windows ? "\\" : "/";
     const short = windows ? "C:\\a.exe" : "/a.exe";
     const long = directory + separator + "nested-directory".repeat(6) + separator + "long-example.exe";
@@ -37,6 +40,7 @@ async function fixture(browser, userAgent, shortcuts) {
       process(9103, 4, true, executable), process(9104, 2, false, null)];
     window.clipboardWrites = [];
     window.terminationRequests = [];
+    window.windowsMenus = [];
     window.__TAURI_INTERNALS__ = {
       transformCallback: () => 1,
       invoke: async (command, args) => {
@@ -49,6 +53,7 @@ async function fixture(browser, userAgent, shortcuts) {
         }
         if (command === "list_processes") return structuredClone(window.fixtureProcesses);
         if (command === "locking_processes") return { processes: structuredClone(window.fixtureProcesses), incomplete: false };
+        if (command === "windows_item_menu") return window.windowsMenus.push(args) > 0;
         if (command === "file_icons") return args.items.map(() => null);
         if (command === "process_icons") return args.ids.map(() => null);
         if (command === "copy_path") {
@@ -62,7 +67,7 @@ async function fixture(browser, userAgent, shortcuts) {
         return null;
       },
     };
-  }, { windows, directory, executable, shortcuts });
+  }, { windows, directory, executable, shortcuts, language });
   await page.goto("http://dirlume.test/");
   return { page, executable };
 }
@@ -222,9 +227,57 @@ try {
 
   const { page: lock } = await fixture(browser, platforms[0], []);
   const lockedItem = pane(lock, "left").getByRole("option", { name: /^locked\.txt/ });
-  await lockedItem.click();
-  const files = await openMainMenu(lock, "Files");
-  await files.getByRole("menuitem", { name: "Find locking processes", exact: true }).click();
+  const fileMenu = lock.getByRole("menu", { name: "File actions", exact: true });
+  const nativeMenu = fileMenu.getByRole("menuitem", { name: "Windows context menu…", exact: true });
+  const lockingMenu = fileMenu.getByRole("menuitem", { name: "Find locking processes", exact: true });
+  const deleteMenu = fileMenu.getByRole("menuitem", { name: "Delete permanently", exact: true });
+  const copyMenu = fileMenu.getByRole("menuitem", { name: "Copy files to clipboard", exact: true });
+  await lock.setViewportSize({ width: 1300, height: 1000 });
+  await lock.evaluate(() => {
+    window.__TAURI_INTERNALS__.metadata = { currentWindow: { label: "main" } };
+    window.isTauri = true;
+  });
+  await lockedItem.click({ button: "right" });
+  const dimensions = () => fileMenu.evaluate((node) => {
+    const style = getComputedStyle(node);
+    return { width: node.getBoundingClientRect().width, font: style.fontSize, position: style.position,
+      inline: node.getAttribute("style"), zoom: style.getPropertyValue("--font-zoom-ui") };
+  });
+  const initial = await dimensions();
+  for (const zoomed of [false, true]) {
+    if (zoomed) {
+      await lock.keyboard.press("Escape");
+      await lock.evaluate(() => document.documentElement.style.setProperty("--font-zoom-ui", "24px"));
+      await lockedItem.click({ button: "right" });
+      const large = await dimensions();
+      assert.ok(large.width > initial.width, JSON.stringify({ initial, large }));
+    }
+    const windowsIcon = nativeMenu.locator(".windows-context-icon");
+    const lockingIcon = lockingMenu.locator(".locking-process-icon");
+    assert.equal(await lockingIcon.locator("svg").count(), 2);
+    const standardIcon = await deleteMenu.locator("svg").boundingBox();
+    for (const icon of [windowsIcon, lockingIcon]) {
+      const box = await icon.boundingBox();
+      assert.ok(box && box.x === standardIcon.x && box.width === standardIcon.width);
+    }
+    for (const action of [deleteMenu, copyMenu]) {
+      const appearance = await action.evaluate((node) => {
+        const text = [...node.childNodes].find((child) => child.nodeType === Node.TEXT_NODE);
+        const label = document.createRange();
+        label.selectNode(text);
+        const shortcut = node.querySelector("kbd").getBoundingClientRect();
+        return { lines: label.getClientRects().length,
+          gap: shortcut.left - label.getBoundingClientRect().right,
+          end: node.getBoundingClientRect().right - shortcut.right };
+      });
+      assert.equal(appearance.lines, 1);
+      assert.ok(appearance.gap >= 5 && appearance.end >= 5, JSON.stringify(appearance));
+    }
+  }
+  await nativeMenu.click();
+  assert.deepEqual(await lock.evaluate(() => window.windowsMenus.map(({ name }) => name)), ["locked.txt"]);
+  await lockedItem.click({ button: "right" });
+  await lockingMenu.click();
   const lockGrid = grid(lock, "right");
   const owner = row(lock, "right", 9101);
   await owner.click();
@@ -237,6 +290,21 @@ try {
   assert.equal(await lock.evaluate(() => window.clipboardWrites.at(-1)), "9101");
   assert.equal(await lockedItem.getAttribute("data-current"), "true");
   await lock.close();
+
+  const { page: translated } = await fixture(browser, platforms[1], undefined, "uk");
+  await translated.evaluate(() => document.documentElement.style.setProperty("--font-zoom-ui", "24px"));
+  const rightItem = translated.locator("#right-files").getByRole("option", { name: /^locked\.txt/ });
+  await rightItem.click({ button: "right" });
+  const localizedMenu = translated.locator(".file-item-menu");
+  const translatedCopy = localizedMenu.getByRole("menuitem", { name: "Копіювати файли до буфера обміну", exact: true });
+  assert.equal(await translatedCopy.locator("kbd").textContent(), "Ctrl+Alt+Shift+Insert");
+  assert.equal(await translatedCopy.evaluate((button) => {
+    const label = document.createRange();
+    label.selectNode([...button.childNodes].find((child) => child.nodeType === Node.TEXT_NODE));
+    return label.getClientRects().length;
+  }), 1);
+  assert.equal(await localizedMenu.locator(".windows-context-icon").count(), 0);
+  await translated.close();
 
   const { page: sorting } = await fixture(browser, platforms[0]);
   await sorting.evaluate(() => {

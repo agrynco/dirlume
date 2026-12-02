@@ -14,7 +14,7 @@ import { commandHistoryGroups, commandHistoryParts, historyLimit, readCommandHis
 import { Fragment, lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type PointerEvent } from "react";
 import {
   ArrowLeftRight, Bookmark, Braces, CheckSquare, ClipboardCopy, ClipboardPaste, Coffee, Copy, Eye, EyeOff, FileDiff,
-  FileClock, FilePlus, FolderPlus, FolderTree, Calculator, CircleHelp, GitBranch, GitCompareArrows, History, Moon, Pencil, Plug, Redo2, RefreshCw,
+  FileClock, FilePlus, FolderPlus, FolderTree, Calculator, CircleHelp, GitBranch, GitCompareArrows, History, LockKeyhole, Moon, Pencil, Plug, Redo2, RefreshCw,
   ScanEye, Search, Settings2, ShieldAlert, Sun, Terminal as TerminalIcon, TextCursorInput, Trash2, Undo2, type LucideIcon,
 } from "lucide-react";
 import { Channel, isTauri } from "@tauri-apps/api/core";
@@ -5374,7 +5374,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             {single && windowsClient && item.place.kind === "local" && <Button role="menuitem" onClick={() => {
               setFileMenu(null);
               showLockingProcesses(side, item);
-            }}>{t("Find locking processes")}</Button>}
+            }}><span className="file-menu-icon locking-process-icon" aria-hidden="true"><Search /><LockKeyhole /></span>
+              {t("Find locking processes")}</Button>}
           </>}
           {!entry && !busy && !state.loading && !state.search && canCreateIn(state.place) && state.place.kind !== "local" && <>
             <ContextMenuAction bindings={shortcuts.mkdir} onClick={() => { setFileMenu(null); perform("mkdir"); }}>{t("New folder")}</ContextMenuAction>
@@ -5391,9 +5392,9 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           {(canReviewGit || single && (git || paneGit)) && <>
             <div role="separator" className="main-menu-separator" />
             <FileContextSubmenu label="Git" icon={<GitBranch aria-hidden="true" />}>
-              {canReviewGit && <Button role="menuitem" shortcut={keyLabel("gitChanges")} onClick={() => openGitChanges(side, entry ?? null)}>
+              {canReviewGit && <ContextMenuAction bindings={shortcuts.gitChanges} onClick={() => openGitChanges(side, entry ?? null)}>
                 <FileDiff aria-hidden="true" />{t("Git Changes")}
-              </Button>}
+              </ContextMenuAction>}
               {(paneGit || git?.hasHistory) && <Button role="menuitem" onClick={() => paneGit ? inspectGitPane("history") : openGitFile("history")}><FileClock aria-hidden="true" />{t("Show history")}</Button>}
               {git?.hasBlame && <Button role="menuitem" onClick={() => openGitFile("blame")}><Search aria-hidden="true" />{t("Show blame")}</Button>}
               {paneGit && <Button role="menuitem" onClick={() => inspectGitPane("compare")}><GitCompareArrows aria-hidden="true" />{t("Compare with HEAD")}</Button>}
@@ -5405,7 +5406,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             if (item.place.kind !== "local") return;
             setFileMenu(null);
             void api.windowsItemMenu(item.place.path, item.entry.name).catch((error) => setStatus({ text: describeError(error), error: true }));
-          }}>{t("Windows context menu…")}</Button>}
+          }}><span className="file-menu-icon windows-context-icon" aria-hidden="true" />{t("Windows context menu…")}</Button>}
           <ContextMenuAction bindings={shortcuts.refresh} onClick={() => { setFileMenu(null); refresh(side, true); focus(side); }}><RefreshCw aria-hidden="true" />{t("Refresh")}</ContextMenuAction>
         </FileContextMenu>;
       })()}
