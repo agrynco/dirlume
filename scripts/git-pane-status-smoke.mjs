@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { pickSource, sourcePicker } from "./pane-source-smoke-helpers.mjs";
+import { openMainMenu } from "./menu-header-smoke.mjs";
 
 const browser = await chromium.launch({ channel: "chrome" });
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
@@ -160,6 +161,48 @@ async function verifyCollectionReview(page, leftFiles, rightFiles) {
     await fileMenu.getByRole("menuitem", { name: "Git Changes", exact: true }).click();
     await rootFile.waitFor();
     await close();
+  }
+}
+
+async function verifyEnvironmentSwitch(page) {
+  await button(page, "Options").click();
+  const options = page.getByRole("dialog", { name: "Options", exact: true });
+  await button(options, "Keyboard shortcuts").click();
+  await button(options, "Add shortcut for Environment variables").click();
+  await options.locator("[data-shortcut-capture]").press("Control+Alt+e");
+  await button(options, "Done").click();
+  await options.waitFor({ state: "hidden" });
+
+  const review = page.getByRole("region", { name: "Git Changes", exact: true });
+  for (const side of ["left", "right"]) {
+    const source = side === "left" ? "right" : "left";
+    const files = page.locator("#" + source + "-files");
+    const row = files.getByRole("option", { name: source === "left" ? /^note ł\.txt/ : /^nested\.txt/ });
+    const folder = await page.locator("#" + source + "-path").getAttribute("data-path");
+    for (const useShortcut of [false, true]) {
+      await row.click();
+      await page.locator("#" + source + "-pane.active").waitFor();
+      await files.press("Control+k");
+      await review.getByRole("treeitem").first().waitFor();
+      assert.equal(await review.getAttribute("data-pane-side"), side);
+      if (useShortcut) {
+        await page.keyboard.press("Control+Alt+e");
+      } else {
+        const commands = await openMainMenu(page, "Commands");
+        const command = commands.getByRole("menuitemradio", { name: "Environment variables", exact: true });
+        assert.ok(await command.isEnabled());
+        await command.click();
+      }
+      const environment = page.locator(".environment-" + side);
+      await button(environment, "Dirlume process environment").waitFor();
+      await review.waitFor({ state: "hidden" });
+      await page.waitForFunction((side) => document.activeElement?.id === side + "-environment", side);
+      assert.ok(await row.isVisible());
+      assert.equal(await row.getAttribute("data-current"), "true");
+      assert.equal(await page.locator("#" + source + "-path").getAttribute("data-path"), folder);
+      await button(environment, "Back to files").click();
+      await page.waitForFunction((side) => document.activeElement?.id === side + "-files", side);
+    }
   }
 }
 
@@ -617,6 +660,7 @@ try {
     }
     assert.equal(await leftFiles.getByRole("option", { name: /ignored.*Untracked/ }).count(), 0);
     await verifyRepositoryReview(page, leftFiles, rightFiles);
+    await verifyEnvironmentSwitch(page);
     await verifyChangeTrees(page, leftFiles);
     await verifyGitChangeActions(page, leftFiles, platform.startsWith("Macintosh"));
     await button(right, "Locations for right pane").click();
