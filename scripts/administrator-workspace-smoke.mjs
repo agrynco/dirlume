@@ -35,6 +35,8 @@ async function openWindow(browser, { administrator = false, workspace = null, po
     window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
     window.elevationRequests = [];
     window.renames = [];
+    window.lockScans = [];
+    window.closeRequests = 0;
     window.acceptUac = false;
     window.portableWrites = 0;
     const normal = (name) => ({ kind: "local", path: folders[name], parent: null });
@@ -60,6 +62,7 @@ async function openWindow(browser, { administrator = false, workspace = null, po
           return saved === true;
         }
         if (command === "plugin:window|set_title") window.nativeTitle = args.value;
+        if (command === "plugin:window|close") window.closeRequests++;
         if (command === "locations") return [{ label: "Home", path: "C:\\default" }, { label: "Downloads", path: "C:\\default\\downloads" }];
         if (command === "list_directory") return { path: args.path, parent: null, omitted: 0,
           entries: [...(!missing ? [entry("Protected folder")] : []), entry("Another folder")] };
@@ -72,10 +75,18 @@ async function openWindow(browser, { administrator = false, workspace = null, po
         }
         if (command === "transfer_item") {
           window.renames.push(args.request);
+          if (window.lockedRename) throw new Error("The file is being used by another process. (os error 32)");
           throw new Error("Access is denied. (os error 5)");
+        }
+        if (command === "locking_processes") {
+          window.lockScans.push(args.paths);
+          const process = (pid, name, extra) => ({ pid, name, started: 10, executable: null, memory: 0, cpu: 0, canTerminate: false, ...extra });
+          return { processes: [process(9101, "Editable process", { canTerminate: true }),
+            process(9102, "Protected process", { accessDenied: !window.skipDenied }), process(9103, "Critical process", {})], incomplete: false };
         }
         if (command === "open_elevated") {
           window.elevationRequests.push(args.workspace);
+          if (window.refuseLaunch) throw new Error("Windows did not start an administrator instance.");
           return window.acceptUac;
         }
         if (command === "file_icons") return args.items.map(() => null);
@@ -209,6 +220,56 @@ async function denyRename(page, side) {
   return raise;
 }
 
+async function checkLockRestart(browser, portable) {
+  const page = await openWindow(browser, { portable });
+  await page.evaluate(() => { window.lockedRename = true; window.skipDenied = true; });
+  await blocked(page, "left").click();
+  await files(page, "left").press("F6");
+  const move = page.getByRole("dialog", { name: "Rename or move", exact: true });
+  await move.getByRole("combobox", { name: "Destination" }).fill(`${folders.left}\\Renamed folder`);
+  await move.getByRole("button", { name: "Move", exact: true }).click();
+  const inspect = page.getByRole("button", { name: "Find locking processes", exact: true });
+  const inspector = page.getByRole("dialog", { name: "Processes using these files", exact: true });
+  const restart = inspector.getByRole("button", { name: "Restart as administrator", exact: true });
+  await inspect.click();
+  await inspector.getByRole("option", { name: /Critical process/ }).waitFor();
+  assert.equal(await restart.count(), 0);
+  await inspector.getByRole("button", { name: "Close", exact: true }).click();
+  await page.evaluate(() => { window.skipDenied = false; });
+  await inspect.click();
+  const denied = inspector.getByRole("option", { name: /Protected process .*Access denied/ });
+  await denied.waitFor();
+  assert.equal(await denied.isDisabled(), true);
+  await inspector.getByRole("button", { name: "Select all", exact: true }).click();
+  const selection = inspector.getByRole("listbox", { name: "Locking processes", exact: true });
+  assert.deepEqual(await selection.evaluate((element) => [...element.selectedOptions].map((item) => item.value)), ["9101-10"]);
+
+  await restart.click();
+  await page.waitForFunction(() => window.elevationRequests.length === 1);
+  assert.equal(await page.evaluate(() => window.closeRequests), 0);
+  assert.equal(await inspector.getByRole("button", { name: "End selected", exact: true }).isEnabled(), true);
+
+  await page.evaluate(() => { window.refuseLaunch = true; });
+  await restart.click();
+  await inspector.getByRole("alert").getByText("Windows did not start an administrator instance.").waitFor();
+  assert.equal(await page.evaluate(() => window.closeRequests), 0);
+
+  await page.evaluate(() => { window.refuseLaunch = false; window.acceptUac = true; });
+  await restart.click();
+  await page.waitForFunction(() => window.closeRequests === 1);
+  const workspace = await page.evaluate(() => window.elevationRequests.at(-1));
+  assert.equal(workspace.directory, folders.left);
+  assert.deepEqual(workspace.lockingPaths, await page.evaluate(() => window.lockScans.at(-1)));
+  assert.ok(workspace.lockingPaths.includes(`${folders.left}/Protected folder`) || workspace.lockingPaths.includes(`${folders.left}\\Protected folder`));
+  const elevated = await openWindow(browser, { administrator: true, portable, workspace });
+  const reopened = elevated.getByRole("dialog", { name: "Processes using these files", exact: true });
+  await reopened.getByRole("option", { name: /Protected process .*Access denied/ }).waitFor();
+  assert.equal(await reopened.getByRole("button", { name: "Restart as administrator", exact: true }).count(), 0);
+  assert.deepEqual(await elevated.evaluate(() => window.lockScans), [workspace.lockingPaths]);
+  assert.equal(await reopened.getByRole("button", { name: "End selected", exact: true }).isEnabled(), false);
+  await Promise.all([page.close(), elevated.close()]);
+}
+
 const browser = await chromium.launch({ channel: "chrome" });
 try {
   for (const [side, portable] of [["left", false], ["right", true]]) {
@@ -272,6 +333,7 @@ try {
   const direct = await openWindow(browser, { administrator: true });
   await direct.getByRole("heading", { name: "Dirlume (Administrator)", exact: true }).waitFor();
   for (const portable of [false, true]) await checkSharedSettings(browser, portable);
+  for (const portable of [false, true]) await checkLockRestart(browser, portable);
   console.log("Verified settings migration, both launch modes, denied writes, and successful retry for installed and Portable fixtures.");
   await checkBadge(browser);
   console.log("Verified Administrator badge contrast in every built-in scheme and a matching custom scheme at minimum width in all three languages.");

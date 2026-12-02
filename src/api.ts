@@ -898,6 +898,7 @@ export interface ProcessInfo extends ProcessId {
   memory: number;
   executable: string | null;
   canTerminate: boolean;
+  accessDenied?: boolean;
 }
 
 export type McpConnection = { endpoint: string; token: string };
@@ -913,6 +914,7 @@ export type AdministratorWorkspace = {
   selected?: string | null;
   otherFolder?: string | null;
   otherAnalyzer?: string | null;
+  lockingPaths?: readonly string[];
   split: number;
   preferences: object;
 };
@@ -1078,7 +1080,7 @@ export const api = {
   panelMetadata: (items: PanelMetadataRequest[]) => invoke<PanelMetadata[]>("panel_metadata", { items }),
   fileIcons: (items: { directory: string; name: string }[]) => invoke<(string | null)[]>("file_icons", { items }),
   terminateProcesses: (ids: ProcessId[]) => invoke<string[]>("terminate_processes", { ids }),
-  lockingProcesses: (paths: string[], progress?: (update: { checked: number; processes: ProcessInfo[] }) => void) =>
+  lockingProcesses: (paths: readonly string[], progress?: (update: { checked: number; processes: ProcessInfo[] }) => void) =>
     invoke<{ processes: ProcessInfo[]; incomplete: boolean }>("locking_processes", {
       paths, output: new Channel(progress),
     }),

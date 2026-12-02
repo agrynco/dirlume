@@ -16,7 +16,8 @@ use windows::{
     core::{Interface, PCSTR, PCWSTR, PWSTR},
     Win32::{
         Foundation::{
-            ERROR_MORE_DATA, ERROR_SUCCESS, FILETIME, HWND, LPARAM, LRESULT, POINT, WPARAM,
+            ERROR_ACCESS_DENIED, ERROR_MORE_DATA, ERROR_SUCCESS, FILETIME, HWND, LPARAM, LRESULT,
+            POINT, WPARAM,
         },
         System::{
             Com::{CoTaskMemFree, IBindCtx},
@@ -514,22 +515,55 @@ fn directory_process(pid: u32) -> ProcessInfo {
         cpu: 0.0,
         memory: 0,
         executable: None,
-        can_terminate: false,
+        can_terminate: pid > 4 && pid != std::process::id(),
+        access_denied: false,
+    };
+    inspect_lock_owner(&mut entry);
+    entry
+}
+
+fn inspect_lock_owner(entry: &mut ProcessInfo) {
+    if !entry.can_terminate {
+        return;
+    }
+    let pid = entry.id.pid;
+    entry.can_terminate = false;
+    let is_denied = |error: &windows::core::Error| {
+        error.code() == windows::core::HRESULT::from_win32(ERROR_ACCESS_DENIED.0)
     };
     unsafe {
-        let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
-            return entry;
+        let process = match OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+            Ok(process) => process,
+            Err(error) => {
+                entry.access_denied = is_denied(&error);
+                return;
+            }
         };
         let _handle = OwnedHandle::from_raw_handle(process.0);
         let mut times = [FILETIME::default(); 4];
         let [created, exited, kernel, user] = &mut times;
-        if GetProcessTimes(process, created, exited, kernel, user).is_ok() {
-            entry.id.started = process_started(*created);
-            let mut critical = windows::core::BOOL(0);
-            entry.can_terminate = pid > 4
-                && entry.id.started > 0
-                && IsProcessCritical(process, &mut critical).is_ok()
-                && !critical.as_bool();
+        if GetProcessTimes(process, created, exited, kernel, user).is_err()
+            || exited.dwLowDateTime != 0
+            || exited.dwHighDateTime != 0
+        {
+            return;
+        }
+        let started = process_started(*created);
+        if started == 0 || entry.id.started != 0 && entry.id.started != started {
+            return;
+        }
+        entry.id.started = started;
+        let mut critical = windows::core::BOOL(0);
+        if IsProcessCritical(process, &mut critical).is_ok() && !critical.as_bool() {
+            match OpenProcess(PROCESS_TERMINATE, false, pid) {
+                Ok(handle) => {
+                    let _terminate = OwnedHandle::from_raw_handle(handle.0);
+                    entry.can_terminate = true;
+                }
+                Err(error) => {
+                    entry.access_denied = is_denied(&error);
+                }
+            }
         }
         let mut name = vec![0u16; 32768];
         let mut len = name.len() as u32;
@@ -548,7 +582,15 @@ fn directory_process(pid: u32) -> ProcessInfo {
             entry.executable = Some(path.to_string_lossy().into_owned());
         }
     }
-    entry
+}
+
+#[test]
+fn reserved_or_missing_processes_do_not_report_access_denial() {
+    for pid in [4, std::process::id(), u32::MAX] {
+        let entry = directory_process(pid);
+        assert!(!entry.can_terminate);
+        assert!(!entry.access_denied);
+    }
 }
 
 #[derive(Default)]
@@ -577,18 +619,28 @@ impl LockScan {
                         .iter()
                         .position(|&unit| unit == 0)
                         .unwrap_or(entry.strAppName.len());
-                    let owner = self.owners.entry(pid).or_insert_with(|| ProcessInfo {
-                        id: ProcessId {
-                            pid,
-                            started: process_started(entry.Process.ProcessStartTime),
-                        },
-                        name: String::from_utf16_lossy(&entry.strAppName[..end]),
-                        cpu: 0.0,
-                        memory: 0,
-                        executable: None,
-                        can_terminate: pid > 4 && pid != std::process::id(),
+                    let owner = self.owners.entry(pid).or_insert_with(|| {
+                        let mut owner = ProcessInfo {
+                            id: ProcessId {
+                                pid,
+                                started: process_started(entry.Process.ProcessStartTime),
+                            },
+                            name: String::from_utf16_lossy(&entry.strAppName[..end]),
+                            cpu: 0.0,
+                            memory: 0,
+                            executable: None,
+                            can_terminate: pid > 4
+                                && pid != std::process::id()
+                                && entry.ApplicationType != RmCritical,
+                            access_denied: false,
+                        };
+                        inspect_lock_owner(&mut owner);
+                        owner
                     });
-                    owner.can_terminate &= entry.ApplicationType != RmCritical;
+                    if entry.ApplicationType == RmCritical {
+                        owner.can_terminate = false;
+                        owner.access_denied = false;
+                    }
                 }
             }
             // One unsupported or disappearing file can make a Restart Manager batch fail.
