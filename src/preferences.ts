@@ -215,6 +215,7 @@ export const commands = {
   sortDescending: { label: "Sort descending", key: "-" },
   sortReverse: { label: "Reverse sort direction", key: "*" },
   sortEditCriteria: { label: "Edit sort tie-breakers", key: "F4" },
+  pickerPasteSearch: { label: "Paste text into folder shortcut search", key: documentModifier + "+V" },
   pickerAddFolder: { label: "Add a folder shortcut from the picker", key: "Insert" },
   pickerEditFolder: { label: "Edit the selected folder shortcut", key: "F4" },
   pickerRemoveFolder: { label: "Remove the selected folder shortcut", key: "Delete" },

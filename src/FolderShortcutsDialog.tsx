@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { ArrowDown, ArrowUp, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { Button } from "./Button";
-import { retiredKSwitcherLan } from "./api";
+import { api, describeError, retiredKSwitcherLan } from "./api";
 import { Dialog } from "./Dialog";
 import { DialogIconButton } from "./DialogActions";
 import { PathField } from "./PathField";
@@ -150,6 +150,19 @@ function FolderShortcutPicker({ screen, shortcuts, currentFolder, bindings, onSc
     list.current?.focus({ preventScroll: true });
   }
 
+  async function pasteSearch(listbox: HTMLDivElement) {
+    const stillFocused = () => list.current === listbox && listbox.ownerDocument.activeElement === listbox;
+    try {
+      const text = (await api.clipboardText()).replace(/[\r\n]/g, "");
+      if (!text.trim() || !stillFocused()) return;
+      setError("");
+      setQuery(text);
+      search.current?.focus({ preventScroll: true });
+    } catch (error) {
+      if (stillFocused()) setError(t(describeError(error)));
+    }
+  }
+
   function save(updated: FolderShortcut[], next: number) {
     try {
       onSave(shortcuts.map((entries, digit) => digit === group ? updated : entries));
@@ -193,7 +206,8 @@ function FolderShortcutPicker({ screen, shortcuts, currentFolder, bindings, onSc
   function navigate(event: KeyboardEvent<HTMLDivElement>) {
     if (event.nativeEvent.isComposing) return;
     const fromSearch = event.target === search.current;
-    const fromList = event.target === list.current;
+    const listbox = list.current;
+    const fromList = listbox !== null && event.target === listbox;
     if (searching && event.key === "Escape") {
       event.preventDefault();
       clearSearch();
@@ -201,7 +215,10 @@ function FolderShortcutPicker({ screen, shortcuts, currentFolder, bindings, onSc
     }
     const shortcut = eventShortcut(event);
     const action = !fromSearch && actions.find(({ command }) => bindingMatches(bindings[command], shortcut));
-    if (action) {
+    if (fromList && bindingMatches(bindings.pickerPasteSearch, shortcut)) {
+      event.preventDefault();
+      if (entries.length && !event.repeat) void pasteSearch(listbox);
+    } else if (action) {
       event.preventDefault();
       if (!action.disabled && !event.repeat) action.run();
     } else if (!fromList && !fromSearch) return;

@@ -25,6 +25,7 @@ try {
       metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
       transformCallback: () => 1,
       invoke: async (command, args) => {
+        if (command === "clipboard_text") return window.folderSearchClipboard ?? "";
         if (command === "locations") return [{ label: "Home", path: home }];
         if (command === "list_directory") return { path: args.path, parent: null, entries: [], omitted: 0 };
         if (command === "file_icons") return args.items.map(() => null);
@@ -91,6 +92,21 @@ try {
 
   const list = await openGroup(3, "right");
   const untouchedGroup = await saved(3);
+  const pasteKey = process.platform === "darwin" ? "Meta+V" : "Control+V";
+  await list.press(pasteKey);
+  assert.equal(await search.count(), 0);
+  assert.equal(await focused(list), true);
+  const copiedPath = await page.evaluate(() => {
+    window.folderSearchClipboard = window.folderSearchPaths.logs;
+    return window.folderSearchClipboard;
+  });
+  await list.press(pasteKey);
+  await search.waitFor();
+  assert.equal(await search.inputValue(), copiedPath);
+  assert.equal(await focused(search), true);
+  assert.deepEqual(await titles(list), ["Alpha Logs"]);
+  await search.press("Escape");
+  assert.equal(await focused(list), true);
   await begin(list, "b");
   await search.fill("uILD HoS");
   assert.deepEqual(await titles(list), ["Remote"]);
@@ -138,7 +154,7 @@ try {
   assert.deepEqual((await saved(3)).map(({ title }) => title), ["Alpha Logs", "Remote", "Beta"]);
   await list.press("Escape");
   await dialog.waitFor({ state: "hidden" });
-  console.log("Verified Folder shortcuts search by title, path and host, focus and no-match handling, and filtered actions.");
+  console.log("Verified Folder shortcuts search by title, path and host, clipboard paste, focus and no-match handling, and filtered actions.");
 } finally {
   await browser.close();
 }

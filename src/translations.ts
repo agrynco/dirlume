@@ -904,6 +904,7 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Bookmark current folder in group 8": ["Додати поточну папку до групи 8", "Добавить текущую папку в группу 8"],
   "Add folder shortcut to group {0}": ["Додати закладку папки до групи {0}", "Добавить закладку папки в группу {0}"],
   "Open folder shortcut group {0}": ["Відкрити групу закладок {0}", "Открыть группу закладок {0}"],
+  "Paste text into folder shortcut search": ["Вставити текст у пошук закладок папок", "Вставить текст в поиск закладок папок"],
   "Add a folder shortcut from the picker": ["Додати закладку з вікна вибору", "Добавить закладку из окна выбора"],
   "Edit the selected folder shortcut": ["Змінити вибрану закладку", "Изменить выбранную закладку"],
   "Remove the selected folder shortcut": ["Вилучити вибрану закладку", "Удалить выбранную закладку"],
