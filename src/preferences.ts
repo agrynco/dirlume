@@ -82,7 +82,7 @@ export const commands = {
   parent: { label: "Parent folder", key: "" },
   back: { label: "Back", key: "Alt+ArrowLeft" },
   forward: { label: "Forward", key: "Alt+ArrowRight" },
-  address: { label: "Go to path", key: "Ctrl+L" },
+  address: { label: "Go to path", key: "Ctrl+Shift+L" },
   refresh: { label: "Refresh", key: "Ctrl+R" },
   filter: { label: "Filter folder", key: "" },
   attributes: { label: "File attributes", key: "Ctrl+A" },
@@ -106,7 +106,7 @@ export const commands = {
   gitContextMenu: { label: "Open Git context menu", key: "Shift+F10" },
   environmentVariables: { label: "Environment variables", key: "" },
   analyzeSpace: { label: "Analyze space", key: "Ctrl+Shift+D" },
-  diskInformation: { label: "Disk information", key: "Ctrl+Shift+L" },
+  diskInformation: { label: "Disk information", key: "Ctrl+L" },
   cancelMeasure: { label: "Cancel folder operation or clear command line", key: "Escape" },
   returnToFilePane: { label: "Return from command line to file pane", key: "Escape" },
   edit: { label: "Edit text", key: "F4" },
@@ -392,7 +392,7 @@ export const maxMermaidScale = 400;
 export const maxTerminalResizeRows = 50;
 
 export const preferenceKey = "dirlume.preferences.v1";
-export const preferenceBindingVersion = 12;
+export const preferenceBindingVersion = 13;
 const mac = /Mac/i.test(navigator.userAgent);
 const metaKeyLabel = windowsClient ? "Win" : /Linux/i.test(navigator.userAgent) ? "Super" : "Meta";
 export const commandNames = Object.keys(commands) as Command[];
@@ -418,6 +418,17 @@ export function shortcutBindings(preferences: Preferences) {
 function readBindings(saved: Record<string, unknown> | undefined, version: number): Bindings {
   if (saved) {
     saved = { ...saved };
+    if (version < 13) {
+      const oldAddress = mac ? ["Meta+L"] : ["Ctrl+L"];
+      const oldDisk = mac ? ["Meta+Shift+L", "Ctrl+Shift+L"] : ["Ctrl+Shift+L"];
+      const matches = (value: unknown, keys: string[]) => Array.isArray(value)
+        ? value.length === keys.length && keys.every((key, index) => value[index] === key)
+        : keys.length === 1 && value === keys[0];
+      if (matches(saved.address, oldAddress) && matches(saved.diskInformation, oldDisk)) {
+        delete saved.address;
+        delete saved.diskInformation;
+      }
+    }
     for (const [unified, ftp, ssh, ftpDefault, sshDefault] of [
       ["netboxSources", "ftpSources", "sshSources", version < 5 ? "1" : "2", "5"],
       ["addNetBoxProfile", "addFtpProfile", "addSshProfile", "Shift+F4", "Shift+F4"],
