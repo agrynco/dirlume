@@ -698,6 +698,8 @@ fn zsh_initializes_from_files_before_the_first_pty_prompt() {
     fs::create_dir(&dotdir).unwrap();
     fs::write(dotdir.join(".zshenv"), "export STARTUP_FROM_USER=present\n").unwrap();
     fs::write(dotdir.join(".zshrc"), "cd /\n").unwrap();
+    // Keep distro first-run helpers away from the build user's actual home.
+    fs::write(fixture.path().join(".zshenv"), "# Test home\n").unwrap();
     let token = "Dirlume-zsh-startup-test";
     for pane in ["left", "right"] {
         let root = fixture.path().join(pane);
@@ -707,10 +709,13 @@ fn zsh_initializes_from_files_before_the_first_pty_prompt() {
         let next = next.canonicalize().unwrap();
         let pair = native_pty_system().openpty(size(24, 80)).unwrap();
         let mut command = CommandBuilder::new(shell);
+        command.arg("-d");
         command.cwd(&root);
+        command.env("HOME", fixture.path());
         command.env("ZDOTDIR", &dotdir);
         command.env("DIRLUME_PROMPT_TOKEN", token);
         command.env("TERM", "xterm-256color");
+        command.env("PS1", "dirlume-startup-test> ");
         command.env("HISTFILE", "/dev/null");
         let _startup = configure_zsh(&mut command, &root).unwrap();
         let mut reader = pair.master.try_clone_reader().unwrap();
@@ -718,11 +723,30 @@ fn zsh_initializes_from_files_before_the_first_pty_prompt() {
         let mut child = pair.slave.spawn_command(command).unwrap();
         drop(pair.slave);
         let (send, receive) = mpsc::channel();
+        let (ready, prompt_ready) = mpsc::channel();
         std::thread::spawn(move || {
             let mut transcript = Vec::new();
+            let mut chunk = [0; 4096];
+            let first_prompt = b"dirlume-startup-test> ";
+            while let Ok(count @ 1..) = reader.read(&mut chunk) {
+                transcript.extend(&chunk[..count]);
+                if transcript
+                    .windows(first_prompt.len())
+                    .any(|part| part == first_prompt)
+                {
+                    let _ = ready.send(());
+                    break;
+                }
+            }
             let _ = reader.read_to_end(&mut transcript);
             let _ = send.send(String::from_utf8_lossy(&transcript).into_owned());
         });
+        if let Err(error) = prompt_ready.recv_timeout(Duration::from_secs(15)) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let transcript = receive.recv_timeout(Duration::from_secs(2)).ok();
+            panic!("Zsh did not reach its first prompt: {error}; output was {transcript:?}");
+        }
         writer.write_all(b"printf 'profile:%s\\n' \"$STARTUP_FROM_USER\"\ncd -- 'test directory'\npwd\nexit\n").unwrap();
         writer.flush().unwrap();
         let transcript = receive
@@ -732,7 +756,7 @@ fn zsh_initializes_from_files_before_the_first_pty_prompt() {
                 panic!("Zsh did not finish: {error}");
             });
         assert!(child.wait().unwrap().success(), "{transcript:?}");
-        assert!(transcript.contains("profile:present"));
+        assert!(transcript.contains("profile:present"), "{transcript:?}");
         assert!(!transcript.contains("__dirlume_prompt"), "{transcript:?}");
         let marker = format!("\x1b]2;{token}:0:");
         let directories: Vec<_> = transcript
@@ -767,7 +791,7 @@ fn ssh_directory_widget_preserves_zsh_history() {
         .into_iter()
         .find(|shell| std::path::Path::new(shell).is_file())
     {
-        check_ssh_directory_widget(shell, &["-d", "-i"]);
+        check_ssh_directory_widget(shell, &["-f", "-i"]);
     }
 }
 
@@ -842,9 +866,14 @@ fn check_ssh_directory_widget(shell: &str, args: &[&str]) {
             writer.flush().unwrap();
         };
         wait("quiet-fixture> ");
+        // Zsh -f bypasses first-run/profile scripts. Re-enable history persistence once it is running.
+        let history_setting = if shell_name == "zsh" {
+            "setopt rcs; "
+        } else {
+            ""
+        };
         send(
-            format!(": '{token}'; HISTSIZE=100; SAVEHIST=100; eval \"$DIRLUME_SHELL_INIT\"\r")
-                .as_bytes(),
+            format!(": '{token}'; {history_setting}HISTSIZE=100; SAVEHIST=100; eval \"$DIRLUME_SHELL_INIT\"\r").as_bytes(),
         );
         wait(&title("quiet-directory"));
         wait(&path_marker(&root));
