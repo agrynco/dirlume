@@ -1,0 +1,10 @@
+{
+  "version": "0.1.69",
+  "highlights": [
+    "Find local files by their text contents and refresh the results without reentering the query.",
+    "See local drives first in the source picker and open configured personal folders from Local places.",
+    "Read and search large diagnostics logs in the dedicated Log Viewer.",
+    "Reduce repeated remote-connection diagnostics with retry backoff and automatic log rotation.",
+    "Open Disk information with Ctrl+L by default."
+  ]
+}
