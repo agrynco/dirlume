@@ -15,6 +15,7 @@ import { changeVisualSettings, listVisualSettings } from "./visualSettings";
 
 export type McpAction = { id: string; tool: string; arguments: Record<string, unknown> };
 export type McpApproval = { id: string; action: "permanent" | "trash" | "terminate"; targets: string[] };
+export type McpCollectionReference = Pick<Entry, "name" | "directory"> & { directoryPath: string };
 
 export interface McpContext {
   active: Side;
@@ -27,6 +28,7 @@ export interface McpContext {
   refresh: (side: Side) => void;
   setPreferences: (preferences: Preferences) => Promise<void>;
   setShortcuts: (shortcuts: FolderShortcuts) => void;
+  createCollection: (name: string, references: McpCollectionReference[]) => { id: string; name: string; location: string[]; referenceCount: number };
 }
 
 const allowedColors = new Set(Object.keys(colorLabels));
@@ -127,6 +129,8 @@ export async function executeMcp({ tool, arguments: args }: McpAction, context: 
       return { active: context.active, panes: Object.fromEntries(Object.entries(context.panes).map(([side, state]) =>
         [side, { source: state.place?.kind ?? null, path: state.place ? placePath(state.place) : null,
           selected: state.selected, marked: state.marked }])) };
+    case "create_collection":
+      return context.createCollection(string("name"), args.references as McpCollectionReference[]);
     case "navigate_pane": {
       const current = pane.place;
       const path = string("path");

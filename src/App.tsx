@@ -67,6 +67,7 @@ import { FileOpenFeedback, FileOpensTerminal, useFileOpens } from "./FileOpens";
 import { topicForControl, useHelpShortcut } from "./contextHelp";
 import { AboutDialog, DonationButton, donationUrl, InstalledVersion, MainMenu, type MainMenuHandle, type MenuGroup } from "./MainMenu";
 import { McpDialog, McpRequests } from "./McpDialog";
+import type { McpCollectionReference } from "./mcp";
 import { Pane } from "./Pane";
 import { PaneSources, type PaneSource } from "./PaneSources";
 import { RecentLocationsPane } from "./RecentLocationsPane";
@@ -1524,6 +1525,14 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     });
   }
 
+  function createMcpCollection(name: string, references: McpCollectionReference[]) {
+    const { items } = collectionsRef.current;
+    const collection = addCollectionReferences(createCollectionFolder(items, name), references.map((reference) =>
+      collectionReference(localPath(reference.directoryPath), reference)));
+    saveCollections([...items, collection]);
+    return { id: collection.id, name: collection.name, location: ["Collections", collection.name], referenceCount: collection.children.length };
+  }
+
   function confirmCollectionTransfer(target: Extract<Modal, { kind: "collect" | "collectionTransfer" }>, path: string[], name?: string) {
     let { items } = collectionsRef.current;
     if (name !== undefined) {
@@ -2024,14 +2033,22 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     requestAnimationFrame(() => focus(source));
   }
 
-  function gitChangesPath(side: Side) {
-    const place = treeFolder(side) ?? panes[side].place;
-    return panesAvailable && !paneCovered(side) && !processPanels[side] && !panes[side].loading && !panes[side].search &&
-      place?.kind === "local" && !smbHost(place) && !place.smb ? place.path : null;
+  function gitChangesPath(side: Side, row?: Entry | null) {
+    const state = panes[side];
+    if (!panesAvailable || paneCovered(side) || processPanels[side] || state.loading || state.search) return null;
+    if (state.place?.kind === "collection") {
+      const item = (row === undefined ? entries[side][paneCursorIndex(state, entries[side])] : row)?.collection;
+      if (item?.kind !== "reference" || !item.directory || item.origin.kind !== "local") return null;
+      const parent = localPath(item.origin.path);
+      if (smbHost(parent) || /^smb:\/\//i.test(parent.path)) return null;
+      return placePath(childPlace(parent, item.originalName ?? item.name));
+    }
+    const place = treeFolder(side) ?? state.place;
+    return place?.kind === "local" && !smbHost(place) && !place.smb ? place.path : null;
   }
 
-  function openGitChanges(side: Side) {
-    const path = gitChangesPath(side);
+  function openGitChanges(side: Side, row?: Entry | null) {
+    const path = gitChangesPath(side, row);
     if (!path) return;
     setFileMenu(null);
     setGitChanges({ source: side, path });
@@ -5100,7 +5117,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       {fileMenu && !modal && (() => {
         const { side, x, y, entry, git, paneGit } = fileMenu;
         const state = panes[side];
-        const canReviewGit = !!gitChangesPath(side);
+        const canReviewGit = !!gitChangesPath(side, entry ?? null);
         const item = entry ? paneItem(state, entry) : null;
         const useMarks = !!entry && state.marked.includes(entry.name);
         const itemCount = useMarks ? state.marked.length : 1;
@@ -5269,7 +5286,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           {(canReviewGit || single && (git || paneGit)) && <>
             <div role="separator" className="main-menu-separator" />
             <FileContextSubmenu label="Git" icon={<GitBranch aria-hidden="true" />}>
-              {canReviewGit && <Button role="menuitem" shortcut={keyLabel("gitChanges")} onClick={() => openGitChanges(side)}>
+              {canReviewGit && <Button role="menuitem" shortcut={keyLabel("gitChanges")} onClick={() => openGitChanges(side, entry ?? null)}>
                 <FileDiff aria-hidden="true" />{t("Git Changes")}
               </Button>}
               {(paneGit || git?.hasHistory) && <Button role="menuitem" onClick={() => paneGit ? inspectGitPane("history") : openGitFile("history")}><FileClock aria-hidden="true" />{t("Show history")}</Button>}
@@ -5692,6 +5709,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         },
         setPreferences: async (next) => { await applyPreferences(next); },
         setShortcuts: (next) => { persistFolderShortcuts(next); setFolderShortcuts(next); },
+        createCollection: createMcpCollection,
       }} />
     </div>
     </ElevationContext>
