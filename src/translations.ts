@@ -1672,6 +1672,8 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Alternate file row background": ["Тло кожного другого рядка файлів", "Фон каждой второй строки файлов"],
   "Alternating row backgrounds": ["Чергування тла рядків", "Чередование фона строк"],
   "Panel headers and footers": ["Заголовки та нижні рядки панелей", "Заголовки и нижние строки панелей"],
+  "Drive and place button hover color": ["Колір наведення на кнопки дисків і папок", "Цвет наведения на кнопки дисков и папок"],
+  "Drive or place button": ["Кнопка диска або папки", "Кнопка диска или папки"],
   "File and folder names": ["Назви файлів і папок", "Имена файлов и папок"],
   "Panel details": ["Відомості в панелі", "Сведения в панели"],
   "Folder icons": ["Піктограми папок", "Значки папок"],
