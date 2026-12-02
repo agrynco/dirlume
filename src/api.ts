@@ -477,7 +477,7 @@ export interface VolumeInformation {
   filesystem: string | null;
   driveType: "removable" | "fixed" | "network" | "optical" | "memory" | null;
   identifier: string | null;
-  capacity: DiskSpace | null;
+  capacity: (DiskSpace & { used?: number | null }) | null;
 }
 
 export interface DiskSystemInformation {
