@@ -2,7 +2,7 @@ import { countText, errorText, locale, t } from "./i18n";
 import { Message } from "./Message";
 import { Button } from "./Button";
 import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bookmark, Copy, Search, Settings2, X } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bookmark, Copy, ListTree, Search, Settings2, X } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauri } from "@tauri-apps/api/core";
 import { api, describeError, documentPath, isPermissionError, openPlaceTextPages, readPlaceBytes, readPlacePreviewBytes, readPlaceText, savePlaceText, textEncodingLabels, watchDirectory, writableTextPlace, type BytePage, type NamedFile, type TextDocument, type TextPages } from "./api";
@@ -32,6 +32,9 @@ import { PathField } from "./PathField";
 import { ViewerEncoding } from "./ViewerEncoding";
 import { hasThemedWindowFrame, WindowControls } from "./WindowControls";
 import type { Sheet } from "read-excel-file/browser";
+import { editorLanguage, runCodeAnalysis, type EditorJump } from "./editorAnalysis";
+import type { EditorTarget } from "./editorProject";
+import { EditorSymbols } from "./EditorSymbols";
 
 const CodeSurface = lazy(() => import("./CodeSurface"));
 const SyntaxPicker = lazy(() => import("./SyntaxPicker"));
@@ -132,7 +135,8 @@ function StandardTextWindow(props: TextWindowProps) {
 function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, viewerContentWidth, viewerMarkdownContentWidth, mermaidScale, colors,
   textTabWidth, showTextWhitespace, onToggleTextWhitespace,
   onOptions, onCopyPath, onSwitchMode, position, canGoBack, canGoForward, onNavigate, onOpenDocument, onDirtyChange, onSaved, onClose,
-  fileBookmarks, bookmarkJump, onBookmark, onFileBookmarks, openPaged, encodingSelection, onEncodingChange, initialBinary }: {
+  fileBookmarks, bookmarkJump, onBookmark, onFileBookmarks, openPaged, encodingSelection, onEncodingChange, initialBinary,
+  editorNavigation }: {
   file: NamedFile;
   editing: boolean;
   active: boolean;
@@ -165,6 +169,14 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   encodingSelection: string;
   onEncodingChange: (encoding: string) => void;
   initialBinary?: BytePage;
+  editorNavigation?: {
+    jump?: EditorJump;
+    canBack: boolean;
+    symbolsOpen: boolean;
+    setSymbolsOpen: (open: boolean) => void;
+    follow: (target: EditorTarget, origin: number) => void;
+    back: () => void;
+  };
 }) {
   const owner = useDocumentOwner();
   const [document, setDocument] = useState<TextDocument | null>(null);
@@ -186,6 +198,10 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   const syntaxButton = useRef<HTMLButtonElement>(null);
   const syntaxOpener = useRef<HTMLElement | null>(null);
   const [sourceStatus, setSourceStatus] = useState<SourceStatus>({ line: 1, column: 1, canUndo: false, canRedo: false });
+  const [targetSearch, setTargetSearch] = useState("");
+  const [targetPicker, setTargetPicker] = useState<{ targets: EditorTarget[]; origin: number }>();
+  const pendingTarget = useRef<AbortController | null>(null);
+  const pendingSelection = useRef<AbortController | null>(null);
   const [bookmarkResult, setBookmarkResult] = useState<BookmarkResult>();
   const [missingAnchor, setMissingAnchor] = useState<number>();
   const [hasBookmarkSelection, setHasBookmarkSelection] = useState(false);
@@ -225,6 +241,8 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   const markdownViewer = markdownVisible && !editSurface;
   const contentWidth = markdownViewer ? viewerMarkdownContentWidth ?? viewerContentWidth : viewerContentWidth;
   const sourceVisible = Boolean(document && !preview && !hex);
+  const canAnalyzeCode = editing && sourceVisible && syntax !== "plain" && editorLanguage(file.name) !== null;
+  const symbolsOpen = !!editorNavigation?.symbolsOpen;
   const localBookmarkPath = !editing && !hex ? bookmarkPath(file) : null;
   const bookmarkLines = useMemo(() => localBookmarkPath ? new Set(fileBookmarks.flatMap((item) =>
     "line" in item && bookmarkKey(item.path) === bookmarkKey(localBookmarkPath) ? [item.line] : [])) : undefined, [fileBookmarks, localBookmarkPath]);
@@ -240,6 +258,62 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   const fontView = hex ? "hex" : preview && !binary ? "markdown" : editing ? "editor" : "viewer";
   const fontSize = fontSizes[fontView];
   const light = isLightTheme(theme);
+
+  useEffect(() => {
+    if (active) { setTargetSearch(""); setTargetPicker(undefined); }
+    return () => {
+      pendingTarget.current?.abort();
+      pendingSelection.current?.abort();
+    };
+  }, [active, file, text]);
+
+  function closeSymbols() {
+    editorNavigation?.setSymbolsOpen(false);
+    sourceActions.current?.focus();
+  }
+
+  function toggleSymbols() {
+    if (symbolsOpen) closeSymbols();
+    else {
+      editorNavigation?.setSymbolsOpen(true);
+      requestAnimationFrame(() => section.current?.querySelector<HTMLElement>(".editor-symbols h3")?.focus());
+    }
+  }
+
+  function followReference(offset: number) {
+    if (!sourceActions.current || !editorNavigation) return;
+    pendingTarget.current?.abort();
+    const request = new AbortController();
+    pendingTarget.current = request;
+    const origin = sourceActions.current.caret();
+    setTargetPicker(undefined);
+    setTargetSearch("Finding source…");
+    void import("./editorProject").then(({ editorProjectTargets }) => editorProjectTargets(file, text, offset, request.signal))
+      .then((targets) => {
+        if (request.signal.aborted) return;
+        setTargetSearch(targets.length ? "" : "No source target found.");
+        if (targets.length === 1) editorNavigation.follow(targets[0], origin);
+        else if (targets.length > 1) setTargetPicker({ targets, origin });
+      })
+      .catch(() => { if (!request.signal.aborted) setTargetSearch("Could not find the source target."); });
+  }
+
+  function expandSelection() {
+    if (!canAnalyzeCode || editorLanguage(file.name) !== "csharp") {
+      sourceActions.current?.structure("documentExpandSelection");
+      return;
+    }
+    const range = sourceActions.current?.range();
+    if (!range) return;
+    pendingSelection.current?.abort();
+    const request = new AbortController();
+    pendingSelection.current = request;
+    void runCodeAnalysis({ source: { path: "/" + file.name, text }, root: "/", sources: [], ignoreCase: false,
+      selection: { from: range.from, to: range.to } }, request.signal).then(({ selection }) => {
+      const current = sourceActions.current?.range();
+      if (selection && current?.from === range.from && current.to === range.to && !request.signal.aborted) sourceActions.current?.selectRange(selection);
+    }).catch(() => {});
+  }
 
   useLayoutEffect(() => {
     if (active) section.current?.focus({ preventScroll: true });
@@ -623,6 +697,13 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
     searchAction,
     action("Go to start", "documentStart", () => sourceActions.current?.goToStart()),
     action("Go to end", "documentEnd", () => sourceActions.current?.goToEnd()),
+    ...(editing ? [
+      action("Go to matching delimiter", "documentMatchDelimiter", () => sourceActions.current?.structure("documentMatchDelimiter")),
+      action("Expand selection", "documentExpandSelection", expandSelection),
+      action("Symbols", "documentSymbols", toggleSymbols, !canAnalyzeCode),
+      action("Go to implementation", "documentFollowReference", () => followReference(sourceActions.current?.caret() ?? 0), !canAnalyzeCode),
+      action("Navigate back", "documentCodeBack", () => editorNavigation?.back(), !editorNavigation?.canBack),
+    ] : []),
   ] : []), ...(localBookmarkPath && document ? [
     ...(markdownViewer ? [bookmarkSelection] : sourceVisible ? [bookmarkAction] : []),
   ] : []), ...(!editSurface || isMarkdown ? [bookmarksAction] : [])];
@@ -666,6 +747,8 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
     {(markdownViewer || sourceVisible) && <Button type="button" shortcut={searchAction.shortcut} aria-expanded={searchOpen} onClick={searchAction.run}>
       <Search aria-hidden="true" /><span className="viewer-compact-label">{t(searchAction.label)}</span>
     </Button>}
+    {canAnalyzeCode && <Button type="button" shortcut={showShortcut(shortcuts.documentSymbols[0])} aria-expanded={symbolsOpen}
+      onClick={toggleSymbols}><ListTree aria-hidden="true" />{t("Symbols")}</Button>}
     {draftPreview ? <Button shortcut={switchMode.shortcut} disabled={switchMode.disabled} onClick={switchMode.run}>{t(switchMode.label)}</Button> :
       isMarkdown && document && !hex && <Button onClick={() => setPreview(!preview)}>{preview ? t("Source") : t("Preview")}</Button>}
     {isMarkdown && document && preview && !hex && (
@@ -709,7 +792,8 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
       if (!cancel && !action) return;
       event.preventDefault();
       event.stopPropagation();
-      if (cancel) (searchOpen && (markdownViewer || sourceVisible) ? closeSearch : close)();
+      if (cancel && symbolsOpen && target.closest(".editor-symbols")) closeSymbols();
+      else if (cancel) (searchOpen && (markdownViewer || sourceVisible) ? closeSearch : close)();
       else if (action && !action.disabled && !(action === switchMode && event.repeat)) action.run();
     }}>
       {selectionMenu && active && markdownViewer && selectionMenu.path === localBookmarkPath &&
@@ -799,6 +883,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
           t("Bookmark line {0} is past the end of the file. Showing line {1}.", bookmarkResult.requested, bookmarkResult.shown)}</p>}
       {markdownViewer && missingAnchor !== undefined && missingAnchor === bookmarkJump?.request &&
         <p role="status" className="bookmark-position-status">{t("Could not locate the bookmarked passage.")}</p>}
+      {canAnalyzeCode && targetSearch && <p role="status" className="bookmark-position-status">{t(targetSearch)}</p>}
       {hex ? <HexViewer file={file} revision={hexRevision} controlsTarget={hexControls} /> :
         binary ? binary.length ? <BinaryPreview file={file} initial={binary} /> :
           <p className="text-view" role="status">{t("This file is empty.")}</p> :
@@ -823,8 +908,12 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
               bookmarkLines={bookmarkLines} bookmarkJump={bookmarkJump && "line" in bookmarkJump ? bookmarkJump : undefined} onBookmarkResult={setBookmarkResult}
               onBookmarkLine={localBookmarkPath ? (line, lineText) =>
                 onBookmark({ path: localBookmarkPath, line, fingerprint: lineFingerprint(lineText) }) : undefined}
+              codeJump={editing ? editorNavigation?.jump : undefined}
+              onFollowReference={canAnalyzeCode ? followReference : undefined}
               ref={sourceActions} onSourceStatus={setSourceStatus} syntaxOverride={syntax} onSyntaxInfo={setSyntaxInfo} />
           </Suspense>
+          {active && canAnalyzeCode && symbolsOpen && <EditorSymbols file={file.name} text={text}
+            onClose={closeSymbols} onSelect={(offset) => sourceActions.current?.reveal(offset)} />}
         </div>
       </>}
       {editSurface && <footer className="document-shortcuts" aria-label={t("Document shortcuts")}>
@@ -834,6 +923,16 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
       {choosingSyntax && sourceVisible && <Suspense>
         <SyntaxPicker syntax={syntax} editing={editing} onSelect={(choice) => { setSyntax(choice); closeSyntax(); }} onClose={closeSyntax} />
       </Suspense>}
+      {targetPicker && active && editorNavigation && <Dialog title={t("Choose implementation")} onClose={() => {
+        setTargetPicker(undefined);
+        sourceActions.current?.focus();
+      }}>
+        <ul className="dialog-body editor-targets">{targetPicker.targets.map((target) =>
+          <li key={documentPath(target.file) + ":" + target.offset}><Button type="button" onClick={() => {
+            setTargetPicker(undefined);
+            editorNavigation.follow(target, targetPicker.origin);
+          }}><strong>{target.label ?? target.file.name}</strong><span>{documentPath(target.file)}</span></Button></li>)}</ul>
+      </Dialog>}
       {sudoAction && file.place.kind === "ssh" && <SudoDialog operation={sudoAction} address={file.place.address}
         path={path} onClose={() => setSudoAction(null)}
         onConfirm={async (password) => {

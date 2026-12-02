@@ -182,6 +182,11 @@ export const commands = {
   documentOutdent: { label: "Outdent lines in Editor", key: "Shift+Tab" },
   documentStart: { label: "Go to start of document", key: macDocumentKeys ? "Meta+ArrowUp" : "Ctrl+Home" },
   documentEnd: { label: "Go to end of document", key: macDocumentKeys ? "Meta+ArrowDown" : "Ctrl+End" },
+  documentMatchDelimiter: { label: "Go to matching delimiter", key: `${documentModifier}+Shift+M` },
+  documentExpandSelection: { label: "Expand selection", key: `${documentModifier}+I` },
+  documentSymbols: { label: "Symbols", key: "" },
+  documentFollowReference: { label: "Go to implementation", key: "" },
+  documentCodeBack: { label: "Navigate back in Editor", key: "Alt+ArrowLeft" },
   bookmarkLine: { label: "Bookmark line", key: `${documentModifier}+Alt+B` },
   fileBookmarks: { label: "File bookmarks", key: `${documentModifier}+Shift+B` },
   previousChange: { label: "Previous difference", key: "F7" },
@@ -282,6 +287,7 @@ export function commandScope(command: Command) {
 }
 
 export function shortcutScopesOverlap(left: Command, right: Command) {
+  if ([left, right].includes("documentBack") && [left, right].includes("documentCodeBack")) return false;
   const leftScope = commandScope(left);
   const rightScope = commandScope(right);
   if (leftScope === rightScope) return true;

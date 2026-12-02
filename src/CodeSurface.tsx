@@ -1,7 +1,8 @@
 import { t } from "./i18n";
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
-import { cursorDocEnd, cursorDocStart, defaultKeymap, history, historyKeymap, redo, redoDepth, selectAll, undo, undoDepth } from "@codemirror/commands";
-import { HighlightStyle, syntaxHighlighting, unfoldAll } from "@codemirror/language";
+import { cursorDocEnd, cursorDocStart, cursorMatchingBracket, defaultKeymap, history, historyKeymap, redo,
+  redoDepth, selectAll, selectParentSyntax, undo, undoDepth } from "@codemirror/commands";
+import { bracketMatching, forceParsing, HighlightStyle, syntaxHighlighting, unfoldAll } from "@codemirror/language";
 import { Annotation, Compartment, EditorState, Prec, Transaction, type ChangeSet } from "@codemirror/state";
 import { drawSelection, EditorView, gutter, GutterMarker, highlightActiveLine, highlightWhitespace, keymap, lineNumbers, type Command } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
@@ -12,8 +13,10 @@ import { syntaxPalette } from "./syntaxPalette";
 import { documentEditors } from "./documentOwner";
 import { lineFingerprint, type LineBookmarkJump, type BookmarkResult } from "./fileBookmarks";
 import { bindingMatches, defaultTextTabWidth, eventShortcut, type Bindings } from "./preferences";
+import type { EditorJump, SourceRange } from "./editorAnalysis";
 
 type IndentationShortcuts = Pick<Bindings, "documentInsertTab" | "documentOutdent">;
+type StructureCommand = "documentMatchDelimiter" | "documentExpandSelection";
 
 const palette = syntaxHighlighting(syntaxPalette);
 const externalEdit = Annotation.define<boolean>();
@@ -25,11 +28,28 @@ export type SourceActions = {
   redo: () => void;
   goToStart: () => void;
   goToEnd: () => void;
+  structure: (command: StructureCommand) => void;
+  caret: () => number;
+  reveal: (offset: number) => void;
+  range: () => SourceRange | undefined;
+  selectRange: (range: SourceRange) => void;
   find: (query: string) => boolean;
   focus: () => void;
   bookmarkLine: () => { line: number; text: string } | undefined;
 };
 const managedCommands: Command[] = [selectAll, cursorDocStart, cursorDocEnd];
+const structureCommands = { documentMatchDelimiter: cursorMatchingBracket, documentExpandSelection: selectParentSyntax };
+
+export function runStructureCommand(view: EditorView | null, command: StructureCommand) {
+  if (!view || !forceParsing(view, view.state.selection.main.to, 30)) return;
+  if (structureCommands[command](view)) view.focus();
+}
+
+function revealOffset(view: EditorView, offset: number) {
+  const anchor = Math.max(0, Math.min(view.state.doc.length, offset));
+  view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: "center" }) });
+  view.focus();
+}
 
 function outdentLines(view: EditorView) {
   const { state } = view;
@@ -74,7 +94,8 @@ function visibleBookmarkLine(view: EditorView) {
 export default function CodeSurface({ file, editing, locked, active, fontSize, readingWidth, value, onChange, indentationShortcuts,
   textTabWidth = defaultTextTabWidth, showTextWhitespace = false,
   ref, syntaxOverride = "auto", onSyntaxInfo, onSourceStatus, bookmarkLines, onBookmarkLine, bookmarkJump, onBookmarkResult,
-  firstLine = 1, showLineNumbers = true, onEditorView, showSearchSelection = false, allowFolding = false, pageStart, partialEnd = false }: {
+  firstLine = 1, showLineNumbers = true, onEditorView, showSearchSelection = false, allowFolding = false, pageStart, partialEnd = false,
+  codeJump, onFollowReference }: {
   file: NamedFile;
   editing: boolean;
   locked: boolean;
@@ -101,11 +122,13 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
   allowFolding?: boolean;
   pageStart?: number;
   partialEnd?: boolean;
+  codeJump?: EditorJump;
+  onFollowReference?: (offset: number) => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const editor = useRef<EditorView | null>(null);
-  const latest = useRef({ value, onChange, onSourceStatus, onBookmarkLine, onBookmarkResult, indentationShortcuts, firstLine, onEditorView });
-  latest.current = { value, onChange, onSourceStatus, onBookmarkLine, onBookmarkResult, indentationShortcuts, firstLine, onEditorView };
+  const latest = useRef({ value, onChange, onSourceStatus, onBookmarkLine, onBookmarkResult, indentationShortcuts, firstLine, onEditorView, onFollowReference });
+  latest.current = { value, onChange, onSourceStatus, onBookmarkLine, onBookmarkResult, indentationShortcuts, firstLine, onEditorView, onFollowReference };
   const languageSlot = useMemo(() => new Compartment(), []);
   const editSlot = useMemo(() => new Compartment(), []);
   const labelSlot = useMemo(() => new Compartment(), []);
@@ -114,6 +137,7 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
   const searchSelectionSlot = useMemo(() => new Compartment(), []);
   const whitespaceSlot = useMemo(() => new Compartment(), []);
   const jumped = useRef<number | undefined>(undefined);
+  const codeJumped = useRef<number | undefined>(undefined);
   const previousPageStart = useRef(pageStart);
   const fileName = file.name;
   const label = t(editing ? "Edit {0}" : "View {0}", fileName);
@@ -121,6 +145,7 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
   const detected = useMemo(() => detectLanguage(file), [file]);
   const language = syntaxOverride === "auto" ? detected : languageChoices.find(({ name }) => name === syntaxOverride);
   const managed = Boolean(ref);
+  const configurableStructure = Boolean(indentationShortcuts);
   useEffect(() => { onSyntaxInfo?.({ detected: detected?.name, unavailable }); }, [detected, unavailable, onSyntaxInfo]);
 
   useImperativeHandle(ref, () => ({
@@ -130,6 +155,16 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
     redo: () => { if (editor.current) { redo(editor.current); editor.current.focus(); } },
     goToStart: () => { if (editor.current) { cursorDocStart(editor.current); editor.current.focus(); } },
     goToEnd: () => { if (editor.current) { cursorDocEnd(editor.current); editor.current.focus(); } },
+    structure: (command) => runStructureCommand(editor.current, command),
+    caret: () => editor.current?.state.selection.main.head ?? 0,
+    reveal: (offset) => { if (editor.current) revealOffset(editor.current, offset); },
+    range: () => editor.current?.state.selection.main,
+    selectRange: ({ from, to }) => {
+      const view = editor.current;
+      if (!view) return;
+      view.dispatch({ selection: { anchor: from, head: to }, scrollIntoView: true });
+      view.focus();
+    },
     find: (query) => {
       const view = editor.current;
       if (!view || !query) return false;
@@ -166,8 +201,19 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
           lineNumberSlot.of(showLineNumbers ? lineNumbers({ formatNumber: (line) => String(line + latest.current.firstLine - 1) }) : []),
           searchSelectionSlot.of([]),
           whitespaceSlot.of([]), EditorView.lineWrapping,
-          ...(editing ? [history(), highlightActiveLine(), keymap.of(managed ? defaultKeymap.filter(({ run }) => !run || !managedCommands.includes(run)) :
-            [...defaultKeymap, ...historyKeymap]), Prec.highest(EditorView.domEventHandlers({ keydown(event, view) {
+          ...(editing ? [history(), highlightActiveLine(), keymap.of([
+            ...defaultKeymap.filter(({ run }) => !run ||
+              (!configurableStructure || run !== cursorMatchingBracket && run !== selectParentSyntax) && (!managed || !managedCommands.includes(run))),
+            ...(managed ? [] : historyKeymap),
+          ]), Prec.highest(EditorView.domEventHandlers({ mousedown(event, view) {
+            const follow = latest.current.onFollowReference;
+            if (!follow || event.button !== 0 || (!event.ctrlKey && !event.metaKey) || event.altKey || event.shiftKey ||
+                !view.contentDOM.contains(event.target as Node)) return false;
+            const offset = view.posAtCoords({ x: event.clientX, y: event.clientY });
+            if (offset === null) return false;
+            follow(offset);
+            return true;
+          }, keydown(event, view) {
               const bindings = latest.current.indentationShortcuts;
               if (!bindings || view.state.readOnly || event.isComposing) return false;
               const shortcut = eventShortcut(event);
@@ -197,6 +243,7 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
     });
     if (!editing) view.scrollDOM.tabIndex = 0;
     jumped.current = undefined;
+    codeJumped.current = undefined;
     editor.current = view;
     documentEditors.set(view.dom, view);
     latest.current.onEditorView?.(view);
@@ -206,7 +253,8 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
       editor.current = null;
       view.destroy();
     };
-  }, [editing, fileName, languageSlot, editSlot, labelSlot, bookmarkSlot, lineNumberSlot, searchSelectionSlot, whitespaceSlot, managed]);
+  }, [editing, fileName, languageSlot, editSlot, labelSlot, bookmarkSlot, lineNumberSlot, searchSelectionSlot, whitespaceSlot, managed,
+    configurableStructure]);
 
   useEffect(() => {
     editor.current?.dispatch({ effects: lineNumberSlot.reconfigure(showLineNumbers
@@ -276,6 +324,13 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
   }, [active, bookmarkJump, value]);
 
   useEffect(() => {
+    const view = editor.current;
+    if (!active || !view || !codeJump || codeJumped.current === codeJump.request) return;
+    codeJumped.current = codeJump.request;
+    revealOffset(view, codeJump.offset);
+  }, [active, codeJump, value]);
+
+  useEffect(() => {
     editor.current?.dispatch({ effects: labelSlot.reconfigure(EditorView.contentAttributes.of({ "aria-label": label, spellcheck: "false" })) });
   }, [label, labelSlot]);
 
@@ -310,7 +365,7 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
           { tag: tags.variableName, class: "syntax-property" },
         ], { scope: support.language })) : [];
         view.dispatch({ effects: languageSlot.reconfigure([
-          allowFolding ? sourceFolding(support, partialEnd) : support, variables,
+          allowFolding ? sourceFolding(support, partialEnd) : support, variables, editing ? bracketMatching() : [],
         ]) });
       },
       () => { if (!canceled) setUnavailable(true); },
