@@ -9,13 +9,14 @@ const evening = {
   colors: {
     canvas: "#121824", "terminal-cursor": "#abcdef", "editor-syntax-keyword": "#ffee22",
     "viewer-outside-bg": "#670456", "document-search-bg": "#18202a", "editor-shortcuts-bg": "#ffefad",
+    "main-toolbar-icon": "#baff35",
   },
   fonts: { panel: { family: "Fixture Sans", size: 17 }, markdown: { family: "An unavailable font", size: 22 } },
   fileTypes: [{ id: "vector", name: "Vector images", extensions: ["svg"], color: "#853579", family: "Fixture Sans" }],
 };
 const standalone = {
   id: "single", name: "Standalone palette", base: "sunrise",
-  colors: { canvas: "#fef2dd", "document-search-bg": "#ffefad", "editor-shortcuts-bg": "#18202a" },
+  colors: { canvas: "#fef2dd", "document-search-bg": "#ffefad", "editor-shortcuts-bg": "#18202a", "main-toolbar-icon": "#315b2a" },
   fonts: {},
 };
 const archive = (groups, schemes) => JSON.stringify({ format: "dirlume-settings", version: 1, groups, schemes });

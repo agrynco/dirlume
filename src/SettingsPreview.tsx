@@ -1,6 +1,6 @@
 import { t } from "./i18n";
 import { useLayoutEffect, useRef, type CSSProperties } from "react";
-import { Check, File, Folder, FolderTree } from "lucide-react";
+import { Check, File, Folder, FolderTree, Settings2 } from "lucide-react";
 import { applyAppearance, colorKeysForSurface, fileAppearance, fileTypeIndex, fontGroups, resolveAppearance, useSystemTheme, type FileTypeIndex, type Surface } from "./appearance";
 import type { AppearanceSection } from "./AppearanceSettings";
 import { shortcutBindings, showShortcut, type Preferences } from "./preferences";
@@ -10,6 +10,8 @@ import { pickedSurface, pickLabel, type AppearancePick } from "./appearancePick"
 import { GitStatusPreview } from "./GitStatusSettings";
 
 type PreviewPage = AppearanceSection | FeaturePage | "viewFonts" | "general" | "shortcuts" | "gitColors" | "gitShortcuts";
+
+const toolbarIconStyle = { color: "var(--main-toolbar-icon, var(--muted))" };
 
 function DialogFontSamples({ showRows = false }: { showRows?: boolean }) {
   return <div className="preview-dialogs">
@@ -108,7 +110,7 @@ function PickPreview({ pick, preferences }: { pick: AppearancePick; preferences:
     borderColor: pick.colors.includes("accent") ? "var(--accent)" : "var(--line)",
   };
   return <div className={`preview-picked-element${pick.row === "currentMarked" ? " preview-file-current-marked" : ""}`}
-    style={style}>{pickLabel(pick)}</div>;
+    style={style}>{pick.target === "mainToolbarIcon" && <Settings2 style={toolbarIconStyle} aria-hidden="true" />}{pickLabel(pick)}</div>;
 }
 
 export function SettingsPreview({ page, preferences, pick }: { page: PreviewPage; preferences: Preferences; pick?: AppearancePick }) {
@@ -166,6 +168,7 @@ export function SettingsPreview({ page, preferences, pick }: { page: PreviewPage
               {page === "fonts" && <DialogFontSamples />}
               <div className="preview-toolbar" style={page === "window" ? { background: "var(--titlebar-bg, var(--surface))" } : undefined}>
                 <FolderTree />{t("Project")}<span className="preview-toolbar-action">{t("Connect")}</span>
+                {page === "window" && <Settings2 style={toolbarIconStyle} aria-hidden="true" />}
               </div>
               <div className={page === "fonts" ? "preview-fonts" : undefined}>
                 <Samples hidden={preferences.hidden} groups={groups} all={false} showMarkedCursor={page === "panels" || page === "filePanels"} />

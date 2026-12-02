@@ -1652,6 +1652,8 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Window background": ["Тло вікна", "Фон окна"],
   "Toolbar and status bar": ["Панель інструментів і рядок стану", "Панель инструментов и строка состояния"],
   "Main title bar background": ["Тло заголовка головного вікна", "Фон заголовка главного окна"],
+  "Main toolbar icon color": ["Колір іконок головної панелі", "Цвет значков главной панели"],
+  "Main toolbar icon": ["Іконка головної панелі", "Значок главной панели"],
   "Command line strip background": ["Тло смуги командного рядка", "Фон полосы командной строки"],
   "File actions bar background": ["Тло панелі файлових дій", "Фон панели файловых действий"],
   "Command line strip": ["Смуга командного рядка", "Полоса командной строки"],

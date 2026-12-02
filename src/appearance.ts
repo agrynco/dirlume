@@ -51,6 +51,7 @@ export const colorGroups = {
       canvas: "Window background",
       surface: "Toolbar and status bar",
       "titlebar-bg": "Main title bar background",
+      "main-toolbar-icon": "Main toolbar icon color",
       "command-strip-bg": "Command line strip background",
       "file-actions-bg": "File actions bar background",
       raised: "Raised surfaces",
@@ -554,6 +555,7 @@ export function basePalette(base: BaseTheme, scheme?: Scheme | null): Palette {
     }
   }
   result["titlebar-bg"] ??= modernThemes.has(base) ? result.canvas : result.surface;
+  result["main-toolbar-icon"] ??= result.muted;
   result["command-strip-bg"] ??= result.canvas;
   result["file-actions-bg"] ??= result.canvas;
   sample.remove();

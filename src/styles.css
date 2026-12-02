@@ -450,6 +450,9 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .top-actions .toolbar-button:hover { background: var(--hover); }
 .separator { display: block; height: 19px; margin: 0 5px; border-right: 1px solid var(--line); }
 .icon-button { width: 28px; height: 28px; padding: 0; color: var(--muted); }
+.top-actions > :is(.icon-button, .toolbar-button):enabled > svg {
+  color: var(--main-toolbar-icon, var(--donation-icon, currentColor));
+}
 
 .workspace { position: relative; display: grid; grid-template-columns: minmax(0, var(--left-pane-width, 50fr)) 10px minmax(0, var(--right-pane-width, 50fr)); padding: 8px 8px 6px; min-height: 0; }
 .workspace[hidden] { display: none; }
@@ -3149,6 +3152,7 @@ button.color-swatch {
   border-color: color-mix(in srgb, var(--accent) 40%, var(--line)); background: var(--chip); color: var(--ink);
 }
 [data-look="modern"] .top-actions .toolbar-button svg { color: var(--accent); }
+[data-look="modern"] .top-actions .toolbar-button:enabled > svg { color: var(--main-toolbar-icon, var(--accent)); }
 [data-look="modern"] .workspace { padding: 6px 12px 8px; }
 [data-look="modern"] .pane {
   border: 1px solid color-mix(in srgb, var(--accent) 16%, var(--line));
