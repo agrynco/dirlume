@@ -16,6 +16,18 @@ function toggle<T>(values: T[], value: T) {
   return values.includes(value) ? values.filter((item) => item !== value) : [...values, value];
 }
 
+function ArchiveSelectionLegend({ title, label, total, selected, disabled, onToggle }: {
+  title: string; label: string; total: number; selected: number; disabled: boolean; onToggle: (selectAll: boolean) => void;
+}) {
+  const checked = selected === total;
+  const mixed = selected > 0 && !checked;
+  return <legend><label className="field-checkbox">
+    <input type="checkbox" aria-label={label} checked={checked} disabled={disabled}
+      ref={(input) => { if (input) input.indeterminate = mixed; }} onChange={() => onToggle(!checked)} />
+    <span>{title}</span>
+  </label></legend>;
+}
+
 export function SettingsArchiveDialog({ action, preferences, onImport, onClose }: {
   action: SettingsArchiveAction;
   preferences: Preferences;
@@ -27,6 +39,8 @@ export function SettingsArchiveDialog({ action, preferences, onImport, onClose }
   const groups = archive ? settingsGroupIds.filter((id) => Object.hasOwn(archive.groups, id)) : settingsGroupIds;
   const schemes = archive?.schemes ?? preferences.schemes;
   const [selection, setSelection] = useState<SettingsSelection>(() => ({ groups, schemes: schemes.map(({ id }) => id) }));
+  const selectedGroups = groups.filter((id) => selection.groups.includes(id)).length;
+  const selectedSchemes = schemes.filter(({ id }) => selection.schemes.includes(id)).length;
   const [confirmation, setConfirmation] = useState<Replacements | null>(null);
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -69,16 +83,20 @@ export function SettingsArchiveDialog({ action, preferences, onImport, onClose }
         onClick={() => void submit()}>{t(archive ? "Import" : "Export")}</Button>
     </>}>
       <div className="dialog-body">
-        {groups.length > 0 && <fieldset className="settings-archive-items">
-          <legend>{t("Settings groups")}</legend>
+        {groups.length > 0 && <fieldset className="settings-archive-items" aria-label={t("Settings groups")}>
+          <ArchiveSelectionLegend title={t("Settings groups")} label={t("Select all settings groups")}
+            selected={selectedGroups} total={groups.length} disabled={saving} onToggle={(all) =>
+              setSelection((current) => ({ ...current, groups: all ? groups : [] }))} />
           {groups.map((group, index) => <label className="field-checkbox" key={group}>
             <input type="checkbox" data-initial-focus={index === 0 || undefined} disabled={saving} checked={selection.groups.includes(group)}
               onChange={() => setSelection((current) => ({ ...current, groups: toggle(current.groups, group) }))} />
             <span>{t(preferenceGroups[group])}</span>
           </label>)}
         </fieldset>}
-        {schemes.length > 0 && <fieldset className="settings-archive-items">
-          <legend>{t("Color schemes")}</legend>
+        {schemes.length > 0 && <fieldset className="settings-archive-items" aria-label={t("Color schemes")}>
+          <ArchiveSelectionLegend title={t("Color schemes")} label={t("Select all color schemes")}
+            selected={selectedSchemes} total={schemes.length} disabled={saving} onToggle={(all) =>
+              setSelection((current) => ({ ...current, schemes: all ? schemes.map(({ id }) => id) : [] }))} />
           {schemes.map(({ id, name }, index) => <label className="field-checkbox" key={id}>
             <input type="checkbox" data-initial-focus={!groups.length && index === 0 || undefined} disabled={saving} checked={selection.schemes.includes(id)}
               onChange={() => setSelection((current) => ({ ...current, schemes: toggle(current.schemes, id) }))} />

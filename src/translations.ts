@@ -1435,6 +1435,8 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Dirlume LAN": ["Dirlume LAN", "Dirlume LAN"],
   "Loading drives…": ["Завантаження дисків…", "Загрузка дисков…"],
   "Could not restore the remote folder.": ["Не вдалося відновити віддалену папку.", "Не удалось восстановить удалённую папку."],
+  "Select all settings groups": ["Вибрати всі групи налаштувань", "Выбрать все группы настроек"],
+  "Select all color schemes": ["Вибрати всі колірні схеми", "Выбрать все цветовые схемы"],
   "Could not restore {0}.": ["Не вдалося відновити {0}.", "Не удалось восстановить {0}."],
   "Retry saved folder": ["Повторити відкриття збереженої папки", "Открыть сохранённую папку снова"],
   "Remote drives": ["Віддалені диски", "Удалённые диски"],

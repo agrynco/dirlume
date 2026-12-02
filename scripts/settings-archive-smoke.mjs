@@ -197,13 +197,36 @@ try {
   await openOptions();
 
   await settingsArchiveAction(options, "Export settings");
-  const groupChecks = exportDialog.getByRole("group", { name: "Settings groups", exact: true }).getByRole("checkbox");
+  const master = (scope, section) => check(scope, "Select all " + section.toLowerCase());
+  const items = (scope, section) => scope.getByRole("group", { name: section, exact: true }).getByRole("checkbox")
+    .and(scope.locator(".settings-archive-items > label > input"));
+  const groupChecks = items(exportDialog, "Settings groups");
   const allChecks = exportDialog.getByRole("checkbox");
+  async function verifySectionSelection(scope) {
+    const allGroups = master(scope, "Settings groups");
+    const allSchemes = master(scope, "Color schemes");
+    for (const [section, other] of [["Settings groups", allSchemes], ["Color schemes", allGroups]]) {
+      const toggle = master(scope, section);
+      const checks = items(scope, section);
+      assert.equal(await toggle.isChecked(), true);
+      await toggle.press("Space");
+      assert.ok(await checks.evaluateAll((inputs) => inputs.length > 1 && inputs.every((input) => !input.checked)));
+      assert.equal(await other.isChecked(), true);
+      await toggle.press("Space");
+      await checks.first().uncheck();
+      assert.equal(await toggle.evaluate((input) => input.indeterminate), true);
+      await toggle.press("Space");
+      assert.equal(await toggle.isChecked(), true);
+      assert.equal(await toggle.evaluate((input) => input.indeterminate), false);
+      assert.ok(await checks.evaluateAll((inputs) => inputs.every((input) => input.checked)));
+    }
+  }
   const assertDefaultSelection = async () => {
     assert.ok(await allChecks.evaluateAll((inputs) => inputs.length > 0 && inputs.every((input) => input.checked)));
     assert.equal(await button(exportDialog, "Export").isDisabled(), false);
   };
   await assertDefaultSelection();
+  await verifySectionSelection(exportDialog);
   const groupCount = await groupChecks.count();
   await page.evaluate(() => { window.cancelSave = true; });
   await button(exportDialog, "Export").click();
@@ -220,9 +243,13 @@ try {
   assert.deepEqual(fullFile.schemes.map(({ id }) => id), [local.id, evening.id]);
   assert.equal(fullFile.schemes[1].base, "dark");
 
+  await startImport(JSON.stringify(fullFile));
+  await verifySectionSelection(importDialog);
+  await button(importDialog, "Cancel").click();
+
   await settingsArchiveAction(options, "Export settings");
   await assertDefaultSelection();
-  for (const group of await groupChecks.all()) await group.uncheck();
+  await master(exportDialog, "Settings groups").uncheck();
   await button(exportDialog, "Export").click();
   await exportDialog.waitFor({ state: "hidden" });
   const themeFile = await exported();
@@ -390,7 +417,7 @@ try {
   legacy.version = 0;
   await startImport(JSON.stringify(legacy));
   await importDialog.waitFor();
-  assert.deepEqual(await importDialog.getByRole("checkbox").evaluateAll((fields) => fields.map((field) => field.parentElement.textContent.trim())),
+  assert.deepEqual(await items(importDialog, "Settings groups").evaluateAll((fields) => fields.map((field) => field.parentElement.textContent.trim())),
     ["General", "Keyboard shortcuts"]);
   await button(importDialog, "Import").click();
   await importDialog.waitFor({ state: "hidden" });
