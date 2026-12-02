@@ -105,15 +105,16 @@ enum ShareRoots {
 }
 
 #[cfg(feature = "desktop")]
-type ComputerLocations = Arc<dyn Fn() -> Vec<(String, PathBuf)> + Send + Sync>;
+type ComputerLocations = Arc<dyn Fn() -> Vec<local::SharedLocation> + Send + Sync>;
 
 #[cfg(feature = "desktop")]
 fn available_computer_locations(
     locations: &ComputerLocations,
-) -> std::collections::BTreeMap<String, PathBuf> {
+) -> std::collections::BTreeMap<String, (PathBuf, bool)> {
     locations()
         .into_iter()
-        .filter(|(_, path)| Dir::open_ambient_dir(path, ambient_authority()).is_ok())
+        .filter(|location| Dir::open_ambient_dir(&location.path, ambient_authority()).is_ok())
+        .map(|location| (location.label, (location.path, location.user_folder)))
         .collect()
 }
 
@@ -123,6 +124,8 @@ pub(crate) struct ComputerDrive {
     name: String,
     #[serde(rename = "type")]
     kind: Option<u32>,
+    #[serde(rename = "userFolder", skip_serializing_if = "Option::is_none")]
+    user_folder: Option<bool>,
     total: Option<u64>,
     available: Option<u64>,
 }
@@ -168,8 +171,10 @@ impl Share {
                 let root = roots()
                     .into_iter()
                     .rev()
-                    .filter(|(label, _)| label == &name)
-                    .find_map(|(_, path)| Dir::open_ambient_dir(path, ambient_authority()).ok())
+                    .filter(|location| location.label == name)
+                    .find_map(|location| {
+                        Dir::open_ambient_dir(location.path, ambient_authority()).ok()
+                    })
                     .ok_or_else(|| {
                         io::Error::new(io::ErrorKind::NotFound, "The drive is unavailable")
                     })?;
@@ -506,14 +511,14 @@ impl DesktopServer {
 
     #[cfg(test)]
     pub(crate) async fn start_computer(
-        locations: impl Fn() -> Vec<(String, PathBuf)> + Send + Sync + 'static,
+        locations: impl Fn() -> Vec<local::SharedLocation> + Send + Sync + 'static,
         ip: std::net::IpAddr,
     ) -> Result<Self> {
         Self::start_computer_with_group(locations, ip, None).await
     }
 
     pub(crate) async fn start_computer_with_group(
-        locations: impl Fn() -> Vec<(String, PathBuf)> + Send + Sync + 'static,
+        locations: impl Fn() -> Vec<local::SharedLocation> + Send + Sync + 'static,
         ip: std::net::IpAddr,
         group: Option<(
             &crate::lan_group::GroupKey,
@@ -529,7 +534,7 @@ impl DesktopServer {
     }
 
     pub(crate) async fn start_pairing(
-        locations: impl Fn() -> Vec<(String, PathBuf)> + Send + Sync + 'static,
+        locations: impl Fn() -> Vec<local::SharedLocation> + Send + Sync + 'static,
         ip: std::net::IpAddr,
         paired: Arc<crate::lan_pairing::PairAccess>,
         routes: Router,
@@ -1046,10 +1051,11 @@ async fn computer_drives(
         Ok(Json(
             available_computer_locations(roots)
                 .iter()
-                .map(|(name, path)| {
+                .map(|(name, (path, user_folder))| {
                     let space = crate::disk_space::query(path).ok();
                     ComputerDrive {
                         name: name.clone(),
+                        user_folder: Some(*user_folder),
                         #[cfg(windows)]
                         kind: local::drive_type(path),
                         #[cfg(not(windows))]
