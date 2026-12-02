@@ -1,7 +1,7 @@
 import { countText, errorText, locale, t } from "./i18n";
 import { Message } from "./Message";
 import { Button } from "./Button";
-import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bookmark, Copy, Search, Settings2, X } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauri } from "@tauri-apps/api/core";
@@ -17,8 +17,9 @@ import type { TaskMarker } from "./MarkdownPreview";
 import { useMarkdownSearch } from "./MarkdownSearch";
 import { useDocumentOwner } from "./documentOwner";
 import { MainMenu, type MenuAction, type MenuGroup } from "./MainMenu";
+import { ContextMenuAction, FileContextMenu } from "./FileContextMenu";
 import type { SourceActions, SourceStatus } from "./CodeSurface";
-import { bookmarkKey, bookmarkPath, lineFingerprint, type BookmarkJump, type BookmarkResult, type FileBookmark } from "./fileBookmarks";
+import { bookmarkKey, bookmarkPath, lineFingerprint, type BookmarkJump, type BookmarkResult, type FileBookmark, type MarkdownAnchor } from "./fileBookmarks";
 import { captureMarkdownAnchor, locateMarkdownAnchor, markdownSelection } from "./markdownBookmarks";
 import { bindingMatches, eventShortcut, showShortcut, type Bindings, type Command } from "./preferences";
 import { isLightTheme, type BaseTheme, type Palette } from "./appearance";
@@ -179,6 +180,9 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   const [missingAnchor, setMissingAnchor] = useState<number>();
   const [hasBookmarkSelection, setHasBookmarkSelection] = useState(false);
   const menuSelection = useRef<Range | null>(null);
+  const [selectionMenu, setSelectionMenu] = useState<{
+    x: number; y: number; range: Range; text: string; anchor: MarkdownAnchor; path: string;
+  } | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [missingText, setMissingText] = useState(false);
@@ -248,6 +252,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   useEffect(() => {
     if (!active || !markdownViewer || !localBookmarkPath || !markdownContent) {
       menuSelection.current = null;
+      setSelectionMenu(null);
       setHasBookmarkSelection(false);
       return;
     }
@@ -518,15 +523,45 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
     else markdownScroll.current?.focus({ preventScroll: true });
   }
 
+  function copyText(content: string) {
+    const copy = isTauri() ? api.copyText(content) : navigator.clipboard.writeText(content);
+    void copy.catch((failure: unknown) => setError(describeError(failure)));
+  }
+
   function copySelection() {
     const selection = owner.getSelection();
     const selectionText = sourceVisible ? sourceActions.current?.selection() : "";
     const content = selectionText ||
       (selection?.anchorNode && section.current?.contains(selection.anchorNode) ? selection.toString() : "");
-    if (content) {
-      const copy = isTauri() ? api.copyText(content) : navigator.clipboard.writeText(content);
-      void copy.catch((failure: unknown) => setError(describeError(failure)));
+    if (content) copyText(content);
+  }
+
+  function openSelectionMenu(event: MouseEvent<HTMLElement>) {
+    if (!markdownViewer || !markdownContent || !localBookmarkPath || file.place.kind !== "local" ||
+      !markdownContent.contains(event.target as Node)) return;
+    const range = markdownSelection(markdownContent);
+    if (!range || !Array.from(range.getClientRects()).some(({ left, right, top, bottom }) =>
+      event.clientX >= left && event.clientX < right && event.clientY >= top && event.clientY < bottom)) return;
+    const anchor = captureMarkdownAnchor(markdownContent, range);
+    const text = owner.getSelection()?.toString();
+    if (!anchor || !text) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setSelectionMenu({ x: event.clientX, y: event.clientY, range: range.cloneRange(), text, anchor, path: localBookmarkPath });
+  }
+
+  function returnToSelection(range: Range) {
+    markdownScroll.current?.focus({ preventScroll: true });
+    if (markdownContent?.contains(range.startContainer) && markdownContent.contains(range.endContainer)) {
+      const selection = owner.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
     }
+  }
+
+  function saveMarkdownBookmark(anchor: MarkdownAnchor) {
+    if (localBookmarkPath) onBookmark({ path: localBookmarkPath, anchor });
+    setHasBookmarkSelection(Boolean(markdownSelection(markdownContent)));
   }
 
   function selectAllText() {
@@ -560,8 +595,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
     menuSelection.current = null;
     if (!range) return;
     const anchor = captureMarkdownAnchor(markdownContent, range);
-    if (anchor) onBookmark({ path: localBookmarkPath, anchor });
-    setHasBookmarkSelection(Boolean(markdownSelection(markdownContent)));
+    if (anchor) saveMarkdownBookmark(anchor);
   }, !hasBookmarkSelection);
   const bookmarksAction = action("File bookmarks", "fileBookmarks", onFileBookmarks);
   const switchMode = action(editing ? "Open in Viewer" : "Open in Editor", "switchDocumentMode", onSwitchMode,
@@ -650,21 +684,21 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
       hidden={!active} className="text-window" data-text-surface={fontView} data-font-zoom={fontView}
       data-help-topic={editing ? "editor" : "viewer"} data-editing={editing}
       data-limited-width={typeof contentWidth === "number" || undefined}
-      aria-label={file.name} tabIndex={-1} onPointerDownCapture={(event) => {
-      const target = event.target instanceof Element ? event.target : null;
-      if (!markdownViewer || target?.closest("[role=menu]")) return;
-      menuSelection.current = target?.closest(".document-menu") ? markdownSelection(markdownContent)?.cloneRange() ?? null : null;
+      aria-label={file.name} tabIndex={-1} onContextMenu={openSelectionMenu} onPointerDownCapture={(event) => {
+      const target = event.target as Element;
+      if (!markdownViewer || target.closest?.("[role=menu]")) return;
+      menuSelection.current = target.closest?.(".document-menu") ? markdownSelection(markdownContent)?.cloneRange() ?? null : null;
     }} onKeyDownCapture={(event) => {
       if (confirm) return;
       const shortcut = eventShortcut(event);
       if (!shortcut) return;
-      const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest("[role=menubar], dialog[open]")) return;
+      const target = event.target as Element;
+      if (target.closest?.("[role=menu], [role=menubar], dialog[open]")) return;
       const cancel = bindingMatches(shortcuts.cancelText, shortcut);
-      if (cancel && target?.hasAttribute("data-history-open")) return;
+      if (cancel && target.hasAttribute?.("data-history-open")) return;
       const action = [
         ...fileActions, ...navigationActions, ...(!editing ? [hexAction] : []),
-        ...(!target?.closest("input, select, textarea") ? selectionActions : []),
+        ...(!target.closest?.("input, select, textarea") ? selectionActions : []),
       ].find(({ command }) => command && bindingMatches(shortcuts[command], shortcut));
       if (!cancel && !action) return;
       event.preventDefault();
@@ -672,6 +706,20 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
       if (cancel) (searchOpen && (markdownViewer || sourceVisible) ? closeSearch : close)();
       else if (action && !action.disabled && !(action === switchMode && event.repeat)) action.run();
     }}>
+      {selectionMenu && active && markdownViewer && selectionMenu.path === localBookmarkPath &&
+        <FileContextMenu x={selectionMenu.x} y={selectionMenu.y} label="Markdown selection" helpTopic="viewer"
+          container={owner.body} onClose={() => setSelectionMenu(null)} onReturn={() => returnToSelection(selectionMenu.range)}>
+          <ContextMenuAction bindings={shortcuts.documentCopy} onClick={() => {
+            copyText(selectionMenu.text);
+            setSelectionMenu(null);
+            returnToSelection(selectionMenu.range);
+          }}><Copy aria-hidden="true" />{t("Copy")}</ContextMenuAction>
+          <ContextMenuAction bindings={shortcuts.bookmarkLine} onClick={() => {
+            setSelectionMenu(null);
+            returnToSelection(selectionMenu.range);
+            saveMarkdownBookmark(selectionMenu.anchor);
+          }}><Bookmark aria-hidden="true" />{t("Bookmark selection")}</ContextMenuAction>
+        </FileContextMenu>}
       <header className={editing ? "document-heading text-document-heading" : "document-heading viewer-controls"}>
         <div className="document-menu">
           <MainMenu key={sourceVisible ? "source" : markdownViewer ? "markdown" : "other"}

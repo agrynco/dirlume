@@ -114,6 +114,7 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "File bookmarks": ["Закладки файлів", "Закладки файлов"],
   "Bookmark line": ["Додати закладку рядка", "Добавить закладку строки"],
   "Bookmark selection": ["Додати закладку виділення", "Добавить закладку выделения"],
+  "Markdown selection": ["Виділення в Markdown", "Выделение в Markdown"],
   "Could not locate the bookmarked passage.": ["Не вдалося знайти уривок із закладки.", "Не удалось найти отрывок из закладки."],
   "Rename bookmark": ["Перейменувати закладку", "Переименовать закладку"],
   "Bookmark name": ["Назва закладки", "Название закладки"],
