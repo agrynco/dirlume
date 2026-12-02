@@ -1451,7 +1451,9 @@ try {
   assert.equal(await gitActions.getByRole("menuitem").count(), 1);
   const changesAction = menuItem(gitActions, "Git Changes");
   await changesAction.waitFor();
-  assert.equal(await changesAction.locator("kbd").textContent(), "Ctrl+K");
+  const macClient = await page.evaluate(() => /Mac/i.test(navigator.userAgent));
+  assert.equal(await changesAction.getAttribute("aria-keyshortcuts"), "Ctrl+K");
+  assert.equal(await changesAction.locator("kbd").textContent(), macClient ? "⌃K" : "Ctrl+K");
   assert.equal(await page.evaluate(() => window.nativeFileMenus?.length ?? 0), windowsClient ? 1 : 0);
   await page.keyboard.press("Escape");
   await outside.hover();
