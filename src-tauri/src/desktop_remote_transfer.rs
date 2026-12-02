@@ -47,25 +47,26 @@ impl Relay<'_> {
         progress: &mut impl FnMut(&Path, u64, Option<u64>) -> io::Result<()>,
         ask: &mut impl FnMut(local_transfer::Conflict) -> io::Result<local_transfer::Decision>,
     ) -> Result<TransferOutcome> {
+        if let (Endpoint::Ssh(source), Endpoint::Ssh(destination)) = (&source, &destination) {
+            let same_server = source.same_copy_route(destination);
+            if !self.request.moving && (same_server || self.request.direct_ssh_copy) {
+                let _ = self.output.send(TransferEvent::SshRoute {
+                    leg: if same_server { "server" } else { "direct" },
+                });
+                return ssh::DirectCopy {
+                    source,
+                    destination,
+                    path: &self.request.destination,
+                    multiple: self.request.multiple,
+                    policy: self.request.policy,
+                    stop: &self.transfer.cancelled,
+                }
+                .run(segments, progress, ask)
+                .map(super::transfer_outcome);
+            }
+        }
         if self.request.direct_ssh_copy {
-            let (Endpoint::Ssh(source), Endpoint::Ssh(destination)) = (&source, &destination)
-            else {
-                return Err("Direct copy requires two SSH servers.".to_owned());
-            };
-            if self.request.moving {
-                return Err("Choose Copy to use a direct SSH transfer.".to_owned());
-            }
-            let _ = self.output.send(TransferEvent::SshRoute { leg: "direct" });
-            return ssh::DirectCopy {
-                source,
-                destination,
-                path: &self.request.destination,
-                multiple: self.request.multiple,
-                policy: self.request.policy,
-                stop: &self.transfer.cancelled,
-            }
-            .run(segments, progress, ask)
-            .map(super::transfer_outcome);
+            return Err("Choose Copy between SSH folders to use a direct SSH transfer.".to_owned());
         }
         let ssh_relay = matches!(
             (&source, &destination),

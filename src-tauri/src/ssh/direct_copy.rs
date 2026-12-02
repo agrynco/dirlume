@@ -30,20 +30,15 @@ impl DirectCopy<'_> {
     ) -> Result<bool> {
         let name = segments.last().ok_or("Choose an SSH file or folder.")?;
         let mut source_path = Session::absolute(segments)?;
-        let destination = &self.destination.profile.destination.settings;
-        if self
-            .source
-            .address()
-            .eq_ignore_ascii_case(&self.destination.address())
+        let same_server = self.source.same_copy_route(self.destination);
+        if !same_server
+            && self
+                .source
+                .address()
+                .eq_ignore_ascii_case(&self.destination.address())
         {
             return Err("Choose different SSH servers for a direct copy.".to_owned());
         }
-        let ssh = destination_command(
-            &destination.endpoint.host,
-            destination.endpoint.port,
-            &destination.username,
-        )?;
-
         let mut source = self.source.open_with_cancel(Some(self.stop.clone()))?;
         let original = source
             .stat(segments)?
@@ -55,9 +50,16 @@ impl DirectCopy<'_> {
         let mut target = self.destination.open_with_cancel(Some(self.stop.clone()))?;
         let target_path =
             remote_transfer::upload_destination(&mut target, self.path, name, self.multiple)?;
-        let (_, parent) = target_path
+        let (target_name, parent) = target_path
             .split_last()
             .ok_or("Choose an SSH destination folder.")?;
+        if same_server {
+            let source = source.canonical_segments(segments)?;
+            let target = remote_transfer::child(&target.canonical_segments(parent)?, target_name);
+            if source.starts_with(&target) || target.starts_with(&source) {
+                return Err("Choose an SSH destination outside the source item.".to_owned());
+            }
+        }
         let stage_name = format!(".dirlume-copy-{}.part", Uuid::new_v4());
         let stage = remote_transfer::child(parent, &stage_name);
         let payload = remote_transfer::child(&stage, "item");
@@ -65,11 +67,27 @@ impl DirectCopy<'_> {
         let payload_path = Session::absolute(&payload)?;
         target.create_private_directory(&stage)?;
         let result = (|| {
-            let preflight = format!(
+            let shell = if same_server {
+                format!(
+                    "test -d {stage} && test ! -L {stage} || {{ printf '%s\\n' 'The SSH shell cannot access the destination folder.' >&2; exit 1; }}; \
+                     command -v rsync >/dev/null || {{ printf '%s\\n' 'Install rsync on the SSH server.' >&2; exit 127; }}; \
+                     exec env LC_ALL=C rsync --recursive --times --links --info=progress2,name0 --no-inc-recursive -- {source} {destination}",
+                    stage = quote(&stage_path),
+                    source = quote(&source_path),
+                    destination = quote(&payload_path),
+                )
+            } else {
+                let destination = &self.destination.profile.destination.settings;
+                let ssh = destination_command(
+                    &destination.endpoint.host,
+                    destination.endpoint.port,
+                    &destination.username,
+                )?;
+                let preflight = format!(
                 "test -d {stage} && test ! -L {stage} || {{ printf '%s\\n' 'Direct SSH did not reach the selected destination folder.' >&2; exit 1; }}; command -v rsync >/dev/null || {{ printf '%s\\n' 'Install rsync on the destination server.' >&2; exit 127; }}",
                 stage = quote(&stage_path),
             );
-            let shell = format!(
+                format!(
                 "command -v rsync >/dev/null || {{ printf '%s\\n' 'Install rsync on the source server.' >&2; exit 127; }}; \
                  {ssh} -- {host} {preflight} || exit $?; \
                  exec env LC_ALL=C rsync --recursive --times --links --protect-args \
@@ -82,7 +100,8 @@ impl DirectCopy<'_> {
                 remote_shell = quote(&ssh.command),
                 source = quote(&source_path),
                 destination = quote(&format!("{}:{payload_path}", ssh.rsync_host)),
-            );
+                )
+            };
             progress(Path::new(name), 0, total).map_err(message)?;
             let client = source.completion_client();
             tauri::async_runtime::block_on(transfer(&client, shell, self.stop, |bytes| {

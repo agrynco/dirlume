@@ -714,7 +714,8 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
       ) : (
         <>
           <div className="dialog-body transfer-body">
-                {sshRoute && <div className="transfer-estimate" role="status">{t(sshRoute.leg === "direct" ? "Copying directly between servers"
+                {sshRoute && <div className="transfer-estimate" role="status">{t(sshRoute.leg === "server" ? "Copying on the SSH server"
+                  : sshRoute.leg === "direct" ? "Copying directly between servers"
                   : sshRoute.leg === "upload" ? "Uploading to the destination server" : "Downloading from the source server")}</div>}
                 <div className="transfer-meter">
                   <span data-tooltip={progress?.file}>{progress?.file ?? t("Preparing…")}</span>

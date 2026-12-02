@@ -1541,6 +1541,7 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Copy directly between servers": ["Копіювати напряму між серверами", "Копировать напрямую между серверами"],
   "Copy through this computer": ["Копіювати через цей комп’ютер", "Копировать через этот компьютер"],
   "Copying directly between servers": ["Копіювання напряму між серверами", "Копирование напрямую между серверами"],
+  "Copying on the SSH server": ["Копіювання на SSH-сервері", "Копирование на SSH-сервере"],
   "Downloading from the source server": ["Завантаження із сервера-джерела", "Загрузка с исходного сервера"],
   "Uploading to the destination server": ["Надсилання на сервер призначення", "Отправка на сервер назначения"],
   "Install rsync on the source server.": ["Встановіть rsync на сервері-джерелі.", "Установите rsync на исходном сервере."],
