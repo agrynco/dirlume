@@ -292,6 +292,11 @@ async function testQuietSshDirectory(browser) {
     "\x1b[999~", Buffer.from("/home/" + folder).toString("base64") + ":",
   ]);
   await page.evaluate(() => window.sshDirectoryFixture.finish());
+  await page.waitForFunction(() => {
+    const rows = [...document.querySelectorAll(".terminal-card:not([hidden]) .xterm-rows > div")]
+      .map((row) => row.textContent.trim()).filter(Boolean);
+    return rows.some((text) => text.endsWith(" $ cd ..")) && rows.at(-1) === "/home $";
+  });
   await child.waitFor();
   await home.waitFor();
   const output = await terminal.locator(".xterm-rows").innerText();
