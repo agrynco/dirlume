@@ -181,6 +181,11 @@ pub(crate) fn unix_prompt(shell: &str, remote: bool) -> String {
         r#"printf '\033]2;%s:0:%s:::{editor}{}:%s\007' "$DIRLUME_PROMPT_TOKEN" "$(printf '%s' "$PWD" | base64 | tr -d '\n')"{search_path} "$(/bin/sh -c {environment} | /usr/bin/base64 | /usr/bin/tr -d '\n')""#,
         if remote { ":%s" } else { ":" }
     );
+    let bash_input = if remote {
+        r#"printf -v __dirlume_bash_input '\\[\\e]2;%s:bash-input\\a\\]' "$DIRLUME_PROMPT_TOKEN"; PS0=$'\033]2;'"$DIRLUME_PROMPT_TOKEN"$':bash-submit\007'"$PS0";"#
+    } else {
+        ""
+    };
     let mut prompt = match shell {
         "bash" => [
             r#"__dirlume_history() { local command id pattern='^[[:blank:]]*([0-9]+)[ *] (.*)$';"#,
@@ -190,9 +195,12 @@ pub(crate) fn unix_prompt(shell: &str, remote: bool) -> String {
             r#"local previous=${__dirlume_history_id-}; __dirlume_history_id=$id; [[ $1 != baseline && ${__dirlume_history_ready-} && $previous != "$id" && -o history ]] || return;"#,
             r#"printf '\033]2;%s:command:%s\007' "$DIRLUME_PROMPT_TOKEN" "$(printf '%s' "$command" | base64 | tr -d '\n')"; };"#,
             r#"__dirlume_prompt() { local status=$?; __dirlume_history "$__dirlume_prompt_mode"; __dirlume_history_ready=1;"#,
+            r#"if [[ -n ${__dirlume_bash_input-} ]]; then PS1=${PS1-}; PS1=${PS1%"$__dirlume_bash_input"}; if [[ -o emacs || -o vi ]]; then PS1+=$__dirlume_bash_input; fi; fi;"#,
             &marker,
             r#"; return "$status"; };"#,
-            r#"if (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) )); then __dirlume_prompt_mode=baseline; PS0='$(__dirlume_history submitted)'"${PS0-}"; else __dirlume_prompt_mode=prompt; fi;"#,
+            r#"if (( BASH_VERSINFO[0] > 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] >= 4) )); then __dirlume_prompt_mode=baseline; PS0='$(__dirlume_history submitted)'"${PS0-}";"#,
+            bash_input,
+            r#"else __dirlume_prompt_mode=prompt; fi;"#,
             r#"if [[ $(declare -p PROMPT_COMMAND 2>/dev/null) == 'declare -a '* ]]; then PROMPT_COMMAND+=(__dirlume_prompt); else PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND; }__dirlume_prompt"; fi"#,
         ].join(" "),
         "zsh" => format!(r#"__dirlume_prompt() {{ {marker}; }}; __dirlume_history() {{ printf '\033]2;%s:command:%s\007' "$DIRLUME_PROMPT_TOKEN" "$(printf '%s' "$1" | base64 | tr -d '\n')"; }}; precmd_functions+=(__dirlume_prompt); preexec_functions+=(__dirlume_history)"#),
@@ -878,8 +886,16 @@ fn check_ssh_directory_widget(shell: &str, args: &[&str]) {
         wait(&title("quiet-directory"));
         wait(&path_marker(&root));
         wait("quiet-fixture> ");
+        let marks_bash_input = cfg!(target_os = "linux") && shell_name == "bash";
+        if marks_bash_input {
+            wait(&title("bash-input"));
+        }
         let manual = "printf 'manual command\\n'";
         send(format!("{manual}\r").as_bytes());
+        if marks_bash_input {
+            let input = wait(&title("bash-submit"));
+            assert!(input.contains(manual), "{input:?}");
+        }
         wait(&title(&format!("command:{}", STANDARD.encode(manual))));
         wait(&path_marker(&root));
         wait("quiet-fixture> ");
