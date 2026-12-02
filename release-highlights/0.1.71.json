@@ -1,0 +1,9 @@
+{
+  "version": "0.1.71",
+  "highlights": [
+    "Use MCP to open files in Viewer or Quick View, navigate file panes, and confirm moves and renames.",
+    "Check disk and memory details in a compact layout and find processes locking a folder on Windows.",
+    "Read source code and structured text in Quick View with the same syntax highlighting as Text Viewer.",
+    "Keep automatic SSH folder changes out of the terminal and command history in Bash and Zsh."
+  ]
+}
