@@ -1,0 +1,11 @@
+{
+  "version": "0.1.68",
+  "highlights": [
+    "Install signed file-source extensions on demand and use their files in the panes, Viewer, and Editor.",
+    "See CPU usage as a share of total capacity and restart as administrator from the Windows locking-process dialog.",
+    "Read compact path breadcrumbs and scale Space Analyzer Tree rows with either file pane.",
+    "Copy or bookmark rendered Markdown selections and use F6 to preview an unsaved draft in the same tab.",
+    "Set the main toolbar icon color and drive and place button hover color independently.",
+    "Use themed title bars for detached documents, comparisons, Git tools, diagrams, and extension windows on Windows and Ubuntu."
+  ]
+}
