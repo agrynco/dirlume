@@ -396,7 +396,7 @@ pub(crate) fn local_share_locations() -> Vec<(String, PathBuf)> {
 }
 
 #[cfg(all(feature = "desktop", windows))]
-fn is_local_location(path: &Path) -> bool {
+pub(crate) fn is_local_location(path: &Path) -> bool {
     matches!(drive_type(path), Some(2 | 3 | 5 | 6))
 }
 
@@ -417,7 +417,7 @@ pub(crate) fn drive_type(path: &Path) -> Option<u32> {
 }
 
 #[cfg(all(feature = "desktop", not(windows)))]
-fn is_local_location(_path: &Path) -> bool {
+pub(crate) fn is_local_location(_path: &Path) -> bool {
     true
 }
 

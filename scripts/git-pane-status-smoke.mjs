@@ -90,6 +90,56 @@ async function verifyRepositoryReview(page, leftFiles, rightFiles) {
   await page.evaluate(() => { window.fixture.reviewExtra = false; window.fixture.clean = false; });
 }
 
+async function verifyCollectionReview(page, leftFiles, rightFiles) {
+  const review = page.getByRole("region", { name: "Git Changes", exact: true });
+  const rootFile = review.getByRole("treeitem", { name: /^fresh\.txt/ });
+  const close = () => button(review, "Close Git Changes").click();
+  for (const bindings of [["Alt+9"], []]) {
+    await page.evaluate((gitChanges) => {
+      const { root } = window.fixture;
+      const reference = (id, name, path) => ({ id, name, kind: "reference", directory: true, origin: { kind: "local", path } });
+      localStorage.setItem("dirlume.collections.v1", JSON.stringify([{ id: "repo", name: "Review", kind: "folder", children: [
+        reference("nested", "folder", root), reference("missing", "missing", root),
+        { id: "virtual", name: "Virtual folder", kind: "folder", children: [] },
+      ] }]));
+      const settings = JSON.parse(localStorage.getItem("dirlume.preferences.v1") ?? "{}");
+      settings.shortcutSchemes = [{ id: "collection-review", name: "Collection review", bindings: { gitChanges } }];
+      settings.activeShortcutScheme = "collection-review";
+      localStorage.setItem("dirlume.preferences.v1", JSON.stringify(settings));
+    }, bindings);
+    await page.reload();
+    await button(page.locator("#left-pane"), "Locations for left pane").click();
+    await pickSource(sourcePicker(page, "left"), "Collections");
+    await leftFiles.getByRole("option", { name: "Review", exact: true }).dblclick();
+    const nested = leftFiles.getByRole("option", { name: /^folder/ });
+    await nested.click();
+    await leftFiles.press("Control+k");
+    assert.equal(await review.count(), 0);
+    if (bindings.length) {
+      await leftFiles.press("Alt+9");
+      await rootFile.waitFor();
+      assert.equal(await review.getAttribute("data-pane-side"), "right");
+      await close();
+      await rightFiles.waitFor();
+      await page.waitForFunction(() => document.activeElement?.id === "left-files");
+      await leftFiles.getByRole("option", { name: "Virtual folder", exact: true }).click();
+      await leftFiles.press("Alt+9");
+      assert.equal(await review.count(), 0);
+      await leftFiles.getByRole("option", { name: /^missing/ }).click();
+      await leftFiles.press("Alt+9");
+      await review.getByRole("alert").waitFor();
+      assert.equal(await rootFile.count(), 0);
+      await close();
+    }
+    await nested.click({ button: "right" });
+    const fileMenu = page.getByRole("menu", { name: "File actions", exact: true });
+    await fileMenu.getByRole("menuitem", { name: "Git", exact: true }).hover();
+    await fileMenu.getByRole("menuitem", { name: "Git Changes", exact: true }).click();
+    await rootFile.waitFor();
+    await close();
+  }
+}
+
 async function verifyChangeTrees(page, leftFiles) {
   await page.evaluate(() => { window.fixture.reviewTree = true; });
   await leftFiles.press("Control+k");
@@ -618,6 +668,7 @@ try {
     await left.getByText("local-main", { exact: true }).waitFor();
     assert.equal(await left.locator(".file-columns .col-git").count(), 0);
     await verifyGitColors(page, leftFiles);
+    await verifyCollectionReview(page, leftFiles, rightFiles);
     await page.close();
   }
   console.log("Verified local and SSH Git pane statuses, repository-wide review from both panes, shared comparisons, focus restoration, and unavailable states.");
