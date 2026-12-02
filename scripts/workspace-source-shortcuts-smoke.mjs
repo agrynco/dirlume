@@ -276,6 +276,10 @@ try {
       assert.deepEqual(await columns(remote), ["Name", "Free", "Total", "Key"]);
       assert.deepEqual(await sizes(button(remote, "Full disk")).allTextContents(), ["0 B", "100 GiB"]);
       assert.deepEqual(await sizes(button(remote, "Older disk")).allTextContents(), ["", ""]);
+      await page.waitForFunction((popup) => {
+        const { top, bottom } = popup.getBoundingClientRect();
+        return top >= 0 && bottom <= document.documentElement.clientHeight;
+      }, await remote.elementHandle());
       await noScroll(remote);
       assert.deepEqual(await remote.evaluate((popup) => {
         const header = [...popup.querySelectorAll(".source-columns > span")];
