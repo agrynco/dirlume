@@ -315,6 +315,15 @@ export function AppearanceSettings({ section, preferences, onChange, fontGroup, 
               onChange={(event) => onChange({ ...preferences, showTextWhitespace: event.target.checked })} />
           </label>
         </>}
+      {!selection && fontGroup === "editor" && <fieldset className="view-font-group">
+        <legend>{t("Code diagnostics")}</legend>
+        <label className="field-checkbox"><input type="checkbox" checked={preferences.shellCheckEnabled}
+          onChange={(event) => onChange({ ...preferences, shellCheckEnabled: event.target.checked })} />
+          <SettingSearchLabel label="Enable ShellCheck" /></label>
+        <label className="field-checkbox"><input type="checkbox" checked={preferences.roslynChecksEnabled}
+          onChange={(event) => onChange({ ...preferences, roslynChecksEnabled: event.target.checked })} />
+          <SettingSearchLabel label="Enable Roslyn diagnostics" /></label>
+      </fieldset>}
       {!selection && fontGroup === "viewer" && <>
         <fieldset className="view-font-group reading-area-settings">
           <legend><SettingSearchLabel label="Reading area" /></legend>

@@ -17,6 +17,8 @@ mod diagnostics;
 #[cfg(feature = "desktop")]
 mod disk_space;
 #[cfg(feature = "desktop")]
+mod editor_analyzer;
+#[cfg(feature = "desktop")]
 pub mod environment;
 #[cfg(feature = "desktop")]
 mod extensions;

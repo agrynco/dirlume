@@ -118,6 +118,8 @@ import { countText, errorText, setLanguage, t } from "./i18n";
 import type { TerminalCompletionContext } from "./api";
 import { Message } from "./Message";
 import { readWorkspace, restorePane, restoreWorkspaceListing, saveWorkspace, type DocumentWindow, type SavedFtpLocation, type SavedRemoteLocation, type WorkspaceViews } from "./workspace";
+import type { EditorJump } from "./editorAnalysis";
+import type { EditorTarget } from "./editorProject";
 import { resizeViewFont } from "./viewFonts";
 import { useFontZoom } from "./useFontZoom";
 import { remoteShellScriptCommand, shellArgument, shellScriptCommand } from "./shell";
@@ -161,6 +163,7 @@ type DocumentTab = DocumentWindow & {
   returnTo?: DocumentOrigin;
   position?: MarkdownPosition;
   bookmarkJump?: BookmarkJump;
+  codeJump?: EditorJump;
   back?: MarkdownLocation[];
   forward?: MarkdownLocation[];
   imageIndex?: number;
@@ -473,6 +476,10 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const manualUpdateCheck = useRef(false);
   const installingUpdate = useRef(false);
   const [documents, setDocuments] = useState<DocumentTab[]>(startup?.documents ?? []);
+  const [codeHistory, setCodeHistory] = useState<{ file: NamedFile; offset: number }[]>([]);
+  const [editorSymbolsOpen, setEditorSymbolsOpen] = useState(false);
+  const [editorProblemsOpen, setEditorProblemsOpen] = useState(false);
+  const codeJumpRequest = useRef(0);
   const [extensionConnections, setExtensionConnections] = useState<{ side: Side; choice: ExtensionChoice } | null>(null);
   const [fileBookmarks, setFileBookmarks] = useState(readFileBookmarks);
   const [fileBookmarksOpen, setFileBookmarksOpen] = useState(false);
@@ -1868,12 +1875,13 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 
-  function openDocument(file: NamedFile, editing: boolean, { position, fromPane, origin, diagnosticLog, bookmarkJump }: {
+  function openDocument(file: NamedFile, editing: boolean, { position, fromPane, origin, diagnosticLog, bookmarkJump, codeJump }: {
     position?: MarkdownPosition;
     fromPane?: Side;
     origin?: DocumentOrigin;
     diagnosticLog?: true;
     bookmarkJump?: BookmarkJump;
+    codeJump?: EditorJump;
   } = {}) {
     const image = !!imageType(file.name);
     const existing = documents.find((item) => item.diagnosticLog === diagnosticLog &&
@@ -1885,16 +1893,37 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       origin?.kind === "document" && origin.id === id ? existing?.returnTo : origin;
     const canEdit = editing && (!image || canEditImage(file));
     if (!existing) {
-      setDocuments((current) => [...current, { id, file, editing: canEdit, position, imageOrigin, imageIndex, diagnosticLog, bookmarkJump, returnTo }]);
+      setDocuments((current) => [...current, { id, file, editing: canEdit, position, imageOrigin, imageIndex, diagnosticLog, bookmarkJump, codeJump, returnTo }]);
       documentTabs.register(id);
     } else {
       setDocuments((current) => current.map((tab) => tab.id === id
         ? { ...tab, position: bookmarkJump ? undefined : position ?? tab.position,
-          bookmarkJump: position || bookmarkJump || image ? bookmarkJump : tab.bookmarkJump, returnTo,
+          bookmarkJump: position || bookmarkJump || image ? bookmarkJump : tab.bookmarkJump, codeJump, returnTo,
           imageOrigin: imageOrigin ?? tab.imageOrigin, imageIndex: imageIndex ?? tab.imageIndex,
           editing: canEdit, imageEditorOpened: image && (tab.imageEditorOpened || tab.editing) }
         : tab));
       selectDocument(id);
+    }
+  }
+
+  function followCodeTarget(id: number, file: NamedFile, target: EditorTarget, offset: number) {
+    if (sameDocumentFile(file, target.file) && target.offset === offset) return;
+    const jump = { request: ++codeJumpRequest.current, offset: target.offset };
+    setCodeHistory((history) => [...history.slice(-99), { file, offset }]);
+    openDocument(target.file, true, { origin: { kind: "document", id }, codeJump: jump });
+  }
+
+  function navigateCodeBack() {
+    const previous = codeHistory.at(-1);
+    if (!previous) return;
+    const jump = { request: ++codeJumpRequest.current, offset: previous.offset };
+    setCodeHistory((history) => history.slice(0, -1));
+    const tab = documents.find((item) => item.editing && sameDocumentFile(item.file, previous.file));
+    if (tab) {
+      setDocuments((items) => items.map((item) => item.id === tab.id ? { ...item, codeJump: jump } : item));
+      selectDocument(tab.id);
+    } else {
+      openDocument(previous.file, true, { codeJump: jump });
     }
   }
 
@@ -4905,7 +4934,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           }} />}
         <SplitDivider label={t("Pane divider")} className="pane-divider" value={split} onResize={setSplit} />
       </main>
-      {documentTabs.render(documents.map(({ id, file, editing, position, bookmarkJump, back, forward, imageOrigin, imageIndex, imageEditorOpened, imageRevision = 0, diagnosticLog, returnTo }) => {
+      {documentTabs.render(documents.map(({ id, file, editing, position, bookmarkJump, codeJump, back, forward, imageOrigin, imageIndex, imageEditorOpened, imageRevision = 0, diagnosticLog, returnTo }) => {
           const documentKey = JSON.stringify([id, placePath(file.place), file.name]);
           const documentActive = documentTabs.isVisible(id);
           const mount = (contents: React.ReactNode) => <DocumentTabSurface key={documentKey}
@@ -4958,6 +4987,11 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           <TextWindow
             file={file} editing={editing} active={documentActive} theme={theme}
             diagnosticLog={diagnosticLog}
+            editorNavigation={editing ? { jump: codeJump, canBack: codeHistory.length > 0, back: navigateCodeBack,
+              symbolsOpen: editorSymbolsOpen, setSymbolsOpen: setEditorSymbolsOpen,
+              problemsOpen: editorProblemsOpen, setProblemsOpen: setEditorProblemsOpen,
+              shellCheck: preferences.shellCheckEnabled, roslynChecks: preferences.roslynChecksEnabled,
+              follow: (target, origin) => followCodeTarget(id, file, target, origin) } : undefined}
             fileBookmarks={fileBookmarks} bookmarkJump={bookmarkJump} onBookmark={addFileBookmark}
             onFileBookmarks={showFileBookmarks}
             viewerContentWidth={preferences.viewerContentWidth} viewerMarkdownContentWidth={preferences.viewerMarkdownContentWidth}

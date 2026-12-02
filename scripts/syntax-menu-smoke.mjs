@@ -27,10 +27,23 @@ export async function testSyntaxMenu(userAgent) {
         "test.sh": ['#!/usr/bin/env bash', '# Print the value', 'value="example"', 'if [[ -n "$value" ]]; then',
           '  printf \'%s\\n\' "$value"', 'fi'].join("\n"),
         "test.sql": "SELECT name, 'record' AS kind\nFROM entries\nWHERE count > 42;\nSELECT 0;",
-        "test.js": 'function display() {\n  if (true) {\n    return { owner: "inside_js" };\n  }\n}',
+        "test.js": 'function display() {\n  if (true) { // }\n    return { owner: "inside_js" };\n  }\n}',
         "test.html": '<section class="outer">\n  <div id="content">\n    inside_html\n  </div>\n</section>',
         "empty.js": "",
         "unfinished.html": "<section>\n  <p>Incomplete source",
+        "package.json": "{}",
+        "caller.ts": 'import { target } from "./utils";\nfunction inner() { return target(); }\nconst result = inner();\nmissingReference();',
+        "utils.ts": "export function target() { return 2; }",
+        "Fixture.csproj": "<Project />",
+        "Consumer.cs": 'interface IWorker { string Run(); }\nclass Consumer {\n  string Read(IWorker worker) { var title = "é"; return worker.Run(); }\n}',
+        "WorkerOne.cs": 'class WorkerOne : IWorker { public string Run() { return "one"; } }',
+        "WorkerTwo.cs": 'class WorkerTwo : IWorker { public string Run() { return "two"; } }',
+        "broken.html": "<div id=><b>value</b></div>",
+        "broken.js": "function broken( {",
+        "broken.ts": "const value: number = ;",
+        "broken.cmd": "@echo off\ngoto Missing\n:finished\nexit /b",
+        "broken.cs": "class Fixture { void Read( { }",
+        "broken.sh": "#!/bin/sh\necho $NAME",
         "paged.sql": "",
       };
       const pages = [
@@ -48,6 +61,16 @@ export async function testSyntaxMenu(userAgent) {
             ...Object.entries(samples).map(([name, text]) => ({ ...entry, name, size: name === "paged.sql" ? pageInfo.length : text.length }))],
             omitted: 0 };
           if (command === "file_icons") return args.items.map(() => null);
+          if (command === "analyze_editor_text") {
+            if (window.analysisFailure) throw window.analysisFailure;
+            if (args.analyzer === "roslyn") return args.source.includes("void Read( {") ? [
+              { start: args.source.indexOf("{ }"), length: 1, severity: "error", message: "CS1026: ) expected" },
+            ] : [];
+            if (window.delayShellCheck) await new Promise((resolve) => { window.finishOldAnalysis = resolve; });
+            return { comments: args.source.includes("$NAME") && !args.source.includes('"$NAME"') ? [
+              { line: 2, column: 6, endLine: 2, endColumn: 11, level: "warning", code: 2086, message: "Double quote to prevent globbing and word splitting." },
+            ] : [] };
+          }
           if (command === "read_text") return { text: samples[args.name] ??
             (args.name === entry.name ? "fn main() { let ready = true; }" : siteText), encoding: "utf8" };
           if (command === "open_local_text_pages") return args.name === "paged.sql" ? pageInfo : null;
@@ -227,8 +250,39 @@ export async function testSyntaxMenu(userAgent) {
     }
 
     const edited = await openSource("test.js", "F4");
-    await edited.locator('[data-tooltip="Collapse code block"]:visible').first().click();
     const editableSource = edited.locator(".cm-content");
+    await edited.getByText("Automatic (JavaScript)", { exact: true }).waitFor();
+    await editableSource.press(primary + "+Home");
+    await editableSource.press("End");
+    const delimiters = edited.locator(".cm-matchingBracket");
+    await delimiters.nth(1).waitFor();
+    assert.deepEqual(await delimiters.allTextContents(), ["{", "}"]);
+    assert.equal(await delimiters.last().evaluate((mark) => mark.closest(".cm-line").textContent), "}");
+    await editableSource.press(primary + "+Shift+m");
+    await edited.getByText(/^Ln 5, Col [12]$/).waitFor();
+    await editableSource.press("ArrowUp");
+    await editableSource.press("Home");
+    await editableSource.press("ArrowUp");
+    for (let index = 0; index < 9; index++) await editableSource.press("ArrowRight");
+    const selection = () => page.evaluate(() => window.getSelection().toString());
+    await editableSource.press(primary + "+i");
+    const firstRange = await selection();
+    await editableSource.press(primary + "+i");
+    const nextRange = await selection();
+    assert.ok(firstRange && nextRange.includes(firstRange) && nextRange.length > firstRange.length, JSON.stringify({ firstRange, nextRange }));
+    await edited.getByRole("button", { name: "Editor options", exact: true }).click();
+    const editorOptions = page.getByRole("dialog", { name: "Options", exact: true });
+    await editorOptions.getByRole("button", { name: "Keyboard shortcuts", exact: true }).click();
+    await editorOptions.getByRole("button", { name: /^Change (Ctrl\+I|⌘I) for Expand selection$/ }).click();
+    await editorOptions.locator("[data-shortcut-capture]").press("Control+Alt+i");
+    await editorOptions.getByRole("button", { name: "Done", exact: true }).click();
+    await editorOptions.waitFor({ state: "hidden" });
+    await editableSource.press("ArrowRight");
+    await editableSource.press(primary + "+i");
+    assert.equal(await selection(), "");
+    await editableSource.press("Control+Alt+i");
+    assert.ok(await selection());
+    await edited.locator('[data-tooltip="Collapse code block"]:visible').first().click();
     await editableSource.press(primary + "+a");
     await page.evaluate(() => { window.isTauri = true; });
     await editableSource.press(primary + "+c");
@@ -242,6 +296,131 @@ export async function testSyntaxMenu(userAgent) {
     assert.match(saved, /owner: "inside_js"/);
     assert.match(saved, /\n\/\/ retained$/);
     await closeSource(edited);
+
+    async function followReference(source, line, name) {
+      const point = await source.locator(".cm-line").nth(line - 1).evaluate((element, name) => {
+        const position = element.textContent.indexOf(name) + 1;
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+        let offset = 0;
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const length = node.textContent.length;
+          if (offset + length <= position) { offset += length; continue; }
+          const range = document.createRange();
+          range.setStart(node, position - offset);
+          range.setEnd(node, position - offset + 1);
+          const box = range.getBoundingClientRect();
+          return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+        }
+        throw new Error("Reference was not rendered.");
+      }, name);
+      await page.keyboard.down("Control");
+      try { await page.mouse.click(point.x, point.y); }
+      finally { await page.keyboard.up("Control"); }
+    }
+    const caller = await openSource("caller.ts", "F4");
+    const callerSource = caller.locator(".cm-content");
+    await caller.getByRole("button", { name: "Symbols", exact: true }).click();
+    const symbols = caller.getByRole("complementary", { name: "Symbols", exact: true });
+    await symbols.getByRole("button", { name: "inner", exact: true }).click();
+    await caller.getByText("Ln 2, Col 10", { exact: true }).waitFor();
+    await callerSource.press(primary + "+Home");
+    await followReference(caller, 3, "inner");
+    await caller.getByText("Ln 2, Col 10", { exact: true }).waitFor();
+    await followReference(caller, 2, "target");
+    const target = page.getByRole("region", { name: "utils.ts", exact: true });
+    await target.getByText("Ln 1, Col 17", { exact: true }).waitFor();
+    await target.getByRole("complementary", { name: "Symbols", exact: true }).getByRole("button", { name: "target", exact: true }).waitFor();
+    await target.locator(".cm-content").press("Alt+ArrowLeft");
+    await caller.getByText("Ln 2, Col 10", { exact: true }).waitFor();
+    await callerSource.press("Alt+ArrowLeft");
+    await caller.getByText("Ln 1, Col 1", { exact: true }).waitFor();
+    await followReference(caller, 4, "missingReference");
+    await caller.getByText("No source target found.", { exact: true }).waitFor();
+    await callerSource.press(primary + "+End");
+    await page.keyboard.insertText("\nclass Draft { updated() {} }");
+    const draft = symbols.locator("li").filter({ has: page.getByRole("button", { name: "Draft", exact: true }) });
+    await draft.getByRole("button", { name: "updated", exact: true }).click();
+    await caller.getByText("Ln 5, Col 15", { exact: true }).waitFor();
+    await closeSource(caller);
+    await page.getByRole("button", { name: "Discard changes", exact: true }).click();
+    await page.getByRole("button", { name: "Edit utils.ts", exact: true }).click();
+    await target.waitFor();
+    await closeSource(target);
+
+    const consumer = await openSource("Consumer.cs", "F4");
+    const consumerSource = consumer.locator(".cm-content");
+    const consumerSymbols = consumer.getByRole("complementary", { name: "Symbols", exact: true });
+    await consumerSymbols.locator("li").filter({ has: page.getByRole("button", { name: "Consumer", exact: true }) })
+      .getByRole("button", { name: "Read", exact: true }).waitFor();
+    await consumerSymbols.getByRole("button", { name: "Read", exact: true }).click();
+    await consumerSource.press("ArrowRight");
+    await consumerSource.press("Control+Alt+i");
+    await page.waitForFunction(() => window.getSelection().toString() === "Read");
+    await consumerSource.press("Control+Alt+i");
+    await page.waitForFunction(() => window.getSelection().toString().includes("return worker.Run()"));
+    await followReference(consumer, 3, "Run");
+    const implementations = page.getByRole("dialog", { name: "Choose implementation", exact: true });
+    await implementations.getByRole("button", { name: /WorkerOne\.cs/ }).waitFor();
+    await implementations.getByRole("button", { name: /WorkerTwo\.cs/ }).click();
+    const implementation = page.getByRole("region", { name: "WorkerTwo.cs", exact: true });
+    await implementation.getByText(/^Ln 1, Col [1-9]/).waitFor();
+    await implementation.locator(".cm-content").press("Alt+ArrowLeft");
+    await consumerSource.waitFor();
+    await consumer.getByRole("button", { name: "Close symbols", exact: true }).click();
+    await closeSource(consumer);
+    if (await implementation.isVisible()) await closeSource(implementation);
+
+    const problems = (source) => source.getByRole("region", { name: "Problems", exact: true });
+    for (const [name, valid] of [
+      ["broken.html", '<div id="label"><b>value</b></div>'],
+      ["broken.js", "function fixed() {}"],
+      ["broken.ts", "const value: number = 7;"],
+      ["broken.cmd", "@echo off\ngoto Missing\n:finished\nexit /b\n:missing"],
+    ]) {
+      const source = await openSource(name, "F4");
+      if (!await problems(source).isVisible()) await source.getByRole("button", { name: "Problems", exact: true }).click();
+      const panel = problems(source);
+      const finding = panel.getByRole("listitem").first().getByRole("button");
+      await finding.getByText("Error", { exact: true }).waitFor();
+      await source.locator(".editor-finding").first().waitFor();
+      const location = await finding.getByText(/^Ln \d+, Col \d+$/).textContent();
+      await finding.click();
+      await source.locator(".document-status").getByText(location, { exact: true }).waitFor();
+      await source.locator(".cm-content").fill(valid);
+      await panel.getByText("No problems found.", { exact: true }).waitFor();
+      await source.locator(".editor-finding").first().waitFor({ state: "hidden" });
+      await closeSource(source);
+      await page.getByRole("button", { name: "Discard changes", exact: true }).click();
+    }
+
+    const optional = await openSource("broken.sh", "F4");
+    const optionalPanel = problems(optional);
+    await optionalPanel.getByText("Enable ShellCheck in Editor options.", { exact: true }).waitFor();
+    await page.evaluate(() => { window.analysisFailure = "Install ShellCheck to check shell scripts."; });
+    await optional.getByRole("button", { name: "Editor options", exact: true }).click();
+    await editorOptions.getByRole("checkbox", { name: "Enable ShellCheck", exact: true }).check();
+    await editorOptions.getByRole("checkbox", { name: "Enable Roslyn diagnostics", exact: true }).check();
+    await editorOptions.getByRole("button", { name: "Done", exact: true }).click();
+    await optionalPanel.getByText("Install ShellCheck to check shell scripts.", { exact: true }).waitFor();
+    const editableScript = optional.locator(".cm-content");
+    await page.evaluate(() => { window.analysisFailure = ""; window.delayShellCheck = true; });
+    await editableScript.fill("#!/bin/sh\necho $NAME\n");
+    await page.waitForFunction(() => !!window.finishOldAnalysis);
+    await page.evaluate(() => { window.delayShellCheck = false; });
+    await editableScript.fill('#!/bin/sh\necho "$NAME"');
+    await optionalPanel.getByText("No problems found.", { exact: true }).waitFor();
+    await page.evaluate(() => window.finishOldAnalysis());
+    assert.equal(await optional.locator(".editor-finding").count(), 0);
+    await editableScript.fill("#!/bin/sh\necho $NAME");
+    await optionalPanel.getByText(/^SC2086/).waitFor();
+    await optional.locator('.editor-finding[data-severity="warning"]').waitFor();
+    await closeSource(optional);
+    const roslyn = await openSource("broken.cs", "F4");
+    await problems(roslyn).getByText(/^CS1026/).waitFor();
+    await roslyn.locator(".cm-content").fill("class Fixture { void Read() { } }");
+    await problems(roslyn).getByText("No problems found.", { exact: true }).waitFor();
+    await closeSource(roslyn);
+    await page.getByRole("button", { name: "Discard changes", exact: true }).click();
 
     for (const name of ["empty.js", "unfinished.html"]) {
       const source = await openSource(name, "F3");
@@ -267,6 +446,7 @@ export async function testSyntaxMenu(userAgent) {
 
     console.log("Verified automatic Nginx highlighting in the SFTP viewer and editor.");
     console.log("Verified syntax selection, visible token colors, nested folds, original line numbers, and whole-file search.");
+    console.log("Verified code navigation, draft symbols, remapped selection, live diagnostics, optional analyzer status, and rejection of stale results.");
   } finally {
     await browser.close();
   }

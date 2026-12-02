@@ -1103,6 +1103,8 @@ export const api = {
   listLocal: (path: string, background?: BackgroundListing) => invoke<LocalListing>("list_directory", { path }, undefined, background),
   searchLocalFileText: (directory: string, name: string, text: string, signal: AbortSignal) =>
     netBoxRequest(signal, (request) => invoke<boolean>("search_local_file_text", { directory, name, text, request })),
+  analyzeEditorText: (analyzer: "sh" | "bash" | "roslyn", source: string, signal: AbortSignal) =>
+    netBoxRequest(signal, (request) => invoke<unknown>("analyze_editor_text", { analyzer, source, request })),
   formatTimestamps: (timestamps: number[], style: "date" | "time" | "date_time") =>
     invoke<(string | null)[]>("format_timestamps", { timestamps, style }),
   createFolders: (directory: string, request: { name: string; multiple: boolean; linkType: FolderLinkType; target: string }) =>
