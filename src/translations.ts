@@ -859,6 +859,7 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Automatically refresh environment variables": ["Автоматично оновлювати змінні середовища", "Автоматически обновлять переменные среды"],
   "Windows environment changed. Reopen the terminal to apply the updated variables.": ["Змінні середовища Windows змінилися. Відкрийте термінал заново, щоб застосувати зміни.", "Переменные среды Windows изменились. Откройте терминал заново, чтобы применить изменения."],
   "Command queued. It will run when the terminal is ready.": ["Команда в черзі. Вона запуститься, щойно термінал буде готовий.", "Команда в очереди. Она запустится, когда терминал будет готов."],
+  "Could not synchronize the SSH terminal directory.": ["Не вдалося синхронізувати папку SSH-термінала.", "Не удалось синхронизировать папку SSH-терминала."],
   "PowerShell could not start.": ["Не вдалося запустити PowerShell.", "Не удалось запустить PowerShell."],
   "PowerShell did not reach its prompt in time.": ["PowerShell не показав запрошення вчасно.", "PowerShell не показал приглашение вовремя."],
   "Restart terminal": ["Перезапустити термінал", "Перезапустить терминал"],
