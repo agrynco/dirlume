@@ -1468,6 +1468,9 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .document-group-tabs button { touch-action: none; }
 .document-maximize-group { margin-inline-start: auto; }
 .detached-document { height: 100vh; padding: 6px; }
+.detached-document[data-window-frame] { grid-template-rows: auto auto minmax(0, 1fr); padding: 0; }
+.detached-document[data-window-frame] > .document-group-tabs { margin: 6px 6px 0; }
+.detached-document[data-window-frame] > .document-group-body { margin: 0 6px 6px; }
 .document-divider { grid-area: divider; touch-action: none; }
 .document-divider[aria-orientation="vertical"] { cursor: col-resize; }
 .document-divider[aria-orientation="horizontal"] { cursor: row-resize; }
@@ -1776,18 +1779,33 @@ kbd { background: var(--raised); border-radius: 3px; color: var(--muted); paddin
   clip-path: polygon(100% 0, 100% 100%, 0 100%);
 }
 .window-resize-marker:hover { opacity: 1; }
+.tool-window-resize-edge { position: absolute; z-index: 5; touch-action: none; }
+.tool-window-resize-edge:is([data-resize-edge="n"], [data-resize-edge="s"]) { left: 8px; right: 8px; height: 4px; cursor: ns-resize; }
+.tool-window-resize-edge:is([data-resize-edge="w"], [data-resize-edge="e"]) { top: 8px; bottom: 8px; width: 4px; cursor: ew-resize; }
+.tool-window-resize-edge:is([data-resize-edge="nw"], [data-resize-edge="ne"], [data-resize-edge="sw"]) { width: 8px; height: 8px; }
+.tool-window-resize-edge:is([data-resize-edge="n"], [data-resize-edge="nw"], [data-resize-edge="ne"]) { top: 0; }
+.tool-window-resize-edge:is([data-resize-edge="s"], [data-resize-edge="sw"]) { bottom: 0; }
+.tool-window-resize-edge:is([data-resize-edge="e"], [data-resize-edge="ne"]) { right: 0; }
+.tool-window-resize-edge:is([data-resize-edge="w"], [data-resize-edge="nw"], [data-resize-edge="sw"]) { left: 0; }
+.tool-window-resize-edge[data-resize-edge="nw"] { cursor: nwse-resize; }
+.tool-window-resize-edge:is([data-resize-edge="ne"], [data-resize-edge="sw"]) { cursor: nesw-resize; }
 .dialog-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; background: var(--raised); border-bottom: 1px solid var(--line); padding: 10px 12px 10px 16px; }
 .dialog-window { width: 100%; height: 100%; max-width: none; max-height: none; border: 0; border-radius: 0; }
 .dialog-window > .dialog-heading { display: none; }
-.dialog-window > .dialog-window-titlebar {
+.dialog-heading.dialog-window-titlebar {
   display: flex; flex: none; min-height: 34px; padding: 0 0 0 10px; user-select: none;
   background: var(--titlebar-bg, var(--dialog-header)); color: var(--dialog-ink);
 }
 .dialog-window-icon { flex: none; width: 18px; height: 18px; }
-.dialog-window-titlebar h2 { flex: 1; font-size: 1em; }
+.dialog-window-titlebar .window-title-text {
+  flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 1em; font-weight: 650;
+}
 .dialog-window-titlebar .window-controls { align-self: stretch; }
 .dialog-window-titlebar .window-controls button { min-width: 34px; min-height: 34px; padding: 0; color: inherit; }
 .dialog-window-titlebar .window-controls .window-close:hover:not(:disabled) { color: var(--danger); }
+.tool-window-shell { position: relative; display: flex; flex-direction: column; height: 100%; min-width: 0; }
+.tool-window-body { flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
 .dialog-window > .settings-layout { height: auto; }
 .dialog-window > .dialog-footer { flex: none; }
 .dialog-heading h2 { margin: 0; font-size: 1.15em; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

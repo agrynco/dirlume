@@ -1,10 +1,9 @@
 import { Button } from "./Button";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { isTauri } from "@tauri-apps/api/core";
 import { ChevronDown, ChevronRight, Crosshair, Pencil, Plus, RotateCcw, Search, Trash2, X } from "lucide-react";
 import { Dialog } from "./Dialog";
-import { WindowControls } from "./WindowControls";
+import { hasThemedWindowFrame, WindowControls } from "./WindowControls";
 import { clampSplit, SplitDivider } from "./SplitDivider";
 import { DialogDisclosure, DialogIconButton } from "./DialogActions";
 import { AppearanceSettings, OptionalNumberInput, ViewFontSettings, type AppearanceSection } from "./AppearanceSettings";
@@ -419,7 +418,7 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
   const schemeName = schemeDialog && "name" in schemeDialog ? schemeDialog.name.trim() : "";
   const renameScheme = schemeDialog?.kind === "rename";
   const duplicateSchemeName = Boolean(schemeName) && schemeNameTaken(schemeName, renameScheme ? activeScheme?.id : undefined);
-  const themedTitlebar = standalone && isTauri() && /Windows|Linux/.test(navigator.userAgent);
+  const themedTitlebar = standalone && hasThemedWindowFrame();
 
   return <SettingsSearchTerms value={terms}>
     <Dialog title={t("Options")} font="options" helpTopic={selection ? "appearance" : optionsHelpTopic(page)} onClose={() => { if (!saving) close(); }}

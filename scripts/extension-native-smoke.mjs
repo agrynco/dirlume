@@ -8,6 +8,7 @@ import { setTimeout } from "node:timers/promises";
 import { chromium } from "playwright-core";
 import { openSourcePicker, openSourceSubmenu, selectSourceRow } from "./pane-source-smoke-helpers.mjs";
 import { close, port } from "./server-smoke.mjs";
+import { checkToolTitlebar } from "./tool-window-smoke.mjs";
 
 const temporary = await mkdtemp(join(tmpdir(), "dirlume-extension-smoke-"));
 let desktop;
@@ -70,6 +71,7 @@ try {
   viewer.setDefaultTimeout(8_000);
   await viewer.getByRole("heading", { name: "Fixture record", exact: true }).waitFor();
   assert.equal(await viewer.title(), "Fixture record");
+  await checkToolTitlebar(viewer, "Fixture record");
   assert.equal(await viewer.getByText("From the worker", { exact: true }).evaluate((node) => node.tagName), "STRONG");
   await viewer.getByRole("button", { name: "View Sample attachment", exact: true }).press("F1");
   await viewer.getByRole("dialog", { name: "Help", exact: true }).getByText("Help from the signed package.", { exact: true }).waitFor();
