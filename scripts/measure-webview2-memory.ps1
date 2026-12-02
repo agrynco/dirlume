@@ -13,6 +13,9 @@ param(
 $ErrorActionPreference = 'Stop'
 $dirlume = Get-Process -Id $DirlumeProcessId
 if ($dirlume.ProcessName -ne 'Dirlume') { throw "PID $DirlumeProcessId does not belong to Dirlume." }
+$productVersion = $dirlume.MainModule.FileVersionInfo.ProductVersion
+$runtimePid = 0
+$runtimeVersion = $null
 
 $clock = [Diagnostics.Stopwatch]::StartNew()
 $duration = $DurationSeconds * 1000
@@ -33,6 +36,14 @@ while (!$dirlume.HasExited -and $clock.ElapsedMilliseconds -lt $duration) {
             $commandLine = [string]$process.CommandLine
             $role = [regex]::Match($commandLine, '(?:^|\s)--type=([\w-]+)')
             $tree[$child] = if ($role.Success) { $role.Groups[1].Value } elseif ($commandLine) { 'browser' } else { 'unknown' }
+            if ($tree[$child] -eq 'browser' -and $runtimePid -ne $child) {
+                $runtimePid = $child
+                $runtimeVersion = try {
+                    (Get-Process -Id $child).MainModule.FileVersionInfo.ProductVersion
+                } catch {
+                    $null
+                }
+            }
             $parents.Enqueue($child)
         }
     }
@@ -40,9 +51,14 @@ while (!$dirlume.HasExited -and $clock.ElapsedMilliseconds -lt $duration) {
     $filter = ($tree.Keys | ForEach-Object { "IDProcess = $_" }) -join ' OR '
     $readings = Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter $filter -Property IDProcess, WorkingSetPrivate
     $elapsed = [Math]::Round($clock.Elapsed.TotalSeconds, 3)
+    $timestamp = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     foreach ($reading in $readings | Sort-Object IDProcess) {
         $id = [int]$reading.IDProcess
         [pscustomobject]@{
+            TimestampMs = $timestamp
+            HostProcessId = $DirlumeProcessId
+            ProductVersion = $productVersion
+            RuntimeVersion = $runtimeVersion
             ElapsedSeconds = $elapsed
             ProcessId = $id
             Role = $tree[$id]

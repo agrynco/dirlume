@@ -613,6 +613,52 @@ pub fn remember_command(message: &tauri::ipc::InvokeMessage<tauri::Wry>) {
         ACTIONS.iter().copied().find(|name| *name == operation),
     ) {
         log.remember(operation);
+        #[cfg(windows)]
+        trace_webview2_action(operation);
+    }
+}
+
+#[cfg(windows)]
+struct WebView2ActionTrace {
+    file: fs::File,
+    remaining: usize,
+}
+
+#[cfg(windows)]
+impl WebView2ActionTrace {
+    fn open(path: &Path, limit: usize) -> std::io::Result<Self> {
+        let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
+        writeln!(file, "TimestampMs,HostProcessId,Operation")?;
+        Ok(Self {
+            file,
+            remaining: limit,
+        })
+    }
+
+    fn record(&mut self, timestamp_ms: u64, process_id: u32, operation: &'static str) {
+        if self.remaining > 0 {
+            self.remaining -= 1;
+            if writeln!(self.file, "{timestamp_ms},{process_id},{operation}").is_err() {
+                self.remaining = 0;
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn trace_webview2_action(operation: &'static str) {
+    static TRACE: OnceLock<Option<Mutex<WebView2ActionTrace>>> = OnceLock::new();
+    let trace = TRACE.get_or_init(|| {
+        let path = PathBuf::from(std::env::var_os("DIRLUME_WEBVIEW2_ACTION_TRACE")?);
+        path.is_absolute()
+            .then(|| WebView2ActionTrace::open(&path, 10_000).ok())
+            .flatten()
+            .map(Mutex::new)
+    });
+    if let Some(trace) = trace {
+        if let Ok(mut trace) = trace.lock() {
+            trace.record(timestamp(), std::process::id(), operation);
+        }
     }
 }
 
@@ -718,6 +764,22 @@ pub(crate) async fn report_diagnostic(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn webview2_action_trace_keeps_only_bounded_action_metadata() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("actions.csv");
+        let mut trace = WebView2ActionTrace::open(&path, 2).unwrap();
+        trace.record(1000, 123, "list_directory");
+        trace.record(1100, 123, "read_text");
+        trace.record(1200, 123, "file_icons");
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "TimestampMs,HostProcessId,Operation\n1000,123,list_directory\n1100,123,read_text\n"
+        );
+        assert!(WebView2ActionTrace::open(&path, 2).is_err());
+    }
 
     #[test]
     fn panic_reports_are_bounded_and_distinguish_recovered_workers() {
