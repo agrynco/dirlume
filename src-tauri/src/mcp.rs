@@ -2,7 +2,7 @@ use std::{
     collections::HashMap,
     fs,
     net::{IpAddr, Ipv4Addr, SocketAddr},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
     time::{Duration, SystemTime},
 };
@@ -367,17 +367,75 @@ impl Session {
         }
     }
 
-    async fn approve(&self, action: &str, targets: Vec<String>) -> Result<()> {
+    async fn approve(
+        &self,
+        action: &str,
+        targets: Vec<String>,
+        destinations: Vec<String>,
+    ) -> Result<()> {
         let (accept, reply) = oneshot::channel();
         let _request = self.show_request(
             Pending::Approval(accept),
             "mcp-approval",
-            json!({ "action": action, "targets": targets }),
+            json!({ "action": action, "targets": targets, "destinations": destinations }),
         )?;
         if !self.await_reply(reply).await? || self.stopped.is_cancelled() {
             return Err("The request was declined.".to_owned());
         }
         Ok(())
+    }
+
+    async fn action(
+        &self,
+        name: &str,
+        arguments: Value,
+        phase: &str,
+        plan: Option<String>,
+    ) -> Result<(String, Value)> {
+        let (complete, reply) = oneshot::channel();
+        let request = self.show_request(
+            Pending::Action(complete),
+            "mcp-action",
+            json!({ "tool": name, "arguments": arguments, "phase": phase, "plan": plan }),
+        )?;
+        let output = self.await_reply(reply).await?;
+        match output.error {
+            Some(problem) => Err(problem),
+            None => Ok((request.id.clone(), output.result.unwrap_or(Value::Null))),
+        }
+    }
+
+    async fn change_files(&self, tool: &str, operation: &str, arguments: Value) -> Result<Value> {
+        let (plan, details) = self.action(tool, arguments, "prepare", None).await?;
+        let review: ChangeReview = serde_json::from_value(details).map_err(message)?;
+        if review.files.is_empty() {
+            return Err("Choose file or folder paths.".to_owned());
+        }
+        let (targets, destinations) = review
+            .files
+            .iter()
+            .map(|file| (file.source.clone(), file.destination.clone()))
+            .unzip();
+        let local_targets = if review.local {
+            blocking(move || {
+                review
+                    .files
+                    .iter()
+                    .map(LocalChange::capture)
+                    .collect::<Result<Vec<_>>>()
+            })
+            .await?
+        } else {
+            Vec::new()
+        };
+        self.approve(operation, targets, destinations).await?;
+        blocking(move || local_targets.iter().try_for_each(LocalChange::verify)).await?;
+        if self.stopped.is_cancelled() {
+            return Err("The MCP server has stopped.".to_owned());
+        }
+        self.action(tool, Value::Null, "commit", Some(plan))
+            .await
+            .map(|(_, result)| result)
     }
 
     async fn call(&self, name: &str, arguments: Map<String, Value>) -> Result<Value> {
@@ -387,6 +445,10 @@ impl Session {
             .map_err(|_| "Another MCP request is pending in Dirlume.")?;
         let args = Value::Object(arguments);
         match name {
+            "rename_item" => self.change_files(name, "rename", args).await,
+            "transfer_items" if args["operation"] == "move" => {
+                self.change_files(name, "move", args).await
+            }
             "delete_items" => {
                 let mode = if args["permanent"] == true {
                     "permanent"
@@ -398,7 +460,7 @@ impl Session {
                     .iter()
                     .map(|target| local::display_path(&target.path).map_err(message))
                     .collect::<Result<Vec<_>>>()?;
-                self.approve(mode, targets).await?;
+                self.approve(mode, targets, Vec::new()).await?;
                 blocking(move || {
                     for target in &plans {
                         target.verify()?;
@@ -435,7 +497,7 @@ impl Session {
                     targets.push(format!("{} (PID {})", process.name, process.id.pid));
                     ids.push(process.id);
                 }
-                self.approve("terminate", targets).await?;
+                self.approve("terminate", targets, Vec::new()).await?;
                 let errors = processes::terminate_processes(ids).await?;
                 if errors.is_empty() {
                     Ok(json!({ "ended": pids.len() }))
@@ -453,19 +515,86 @@ impl Session {
                 } else {
                     args
                 };
-                let (complete, reply) = oneshot::channel();
-                let _request = self.show_request(
-                    Pending::Action(complete),
-                    "mcp-action",
-                    json!({ "tool": name, "arguments": args }),
-                )?;
-                let output = self.await_reply(reply).await?;
-                match output.error {
-                    Some(problem) => Err(problem),
-                    None => Ok(output.result.unwrap_or(Value::Null)),
-                }
+                self.action(name, args, "run", None)
+                    .await
+                    .map(|(_, result)| result)
             }
         }
+    }
+}
+
+#[derive(Deserialize)]
+struct ChangeReview {
+    local: bool,
+    files: Vec<ChangePaths>,
+}
+
+#[derive(Deserialize)]
+struct ChangePaths {
+    source: String,
+    destination: String,
+}
+
+struct LocalChange {
+    source: ReviewedFile,
+    source_parent: same_file::Handle,
+    destination: PathBuf,
+    existing_destination: Option<ReviewedFile>,
+    destination_parent: same_file::Handle,
+}
+
+impl LocalChange {
+    fn capture(change: &ChangePaths) -> Result<Self> {
+        let source = local::absolute(&change.source)
+            .map_err(message)?
+            .to_path_buf();
+        let destination = local::absolute(&change.destination)
+            .map_err(message)?
+            .to_path_buf();
+        local::name_component(
+            destination
+                .file_name()
+                .and_then(|name| name.to_str())
+                .ok_or("Enter a valid file or folder name.")?,
+        )
+        .map_err(message)?;
+        let source_parent = Self::parent(&source)?;
+        let destination_parent = Self::parent(&destination)?;
+        let existing_destination = match fs::symlink_metadata(&destination) {
+            Ok(_) => Some(ReviewedFile::capture(destination.clone())?),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(message(error)),
+        };
+        Ok(Self {
+            source: ReviewedFile::capture(source)?,
+            source_parent,
+            destination,
+            existing_destination,
+            destination_parent,
+        })
+    }
+
+    fn parent(path: &Path) -> Result<same_file::Handle> {
+        let parent = path
+            .parent()
+            .ok_or("Choose a file or folder below a volume root.")?;
+        same_file::Handle::from_path(parent).map_err(message)
+    }
+
+    fn verify(&self) -> Result<()> {
+        let destination_unchanged = match &self.existing_destination {
+            Some(file) => file.verify().is_ok(),
+            None => fs::symlink_metadata(&self.destination)
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound),
+        };
+        if self.source.verify().is_err()
+            || !destination_unchanged
+            || Self::parent(&self.source.path).ok().as_ref() != Some(&self.source_parent)
+            || Self::parent(&self.destination).ok().as_ref() != Some(&self.destination_parent)
+        {
+            return Err("A file operation target changed. Submit a new MCP request.".to_owned());
+        }
+        Ok(())
     }
 }
 
@@ -515,7 +644,7 @@ fn collection_references(paths: &Value) -> Result<Vec<CollectionReference>> {
         .collect()
 }
 
-struct DeleteTarget {
+struct ReviewedFile {
     path: PathBuf,
     identity: same_file::Handle,
     directory: bool,
@@ -523,11 +652,11 @@ struct DeleteTarget {
     size: u64,
 }
 
-impl DeleteTarget {
+impl ReviewedFile {
     fn capture(path: PathBuf) -> Result<Self> {
         let meta = fs::symlink_metadata(&path).map_err(message)?;
         if local::is_link(&meta) || !(meta.is_file() || meta.is_dir()) {
-            return Err("MCP deletion requires a regular file or folder.".to_owned());
+            return Err("MCP confirmation requires a regular file or folder.".to_owned());
         }
         Ok(Self {
             identity: same_file::Handle::from_path(&path).map_err(message)?,
@@ -545,18 +674,18 @@ impl DeleteTarget {
             || current.modified != self.modified
             || current.size != self.size
         {
-            return Err("A deletion target changed. Submit a new request in Dirlume.".to_owned());
+            return Err("A file operation target changed. Submit a new MCP request.".to_owned());
         }
         Ok(())
     }
 }
 
-fn delete_targets(paths: &Value) -> Result<Vec<DeleteTarget>> {
+fn delete_targets(paths: &Value) -> Result<Vec<ReviewedFile>> {
     let paths = paths.as_array().ok_or("Choose file or folder paths.")?;
     if paths.is_empty() {
         return Err("Choose file or folder paths.".to_owned());
     }
-    let mut targets: Vec<DeleteTarget> = Vec::new();
+    let mut targets: Vec<ReviewedFile> = Vec::new();
     for path in paths {
         let input =
             local::absolute(path.as_str().ok_or("Choose an absolute path.")?).map_err(message)?;
@@ -576,7 +705,7 @@ fn delete_targets(paths: &Value) -> Result<Vec<DeleteTarget>> {
         {
             return Err("Choose distinct deletion targets without overlap.".to_owned());
         }
-        targets.push(DeleteTarget::capture(target)?);
+        targets.push(ReviewedFile::capture(target)?);
     }
     Ok(targets)
 }
@@ -584,6 +713,32 @@ fn delete_targets(paths: &Value) -> Result<Vec<DeleteTarget>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_confirmation_detects_a_replaced_source_or_destination() {
+        let home = tempfile::tempdir().unwrap();
+        let source = home.path().join("source.txt");
+        let destination = home.path().join("target.txt");
+        fs::write(&source, "original").unwrap();
+        let paths = ChangePaths {
+            source: source.to_str().unwrap().to_owned(),
+            destination: destination.to_str().unwrap().to_owned(),
+        };
+        let review = LocalChange::capture(&paths).unwrap();
+        review.verify().unwrap();
+        fs::write(&destination, "arrived after confirmation").unwrap();
+        assert!(review.verify().is_err());
+
+        let review = LocalChange::capture(&paths).unwrap();
+        review.verify().unwrap();
+        fs::rename(&source, home.path().join("previous.txt")).unwrap();
+        fs::write(&source, "replaced").unwrap();
+        assert!(review.verify().is_err());
+        assert_eq!(
+            fs::read_to_string(&destination).unwrap(),
+            "arrived after confirmation"
+        );
+    }
 
     #[test]
     fn resolves_local_collection_paths_and_rejects_invalid_batches() {
