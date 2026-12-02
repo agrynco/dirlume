@@ -4799,9 +4799,15 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             fontSizes={preferences.viewFontSizes}
             textTabWidth={preferences.textTabWidth} showTextWhitespace={preferences.showTextWhitespace}
             onToggleTextWhitespace={() => setPreferences((previous) => ({ ...previous, showTextWhitespace: !previous.showTextWhitespace }))}
-            onOptions={() => openSettings(editing ? "editor" : "viewer")}
+            onOptions={(section) => openSettings(section ?? (editing ? "editor" : "viewer"))}
             onCopyPath={copyPath}
-            onSwitchMode={() => openDocument(file, !editing, { origin: returnTo })}
+            onSwitchMode={(withinTab) => {
+              if (!editing && withinTab) {
+                setDocuments((current) => current.map((tab) => tab.id === id
+                  ? { ...tab, editing: true, position: undefined, bookmarkJump: undefined, back: undefined, forward: undefined }
+                  : tab));
+              } else openDocument(file, !editing, { origin: returnTo });
+            }}
             position={position} canGoBack={!!back?.length} canGoForward={!!forward?.length}
             onNavigate={(direction, scrollTop) => navigateMarkdown(id, direction, scrollTop)}
             onOpenDocument={(target, newTab, next, scrollTop) => {

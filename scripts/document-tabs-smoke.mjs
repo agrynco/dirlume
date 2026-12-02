@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { readFile, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
 
 const draft = Array.from({ length: 180 }, (_, index) => "Line " + (index + 1)).join("\n") + "\n";
-const guide = "# Reference\n\n" + Array.from({ length: 120 }, (_, index) => "Paragraph " + (index + 1)).join("\n\n");
+const guide = "# Reference\n\n- [ ] Follow up\n\n" + Array.from({ length: 120 }, (_, index) => "Paragraph " + (index + 1)).join("\n\n");
 const files = { "draft.txt": draft, "reference.md": guide };
 
 export async function testDocumentTabs(page, folder, navigate) {
@@ -147,8 +147,63 @@ export async function testDocumentTabs(page, folder, navigate) {
   });
   await page.waitForFunction(() => document.contains(window.fixtureDocumentViewer));
   assert.equal(await markdown.evaluate((element) => element.scrollTop), 700);
-  await button(page.locator(".text-window:not([hidden])"), "Close document").click();
   console.log("Verified the same Editor and Viewer sessions through detachment and reattachment, including drafts, selection, scrolling, undo, and unsaved-change confirmation.");
+
+  await button(page, "Files").click();
+  await open("reference.md", "F4");
+  const referenceEditor = button(page, "Edit reference.md");
+  const activeSurface = page.locator(".text-window:not([hidden])");
+  const draftInput = activeSurface.locator(".cm-content");
+  const editorId = await activeSurface.evaluate((surface) => surface.closest("[data-document-id]").dataset.documentId);
+  await draftInput.fill("# Unsaved heading\n\n- [ ] Follow up");
+  await draftInput.press("F6");
+  await activeSurface.getByRole("heading", { name: "Unsaved heading", exact: true }).waitFor();
+  assert.equal(await activeSurface.evaluate((surface) => surface.closest("[data-document-id]").dataset.documentId), editorId);
+  assert.equal(await viewerTab.count(), 1);
+  assert.equal(await referenceEditor.count(), 1);
+  assert.equal(await activeSurface.getByRole("checkbox").isDisabled(), true);
+  await activeSurface.press("Control+s");
+  if (folder) assert.equal(await readFile(join(folder, "reference.md"), "utf8"), guide);
+  else assert.equal(await page.evaluate(() => window.fixtureDocumentWrites), 0);
+  await activeSurface.press("F6");
+  await draftInput.waitFor();
+  assert.match(await draftInput.textContent(), /# Unsaved heading/);
+
+  await referenceEditor.press("Shift+F10");
+  await page.getByRole("menuitem", { name: "Move to New Window", exact: true }).click();
+  await page.waitForFunction((id) => window.fixtureDocumentPopup?.document.querySelector(`[data-document-id="${id}"] .cm-content`), editorId);
+  const pressDetachedF6 = () => page.evaluate(() => {
+    const popup = window.fixtureDocumentPopup;
+    const surface = popup.document.querySelector(".text-window");
+    surface.dispatchEvent(new popup.KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "F6", code: "F6" }));
+  });
+  await pressDetachedF6();
+  await page.waitForFunction((id) => window.fixtureDocumentPopup?.document
+    .querySelector(`[data-document-id="${id}"] .text-window[data-editing=false] .markdown h1`)?.textContent === "Unsaved heading", editorId);
+  await pressDetachedF6();
+  await page.waitForFunction((id) => window.fixtureDocumentPopup?.document
+    .querySelector(`[data-document-id="${id}"] .text-window[data-editing=true] .source-surface:not([hidden]) .cm-content`)
+    ?.textContent?.includes("# Unsaved heading"), editorId);
+  await page.evaluate(() => {
+    [...window.fixtureDocumentPopup.document.querySelectorAll("button")]
+      .find((node) => node.textContent.trim() === "Move to Main Window").click();
+  });
+  await draftInput.waitFor();
+  await viewerTab.click();
+  await activeSurface.getByRole("heading", { name: "Reference", exact: true }).waitFor();
+  await activeSurface.press("F6");
+  await draftInput.waitFor();
+  assert.match(await draftInput.textContent(), /# Reference/);
+  await draftInput.fill("# Other draft");
+  await draftInput.press("F6");
+  await activeSurface.getByRole("heading", { name: "Other draft", exact: true }).waitFor();
+  await button(activeSurface, "Close document").click();
+  await button(unsaved, "Discard changes").click();
+  await referenceEditor.click();
+  assert.match(await draftInput.textContent(), /# Unsaved heading/);
+  await button(activeSurface, "Close document").click();
+  await button(unsaved, "Discard changes").click();
+  console.log("Verified same-tab Markdown F6, independent drafts, read-only Preview, and detached mode switching.");
 }
 
 async function testBrowser() {
@@ -161,6 +216,7 @@ async function testBrowser() {
       return route.fulfill({ path: resolve("dist", path === "/" ? "index.html" : "." + path) });
     });
     await page.addInitScript((files) => {
+      window.fixtureDocumentWrites = 0;
       const path = /Windows/.test(navigator.userAgent) ? "C:\\fixture" : "/fixture";
       const entries = Object.entries(files).map(([name, text]) => ({ name, size: text.length, directory: false,
         hidden: false, link: false, modified: null }));
@@ -175,12 +231,39 @@ async function testBrowser() {
             return { length: data.length, data };
           }
           if (command === "file_icons") return [];
+          if (command === "save_text") window.fixtureDocumentWrites++;
           return null;
         },
       };
     }, files);
     await page.goto("http://dirlume.test/");
     await testDocumentTabs(page);
+    for (const keys of [["Ctrl+Shift+F6"], []]) {
+      await page.evaluate((keys) => {
+        const key = "dirlume.preferences.v1";
+        const preferences = JSON.parse(localStorage.getItem(key) ?? "{}");
+        preferences.profileBindings = null;
+        preferences.activeShortcutScheme = "fixture";
+        preferences.shortcutSchemes = [{ id: "fixture", name: "Fixture", bindings: { switchDocumentMode: keys } }];
+        localStorage.setItem(key, JSON.stringify(preferences));
+      }, keys);
+      await page.reload();
+      const pane = page.getByRole("listbox", { name: "left files", exact: true });
+      await pane.locator('[data-tooltip="reference.md"]').click();
+      await pane.press("F6");
+      const rename = page.getByRole("dialog", { name: "Rename or move", exact: true });
+      await rename.getByRole("button", { name: "Cancel", exact: true }).click();
+      await pane.press("F4");
+      const surface = page.locator(".text-window:not([hidden])");
+      const source = surface.locator(".cm-content");
+      await source.press("F6");
+      assert.equal(await source.isVisible(), true);
+      await source.press("Control+Shift+F6");
+      if (keys.length) await surface.getByRole("heading", { name: "Reference", exact: true }).waitFor();
+      else assert.equal(await source.isVisible(), true);
+      await surface.getByRole("button", { name: "Close document", exact: true }).click();
+    }
+    console.log("Verified remapped and disabled Markdown mode switching and the file-pane F6 command.");
   } finally {
     await browser.close();
   }
