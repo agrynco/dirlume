@@ -105,6 +105,7 @@ type SmbConnection =
 export interface QuickLocation {
   label: string;
   path: string;
+  userFolder?: boolean;
 }
 
 export interface ComputerDrive {
@@ -958,6 +959,7 @@ export const api = {
   installUpdate: (version: string, onProgress: Channel<UpdateProgress>) =>
     invoke<void>("install_update", { version, onProgress }),
   locations: () => invoke<QuickLocation[]>("locations"),
+  userFolders: () => invoke<QuickLocation[]>("user_folders"),
   spaceMount: (path: string) => invoke<{ path: string; share: boolean }>("space_mount", { path }),
   volumeInformation: (path: string) => invoke<VolumeInformation>("volume_information", { path }),
   scanLocalSpace: (root: string, id: string, output: Channel<SpaceScanEvent>) =>

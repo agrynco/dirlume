@@ -130,9 +130,11 @@ pub struct Listing {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Location {
     label: String,
     path: String,
+    user_folder: bool,
 }
 
 pub fn absolute(path: &str) -> io::Result<&Path> {
@@ -228,11 +230,157 @@ pub fn locations() -> Vec<Location> {
                 locations.push(Location {
                     label: label.to_owned(),
                     path,
+                    user_folder: true,
                 });
             }
         }
     }
     locations.extend(roots());
+    locations
+}
+
+#[cfg(feature = "desktop")]
+pub(crate) fn user_folders() -> Vec<Location> {
+    let Some(home) = dirs::home_dir() else {
+        return Vec::new();
+    };
+    let mut candidates = platform_user_folders(&home);
+    candidates
+        .sort_by_cached_key(|(label, path)| (path != &home, label.to_lowercase(), path.clone()));
+    let mut seen = std::collections::HashSet::new();
+    candidates
+        .into_iter()
+        .filter_map(|(label, path)| {
+            let display = display_path(&path).ok()?;
+            let target = fs::canonicalize(&path).ok()?;
+            if !target.is_dir() || !seen.insert(target) {
+                return None;
+            }
+            Some(Location {
+                label,
+                path: display,
+                user_folder: true,
+            })
+        })
+        .collect()
+}
+
+#[cfg(all(feature = "desktop", target_os = "linux"))]
+fn platform_user_folders(home: &Path) -> Vec<(String, PathBuf)> {
+    dirs_sys::user_dirs(home)
+        .into_values()
+        .filter(|path| path != home)
+        .filter_map(|path| Some((path.file_name()?.to_str()?.to_owned(), path)))
+        .collect()
+}
+
+#[cfg(all(feature = "desktop", not(any(windows, target_os = "linux"))))]
+fn platform_user_folders(_: &Path) -> Vec<(String, PathBuf)> {
+    [
+        ("Home", dirs::home_dir()),
+        ("Desktop", dirs::desktop_dir()),
+        ("Documents", dirs::document_dir()),
+        ("Downloads", dirs::download_dir()),
+        ("Music", dirs::audio_dir()),
+        ("Pictures", dirs::picture_dir()),
+        ("Videos", dirs::video_dir()),
+    ]
+    .into_iter()
+    .filter_map(|(label, path)| Some((label.to_owned(), path?)))
+    .collect()
+}
+
+#[cfg(all(feature = "desktop", windows))]
+fn platform_user_folders(home: &Path) -> Vec<(String, PathBuf)> {
+    use std::{collections::BTreeMap, ffi::OsString, os::windows::ffi::OsStringExt, ptr};
+    use windows::{
+        core::PWSTR,
+        Win32::{
+            System::Com::{
+                CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize,
+                CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+            },
+            UI::Shell::{
+                IKnownFolderManager, IShellItem, KnownFolderManager, KF_CATEGORY_PERUSER,
+                KF_FLAG_DEFAULT_PATH, KF_FLAG_DONT_VERIFY, SIGDN_NORMALDISPLAY,
+            },
+        },
+    };
+
+    fn take_string(value: PWSTR) -> OsString {
+        // The Shell gives us a NUL-terminated string allocated with CoTaskMemAlloc.
+        unsafe {
+            let text = OsString::from_wide(value.as_wide());
+            CoTaskMemFree(Some(value.0.cast()));
+            text
+        }
+    }
+
+    let mut locations = vec![("Home".to_owned(), home.to_path_buf())];
+    // This runs on the desktop command's blocking worker. Keep interfaces in this apartment.
+    unsafe {
+        if CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_err() {
+            return locations;
+        }
+        let discovered = (|| {
+            let manager: IKnownFolderManager =
+                CoCreateInstance(&KnownFolderManager, None, CLSCTX_INPROC_SERVER).ok()?;
+            let (mut ids, mut count) = (ptr::null_mut(), 0);
+            manager.GetFolderIds(&mut ids, &mut count).ok()?;
+            let mut folders = BTreeMap::<PathBuf, (String, PathBuf)>::new();
+            if !ids.is_null() {
+                for id in std::slice::from_raw_parts(ids, count as usize) {
+                    let Ok(folder) = manager.GetFolder(id) else {
+                        continue;
+                    };
+                    if folder.GetCategory().ok() != Some(KF_CATEGORY_PERUSER) {
+                        continue;
+                    }
+                    let Ok(default_path) =
+                        folder.GetPath((KF_FLAG_DEFAULT_PATH.0 | KF_FLAG_DONT_VERIFY.0) as u32)
+                    else {
+                        continue;
+                    };
+                    let default_path = PathBuf::from(take_string(default_path));
+                    // Personal places default to top-level profile folders. This also selects folders moved elsewhere.
+                    if !default_path.parent().is_some_and(|parent| {
+                        parent.as_os_str().eq_ignore_ascii_case(home.as_os_str())
+                    }) {
+                        continue;
+                    }
+                    let Ok(path) = folder.GetPath(0) else {
+                        continue;
+                    };
+                    let path = PathBuf::from(take_string(path));
+                    if !path.is_dir() {
+                        continue;
+                    }
+                    // The Shell can register both a redirected folder and an alias for its original location.
+                    if folders.get(&default_path).is_some_and(|(_, previous)| {
+                        previous != &default_path || path == default_path
+                    }) {
+                        continue;
+                    }
+                    let label = folder
+                        .GetShellItem::<IShellItem>(0)
+                        .and_then(|item| item.GetDisplayName(SIGDN_NORMALDISPLAY))
+                        .map(|name| take_string(name).to_string_lossy().into_owned())
+                        .unwrap_or_else(|_| {
+                            default_path
+                                .file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy()
+                                .into_owned()
+                        });
+                    folders.insert(default_path, (label, path));
+                }
+                CoTaskMemFree(Some(ids.cast()));
+            }
+            Some(folders.into_values())
+        })();
+        CoUninitialize();
+        locations.extend(discovered.into_iter().flatten());
+    }
     locations
 }
 
@@ -285,6 +433,7 @@ fn roots() -> Vec<Location> {
             Location {
                 path: format!(r"{label}\"),
                 label,
+                user_folder: false,
             }
         })
         .collect()
@@ -295,6 +444,7 @@ fn roots() -> Vec<Location> {
     vec![Location {
         label: "File system".to_owned(),
         path: "/".to_owned(),
+        user_folder: false,
     }]
 }
 
@@ -895,6 +1045,81 @@ pub fn move_item(source: &Path, target: PathBuf) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
+    #[test]
+    fn source_picker_reads_configured_xdg_folders() {
+        if let Some(home) = std::env::var_os("DIRLUME_XDG_TEST_HOME").map(PathBuf::from) {
+            let folders = user_folders();
+            assert_eq!(folders.len(), 1);
+            assert!(matches!(folders[0].label.as_str(), "Alias" | "Vidéos"));
+            assert_eq!(
+                fs::canonicalize(&folders[0].path).unwrap(),
+                home.join("Vidéos")
+            );
+            return;
+        }
+
+        let fixture = tempfile::tempdir().unwrap();
+        let home = fs::canonicalize(fixture.path()).unwrap();
+        fs::create_dir(home.join("Vidéos")).unwrap();
+        fs::write(home.join("File"), b"not a folder").unwrap();
+        std::os::unix::fs::symlink("Vidéos", home.join("Alias")).unwrap();
+        fs::write(
+            home.join("user-dirs.dirs"),
+            r#"XDG_CUSTOM_DIR="$HOME/Vidéos"
+XDG_ALIAS_DIR="$HOME/Alias"
+XDG_MISSING_DIR="$HOME/Missing"
+XDG_FILE_DIR="$HOME/File"
+XDG_DISABLED_DIR="$HOME/"
+"#,
+        )
+        .unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "local::tests::source_picker_reads_configured_xdg_folders",
+            ])
+            .env("HOME", &home)
+            .env("XDG_CONFIG_HOME", &home)
+            .env("DIRLUME_XDG_TEST_HOME", &home)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    #[cfg(all(windows, feature = "desktop"))]
+    #[test]
+    fn source_picker_discovers_windows_personal_folders() {
+        let folders = user_folders();
+        for path in [
+            dirs::home_dir(),
+            dirs::desktop_dir(),
+            dirs::document_dir(),
+            dirs::download_dir(),
+            dirs::picture_dir(),
+            dirs::audio_dir(),
+            dirs::video_dir(),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|path| path.is_dir())
+        {
+            let canonical = fs::canonicalize(&path).unwrap();
+            assert!(
+                folders
+                    .iter()
+                    .any(|folder| fs::canonicalize(&folder.path).ok().as_ref() == Some(&canonical)),
+                "Configured folder is missing: {}",
+                path.display()
+            );
+        }
+    }
 
     #[cfg(all(target_os = "linux", feature = "desktop"))]
     #[test]

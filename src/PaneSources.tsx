@@ -50,12 +50,13 @@ function SourceStatus({ message, warning }: { message: string; warning?: boolean
   </span>;
 }
 
-export function PaneSources({ side, overlay, open, initialRemote, locations, shortcuts, onToggle, onClose, onPick }: {
+export function PaneSources({ side, overlay, open, initialRemote, locations, userFolders, shortcuts, onToggle, onClose, onPick }: {
   side: Side;
   overlay?: boolean;
   open: boolean;
   initialRemote?: boolean;
   locations: readonly QuickLocation[];
+  userFolders?: readonly QuickLocation[];
   shortcuts: Bindings;
   onToggle: () => void;
   onClose: (restoreFocus: boolean) => void;
@@ -117,7 +118,7 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
     if (!open) return;
     let current = true;
     setCapacities(new Map());
-    for (const path of new Set(locations.map((location) => location.path))) {
+    for (const path of new Set([...locations.filter((location) => !location.userFolder), ...(userFolders ?? [])].map(({ path }) => path))) {
       void api.diskSpace(path).then((capacity) => {
         if (current && capacity) setCapacities((old) => new Map(old).set(path, capacity));
       }).catch(() => {
@@ -125,7 +126,7 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
       });
     }
     return () => { current = false; };
-  }, [open, locations]);
+  }, [open, locations, userFolders]);
   useEffect(() => {
     if (!open || submenu !== "remote") return;
     let current = true;
@@ -193,17 +194,16 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
     { label: "SMB", bindings: shortcuts.smbSources, Icon: Server, value: "smb" as const },
     { label: "Google Drive", bindings: shortcuts.googleDriveSources, Icon: Cloud, value: "googleDrive" },
   ] as const;
-  const folders = locations.map((location) => {
+  function locationRow(location: QuickLocation) {
     const command = driveSourceCommand(location);
     return { label: t(location.label), bindings: command ? shortcuts[command] : [], Icon: command ? HardDrive : Folder, value: location };
-  });
-  const userFolders = folders.filter(({ value }) => ["Home", "Desktop", "Documents", "Downloads"].includes(value.label));
-  const pinned = folders.filter((folder) => !userFolders.includes(folder));
+  }
+  const pinned = locations.filter((location) => !location.userFolder).map(locationRow);
   const recent = { label: t("Recent"), bindings: [], Icon: Clock3, value: "recent" } as const;
   const collections = { label: t("Collections"), bindings: shortcuts.collectionsSources, Icon: LibraryBig, value: "collections" } as const;
   const remoteLabel = t("Remote computers");
   const foldersLabel = t("User folders");
-  function sourceRow({ label, bindings, Icon, value }: (typeof sources)[number] | (typeof folders)[number] | typeof recent | typeof collections): SourceRow {
+  function sourceRow({ label, bindings, Icon, value }: (typeof sources)[number] | ReturnType<typeof locationRow> | typeof recent | typeof collections): SourceRow {
     const path = typeof value === "object" ? value.path : undefined;
     const sizes = sourceSizes(path ? capacities.get(path) : undefined);
     const keyLabel = showShortcut(bindings[0]);
@@ -240,7 +240,7 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
   const top: SourceSection[] = [
     { label: local, blocks: [{ key: "local", rows: [
       { key: "local-heading", content: <strong className="source-row-heading">{local}</strong> },
-      ...(userFolders.length ? [branch("folders", foldersLabel, [])] : []),
+      ...(userFolders?.length ? [branch("folders", foldersLabel, [])] : []),
       sourceRow(recent), ...pinned.map(sourceRow), sourceRow(collections),
     ] }] },
     { label: t("Sources"), blocks: [{ key: "sources", rows: [
@@ -315,7 +315,7 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, sho
       <span>{plugin}</span><SourceStatus message={errorText(reason)} warning />
     </div> })),
   ] }] });
-  const submenuSections = submenu === "folders" ? [{ label: t("Folders"), blocks: [{ key: "folders", rows: userFolders.map(sourceRow) }] }]
+  const submenuSections = submenu === "folders" ? [{ label: t("Folders"), blocks: [{ key: "folders", rows: (userFolders ?? []).map(locationRow).map(sourceRow) }] }]
     : submenu === "extensions" ? extensionSections : remote;
 
   const topHeight = (countRows(top) + 1) * metrics.row + 9 * (top.length - 1);

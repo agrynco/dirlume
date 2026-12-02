@@ -91,6 +91,7 @@ function catalog(preferences: Preferences) {
   preference("layout", "Panel layout", panelPage, choices(Object.keys(panelLayouts)));
   preference("actionButtonWidth", "Action button width", panelPage, choices(Object.keys(actionButtonWidths)));
   preference("hideActionButtonIcons", "Hide action button icons", panelPage, boolean);
+  preference("showUserFolders", "Show User folders", panelPage, boolean);
   preference("hidden", "Show hidden files", panelPage, boolean);
   add("sortSettings.groups", "Sort groups", ["Sort groups"], preferences.sortSettings.groups, {
     type: "array", items: { type: "object", additionalProperties: false, required: ["mask", "position"],

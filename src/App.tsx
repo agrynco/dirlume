@@ -345,6 +345,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const [rowRename, setRowRename] = useState<RowRename | null>(null);
   const transferArchiveRename = useArchiveChange();
   const [locations, setLocations] = useState<QuickLocation[]>([]);
+  const [userFolders, setUserFolders] = useState<QuickLocation[]>([]);
   const [sourceMenu, setSourceMenu] = useState<{ side: Side; returnFocus: HTMLElement | null; remote?: boolean } | null>(null);
   const [focusedSide, setActive] = useState<Side>(administratorWorkspace?.side ?? (startup?.active === "right" ? "right" : "left"));
   const [quickViewSource, setQuickViewSource] = useState<Side | null>(null);
@@ -984,6 +985,9 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     const shown = isTauri() ? getCurrentWindow().show().catch((error: unknown) => {
       reportFrontendError("show_window", error, "native_error");
     }) : Promise.resolve();
+    void shown.then(() => api.userFolders()).then((folders) => {
+      if (!cancelled) setUserFolders(folders ?? []);
+    }).catch(() => {});
     void shown.then(() => Promise.all([api.locations(), administratorWorkspace ? null : api.requestedLocation()])).then(async ([locations, requested]) => {
       if (cancelled) return;
       setLocations(locations);
@@ -1463,7 +1467,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
 
   function paneSources(side: Side, overlay = false) {
     return <PaneSources side={side} overlay={overlay} open={sourceMenu?.side === side && (overlay || !paneCovered(side))}
-      locations={locations} shortcuts={shortcuts} initialRemote={sourceMenu?.side === side && sourceMenu.remote}
+      locations={locations} userFolders={preferences.showUserFolders ? userFolders : undefined}
+      shortcuts={shortcuts} initialRemote={sourceMenu?.side === side && sourceMenu.remote}
       onToggle={() => toggleSourceMenu(side)} onClose={closeSourceMenu}
       onPick={(source) => openPaneSource(side, source)} />;
   }

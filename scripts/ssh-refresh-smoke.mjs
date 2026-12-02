@@ -69,7 +69,7 @@ async function fixture(browser, refresh) {
     window.__TAURI_INTERNALS__ = {
       transformCallback: () => 1,
       invoke: async (command, args) => {
-        if (command === "locations") return [{ label: "Home", path: root }];
+        if (command === "locations" || command === "user_folders") return [{ label: "Home", userFolder: true, path: root }];
         if (command === "list_directory") {
           state.requests.push(["local", args.path]);
           return { path: args.path, parent: null, entries: state.local, omitted: 0 };

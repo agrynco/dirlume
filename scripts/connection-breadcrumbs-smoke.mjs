@@ -59,7 +59,7 @@ async function fixture(browser, platform, nestedLocal = false) {
     window.__TAURI_INTERNALS__ = {
       transformCallback: () => 1,
       invoke: async (command, args) => {
-        if (command === "locations") return [{ label: "Home", path: home }];
+        if (command === "locations" || command === "user_folders") return [{ label: "Home", userFolder: true, path: home }];
         if (command === "file_icons") return args.items.map(() => null);
         if (command === "ftp_profiles") {
           if (state.failProfiles) throw new Error("Could not read FTP profiles.");

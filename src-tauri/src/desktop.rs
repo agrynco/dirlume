@@ -471,6 +471,11 @@ async fn locations() -> Result<Vec<local::Location>> {
 }
 
 #[tauri::command]
+async fn user_folders() -> Result<Vec<local::Location>> {
+    blocking(|| Ok(local::user_folders())).await
+}
+
+#[tauri::command]
 fn requested_location() -> Option<String> {
     let encoded = std::env::args()
         .find_map(|argument| argument.strip_prefix("--open-folder=").map(str::to_owned))?;
@@ -5242,6 +5247,7 @@ pub fn run() {
         #[cfg(feature = "ui-automation")]
         crate::updates::fixture::updater_fixture_options_window,
         locations,
+        user_folders,
         requested_location,
         crate::processes::list_processes,
         #[cfg(windows)]
