@@ -79,7 +79,8 @@ export async function invokeWithDiagnostics<T>(command: string, args?: InvokeArg
     return await invoke<T>(command, args);
   } catch (failure) {
     const reportedMessage = typeof failure === "object" && failure !== null &&
-      ((command === "read_text" && "readCause" in failure) || (command === "check_for_update" && "updateCause" in failure)) &&
+      ((command === "read_text" && "readCause" in failure) || (command === "check_for_update" && "updateCause" in failure) ||
+        (command.includes("_extension_") || command === "extension_connection_setup") && "code" in failure) &&
       "message" in failure && typeof failure.message === "string" ? failure.message : undefined;
     const connectionLost = command === "list_ssh" && typeof failure === "object" && failure !== null &&
       "sshCause" in failure && failure.sshCause === "connection_lost" && "message" in failure && typeof failure.message === "string"

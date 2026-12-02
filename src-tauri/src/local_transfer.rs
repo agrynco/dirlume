@@ -140,11 +140,24 @@ impl Incoming {
     }
 
     pub(crate) fn remote(entry: &impl crate::remote_transfer::Entry) -> Self {
+        Self::remote_metadata(
+            entry.size(),
+            entry.modified(),
+            entry.is_directory(),
+            entry.is_file(),
+        )
+    }
+
+    pub(crate) fn remote_metadata(
+        size: Option<u64>,
+        modified: Option<SystemTime>,
+        directory: bool,
+        regular: bool,
+    ) -> Self {
         Self {
-            details: EntryDetails::network(entry.size(), entry.modified(), entry.is_directory()),
-            regular: entry.is_file(),
-            modified: entry
-                .modified()
+            details: EntryDetails::network(size, modified, directory),
+            regular,
+            modified: modified
                 .ok_or_else(|| io::Error::other("The source modification time is unavailable.")),
         }
     }

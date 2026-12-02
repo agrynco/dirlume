@@ -5,6 +5,7 @@ import App from "./App";
 import { ToolWindow } from "./ToolWindows";
 import type { GitDiffTarget } from "./GitPaneInspection";
 import type { GitInspectionTarget } from "./gitInspection";
+import type { ExtensionWindowData } from "./ExtensionViewerWindow";
 import { NativeAppearancePicker } from "./AppearancePicker";
 import { IncomingLanPairing } from "./LanPairing";
 import { api, type NamedFile, windowsClient } from "./api";
@@ -30,10 +31,12 @@ const label = isTauri() ? getCurrentWindow().label : "main";
 const tool = window as Window & {
   __dirlumeComparison?: { left: NamedFile; right: NamedFile };
   __dirlumeGitDiff?: GitDiffTarget | GitInspectionTarget;
+  __dirlumeExtensionView?: ExtensionWindowData;
   __dirlumeOptionsPage?: string;
 };
 const comparison = tool.__dirlumeComparison;
 const gitDiff = tool.__dirlumeGitDiff;
+const extensionView = tool.__dirlumeExtensionView;
 const optionsPage = tool.__dirlumeOptionsPage;
 const diagram = readDiagramWindow();
 const windowsStartup = windowsClient && isTauri() && !diagram ? api.windowsStartup().catch(() => null) : Promise.resolve(null);
@@ -49,11 +52,11 @@ void windowsStartup.then(async (startup) => {
     onRecoverableError: reportReactError,
     onUncaughtError: reportReactError,
   }).render(<>
-    {label === "options" || comparison || diagram || gitDiff ? <ToolWindow initialPreferences={preferences} comparison={comparison} diagram={diagram} gitDiff={gitDiff}
+    {label === "options" || comparison || diagram || gitDiff || extensionView ? <ToolWindow initialPreferences={preferences} comparison={comparison} diagram={diagram} gitDiff={gitDiff} extensionView={extensionView}
       optionsPage={optionsPage && isFeaturePage(optionsPage) ? optionsPage : undefined} /> :
       <App initialPreferences={preferences} portableUpdateError={settings?.updateError} windowsSettingsError={settings?.settingsError}
         administrator={startup?.administrator} administratorWorkspace={startup?.workspace} administratorWorkspaceUnavailable={startup?.workspaceUnavailable} />}
-    {label !== "options" && !diagram && !gitDiff && isTauri() && <NativeAppearancePicker />}
+    {label !== "options" && !diagram && !gitDiff && !extensionView && isTauri() && <NativeAppearancePicker />}
     {label === "main" && !diagram && isTauri() && <IncomingLanPairing />}
   </>);
 });

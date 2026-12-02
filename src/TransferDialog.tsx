@@ -6,7 +6,7 @@ import { Channel } from "@tauri-apps/api/core";
 import { api, describeError, isFileServer, isWritableServerPlace, isLockError, isPermissionError, kswitcherPath, placePath, windowsClient, type ArchivePlace, type ConflictPolicy, type CopyOptions, type Entry, type FilePlace, type FtpPlace, type GoogleDrivePlace, type KSwitcherPlace, type WritableServerPlace, type SshPlace, type TransferConflict, type TransferEntryDetails, type TransferEvent, type TransferProgress, type TransferSource } from "./api";
 import { Dialog } from "./Dialog";
 import { DialogIconButton } from "./DialogActions";
-import { childPlace, formatSize, localPath, readPlace, type Side } from "./panes";
+import { childPlace, entryLabel, formatSize, localPath, readPlace, type Side } from "./panes";
 import { useTimestamps } from "./useTimestamps";
 import { PathField } from "./PathField";
 import { HistoryField } from "./HistoryField";
@@ -124,6 +124,12 @@ function estimateLabel(seconds: number | null) {
 }
 
 export function itemSource(place: FilePlace, item: Entry): TransferSource {
+  if (place.kind === "extension") {
+    if (item.extension?.kind !== "file" || !item.extension.capabilities.includes("read")) {
+      throw new Error(t("Choose a readable file from the extension source."));
+    }
+    return { kind: "extension", session: place.session, reference: item.extension.reference };
+  }
   if (place.kind === "googleDrive") return { kind: "google_drive", profile: place.id, item: item.name, name: item.googleDrive?.name ?? item.name,
     parent: place.folders.at(-1)?.id ?? "root", folder: item.directory };
   if (place.kind === "local") return { kind: "local", directory: place.path, name: item.name };
@@ -243,7 +249,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
     (transfer.source.kind === "kswitcher" ? transfer.source.capabilities?.conflictPrompt : undefined);
   const localTarget = resolveEnteredMove ? isLocalMovePath(destination)
     : !transfer.remoteDestination && !archiveTarget && !kswitcherTarget && !serverTarget && !driveTarget;
-  const replaceable = serverTarget || transfer.collection || transfer.source.kind === "local" || isFileServer(transfer.source) || transfer.source.kind === "archive" || transfer.source.kind === "googleDrive" ||
+  const replaceable = serverTarget || transfer.collection || transfer.source.kind === "local" || isFileServer(transfer.source) || transfer.source.kind === "archive" || transfer.source.kind === "googleDrive" || transfer.source.kind === "extension" ||
     transfer.kswitcherBroker || transfer.items.every(({ place }) => place.kind === "server" || place.kind === "kswitcher");
   const verb = moving ? "Move" : replaceable ? "Copy" : "Download";
   const itemCount = transfer.items.length;
@@ -439,7 +445,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
         const { destination, item } = jobs[index];
         attempted = item;
         const { place, entry } = item;
-        setProgress({ file: entry.googleDrive?.name ?? entry.name, bytes: 0, total: null });
+        setProgress({ file: entryLabel(entry), bytes: 0, total: null });
         const remoteCopy = driveSource || !localTarget || isFileServer(transfer.source) || transfer.kswitcherBroker ||
           (place.kind === "server" || place.kind === "kswitcher") && entry.directory;
         const prepared = preparedFolders?.get(JSON.stringify(item.collectionDestination ?? []));
@@ -581,7 +587,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
             <div className="field">
               <label htmlFor="transfer-destination" data-tooltip={placePath(itemCount === 1 ? transfer.items[0].place : transfer.source)}>
                 {transfer.collection ? t("Copy from collection") : <>
-                  {setupPromptStart}<strong>{itemCount === 1 ? (transfer.items[0].entry.googleDrive?.name ?? transfer.items[0].entry.name) : t("{0} selected items", itemCount)}</strong>{setupPromptEnd}
+                  {setupPromptStart}<strong>{itemCount === 1 ? entryLabel(transfer.items[0].entry) : t("{0} selected items", itemCount)}</strong>{setupPromptEnd}
                 </>}
               </label>
               {connectionLabel && <span className="muted" id="transfer-connection">{connectionLabel}</span>}

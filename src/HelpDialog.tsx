@@ -1,5 +1,7 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Search, X } from "lucide-react";
+import Markdown from "react-markdown";
+import { extensionApi } from "./api";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import { helpText } from "./helpContent";
@@ -11,7 +13,9 @@ import type { Side } from "./panes";
 const topicLinks = /\[\[([a-zA-Z]+)\|([^\]]+)\]\]/g;
 const topicIds = helpGroups.flatMap(({ topics }) => topics);
 type Match = { paragraph: number; start: number; end: number };
-type Passage = { topic: HelpTopic; match?: Match };
+type ExtensionTopic = { id: `extension:${string}`; plugin: string; name: string; topic: string; title: string; text: string };
+type Topic = HelpTopic | ExtensionTopic["id"];
+type Passage = { topic: Topic; match?: Match };
 type SearchResult = Passage & { title: string; titleMatch: boolean; snippet: string };
 
 function snippet(text: string, match?: RegExpExecArray | null) {
@@ -26,13 +30,14 @@ function snippet(text: string, match?: RegExpExecArray | null) {
   return (start ? "…" : "") + text.slice(start, end).trim() + (end < text.length ? "…" : "");
 }
 
-function searchTopics(language: Language, query: string) {
+function searchTopics(language: Language, query: string, extensions: ExtensionTopic[]) {
   const words = query.trim().split(/\s+/);
   const phrase = new RegExp(words.map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+"), "iu");
-  const results = topicIds.flatMap<SearchResult>((topic) => {
-    const title = t(helpTopics[topic].title);
+  const articles = [...topicIds.map((topic) => ({ topic, title: t(helpTopics[topic].title), text: helpText[language][topic] })),
+    ...extensions.map(({ id, title, text }) => ({ topic: id, title, text }))];
+  const results = articles.flatMap<SearchResult>(({ topic, title, text }) => {
     const titleMatch = phrase.test(title);
-    const paragraphs = helpText[language][topic].split("\n\n").map((text) => text.replace(topicLinks, "$2"));
+    const paragraphs = text.split("\n\n").map((text) => text.replace(topicLinks, "$2"));
     for (const [paragraph, text] of paragraphs.entries()) {
       const match = phrase.exec(text);
       if (match) return [{ topic, title, titleMatch, snippet: snippet(text, match),
@@ -43,8 +48,9 @@ function searchTopics(language: Language, query: string) {
   return results.sort((left, right) => Number(right.titleMatch) - Number(left.titleMatch));
 }
 
-export default function HelpDialog({ initialTopic, side, language, copyShortcuts, searchShortcuts, onClose }: {
+export default function HelpDialog({ initialTopic, extension, side, language, copyShortcuts, searchShortcuts, onClose }: {
   initialTopic: HelpTopic;
+  extension?: { plugin: string; topic?: string | null };
   side?: Side;
   language: Language;
   copyShortcuts?: readonly string[];
@@ -52,14 +58,54 @@ export default function HelpDialog({ initialTopic, side, language, copyShortcuts
   onClose: () => void;
 }) {
   const [passage, setPassage] = useState<Passage>({ topic: initialTopic });
+  const [extensions, setExtensions] = useState<ExtensionTopic[]>([]);
   const [query, setQuery] = useState("");
   const topic = passage.topic;
+  const extensionPage = extensions.find(({ id }) => topic === id);
+  const requestedExtension = useRef(false);
   const searching = !!query.trim();
-  const results = searching ? searchTopics(language, query) : [];
+  const results = searching ? searchTopics(language, query, extensions) : [];
   const input = useRef<HTMLInputElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const match = useRef<HTMLParagraphElement>(null);
   const focusPassage = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    let previous = "";
+    async function refresh() {
+      try {
+        const { plugins } = await extensionApi.catalog();
+        const fingerprint = JSON.stringify(plugins);
+        if (!active || fingerprint === previous) return;
+        const topics = await Promise.allSettled(plugins.flatMap(({ id: plugin, name, help }) => help.map(
+          async ({ id: topic, title }): Promise<ExtensionTopic> => ({ id: `extension:${plugin}:${topic}`, plugin, name, topic, title,
+            text: await extensionApi.help(plugin, topic, language) })
+        )));
+        if (!active) return;
+        const installed = topics.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
+        if (installed.length === topics.length) previous = fingerprint;
+        setExtensions(installed);
+        if (extension && !requestedExtension.current) {
+          const available = installed.filter(({ plugin }) => plugin === extension.plugin);
+          const wanted = available.find(({ topic }) => topic === extension.topic) ??
+            available.find(({ topic }) => topic === "overview") ?? available[0];
+          if (wanted) {
+            requestedExtension.current = true;
+            focusPassage.current = true;
+            setPassage((current) => current.topic === initialTopic ? { topic: wanted.id } : current);
+          }
+        }
+      } catch {
+        if (active) setExtensions([]);
+      } finally {
+        if (active) timer = setTimeout(() => void refresh(), 10_000);
+      }
+    }
+    void refresh();
+    return () => { active = false; clearTimeout(timer); };
+  }, [extension, initialTopic, language]);
 
   useLayoutEffect(() => {
     if (!focusPassage.current) return;
@@ -69,12 +115,18 @@ export default function HelpDialog({ initialTopic, side, language, copyShortcuts
     (match.current?.querySelector("mark") ?? target)?.scrollIntoView({ block: "start", inline: "nearest" });
   }, [passage]);
 
-  function openTopic(topic: HelpTopic, match?: Match) {
+  function openTopic(topic: Topic, match?: Match) {
     focusPassage.current = true;
     setPassage({ topic, match });
   }
 
-  const paragraphs = helpText[language][topic].split("\n\n");
+  const paragraphs = (extensionPage?.text ?? helpText[language][topic as HelpTopic] ?? "").split("\n\n");
+  const extensionGroups = new Map<string, ExtensionTopic[]>();
+  for (const article of extensions) {
+    const group = extensionGroups.get(article.plugin);
+    if (group) group.push(article);
+    else extensionGroups.set(article.plugin, [article]);
+  }
   return (
     <Dialog title={t("Help")} onClose={onClose} wide contextHelp onKeyDown={(event) => {
       if (event.defaultPrevented || event.nativeEvent.isComposing) return;
@@ -130,9 +182,20 @@ export default function HelpDialog({ initialTopic, side, language, copyShortcuts
                   }}>{t(helpTopics[id].title)}</a>)}
               </div>
             ))}
+            {[...extensionGroups.entries()].map(([plugin, topics]) => <div className="help-topic-group" key={plugin}>
+              <h4>{topics[0].name}</h4>
+              {topics.map(({ id, title }) => <a key={id} href={`#help-${id}`} aria-current={topic === id ? "location" : undefined}
+                onClick={(event) => { event.preventDefault(); openTopic(id); }}>{title}</a>)}
+            </div>)}
           </nav>
         </div>
         <div className="help-reading" key={topic}>
+          {extensionPage && <section aria-labelledby={`help-heading-${topic}`}>
+            <h3 id={`help-heading-${topic}`} ref={heading} tabIndex={-1}>{extensionPage.title}</h3>
+            <Markdown skipHtml allowedElements={["p", "h1", "h2", "h3", "h4", "ul", "ol", "li", "blockquote", "code", "pre", "em", "strong", "hr"]}
+              unwrapDisallowed>{extensionPage.text}</Markdown>
+          </section>}
+          {topic.startsWith("extension:") && !extensionPage && <p role="status">{t("The extension Help topic is unavailable.")}</p>}
           {topicIds.map((id) => (
             <section id={`help-${id}`} key={id} hidden={id !== topic} aria-labelledby={`help-heading-${id}`}>
               {id === topic && <>

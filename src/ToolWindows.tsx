@@ -20,14 +20,16 @@ import type { DiagramWindowData } from "./diagramWindow";
 import { GitCommitDiff, GitPaneInspection, gitDiffTitle, type GitDiffTarget } from "./GitPaneInspection";
 import { GitInspectionWindow } from "./GitInspectionWindow";
 import { gitInspectionTitle, type GitInspectionTarget } from "./gitInspection";
+import { ExtensionViewerWindow, type ExtensionWindowData } from "./ExtensionViewerWindow";
 
 const HelpDialog = lazy(() => import("./HelpDialog"));
 
-export function ToolWindow({ initialPreferences, comparison, diagram, gitDiff, optionsPage }: {
+export function ToolWindow({ initialPreferences, comparison, diagram, gitDiff, extensionView, optionsPage }: {
   initialPreferences: Preferences;
   comparison?: { left: NamedFile; right: NamedFile };
   diagram?: DiagramWindowData;
   gitDiff?: GitDiffTarget | GitInspectionTarget;
+  extensionView?: ExtensionWindowData;
   optionsPage?: FeaturePage;
 }) {
   const [preferences, setPreferences] = useState(initialPreferences);
@@ -47,9 +49,10 @@ export function ToolWindow({ initialPreferences, comparison, diagram, gitDiff, o
   });
   const inspection = gitDiff && "kind" in gitDiff && gitDiff.kind !== "commit" ? gitDiff : undefined;
   const gitText = inspection?.kind === "blame" || inspection?.kind === "revision";
-  const [help, setHelp] = useHelpShortcut(shortcuts.help, diagram || gitText ? "viewer" : gitDiff ? "gitView" : comparison ? "compare" : "general");
+  const [help, setHelp] = useHelpShortcut(shortcuts.help, extensionView ? "extensions" : diagram || gitText ? "viewer" : gitDiff ? "gitView" : comparison ? "compare" : "general",
+    () => extensionView ? { plugin: extensionView.place.plugin, topic: extensionView.place.help } : undefined);
   const { scheme, theme } = resolveAppearance(preferences, useSystemTheme());
-  const title = inspection ? gitInspectionTitle(inspection) : gitDiff ?
+  const title = extensionView ? extensionView.view.title : inspection ? gitInspectionTitle(inspection) : gitDiff ?
     gitDiffTitle(gitDiff.path, "kind" in gitDiff && gitDiff.kind === "commit" ? gitDiff.commit : undefined) :
     t(diagram ? "Mermaid diagram" : comparison ? "Compare files" : "Options");
   const windowHandle = isTauri() ? getCurrentWindow() : null;
@@ -85,7 +88,7 @@ export function ToolWindow({ initialPreferences, comparison, diagram, gitDiff, o
         }
       }).catch(() => {});
     };
-    if (!comparison && !diagram && !gitDiff) {
+    if (!comparison && !diagram && !gitDiff && !extensionView) {
       window.addEventListener("resize", saveSize);
     }
     const sync = (event: StorageEvent) => {
@@ -97,10 +100,10 @@ export function ToolWindow({ initialPreferences, comparison, diagram, gitDiff, o
     };
     window.addEventListener("storage", sync);
     return () => {
-      if (!comparison && !diagram && !gitDiff) window.removeEventListener("resize", saveSize);
+      if (!comparison && !diagram && !gitDiff && !extensionView) window.removeEventListener("resize", saveSize);
       window.removeEventListener("storage", sync);
     };
-  }, [comparison, diagram, gitDiff]);
+  }, [comparison, diagram, gitDiff, extensionView]);
 
   const reportDirty = (dirty: boolean) => emitTo("main", "dirlume:comparison-dirty", { label: windowHandle?.label, dirty });
   const close = () => {
@@ -111,21 +114,21 @@ export function ToolWindow({ initialPreferences, comparison, diagram, gitDiff, o
   const closeGitDiff = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing || helpIsOpen()) return;
     const shortcut = eventShortcut(event);
-    const closes = gitText ? bindingMatches(shortcuts.cancelText, shortcut) || bindingMatches(shortcuts.closeText, shortcut) :
+    const closes = gitText || extensionView ? bindingMatches(shortcuts.cancelText, shortcut) || bindingMatches(shortcuts.closeText, shortcut) :
       bindingMatches(shortcuts.gitCloseDiff, shortcut);
     if (!closes) return;
     event.preventDefault();
     if (!event.repeat) close();
   });
   useEffect(() => {
-    if (!gitDiff) return;
+    if (!gitDiff && !extensionView) return;
     function onKeyDown(event: KeyboardEvent) { closeGitDiff(event); }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [gitDiff]);
+  }, [gitDiff, extensionView]);
   const diffShortcuts = { previousShortcut: shortcuts.previousChange, nextShortcut: shortcuts.nextChange, swapShortcut: shortcuts.swap };
   return <>
-    {gitDiff ? ("kind" in gitDiff ? (gitDiff.kind === "commit" ? <GitCommitDiff target={gitDiff} shortcuts={diffShortcuts} /> :
+    {extensionView ? <ExtensionViewerWindow data={extensionView} shortcuts={shortcuts} /> : gitDiff ? ("kind" in gitDiff ? (gitDiff.kind === "commit" ? <GitCommitDiff target={gitDiff} shortcuts={diffShortcuts} /> :
       <GitInspectionWindow target={gitDiff} shortcuts={diffShortcuts} menuShortcut={shortcuts.gitContextMenu} backShortcut={shortcuts.cancelText} />) :
       <GitPaneInspection target={gitDiff} shortcuts={diffShortcuts} />) :
       diagram ? <DiagramViewer diagram={diagram} shortcuts={shortcuts} onClose={close} /> :
@@ -143,7 +146,7 @@ export function ToolWindow({ initialPreferences, comparison, diagram, gitDiff, o
       return next;
     }} />}
     {help && <Suspense fallback={null}>
-      <HelpDialog initialTopic={help.topic} side={help.side} language={preferences.language}
+      <HelpDialog initialTopic={help.topic} extension={help.extension} side={help.side} language={preferences.language}
         searchShortcuts={shortcuts.searchHelp} onClose={() => setHelp(null)} />
     </Suspense>}
   </>;

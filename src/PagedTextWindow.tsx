@@ -77,7 +77,7 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
   const path = documentPath(file);
   const dirtyPage = buffer?.parts.some(({ raw, text }) => normalized(raw) !== text) ?? false;
   const dirty = dirtyPages || dirtyPage;
-  const writable = writableTextPlace(file.place);
+  const writable = writableTextPlace(file.place, file.extension);
   const fontView = hex ? "hex" : editing ? "editor" : "viewer";
   const last = info.pageCount - 1;
 

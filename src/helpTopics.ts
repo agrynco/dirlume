@@ -48,6 +48,7 @@ export const helpTopics = {
   googleDrive: { title: "Google Drive", keys: ["leftLocations", "rightLocations", "googleDriveSources",
     "addGoogleDriveProfile", "editGoogleDriveProfile", "newFile", "mkdir", "view", "edit", "rename", "copy", "move", "recycle", "delete"] },
   processes: { title: "Processes", keys: ["leftLocations", "rightLocations"] },
+  extensions: { title: "Extensions", keys: ["leftLocations", "rightLocations", "view", "edit", "copy", "help"] },
   general: { title: "General", keys: ["settings"] },
   profiles: { title: "Profiles", keys: [] },
   appearance: { title: "Appearance", keys: [] },
@@ -64,7 +65,7 @@ export const helpTopics = {
 export type HelpTopic = keyof typeof helpTopics;
 
 export const helpGroups: readonly { title?: string; topics: readonly HelpTopic[] }[] = [
-  { topics: ["workspace", "files", "operations", "archives", "search", "quickView", "viewer", "fileBookmarks", "editor", "terminal", "terminalShortcuts", "compare", "remote", "googleDrive", "processes", "gitView", "environment"] },
+  { topics: ["workspace", "files", "operations", "archives", "search", "quickView", "viewer", "fileBookmarks", "editor", "terminal", "terminalShortcuts", "compare", "remote", "googleDrive", "extensions", "processes", "gitView", "environment"] },
   { title: "File pane controls", topics: ["paneNavigation", "paneAddress", "paneSources", "paneFilter", "paneViews", "paneColumns", "paneSelection", "paneStatus", "actionDialogs"] },
   { title: "Space Analyzer controls", topics: ["diskInformation", "spaceAnalyzer", "spaceScope", "spacePath", "spaceTree", "spaceTreemap", "spaceSunburst", "spaceMetric", "spaceActions"] },
   { title: "Options", topics: ["general", "profiles", "appearance", "window", "panels", "fileTypes", "dialogs", "textTools", "fonts", "viewFonts", "shortcuts"] },
