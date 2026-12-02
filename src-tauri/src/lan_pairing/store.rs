@@ -24,6 +24,7 @@ pub(super) struct Store {
 pub(super) struct Database {
     pub(super) identity: GroupIdentity,
     pub(super) peers: BTreeMap<String, PairPeer>,
+    pub(super) writable: bool,
     cipher: Option<(PathBuf, aead::LessSafeKey)>,
     _lock: Option<File>,
 }
@@ -32,6 +33,8 @@ pub(super) struct Database {
 struct Saved<'a> {
     identity: String,
     peers: std::borrow::Cow<'a, BTreeMap<String, PairPeer>>,
+    #[serde(default)]
+    writable: bool,
 }
 
 impl Database {
@@ -40,6 +43,7 @@ impl Database {
             return Ok(Self {
                 identity: GroupIdentity::generate()?,
                 peers: BTreeMap::new(),
+                writable: false,
                 cipher: None,
                 _lock: None,
             });
@@ -76,7 +80,7 @@ impl Database {
         let key = aead::UnboundKey::new(&aead::CHACHA20_POLY1305, key)
             .map(aead::LessSafeKey::new)
             .map_err(|_| "The saved Dirlume LAN pairing key is invalid.")?;
-        let (identity, peers) = if exists {
+        let (identity, peers, writable) = if exists {
             let mut bytes = Zeroizing::new(fs::read(&path).map_err(message)?);
             let (nonce, body) = bytes
                 .split_at_mut_checked(aead::NONCE_LEN)
@@ -90,29 +94,31 @@ impl Database {
             let identity = GroupIdentity::decode(&saved.identity)
                 .ok_or("The saved Dirlume LAN identity is invalid.")?;
             zeroize::Zeroize::zeroize(&mut saved.identity);
-            (identity, saved.peers.into_owned())
+            (identity, saved.peers.into_owned(), saved.writable)
         } else {
-            (GroupIdentity::generate()?, BTreeMap::new())
+            (GroupIdentity::generate()?, BTreeMap::new(), false)
         };
         let result = Self {
             identity,
             peers,
+            writable,
             cipher: Some((path, key)),
             _lock: lock,
         };
         if !exists {
-            result.save(&result.peers)?;
+            result.save(&result.peers, result.writable)?;
         }
         Ok(result)
     }
 
-    pub(super) fn save(&self, peers: &BTreeMap<String, PairPeer>) -> Result<()> {
+    pub(super) fn save(&self, peers: &BTreeMap<String, PairPeer>, writable: bool) -> Result<()> {
         let Some((path, key)) = &self.cipher else {
             return Ok(());
         };
         let mut value = Saved {
             identity: self.identity.encode().to_string(),
             peers: std::borrow::Cow::Borrowed(peers),
+            writable,
         };
         let body = serde_json::to_vec(&value);
         zeroize::Zeroize::zeroize(&mut value.identity);
@@ -135,5 +141,17 @@ impl Database {
             .map_err(message)?;
         file.persist(path).map_err(message)?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Saved;
+
+    #[test]
+    fn older_pairing_records_default_to_read_only() {
+        let saved: Saved<'_> =
+            serde_json::from_str(r#"{"identity":"fixture","peers":{}}"#).unwrap();
+        assert!(!saved.writable);
     }
 }
