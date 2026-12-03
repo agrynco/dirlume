@@ -1,3 +1,4 @@
+import type { ChangeSet, Text } from "@codemirror/state";
 import { documentPath, smbHost, windowsClient, type NamedFile } from "./api";
 import { localPath } from "./panes";
 import { validExtensionLocation } from "./workspace";
@@ -8,7 +9,8 @@ export const maxBookmarkNameLength = 100;
 
 export type MarkdownAnchor = { quote: string; before: string; after: string; offset: number };
 type LineReference = { line: number; fingerprint: string };
-export type FileBookmark = { path: string; name?: string } & (LineReference | { anchor: MarkdownAnchor });
+export type LineFileBookmark = { path: string; name?: string } & LineReference;
+export type FileBookmark = LineFileBookmark | { path: string; name?: string; anchor: MarkdownAnchor };
 export type LineBookmarkJump = LineReference & { request: number };
 export type BookmarkJump = LineBookmarkJump | { anchor: MarkdownAnchor; request: number };
 export type BookmarkResult = { request: number; requested: number; shown: number; changed: boolean };
@@ -65,6 +67,47 @@ export function lineFingerprint(text: string) {
   let hash = 2166136261;
   for (let index = 0; index < text.length; index++) hash = Math.imul(hash ^ text.charCodeAt(index), 16777619);
   return `${text.length}:${hash >>> 0}`;
+}
+
+export function bookmarksForFile(bookmarks: readonly FileBookmark[], path: string) {
+  const key = bookmarkKey(path);
+  return bookmarks.filter((item): item is LineFileBookmark => "line" in item && bookmarkKey(item.path) === key);
+}
+
+export function replaceLineBookmarks(bookmarks: readonly FileBookmark[], path: string, lines: readonly LineFileBookmark[]) {
+  const key = bookmarkKey(path);
+  return [...bookmarks.filter((item) => !("line" in item) || bookmarkKey(item.path) !== key), ...lines];
+}
+
+export function trackLineBookmarks(bookmarks: readonly LineFileBookmark[], previous: Text, changes: ChangeSet) {
+  const next = changes.apply(previous);
+  const ranges: { from: number; to: number; nextFrom: number; nextTo: number }[] = [];
+  changes.iterChangedRanges((from, to, nextFrom, nextTo) => ranges.push({ from, to, nextFrom, nextTo }));
+  const updated = new Map<number, LineFileBookmark>();
+  for (const bookmark of bookmarks) {
+    if (bookmark.line > previous.lines) { updated.set(bookmark.line, bookmark); continue; }
+    const line = previous.line(bookmark.line);
+    const removed = ranges.some(({ from, to }) => from <= line.from && to >= line.to &&
+      (from < line.from || to > line.to || line.length > 0 && !next.length));
+    const mapped = next.lineAt(changes.mapPos(line.from, 1));
+    let destination = mapped;
+    if (removed) {
+      // Moving a line can be represented as a deletion and insertion in one editor transaction.
+      const matches = [];
+      for (const { nextFrom, nextTo } of ranges) {
+        if (nextFrom === nextTo) continue;
+        for (let number = next.lineAt(nextFrom).number; number <= next.lineAt(nextTo).number; number++) {
+          const candidate = next.line(number);
+          if (nextFrom <= candidate.from && candidate.to <= nextTo && candidate.text === line.text) matches.push(candidate);
+        }
+      }
+      if (matches.length !== 1) continue;
+      destination = matches[0];
+    }
+    if (!updated.has(destination.number)) updated.set(destination.number,
+      { ...bookmark, line: destination.number, fingerprint: lineFingerprint(destination.text) });
+  }
+  return [...updated.values()];
 }
 
 export function readFileBookmarks(): FileBookmark[] {
