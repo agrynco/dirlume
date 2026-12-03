@@ -5571,6 +5571,7 @@ pub fn run() {
         crate::user_menu::user_menu_sources,
         crate::user_menu::approve_user_menu,
         crate::user_menu::save_user_menu,
+        crate::user_menu::prepare_user_menu_command,
         crate::completion::complete_command,
         crate::completion::complete_ssh_terminal,
         crate::completion::complete_ssh_command,

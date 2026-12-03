@@ -802,10 +802,10 @@ export interface EnvironmentSave {
   integration: EnvironmentOutcome | null;
 }
 
-import type { MenuRun, MenuEntry, MenuSource, MenuSourceVersion } from "./userMenu";
+import type { MenuRun, MenuEntry, MenuSource, MenuSourceVersion, PreparedMenuRun } from "./userMenu";
 
 export type TerminalOutput = { event: "data"; data: string } | { event: "finished"; code: number } | { event: "closed" | "disconnected" };
-export type TerminalCommand = { command: string; directory: string } | null;
+export type TerminalCommand = { command: string; directory: string; menu?: boolean } | null;
 export type TerminalSession = { id: number; path: string; refreshEnvironment: boolean } &
   ({ kind: "local"; userMenu?: MenuRun } | { kind: "ssh"; connection: number; address: string; segments: string[] });
 export type CommandCompletion = { index: number; length: number; exclusive?: boolean; matches: { label: string; text: string; directory: boolean }[] };
@@ -1303,7 +1303,8 @@ export const api = {
   changeKSwitcher: (_peer: string, _path: string, _change: KSwitcherChange) => rejectRetiredKSwitcher(),
   installedFonts: () => invoke<string[]>("installed_fonts"),
   computerName: () => invoke<string | null>("computer_name"),
-  userMenuSources: (folder: string) => invoke<MenuSource[]>("user_menu_sources", { folder }),
+  userMenuSources: (folder: string | null) => invoke<MenuSource[]>("user_menu_sources", { folder }),
+  prepareUserMenuCommand: (request: MenuRun, remote: number | null) => invoke<PreparedMenuRun>("prepare_user_menu_command", { request, remote }),
   approveUserMenu: (source: MenuSourceVersion) => invoke<void>("approve_user_menu", { source }),
   saveUserMenu: (source: MenuSourceVersion, entries: MenuEntry[]) => invoke<MenuSource>("save_user_menu", { source, entries }),
   openTerminal: (session: TerminalSession, promptToken: string, rows: number, cols: number, output: Channel<TerminalOutput>) =>

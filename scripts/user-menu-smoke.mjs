@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { openMainMenu } from "./menu-header-smoke.mjs";
+import { openSourcePicker, pickSource } from "./pane-source-smoke-helpers.mjs";
 
 const browser = await chromium.launch({ channel: "chrome" });
 try {
@@ -28,15 +30,22 @@ try {
     const broken = { ...parent, path: "/broken/.dirlume-menu.json", entries: [], error: "Unreadable menu fixture." };
     const personal = { path: "/profile/user-menu.json", personal: true, writable: true, revision: null, approved: true, entries: [], error: null,
       ...JSON.parse(localStorage.getItem("fixture.personal-menu") ?? "null") };
-    window.menuFixture = { runs: [], reviews: [], saves: [], local, personal };
+    const state = window.menuFixture = { runs: [], reviews: [], saves: [], terminals: [], writes: [], local, personal };
+    const listing = { omitted: 0, elevated: false, entries: [
+      { name: "note.txt", directory: false, size: 5, hidden: false, modified: 0 },
+    ] };
     window.__TAURI_INTERNALS__ = {
       transformCallback: () => 1,
       invoke: async (command, args) => {
         if (command === "locations") return [{ label: "Home", path: folder }];
         if (command === "file_icons" || command === "installed_fonts") return [];
-        if (command === "list_directory") return { path: args.path, parent: null, omitted: 0,
-          entries: [{ name: "note.txt", directory: false, size: 5, hidden: false, modified: 0 }] };
-        if (command === "user_menu_sources") return [local, parent, broken, personal];
+        if (command === "list_directory") return { ...listing, path: args.path, parent: null };
+        if (command === "ssh_profiles") return [{ id: "ssh", label: "SSH fixture", host: "fixture", port: 22 }];
+        if (command === "ftp_profiles") return [{ id: "ftp", label: "FTP fixture", host: "fixture", port: 21 }];
+        if (command === "connect_ssh") return { kind: "connected", id: 17, address: "SSH fixture", origin: "sftp://fixture", segments: ["workspace", "inner"], listing };
+        if (command === "connect_ftp") return { id: 19, address: "FTP fixture", origin: "ftp://fixture", segments: ["incoming"], listing };
+        if (command === "list_ssh" || command === "list_ftp") return listing;
+        if (command === "user_menu_sources") return args.folder ? [local, parent, broken, personal] : [personal];
         if (command === "copy_path") { window.menuFixture.clipboard = args.path; return null; }
         if (command === "clipboard_text") return window.menuFixture.clipboard ?? "";
         if (command === "approve_user_menu") {
@@ -58,7 +67,34 @@ try {
           if (target.personal) localStorage.setItem("fixture.personal-menu", JSON.stringify(target));
           return target;
         }
-        if (command === "open_terminal" && args.request.userMenu) { window.menuFixture.runs.push(args.request); return false; }
+        if (command === "prepare_user_menu_command") {
+          if (args.remote && state.disconnected) throw Error("Connect to the SSH server first.");
+          const request = args.request;
+          const source = [local, parent, personal].find(({ path }) => path === request.source.path);
+          assertRevision(request.source, source);
+          if (!source.approved) throw Error("Review and approve this version of the folder menu before running commands.");
+          const entry = request.index.reduce((entry, index) => entry.children[index], { children: source.entries });
+          state.runs.push({ userMenu: request, remote: args.remote });
+          return { label: entry.label, steps: entry.steps, values: {
+            activeFolder: [request.folder], focusedPath: request.focused ? [request.focused] : [],
+            ...Object.fromEntries(Object.entries(request.inputs).map(([name, value]) => [`prompt:${name}`, [value]])),
+          } };
+        }
+        if (command === "open_terminal") {
+          const { id, directory, ssh, promptToken } = args.request;
+          const windows = !ssh && folder.startsWith("C:");
+          const cwd = ssh ? "/" + ssh.segments.join("/") : directory;
+          const prompt = () => args.output.onmessage({ event: "data", data: btoa(
+            `\x1b]2;${promptToken}:1:${btoa(cwd)}:::${windows ? "powershell" : "bash"}:\x07`) });
+          state.terminals.push({ id, directory: cwd, ssh: ssh?.connection, prompt });
+          queueMicrotask(prompt);
+          return true;
+        }
+        if (command === "write_terminal") {
+          state.writes.push(args);
+          if (args.data.endsWith("\r")) state.terminals.find(({ id }) => id === args.id)?.prompt();
+          return null;
+        }
         return null;
       },
     };
@@ -117,7 +153,9 @@ try {
   assert.equal(runs[0].userMenu.source.revision, "v1");
   assert.ok(runs[0].userMenu.focused.replaceAll("\\", "/").endsWith("/fixture/note.txt"));
   assert.equal(runs[0].userMenu.inputs.value, "a $b & 'c'");
-  await button("Close terminal").click();
+  const submittedMenuCommand = () => window.menuFixture.writes.some(({ data }) => /base64 -d|FromBase64String/.test(data));
+  await page.waitForFunction(submittedMenuCommand);
+  await page.getByRole("button", { name: "Toggle terminal", exact: true }).click();
   await page.evaluate(() => Object.assign(window.menuFixture.local, { revision: "v2", approved: false }));
   await openMenu();
   await list().press("t");
@@ -220,6 +258,9 @@ try {
   await list().press("Enter");
   await page.waitForFunction(() => window.menuFixture.runs.length === 2);
   assert.deepEqual(await page.evaluate(() => window.menuFixture.runs[1].userMenu.index), [1]);
+  await page.waitForFunction(() => window.menuFixture.writes.filter(({ data }) => /base64 -d|FromBase64String/.test(data)).length === 2);
+  assert.deepEqual(await page.evaluate(() => window.menuFixture.terminals.map(({ id }) => id)),
+    await page.evaluate(() => [...new Set(window.menuFixture.writes.map(({ id }) => id))]));
   await page.evaluate((key) => localStorage.setItem(key, JSON.stringify({ theme: "dark" })), settingsKey);
   await page.setViewportSize({ width: 730, height: 540 });
   await page.reload();
@@ -452,6 +493,59 @@ try {
     const commands = await openMainMenu(page, "Commands");
     assert.deepEqual(await commands.getByRole("menuitem", { name: "User Menu", exact: true }).locator("kbd").allTextContents(), menu ? [menu] : []);
   }
+
+  await page.evaluate((key) => {
+    localStorage.removeItem(key);
+    localStorage.removeItem("dirlume.workspace.v1");
+  }, settingsKey);
+  await page.reload();
+  const rightFiles = page.locator("#right-files");
+  await pickSource(await openSourcePicker(page, "right"), "NetBox");
+  await rightFiles.getByRole("option", { name: /^SSH fixture/ }).dblclick();
+  await note("right").click();
+  const runWorkingFolder = async () => {
+    await rightFiles.press("F2");
+    await list().getByRole("option", { name: "Working folder", exact: true }).click();
+    await launcher.getByRole("button", { name: "Run", exact: true }).click();
+  };
+  await runWorkingFolder();
+  await page.waitForFunction(submittedMenuCommand);
+  await runWorkingFolder();
+  await page.waitForFunction(() => window.menuFixture.writes.filter(({ data }) => /base64 -d/.test(data)).length === 2);
+  assert.deepEqual(await page.evaluate(() => window.menuFixture.runs.map(({ remote, userMenu }) => [remote, userMenu.source.folder, userMenu.folder])),
+    [[17, null, "/workspace/inner"], [17, null, "/workspace/inner"]]);
+  assert.deepEqual(await page.evaluate(() => window.menuFixture.terminals.map(({ directory, ssh }) => [directory, ssh])), [["/workspace/inner", 17]]);
+  if (process.platform !== "win32") {
+    await page.evaluate(() => window.menuFixture.personal.entries.push({
+      kind: "command", label: "Probe shell scope", hotkey: "", visibility: "always", mask: "", prompts: [],
+      steps: ["printf '%s\\n' \"$dirlume_fixture_scope\"", "false", "printf '%s\\n' 'UNEXPECTED'"],
+    }));
+    await rightFiles.press("F2");
+    await list().getByRole("option", { name: "Probe shell scope", exact: true }).click();
+    await launcher.getByRole("button", { name: "Run", exact: true }).click();
+    await page.waitForFunction(() => window.menuFixture.writes.filter(({ data }) => /base64 -d/.test(data)).length === 3);
+    const data = await page.evaluate(() => window.menuFixture.writes.findLast(({ data }) => /base64 -d/.test(data)).data);
+    const encoded = data.match(/printf '%s' '([^']+)' \| base64 -d/)[1];
+    const script = Buffer.from(encoded, "base64").toString("utf8");
+    const transcript = execFileSync("/bin/bash", ["-c", `dirlume_fixture_scope=scope-retained\n${script} 2>&1`], { encoding: "utf8" });
+    assert.match(transcript, /^scope-retained$/m);
+    assert.doesNotMatch(transcript, /UNEXPECTED/);
+  }
+  await page.evaluate(() => { window.menuFixture.disconnected = true; });
+  await runWorkingFolder();
+  await launcher.getByRole("alert").filter({ hasText: "Connect to the SSH server first." }).waitFor();
+  assert.equal(await page.evaluate(() => window.menuFixture.terminals.length), 1);
+  await page.keyboard.press("Escape");
+
+  await pickSource(await openSourcePicker(page, "right"), "NetBox");
+  await rightFiles.getByRole("option", { name: /^FTP fixture/ }).dblclick();
+  await note("right").click();
+  await rightFiles.press("F2");
+  await list().getByRole("option", { name: "Working folder", exact: true }).click();
+  await launcher.getByText("Choose a local or SSH folder to run User Menu commands.").waitFor();
+  assert.equal(await launcher.getByRole("button", { name: "Run", exact: true }).isDisabled(), true);
+  assert.equal(await launcher.getByRole("button", { name: "Edit", exact: true }).isEnabled(), true);
+  assert.equal(await page.evaluate(() => window.menuFixture.runs.length), process.platform === "win32" ? 2 : 3);
   assert.deepEqual(errors, []);
   console.log("Verified F2 from both panes, the compact command editor, direct save and restart, submenu and source retention, hidden items, approval, and recovery from external changes.");
 } finally {

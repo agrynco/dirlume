@@ -218,6 +218,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     let closed = false;
     let opened = false;
     let atPrompt = false;
+    let menuInFlight = false;
     let tracksPrompt = true;
     let draft = false;
     let currentDirectory: string | null = session.path;
@@ -423,19 +424,22 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       const entry = applicationQueue.shift();
       if (!entry) return false;
       setCommandsWaiting(applicationQueue.length > 0);
-      const { command, directory } = entry;
+      const { command, directory, menu } = entry;
       // This command already tries to enter the requested directory and show any failure.
       if (nextDirectory === directory) nextDirectory = null;
       const prefix = tracksPrompt ? internalPrefix : "";
       const location = changeShellDirectory(directory, windows);
       const guard = windows ? `try { ${location} } catch { Write-Error -ErrorRecord $_ -ErrorAction Continue; return }; ` : `${location} && `;
-      const text = prefix + guard + (tracksPrompt ? shellCommand(command) : command);
-      const prior = submitted.get(text);
-      if (submitted.size >= 1000 && !prior) {
-        const oldest = submitted.keys().next().value;
-        if (oldest !== undefined) submitted.delete(oldest);
+      const text = prefix + guard + (tracksPrompt || menu ? shellCommand(command) : command);
+      menuInFlight = !!menu;
+      if (!menu) {
+        const prior = submitted.get(text);
+        if (submitted.size >= 1000 && !prior) {
+          const oldest = submitted.keys().next().value;
+          if (oldest !== undefined) submitted.delete(oldest);
+        }
+        submitted.set(text, { original: command, pending: (prior?.pending ?? 0) + 1 });
       }
-      submitted.set(text, { original: command, pending: (prior?.pending ?? 0) + 1 });
       term.scrollToBottom();
       send(text + "\r", true, (error) => endSession(t("This terminal session has closed."), error, true));
       return true;
@@ -472,7 +476,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       if (!/\p{Cc}/u.test(command)) return command;
       const encoded = encode(command);
       if (windows) return ". ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encoded + "'))))";
-      return "__dirlume_command=$(printf '%s' '" + encoded + "' | base64 -d; printf .); eval -- \"${__dirlume_command%.}\"";
+      return "__dirlume_command=$(printf '%s' '" + encoded + "' | base64 -d; printf .); eval \"${__dirlume_command%.}\"";
     }
 
     function encode(value: string) {
@@ -610,6 +614,10 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       if (quietDirectory) clearTimeout(quietDirectory.timer);
       quietDirectory = null;
       atPrompt = true;
+      if (menuInFlight) {
+        menuInFlight = false;
+        runFinished.current?.();
+      }
       draft = false;
       hideSuggestions();
       editable = editorSupported ? { text: "", caret: 0 } : null;
