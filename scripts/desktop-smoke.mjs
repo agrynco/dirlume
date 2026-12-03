@@ -145,7 +145,6 @@ async function launchDesktop(program, storage) {
       DIRLUME_SSH_TEST_CONFIG: join(temp, "ssh-config"),
       DIRLUME_TEST_DIAGNOSTICS_DIR: join(storage, "diagnostics"),
       DIRLUME_TEST_HIGHLIGHTS_DIR: join(storage, "release-highlights"),
-      DIRLUME_MCP_TEST_PROFILE: join(temp, "mcp-credential"),
     },
   });
   let startupError = "";
@@ -189,19 +188,6 @@ async function startDesktop() {
   child = instance.process;
   browser = instance.connection;
   return instance.page;
-}
-
-async function launchMcpPeer() {
-  const storage = join(temp, "mcp-peer");
-  await mkdir(storage);
-  const peer = await launchDesktop(executable, storage);
-  return {
-    page: peer.page,
-    close: async () => {
-      await peer.connection.close().catch(() => {});
-      await close(peer.process);
-    },
-  };
 }
 
 async function testDirectComputerPairing(guest) {
@@ -2585,7 +2571,7 @@ try {
   await testProcessQuickSearch(page, temp);
   await testProcessExecutablePath(page, child.pid);
   if (process.env.DIRLUME_VERIFY_ARCHIVES === "1") await testArchives(page, temp);
-  page = await testMcp({ page, root: temp, startDesktop, exitDesktop, launchMcpPeer, pid: () => child.pid });
+  page = await testMcp({ page, root: temp, startDesktop, exitDesktop, pid: () => child.pid });
   page = await testVisualSettings({ page, startDesktop, exitDesktop });
   await testSystemTheme(page);
   await testScreenColor(page);

@@ -336,9 +336,11 @@ KSwitcher LAN file access has been retired. Previous connections, folder shortcu
 
 ## MCP server
 
-Open **Commands → MCP server** and choose **Start server**. Copy the displayed Streamable HTTP configuration into a trusted MCP client on this computer. The regular desktop profile keeps its loopback URL and bearer token in the system credential store. Select **Start server automatically** to start MCP when Dirlume opens. **Stop server** closes the server for the current session, and **Reset access token** issues a new token at the same URL. Copy the updated configuration to reconnect clients after a reset.
+To use a trusted local client with standard input/output (stdio), configure its MCP command once with the path to `dirlume-mcp.exe` beside the installed Dirlume executable on Windows, or `dirlume-mcp` on Ubuntu. For the portable Windows ZIP and Ubuntu AppImage, use the path to Dirlume with the argument `--mcp`. The client needs only the command and any argument for that package.
 
-The first ordinary instance to start MCP serves its own workspace. If another instance is serving MCP or another application occupies the saved port, the dialog reports the conflict. Once the endpoint is free, choose **Start server** to retry. On Windows, administrator windows start MCP manually and use a separate session URL and token.
+The command launches Dirlume if it is closed. Otherwise it connects to the most recently active regular Dirlume window for the current user. It keeps that instance throughout the session, even when you switch windows. If the instance closes, start a new MCP session. On Windows, the CLI selects regular instances only. File operation approvals appear in the selected Dirlume window.
+
+For a client using HTTP, open **Commands → MCP server** and choose **Start server**. Copy the displayed Streamable HTTP configuration into a trusted MCP client on the same computer. The server listens on a loopback address and requires the displayed session bearer token. **Stop server** closes that endpoint and revokes the token. Starting the app again requires starting the server again.
 
 Use the client's tool list for argument schemas. The server works with the locations and credentials already available to the desktop app.
 

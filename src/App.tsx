@@ -445,7 +445,6 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     right: useGitPane(panes.right.search || processPanels.right ? null : panes.right.place, panes.right.loading, panes.right.entries, fileRevision),
   };
   const [preferences, setPreferences] = useState(initialPreferences);
-  const startMcpAtLaunch = useRef(preferences.mcpAutoStart);
   const savedPreferences = useRef(new WeakSet<Preferences>());
   const rowsPerGroup = useRef<Record<Side, number>>({ left: 0, right: 0 });
   const groupPageSize = useRef<Record<Side, number>>({ left: 0, right: 0 });
@@ -5349,8 +5348,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           const { place, action, reveal } = modal.target;
           await load(modal.side, place, action, reveal, password);
         }} />}
-      {modal?.kind === "mcp" && <McpDialog onClose={() => setModal(null)} administrator={administrator}
-        autoStart={preferences.mcpAutoStart} onAutoStart={async (mcpAutoStart) => { await applyPreferences({ ...preferences, mcpAutoStart }); }} />}
+      {modal?.kind === "mcp" && <McpDialog onClose={() => setModal(null)} />}
       {modal?.kind === "gitPane" && ("kind" in modal.target ? <GitCommitDiff target={modal.target}
         shortcuts={{ previousShortcut: shortcuts.previousChange, nextShortcut: shortcuts.nextChange, swapShortcut: shortcuts.swap }}
         onClose={() => setModal(null)} /> : <GitPaneInspection target={modal.target}
@@ -5950,7 +5948,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           if (helpTopic === "terminalShortcuts") focusTerminalInput();
         }} />
       </Suspense>}
-      <McpRequests startAutomatically={ready && !administrator && startMcpAtLaunch.current} context={{
+      <McpRequests ready={ready} context={{
         active, panes, preferences, shortcuts: folderShortcuts, remote: routeLocation, refresh,
         canConfirm: !modal && !helpRequest,
         view: openMcpFileView,

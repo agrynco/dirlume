@@ -13,6 +13,11 @@ path = "src/main.rs"
 required-features = ["desktop"]
 
 [[bin]]
+name = "dirlume-mcp"
+path = "src/bin/mcp.rs"
+required-features = ["desktop"]
+
+[[bin]]
 name = "dirlume-server"
 path = "src/bin/server.rs"
 required-features = ["server"]
@@ -78,7 +83,7 @@ tokio-util = { version = "0.7", features = ["io", "rt"], optional = true }
 trash = "5"
 url = { version = "2", features = ["serde"] }
 uuid = { version = "1", features = ["serde", "v4"], optional = true }
-zeroize = { version = "1", optional = true, features = ["serde"] }
+zeroize = { version = "1", optional = true }
 similar = { version = "3.2.1", optional = true }
 
 [target.'cfg(unix)'.dependencies]

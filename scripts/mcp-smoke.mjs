@@ -2,7 +2,6 @@ import { editPaneAddress } from "./pane-address-smoke.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
 import { join } from "node:path";
 import { close, withServer } from "./server-smoke.mjs";
 import { closeToolWindow, openOptionsWindow } from "./tool-window-smoke.mjs";
@@ -98,7 +97,7 @@ export async function testMcpCollection({ page, root, tools, data, call }) {
   console.log("Verified MCP collection creation, atomic validation, distinct originals, and repository-wide Git Changes from both pane positions.");
 }
 
-export async function testMcp({ page, root, startDesktop, exitDesktop, launchMcpPeer, pid }) {
+export async function testMcp({ page, root, startDesktop, exitDesktop, pid }) {
   const source = join(root, "mcp-source");
   const target = join(root, "mcp-target");
   await mkdir(source);
@@ -117,26 +116,9 @@ export async function testMcp({ page, root, startDesktop, exitDesktop, launchMcp
     return dialog("MCP server");
   }
   const server = await serverDialog();
-  assert.equal(await server.getByRole("checkbox", { name: "Start server automatically", exact: true }).isChecked(), false);
   await button(server, "Start server").click();
   let configuration = JSON.parse(await server.getByLabel("MCP connection configuration").inputValue());
   await button(server, "Close").click();
-  const invoke = (target, command) => target.evaluate((command) => window.__TAURI_INTERNALS__.invoke(command), command);
-  const peer = await launchMcpPeer();
-  try {
-    assert.equal((await invoke(peer.page, "mcp_connection")).error, "Another Dirlume instance is serving MCP.");
-    await assert.rejects(() => invoke(peer.page, "start_mcp"), /Another Dirlume instance is serving MCP/);
-    await invoke(page, "stop_mcp");
-    const peerConnection = await invoke(peer.page, "start_mcp");
-    assert.equal(peerConnection.endpoint, configuration.url);
-    assert.ok(`Bearer ${peerConnection.token}` === configuration.headers.Authorization);
-    await invoke(peer.page, "stop_mcp");
-    const resumed = await invoke(page, "start_mcp");
-    assert.equal(resumed.endpoint, configuration.url);
-    assert.ok(`Bearer ${resumed.token}` === configuration.headers.Authorization);
-  } finally {
-    await peer.close();
-  }
 
   let id = 0;
   const http = (method, params, headers = configuration.headers) => fetch(configuration.url, {
@@ -396,27 +378,6 @@ if ([McpFixtureWindow]::IsIconic($fixture) -ne (${state} -eq 6)) { throw 'Test w
   await writeFile(join(target, "keep.txt"), "not touched");
   await testMcpCollection({ page, root, tools, data, call });
   const controls = await serverDialog();
-  await controls.getByRole("checkbox", { name: "Start server automatically", exact: true }).click();
-  await controls.getByRole("checkbox", { name: "Start server automatically", exact: true, checked: true }).waitFor();
-  await button(controls, "Stop server").click();
-  await button(controls, "Start server").waitFor();
-  const originalConfiguration = configuration;
-  await assert.rejects(() => http("initialize"));
-  const occupied = createServer();
-  await new Promise((resolve, reject) => {
-    occupied.once("error", reject);
-    occupied.listen(Number(new URL(configuration.url).port), "127.0.0.1", resolve);
-  });
-  try {
-    await button(controls, "Start server").click();
-    await controls.getByRole("alert").filter({ hasText: "The saved MCP port is in use by another application." }).waitFor();
-  } finally {
-    await new Promise((resolve) => occupied.close(resolve));
-  }
-  await button(controls, "Start server").click();
-  const reused = JSON.parse(await controls.getByLabel("MCP connection configuration").inputValue());
-  assert.equal(reused.url, configuration.url);
-  assert.ok(reused.headers.Authorization === configuration.headers.Authorization);
   await button(controls, "Stop server").click();
   await button(controls, "Start server").waitFor();
   await button(controls, "Close").click();
@@ -430,11 +391,6 @@ if ([McpFixtureWindow]::IsIconic($fixture) -ne (${state} -eq 6)) { throw 'Test w
   }, scheme.id);
   await exitDesktop(page);
   page = await startDesktop();
-  await page.waitForFunction(async () => {
-    const status = await window.__TAURI_INTERNALS__.invoke("mcp_connection");
-    return Boolean(status.connection);
-  });
-  assert.equal((await http("initialize")).status, 200);
   await pickSource(await openSourcePicker(page, "left"), "Collections");
   await reviewCollection(page, "left").waitFor();
   const optionsWindow = await openOptionsWindow(page);
@@ -448,12 +404,8 @@ if ([McpFixtureWindow]::IsIconic($fixture) -ne (${state} -eq 6)) { throw 'Test w
   await closeToolWindow(optionsWindow, () => button(options, "Close window").click());
   await page.waitForFunction(() => document.documentElement.style.getPropertyValue("--panel-bg") === "#264457");
   const restarted = await serverDialog();
-  await button(restarted, "Reset access token").click();
-  await restarted.getByRole("status").filter({ hasText: "Copy the new configuration" }).waitFor();
+  await button(restarted, "Start server").click();
   configuration = JSON.parse(await restarted.getByLabel("MCP connection configuration").inputValue());
-  assert.equal(configuration.url, originalConfiguration.url);
-  assert.ok(configuration.headers.Authorization !== originalConfiguration.headers.Authorization);
-  assert.equal((await http("initialize", {}, originalConfiguration.headers)).status, 401);
   await button(restarted, "Close").click();
   const active = await tune({ "panel-bg": "#24445c" });
   assert.equal(active.fonts.ui.size, 17);
@@ -464,8 +416,6 @@ if ([McpFixtureWindow]::IsIconic($fixture) -ne (${state} -eq 6)) { throw 'Test w
   assert.equal(final.activeScheme, scheme.id);
   assert.equal(final.systemDarkScheme, "custom:" + scheme.id);
   const finalControls = await serverDialog();
-  await finalControls.getByRole("checkbox", { name: "Start server automatically", exact: true }).click();
-  await finalControls.getByRole("checkbox", { name: "Start server automatically", exact: true, checked: false }).waitFor();
   await button(finalControls, "Stop server").click();
   await button(finalControls, "Start server").waitFor();
   await button(finalControls, "Close").click();
@@ -478,17 +428,12 @@ if ([McpFixtureWindow]::IsIconic($fixture) -ne (${state} -eq 6)) { throw 'Test w
   await exitDesktop(page);
   page = await startDesktop();
   await page.locator('html[lang="uk"]').waitFor();
-  assert.equal(await page.evaluate(async () => (await window.__TAURI_INTERNALS__.invoke("mcp_connection")).connection === null), true);
   const localizedConnection = await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("start_mcp"));
-  const rotatedConfiguration = configuration;
   configuration = { url: localizedConnection.endpoint, headers: { Authorization: "Bearer " + localizedConnection.token } };
-  assert.equal(configuration.url, rotatedConfiguration.url);
-  assert.ok(configuration.headers.Authorization === rotatedConfiguration.headers.Authorization);
   const localized = { label: "Показувати приховані файли", path: ["Налаштування", "Основні файлові панелі"] };
   assert.deepEqual((await data("search_settings", { query: "ПриХовані файли" })).matches[0], localized);
   assert.deepEqual((await data("search_settings", { query: "HIDDEN FILES" })).matches[0], localized);
   await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("stop_mcp"));
-  await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("clear_mcp_fixture"));
   await setFixtureLanguage("en");
   await exitDesktop(page);
   page = await startDesktop();
