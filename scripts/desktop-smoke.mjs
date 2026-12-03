@@ -278,6 +278,12 @@ async function testDirectComputerPairing(guest) {
 }
 
 async function exitDesktop(page, closeViaTitlebar = false) {
+  // A compact terminal remains alive after the panel closes. Release its fixture directory before exiting.
+  await page.evaluate(async () => {
+    const ids = Array.from(document.querySelectorAll("[data-terminal-session]"),
+      (terminal) => Number(terminal.dataset.terminalSession));
+    await Promise.all(ids.map((id) => window.__TAURI_INTERNALS__.invoke("close_terminal", { id })));
+  });
   const exit = new Promise((complete) => child.once("exit", complete));
   const closeKey = (closeViaTitlebar
     ? page.getByRole("button", { name: "Close window", exact: true }).click()
