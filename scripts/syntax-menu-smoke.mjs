@@ -23,6 +23,7 @@ export async function testSyntaxMenu(userAgent) {
         '  add_header X-Site "site: ${host}#1";',
         "}",
       ].join("\n");
+      const batch = '@echo off\nrem Configure the fixture\nif %ERRORLEVEL% neq 0 (\n  echo "Failed"\n)\ncall "%~dp0build.bat"';
       const samples = {
         "test.sh": ['#!/usr/bin/env bash', '# Print the value', 'value="example"', 'if [[ -n "$value" ]]; then',
           '  printf \'%s\\n\' "$value"', 'fi'].join("\n"),
@@ -44,6 +45,9 @@ export async function testSyntaxMenu(userAgent) {
         "broken.cmd": "@echo off\ngoto Missing\n:finished\nexit /b",
         "broken.cs": "class Fixture { void Read( { }",
         "broken.sh": "#!/bin/sh\necho $NAME",
+        "test.bat": batch,
+        "uppercase.BAT": batch,
+        "batch-source.txt": batch,
         "paged.sql": "",
       };
       const pages = [
@@ -206,11 +210,15 @@ export async function testSyntaxMenu(userAgent) {
       await list.press(action);
       return page.getByRole("region", { name, exact: true });
     }
+    const batchTokens = [["keyword", /^echo$/], ["comment", /^rem Configure the fixture$/], ["string", /^"Failed"$/],
+      ["property", /^%ERRORLEVEL%$/], ["property", /^%~dp0$/]];
     const samples = [
       ["test.sh", "Shell", [["property", /^\$value$/], ["string", /^"example"$/], ["keyword", /^if$/]], 0],
       ["test.sql", "SQL", [["keyword", /^SELECT$/], ["string", /^'record'$/], ["number", /^42$/]], 1],
       ["test.js", "JavaScript", [["property", /^owner$/], ["keyword", /^return$/], ["string", /^"inside_js"$/]], 2],
       ["test.html", "HTML", [["type", /^section$/], ["property", /^class$/], ["string", /^"outer"$/]], 2],
+      ["test.bat", "Windows Batch", batchTokens.slice(0, 4), 0],
+      ["uppercase.BAT", "Windows Batch", batchTokens.slice(0, 4), 0],
     ];
     for (const colorScheme of ["light", "dark"]) {
       await page.emulateMedia({ colorScheme });
@@ -246,6 +254,12 @@ export async function testSyntaxMenu(userAgent) {
           } else assert.equal(await fold.count(), 0);
           await closeSource(source);
         }
+        const batch = await openSource("batch-source.txt", action);
+        await batch.getByRole("button", { name: "Syntax", exact: true }).click();
+        await search.fill(".bat");
+        await picker.getByRole("option", { name: "Windows Batch", exact: true }).click();
+        for (const [style, label] of batchTokens) await batch.locator(".syntax-" + style).filter({ hasText: label }).first().waitFor();
+        await closeSource(batch);
       }
     }
 
