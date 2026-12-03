@@ -53,9 +53,10 @@ class Program {
       foreach (string service in File.ReadAllLines(path)) Console.WriteLine(service);
       return 0;
     }
-    if (args.Length >= 2 && args[0] == "compose" && args[1] == "logs") {
+    if (args.Length >= 2 && (args[0] == "compose" || args[0] == "container") && args[1] == "logs") {
       string command = String.Join("|", args);
       if (command == "compose|logs|--tail|20|web|--follow") Console.WriteLine("completion-caret-ok");
+      else if (command == "container|logs|web-api") Console.WriteLine("completion-container-ok");
       else { Console.WriteLine("Unexpected completion arguments: " + command); return 3; }
       return 0;
     }
@@ -214,6 +215,8 @@ export async function testCommandCompletion(page, root, docker) {
   await option("web").click();
   // ConPTY can wrap the rendered draft in a compact row. Check what the shell submitted and the arguments it executed.
   await submitCompletedCommand(input, 'docker compose logs --tail 20 "web" --follow', "completion-caret-ok");
+  await close.click();
+  await page.locator(".terminal-card[data-compact]:not([hidden]) .xterm-helper-textarea").waitFor();
 
   const openTerminal = () => page.locator("#left-files").press("F12");
   const terminal = page.getByRole("region", { name: "Terminal", exact: true });
@@ -338,9 +341,7 @@ export async function testCommandCompletion(page, root, docker) {
   await cancel();
   await terminalInput.pressSequentially("docker image ls --for");
   await terminalOption("--format").waitFor();
-  await terminalInput.press("Escape");
-  await terminalInput.press("Control+c");
-  await atPrompt();
+  await cancel();
   await terminalInput.pressSequentially("docker cont");
   await terminalOption("container").waitFor();
   await terminalInput.press("Tab");
@@ -355,8 +356,7 @@ export async function testCommandCompletion(page, root, docker) {
   await terminalInput.pressSequentially(" web");
   await terminalOption("web-api").click();
   await terminalOptions.waitFor({ state: "hidden" });
-  await screen.getByText(/docker container logs web-api/).waitFor();
-  await cancel();
+  await submitCompletedCommand(terminalInput, "docker container logs web-api", "completion-container-ok");
 
   await terminalInput.pressSequentially("docker container inspect aabb");
   await terminalOption(/^aabbccddeeff/).waitFor();
