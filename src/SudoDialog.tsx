@@ -24,7 +24,7 @@ export function SudoDialog({ address, path, operation, onConfirm, onClose }: {
     createFile: "Use sudo on {0} to create this file?",
     transfer: "Use sudo on {0} to continue this transfer?",
     delete: "Use sudo on {0} to continue removing this item?",
-    measure: "Use sudo on {0} to measure this folder?",
+    measure: "Use sudo on {0} to measure protected folders?",
     rename: "Use sudo on {0} to rename this item?",
   };
 

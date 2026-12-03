@@ -125,6 +125,21 @@ impl Target {
     }
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn mounted_volume_space(
+    location: &str,
+) -> Result<Option<crate::disk_space::VolumeSpace>> {
+    let target = Target::parse(location)?;
+    if target.segments.is_empty() {
+        return Ok(None);
+    }
+    let mut path = target.share_url();
+    path.path_segments_mut()
+        .expect("SMB URLs have a path")
+        .extend(target.segments.iter().skip(1));
+    platform::volume_space(&path).map_err(message)
+}
+
 pub(super) async fn connect(
     path: String,
     credentials: Option<Credentials>,
