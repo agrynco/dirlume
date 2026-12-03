@@ -184,6 +184,9 @@ jobs:
       - name: Verify reopening closed document tabs
         if: github.event.action != 'closed'
         run: node scripts/reopen-document-smoke.mjs
+      - name: Verify document tab ordering and docking
+        if: github.event.action != 'closed'
+        run: node scripts/document-tabs-smoke.mjs
       - name: Verify whitespace and shared tab stops in text documents
         if: github.event.action != 'closed'
         run: node scripts/text-whitespace-smoke.mjs

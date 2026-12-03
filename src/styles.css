@@ -1579,7 +1579,7 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .document-strip-tab[data-active="true"] { background: var(--surface); box-shadow: inset 0 -2px var(--accent); }
 .document-strip-tab > button:not(.document-tab-close) {
   justify-content: start; flex: 1 1 auto; min-width: 0; max-width: none;
-  padding-inline: 10px; border: 0; border-radius: 0; color: var(--ink); background: transparent;
+  padding-inline: 10px; border: 0; border-radius: 0; color: var(--ink); background: transparent; touch-action: none;
 }
 .document-strip-tab[data-active="true"] > button:not(.document-tab-close) { font-weight: 650; }
 .document-strip-tab > .document-tab-close {
@@ -1605,6 +1605,13 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .document-group-body, .document-tab-surface, .document-tab-body { min-width: 0; min-height: 0; height: 100%; }
 .document-group-tabs { padding: 0 5px; }
 .document-group-tabs button { touch-action: none; }
+.document-bar [data-document-insert] { position: relative; }
+.document-bar [data-document-insert]::after {
+  content: ""; position: absolute; inset-block: 3px; inline-size: 3px;
+  background: var(--accent); border-radius: 2px; pointer-events: none;
+}
+.document-bar [data-document-insert="before"]::after { inset-inline-start: 0; }
+.document-bar [data-document-insert="after"]::after { inset-inline-end: 0; }
 .document-maximize-group { margin-inline-start: auto; }
 .detached-document { height: 100vh; padding: 6px; }
 .detached-document[data-window-frame] { grid-template-rows: auto auto minmax(0, 1fr); padding: 0; }
