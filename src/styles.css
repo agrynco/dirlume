@@ -2763,6 +2763,12 @@ button.color-swatch {
 .text-window .markdown-link { color: var(--markdown-link); }
 .markdown:focus-visible { outline-offset: -2px; }
 .markdown-content { position: relative; box-sizing: border-box; min-width: 0; max-width: var(--viewer-content-width, none); margin: 0 auto; padding: 1px 18px 12px; overflow-wrap: anywhere; }
+.markdown-code-block {
+  max-width: 100%; margin-block: 1em; padding: .65em .85em; overflow-x: auto;
+  border: 1px solid var(--line); border-radius: var(--radius);
+  background: color-mix(in srgb, currentColor 8%, transparent); white-space: pre; overflow-wrap: normal;
+}
+.markdown-code-block:focus-visible { outline-offset: -2px; }
 .markdown-search { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; padding: 4px 14px 8px; }
 .document-search-toolbar { background: var(--document-search-bg); color: var(--document-search-bg-ink, var(--ink)); }
 .document-search-toolbar :is(button, select, input):focus-visible { outline-color: var(--document-search-bg-ink, var(--ink)); }

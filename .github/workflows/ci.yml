@@ -193,6 +193,9 @@ jobs:
       - name: Verify Mermaid diagram zoom and separate viewer
         if: github.event.action != 'closed'
         run: node scripts/mermaid-zoom-smoke.mjs
+      - name: Verify Markdown code blocks and copy behavior
+        if: github.event.action != 'closed'
+        run: node scripts/markdown-code-smoke.mjs
       - name: Verify main menu visibility and shortcuts
         if: github.event.action != 'closed'
         run: node scripts/menu-header-smoke.mjs
