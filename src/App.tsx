@@ -4797,8 +4797,6 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
 
   const commandWithIcon = (Icon: LucideIcon, command: Command, disabled = false, label?: string) =>
     ({ ...menuCommand(command, disabled, label), Icon });
-  const rowActions = standardFileActions.filter(({ command }) => command === "view" || command === "copy" || command === "edit")
-    .map(({ command, label, Icon, disabled }) => commandWithIcon(Icon, command, disabled, label));
   const commandSearchItems = standardFileActions.filter(({ command }) => command !== "compare" && command !== "mark")
     .map(({ Icon, command, disabled, label }) => ({ ...commandWithIcon(Icon, command, disabled || !filesAvailable || !!catalog, label), section: "File operations" }));
 
@@ -5005,7 +5003,6 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             onShowExecutable={(path) => revealProcessExecutable(side, path)}
             onProcessFeedback={(text, error) => setStatus({ text, error })}
             onContext={(x, y, entry, held) => contextActions(side, x, y, entry, held)}
-            rowActions={side === active && filesAvailable && !catalog && !rowRename ? rowActions : undefined}
             onRevealResult={(entry) => {
               const item = paneItem(panes[side], entry);
               if (item) revealResult(side, item.place, item.entry.name);
