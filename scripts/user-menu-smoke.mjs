@@ -503,6 +503,11 @@ try {
   await pickSource(await openSourcePicker(page, "right"), "NetBox");
   await rightFiles.getByRole("option", { name: /^SSH fixture/ }).dblclick();
   await note("right").click();
+  const activeTerminal = page.locator(".terminal-card:not([hidden])");
+  const sshSurface = activeTerminal.locator("[data-terminal-session]");
+  await activeTerminal.locator(".xterm-rows").waitFor();
+  assert.equal(await activeTerminal.getAttribute("data-compact"), "true");
+  const sshSession = Number(await sshSurface.getAttribute("data-terminal-session"));
   const runWorkingFolder = async () => {
     await rightFiles.press("F2");
     await list().getByRole("option", { name: "Working folder", exact: true }).click();
@@ -510,11 +515,14 @@ try {
   };
   await runWorkingFolder();
   await page.waitForFunction(submittedMenuCommand);
+  assert.equal(await activeTerminal.getAttribute("data-compact"), null);
+  assert.equal(Number(await sshSurface.getAttribute("data-terminal-session")), sshSession);
   await runWorkingFolder();
   await page.waitForFunction(() => window.menuFixture.writes.filter(({ data }) => /base64 -d/.test(data)).length === 2);
   assert.deepEqual(await page.evaluate(() => window.menuFixture.runs.map(({ remote, userMenu }) => [remote, userMenu.source.folder, userMenu.folder])),
     [[17, null, "/workspace/inner"], [17, null, "/workspace/inner"]]);
-  assert.deepEqual(await page.evaluate(() => window.menuFixture.terminals.map(({ directory, ssh }) => [directory, ssh])), [["/workspace/inner", 17]]);
+  assert.deepEqual(await page.evaluate(() => window.menuFixture.terminals.filter(({ ssh }) => ssh !== undefined)
+    .map(({ directory, ssh }) => [directory, ssh])), [["/workspace/inner", 17]]);
   if (process.platform !== "win32") {
     await page.evaluate(() => window.menuFixture.personal.entries.push({
       kind: "command", label: "Probe shell scope", hotkey: "", visibility: "always", mask: "", prompts: [],
@@ -534,7 +542,7 @@ try {
   await page.evaluate(() => { window.menuFixture.disconnected = true; });
   await runWorkingFolder();
   await launcher.getByRole("alert").filter({ hasText: "Connect to the SSH server first." }).waitFor();
-  assert.equal(await page.evaluate(() => window.menuFixture.terminals.length), 1);
+  assert.equal(await page.evaluate(() => window.menuFixture.terminals.filter(({ ssh }) => ssh !== undefined).length), 1);
   await page.keyboard.press("Escape");
 
   await pickSource(await openSourcePicker(page, "right"), "NetBox");

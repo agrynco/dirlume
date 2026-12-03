@@ -3560,7 +3560,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   }
 
   function followShellDirectory(session: TerminalSession, path: string) {
-    if (session.id !== terminal?.id || !terminalShown || fileOpensVisible || activeDocument !== null || processPanels[active] ||
+    if (session.id !== terminal?.id || !terminalVisible || fileOpensVisible || activeDocument !== null || processPanels[active] ||
         diskActive || gitView?.terminal || attachedPlace) return;
     const place = terminalPlace;
     if (!place || (session.kind === "local" ? place.kind !== "local" :
@@ -3638,8 +3638,11 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   }
 
   function returnFromTerminal() {
-    setPanelsHidden(false);
-    requestAnimationFrame(() => focus(terminalReturnSide.current));
+    const side = terminalReturnSide.current;
+    if (panelsHidden) {
+      setPanelsHidden(false);
+      requestAnimationFrame(() => focus(side));
+    } else focus(side);
   }
 
   async function checkSshTerminal(session: Extract<TerminalSession, { kind: "ssh" }>) {
@@ -4570,6 +4573,14 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   ] as const);
   const filesAvailable = panesAvailable && !analysis && !diskActive && !gitView && !gitChangesActive &&
     !environmentActive && !recentActive && !processPanels[active] && !pane.loading;
+  const focusInitialPane = useEffectEvent(() => {
+    if (filesAvailable && document.activeElement === document.body) focus(active);
+  });
+  useEffect(() => {
+    if (!ready || administratorWorkspace) return;
+    const frame = requestAnimationFrame(() => focusInitialPane());
+    return () => cancelAnimationFrame(frame);
+  }, [ready, administratorWorkspace]);
   const canOpenUserMenu = filesAvailable && !modal && !panelsHidden;
   const systemFolder = currentRow?.name === ".." ? pane.place :
     currentItem?.entry.directory && currentItem.place.kind === "local" ? childPlace(currentItem.place, currentItem.entry.name) : null;
@@ -5074,7 +5085,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             directoryRequest={key === terminalKey ? gitView?.terminal?.request : undefined}
             visible={key === terminalKey && terminalShown && !fileOpensVisible && activeDocument === null}
             compact={compactTerminal} theme={theme} scheme={scheme}
-            fontSize={preferences.viewFontSizes.terminal}
+            fontSize={preferences.viewFontSizes[compactTerminal ? "command" : "terminal"]}
             history={localTerminalHistory}
             rowHeight={terminalRowHeight} focusRequested={terminalFocus}
             focusHint={!preferences.showStatusBar && key === terminalKey ? terminalFocusHint : undefined}
@@ -5094,7 +5105,11 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             returnShortcut={shortcuts.returnToFilePane} onReturnToPane={returnFromTerminal}
             onDraftSubmitted={compactTerminal ? () => setTerminalShare(terminalHeight) : undefined}
             onRunFinished={fileLocationsChanged}
-            onClose={() => { dropTerminal(key); collapseTerminal(); returnFromTerminal(); }} />
+            onClose={() => {
+              dropTerminal(key);
+              collapseTerminal();
+              requestAnimationFrame(() => focus(active));
+            }} />
         ))}
         {!(terminalKey && terminals[terminalKey]) && terminalPlaceholder}
       </Suspense>

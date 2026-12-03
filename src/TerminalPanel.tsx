@@ -51,18 +51,21 @@ function isLightBackground(hex: string) {
   return 0.2126 * luminance[0] + 0.7152 * luminance[1] + 0.0722 * luminance[2] > 0.179;
 }
 
-function terminalAppearance(): ITerminalOptions {
+function terminalAppearance(compact: boolean): ITerminalOptions {
   const root = getComputedStyle(document.documentElement);
   const value = (name: string) => root.getPropertyValue(name).trim();
-  const background = value("--terminal-bg");
+  const surface = compact ? "command" : "terminal";
+  const background = value(`--${surface}-bg`);
   return {
-    fontFamily: value("--terminal-font"),
-    fontSize: Number.parseFloat(value("--font-zoom-terminal") || value("--terminal-size")),
+    fontFamily: value(`--${surface}-font`),
+    fontSize: Number.parseFloat(value(`--font-zoom-${surface}`) || value(`--${surface}-size`)),
     minimumContrastRatio: 4.5,
     theme: {
       ...(isLightBackground(background) ? lightAnsi : darkAnsi),
-      background, foreground: value("--terminal-ink"),
-      cursor: value("--terminal-cursor"), cursorAccent: background, selectionBackground: value("--terminal-selection"),
+      background, foreground: value(`--${surface}-ink`),
+      cursor: value(compact ? "--command-caret" : "--terminal-cursor"), cursorAccent: background,
+      selectionBackground: value(`--${surface}-selection`),
+      selectionForeground: compact ? value("--command-selection-ink") : undefined,
     },
   };
 }
@@ -158,7 +161,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     let hoveredLink: { href: string; range: IBufferRange } | null = null;
     let dismissLinkTooltip: (() => void) | undefined;
     const term = new Terminal({
-      ...terminalAppearance(), cursorBlink: true, screenReaderMode: true, rightClickSelectsWord: false,
+      ...terminalAppearance(surface.parentElement?.hasAttribute("data-compact") ?? false), cursorBlink: true, screenReaderMode: true, rightClickSelectsWord: false,
       linkHandler: { activate: activateLink, hover: hoverLink, leave: hideLinkTooltip },
     });
     const fitAddon = new FitAddon();
@@ -225,6 +228,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     let stopped = false;
     let closed = false;
     let opened = false;
+    let reachedPrompt = false;
     let atPrompt = false;
     let menuInFlight = false;
     let tracksPrompt = true;
@@ -461,7 +465,8 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     }
 
     function applyDrafts() {
-      if (!opened || closed || stopped || tracksPrompt && !atPrompt) return;
+      if (!draftQueue.length || !opened || closed || stopped || tracksPrompt && !atPrompt) return;
+      if (!applicationQueue.length) setCommandsWaiting(false);
       for (const item of draftQueue.splice(0)) {
         if (typeof item === "string") {
           receiveInput(item);
@@ -488,11 +493,11 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       closed = true;
       clearTimeout(startupTimer);
       if (quietDirectory) clearTimeout(quietDirectory.timer);
-      setSessionError(windows ? reason : null);
+      setSessionError(remote ? null : reason);
       editable = null;
       hideSuggestions();
       closeSession();
-      if (writeFailed || applicationQueue.length) commandFailed(error);
+      if (writeFailed || applicationQueue.length || draftQueue.some((entry) => typeof entry === "string" && entry.endsWith("\r"))) commandFailed(error);
       applicationQueue.length = 0;
       draftQueue.length = 0;
       setCommandsWaiting(false);
@@ -633,6 +638,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       const deferredInput = quietDirectory?.deferredInput;
       if (quietDirectory) clearTimeout(quietDirectory.timer);
       quietDirectory = null;
+      reachedPrompt = true;
       atPrompt = true;
       if (menuInFlight) {
         menuInFlight = false;
@@ -745,15 +751,16 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       }).catch((error: unknown) => {
         if (stopped || closed) return;
         if (onFailure) onFailure(error);
-        else if (remote) endSession(t("This terminal session has closed."), error, true);
+        else endSession(t("This terminal session has closed."), error, true);
       });
     }
     function receiveInput(data: string) {
-      if (draftQueue.length && tracksPrompt && !atPrompt) {
+      if (!terminalReport.test(data) && tracksPrompt && !atPrompt && (!reachedPrompt || draftQueue.length)) {
         draftQueue.push(data);
+        if (data.endsWith("\r")) setCommandsWaiting(true);
         return;
       }
-      if ((atPrompt || !tracksPrompt) && data.endsWith("\r") && (draft || editable?.text.trim())) draftActions.current.onDraftSubmitted?.();
+      if (data.endsWith("\r")) draftActions.current.onDraftSubmitted?.();
       if (quietDirectory) quietDirectory.deferredInput.push(data);
       else send(data);
     }
@@ -954,7 +961,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     const update = () => {
       if (!instance.current) return;
       const { term, fit } = instance.current;
-      const appearance = terminalAppearance();
+      const appearance = terminalAppearance(!!compact);
       term.options = appearance;
       fit();
     };
@@ -962,7 +969,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     const onChange = () => requestAnimationFrame(update);
     match.addEventListener("change", onChange);
     return () => { cancelAnimationFrame(frame); match.removeEventListener("change", onChange); };
-  }, [theme, scheme, fontSize]);
+  }, [compact, theme, scheme, fontSize]);
 
   useEffect(() => {
     if (popup && popup.selected >= 0) document.getElementById(`${suggestionId}-${popup.selected}`)?.scrollIntoView({ block: "nearest" });
@@ -981,7 +988,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
   }
 
   return (
-    <section className="terminal-card" data-compact={compact || undefined} data-font-zoom="terminal" data-help-topic="terminal" aria-label={t("Terminal")} hidden={!visible}>
+    <section className="terminal-card" data-compact={compact || undefined} data-font-zoom={compact ? "command" : "terminal"} data-help-topic="terminal" aria-label={t("Terminal")} hidden={!visible}>
       <header onClick={(event) => { if (!(event.target as Element).closest("button")) instance.current?.term.focus(); }}>
         <h2>{t(remoteTerminal ? "SSH terminal" : menuRun ? "User Menu command" : "Terminal")}</h2>
         <span className="terminal-location" data-tooltip={shellDirectory}>{remoteTerminal ? session.address + " · " : ""}{shellDirectory}</span>

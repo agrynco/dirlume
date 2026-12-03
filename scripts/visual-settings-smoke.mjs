@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { closeToolWindow, openOptionsWindow } from "./tool-window-smoke.mjs";
 
-const bars = [".topbar", ".command-bar", ".actionbar-row"];
-const otherSurfaces = [".statusbar", ".command-entry .editable-dropdown", ".pane-heading", ".pane-footer"];
+const bars = [".topbar", ".terminal-card[data-compact]:not([hidden])", ".actionbar-row"];
+const otherSurfaces = [".statusbar", ".terminal-card[data-compact] .xterm", ".pane-heading", ".pane-footer"];
 const barKeys = ["titlebar-bg", "command-strip-bg", "file-actions-bg"];
 const overrides = ["#193752", "#3b221a", "#19412f"];
 const rgb = (hex) => `rgb(${[1, 3, 5].map((index) => parseInt(hex.slice(index, index + 2), 16)).join(", ")})`;
@@ -48,7 +48,7 @@ export async function testVisualSettings({ page, startDesktop, exitDesktop }) {
     ...barKeys.map((key) => prefix + "colors." + key)];
   for (const id of ids) assert.ok(byId.get(id)?.schema && byId.get(id).path[0] === "Options", id);
 
-  for (const label of ["Main title bar background", "Main toolbar icon color", "Command line strip background", "File actions bar background"]) {
+  for (const label of ["Main title bar background", "Main toolbar icon color", "Compact terminal strip background", "File actions bar background"]) {
     assert.ok((await data("search_settings", { query: label })).matches.some((match) => match.path.join("/") === "Options/Appearance/Window"));
   }
   assert.ok((await data("search_settings", { query: "Drive and place button hover color" })).matches
@@ -66,7 +66,7 @@ export async function testVisualSettings({ page, startDesktop, exitDesktop }) {
       bars.every((selector, index) => getComputedStyle(document.querySelector(selector)).backgroundColor === colors[index]),
     { layout, bars, colors: overrides.map(rgb) });
     assert.deepEqual(await colors(otherSurfaces), originalOther);
-    await page.locator(".command-bar").getByRole("button", { name: "Terminal", exact: true }).waitFor();
+    await page.getByRole("button", { name: "Toggle terminal", exact: true }).waitFor();
     await page.getByRole("navigation", { name: "File actions" }).waitFor();
   }
 

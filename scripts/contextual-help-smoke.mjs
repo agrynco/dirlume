@@ -183,9 +183,9 @@ try {
   await page.keyboard.press("Escape");
   await search.waitFor({ state: "hidden" });
 
-  const commandLine = page.getByRole("combobox", { name: "Command line", exact: true });
-  await openHelp(page, commandLine, "terminal");
-  await closeHelp(page, help, commandLine);
+  const compactTerminal = page.locator(".terminal-card[data-compact]:not([hidden]) .xterm-helper-textarea");
+  await openHelp(page, compactTerminal, "terminal");
+  await closeHelp(page, help, compactTerminal);
 
   for (const [key, topic] of [["F3", "viewer"], ["F4", "editor"]]) {
     await files.locator('[data-tooltip="note.txt"]').click();

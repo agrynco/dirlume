@@ -806,7 +806,6 @@ export type TerminalSession = { id: number; path: string; refreshEnvironment: bo
   ({ kind: "local"; userMenu?: MenuRun } | { kind: "ssh"; connection: number; address: string; segments: string[] });
 export type CommandCompletion = { index: number; length: number; exclusive?: boolean; matches: { label: string; text: string; directory: boolean }[] };
 export type ShellCompletionEnvironment = Record<string, string | null>;
-export type TerminalCompletionContext = { searchPath?: string; environment?: ShellCompletionEnvironment };
 export interface SizeResult {
   name: string;
   bytes: number;

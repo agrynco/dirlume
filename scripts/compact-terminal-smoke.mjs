@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { editPaneAddress } from "./pane-address-smoke.mjs";
 
 export async function testNativeCompactTerminal(page) {
   const terminal = page.locator(".terminal-card:not([hidden])");
@@ -8,8 +9,11 @@ export async function testNativeCompactTerminal(page) {
   const isFocused = (locator) => locator.evaluate((element) => document.activeElement === element);
   const waitForScreen = (pattern) => page.waitForFunction(({ source, flags }) => {
     const screen = document.querySelector(".terminal-card:not([hidden]) .xterm-accessibility-tree");
-    return screen && new RegExp(source, flags).test(screen.textContent);
-  }, { source: pattern.source, flags: pattern.flags });
+    const text = Array.from(screen?.children ?? [], (row) => row.textContent).join("\n");
+    return new RegExp(source, flags).test(text);
+  }, { source: pattern.source, flags: pattern.flags }, { timeout: 17000 }).catch(async (error) => {
+    throw new Error(`Terminal did not display ${pattern}. ${await terminal.innerText()}`, { cause: error });
+  });
   const history = () => page.evaluate(() => JSON.parse(localStorage.getItem("dirlume.command-history") ?? "[]"));
 
   await files("left").waitFor();
@@ -49,4 +53,36 @@ export async function testNativeCompactTerminal(page) {
   await input.press("Escape");
   await page.waitForFunction(() => document.activeElement?.id === "right-files");
   assert.equal((await history()).some(({ text }) => text.includes("this-draft")), false);
+
+  await input.pressSequentially("Write-Output 'waiting-for-key'; [Console]::ReadKey($true).Key");
+  await input.press("Enter");
+  await waitForScreen(/^waiting-for-key\s*$/m);
+  await input.press("Escape");
+  await waitForScreen(/^Escape\s*$/m);
+  assert.equal(await isFocused(input), true);
+
+  await input.press("F12");
+  assert.equal(await compact(), 1);
+  const divider = page.getByRole("separator", { name: "Resize terminal", exact: true });
+  const bounds = await divider.boundingBox();
+  assert.ok(bounds);
+  const x = bounds.x + bounds.width / 2;
+  const y = bounds.y + bounds.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y - 140, { steps: 4 });
+  await page.mouse.up();
+  await page.locator(".app.has-terminal").waitFor();
+  await sameSession();
+  await terminal.getByRole("button", { name: "Close terminal", exact: true }).click();
+  await page.locator(".terminal-card[data-compact]:not([hidden])").waitFor();
+  for (const side of ["left", "right"]) {
+    const path = await page.locator(`#${side}-path`).getAttribute("data-path");
+    assert.ok(path);
+    const address = await editPaneAddress(page, side);
+    await address.fill(path);
+    await address.press("Enter");
+    assert.equal(await page.locator(`#${side}-path`).getAttribute("data-path"), path);
+  }
+  await files("left").focus();
 }

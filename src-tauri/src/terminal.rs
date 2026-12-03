@@ -849,6 +849,7 @@ fn check_ssh_directory_widget(shell: &str, args: &[&str]) {
     command.env("TERM", "xterm-256color");
     command.env("HOME", &root);
     command.env("ZDOTDIR", &root);
+    command.env("INPUTRC", "/dev/null");
     command.env("HISTFILE", &history);
     command.env("PS1", "quiet-fixture> ");
     command.env("DIRLUME_PROMPT_TOKEN", token);
@@ -952,6 +953,17 @@ fn check_ssh_directory_widget(shell: &str, args: &[&str]) {
         wait(&title(&format!("command:{}", STANDARD.encode("cd .."))));
         wait(&path_marker(&root));
         wait("quiet-fixture> ");
+        if shell_name == "bash" {
+            for (keys, command) in [
+                (b"echo abc\x1b[DX\r".as_slice(), "echo abXc"),
+                (b"echo abc\x1b[D\x1b[2~X\r".as_slice(), "echo abX"),
+            ] {
+                send(keys);
+                wait(&title(&format!("command:{}", STANDARD.encode(command))));
+                wait(&path_marker(&root));
+                wait("quiet-fixture> ");
+            }
+        }
         send(b"exit\r");
         assert!(child.wait().unwrap().success());
         let history = fs::read_to_string(history).unwrap();
