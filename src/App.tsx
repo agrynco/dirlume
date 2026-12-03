@@ -22,7 +22,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview, type DragDropEvent } from "@tauri-apps/api/webview";
 import { getAllWebviewWindows } from "@tauri-apps/api/webviewWindow";
 import { listen } from "@tauri-apps/api/event";
-import { api, connectFtpLocation, describeError, documentPath, folderLabel, isFileServer, isLockError, isPermissionError, kswitcherPath, placePath, smbHost, watchDirectory, writableTextPlace, windowsClient, type ArchivePlace, type Entry, type FtpPlace, type KSwitcherPlace, type Listing, type NamedFile, type Operation, type Place, type QuickLocation, type RemotePlace, type SizeResult, type SshPlace } from "./api";
+import { api, connectFtpLocation, describeError, documentPath, folderLabel, isFileServer, isLockError, isPermissionError, kswitcherPath, placePath, smbHost, watchDirectory, writableTextPlace, windowsClient, type ArchivePlace, type ArchivePreparation, type Entry, type FtpPlace, type KSwitcherPlace, type Listing, type NamedFile, type Operation, type Place, type QuickLocation, type RemoteArchiveSource, type RemotePlace, type SizeResult, type SshPlace } from "./api";
 import { extensionApi, googleDriveSignInRequired, retiredKSwitcherLan, smbLocation, uncParts, type AdministratorWorkspace, type ConnectionSource, type ExtensionChoice, type ExtensionConnection, type FileLocation, type GoogleDrivePlace, type SavedConnection, type SshHostVerification } from "./api";
 import { connectExtension, extensionDisconnected, extensionEntry } from "./panes";
 import type { ExtensionLinkAction } from "./ExtensionViewerWindow";
@@ -227,7 +227,7 @@ type Modal =
   | { kind: "mkdir"; side: Side; place: Extract<Place, { kind: "local" | "archive" | "kswitcher" | "ftp" | "ssh" }> |
       WritableServerPlace | GoogleDrivePlace | CollectionPlace }
   | { kind: "createArchive"; side: Side; directory: string; names: string[] }
-  | { kind: "archivePassword"; side: Side; path: string; segments?: string[] }
+  | { kind: "archivePassword"; side: Side; path: string; segments?: string[]; prepared?: { id: number; source: RemoteArchiveSource } }
   | { kind: "sudoBrowse"; side: Side; target: DeniedSshListing }
   | { kind: "attributes"; item: NonNullable<ReturnType<typeof paneItem>> }
   | { kind: "folderShortcuts"; side: Side; screen: FolderShortcutScreen }
@@ -824,7 +824,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   function cancelLoading(side: Side, pending = latest.current[side].loading) {
     if (!pending) return false;
     const addressRevision = invalidateListing(side);
-    updatePane(side, (pane) => ({ ...pane, loading: false, loadingPath: undefined, addressRevision }));
+    updatePane(side, (pane) => ({ ...pane, loading: false, loadingPath: undefined, archivePreparation: undefined, addressRevision }));
     return true;
   }
 
@@ -927,7 +927,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (action !== "refresh" && !background) cancelScan(side);
     const { ticket, signal } = beginListing(side, background);
     if (!background) updatePane(side, (pane) => ({
-      ...pane, loading: true, loadingPath: placePath(place), error: "", elevationPath: undefined,
+      ...pane, loading: true, loadingPath: placePath(place), archivePreparation: undefined, error: "", elevationPath: undefined,
       kswitcherAvailabilityError: undefined,
       deniedSshListing: elevated ? pane.deniedSshListing : undefined,
     }));
@@ -1688,6 +1688,14 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     setModal({ kind: "collect", side, path, references });
   }
 
+  function collectFileItems(side: Side, items: ReturnType<typeof transferItems>) {
+    try {
+      collectReferences(side, items.map(({ place, entry }) => collectionReference(place, entry)));
+    } catch (error) {
+      setStatus({ text: describeError(error), error: true });
+    }
+  }
+
   async function openCollectionOriginal(side: Side, reference: CollectionReference, action: "open" | "reveal" | "view" | "edit") {
     const original = latest.current[side].place;
     const ticket = invalidateListing(side);
@@ -2117,15 +2125,12 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   }, []);
 
   function diskTarget(side: Side) {
-    const place = analysisPanes[side]?.location.place ?? treeFolder(side) ?? panes[side].place;
-    return place?.kind === "local" || place?.kind === "googleDrive" ? place : null;
+    return analysisPanes[side]?.location.place ?? treeFolder(side) ?? panes[side].place;
   }
 
   function currentDiskTarget(side: Side) {
     const open = diskPanes[side];
-    if (open?.kind !== "local") return open;
-    const source = diskTarget(opposite(side));
-    return source?.kind === "local" ? source : open;
+    return open ? diskTarget(opposite(side)) ?? open : null;
   }
 
   function toggleDiskInformation(side: Side) {
@@ -2134,7 +2139,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       return;
     }
     const target = diskTarget(side);
-    if (!target || !canSelectPanelMode(side)) return;
+    if (!target || !canSelectPanelMode(side, true)) return;
     setDiskPanes((current) => ({ ...current, [opposite(side)]: target }));
   }
 
@@ -2328,6 +2333,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (file.directory) {
       if (entry.tree && !file.link) { toggleTreeBranch(side, entry); return; }
       void load(side, childPlace(place, file.name));
+    } else if (place.kind === "ssh" && !file.link && isArchiveName(file.name)) {
+      void openSshArchive(side, { folder: place, name: file.name });
     } else if ((isFileServer(place) || place.kind === "archive" ||
         place.kind === "kswitcher" && place.capabilities?.revisionRead) && !file.link) {
       openDocument({ place, name: file.name }, false, { fromPane: side });
@@ -2650,6 +2657,48 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       if (ticket === request.current[side]) {
         delete pendingListings.current[side];
         updatePane(side, (pane) => ({ ...pane, loading: false, loadingPath: undefined }));
+      }
+    }
+  }
+
+  async function openSshArchive(side: Side, source: RemoteArchiveSource, prepared?: number, password?: string) {
+    const path = documentPath({ place: source.folder, name: source.name });
+    const { ticket, signal } = beginListing(side);
+    const current = () => ticket === request.current[side] && !signal.aborted;
+    const output = new Channel<ArchivePreparation>((archivePreparation) => {
+      if (current()) updatePane(side, (pane) => ({ ...pane, archivePreparation }));
+    });
+    let keep = false;
+    updatePane(side, (pane) => ({ ...pane, loading: true, loadingPath: path,
+      archivePreparation: { bytes: 0, total: null }, error: "" }));
+    try {
+      prepared ??= await api.prepareSshArchive(source, output, signal);
+      if (!current()) return;
+      const { listing, id } = await api.openPreparedArchive(prepared, password);
+      if (!current()) return;
+      const place: ArchivePlace = { kind: "archive", id, path, parent: placePath(source.folder), segments: [],
+        address: "Read-only archive", writable: false, canAdd: false, remoteArchive: source };
+      keep = true;
+      updatePane(side, (pane) => applyListing(pane, place, listing, "push"));
+    } catch (error) {
+      if (!current()) return;
+      const text = describeError(error);
+      if (password !== undefined) {
+        keep = true;
+        throw error;
+      }
+      if (prepared !== undefined && text === passwordError) {
+        keep = true;
+        setModal({ kind: "archivePassword", side, path, prepared: { id: prepared, source } });
+      } else {
+        updatePane(side, (pane) => ({ ...pane, error: text }));
+      }
+    } finally {
+      output.onmessage = () => {};
+      if (!keep && prepared !== undefined) void api.closeArchive(prepared).catch(() => {});
+      if (ticket === request.current[side]) {
+        delete pendingListings.current[side];
+        updatePane(side, (pane) => ({ ...pane, loading: false, loadingPath: undefined, archivePreparation: undefined }));
       }
     }
   }
@@ -3277,7 +3326,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       return;
     }
     if (kind === "copy" && collectionPanes[targetSide]) {
-      collectReferences(side, transferItems(side, selected, useMarks).map(({ place, entry }) => collectionReference(place, entry)));
+      collectFileItems(side, transferItems(side, selected, useMarks));
       return;
     }
     if (kind === "move" && (path || state.search && !localSearchRoot(state) || !fileSourceActions(source).remove)) return;
@@ -3938,7 +3987,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         await scanSpace(child, signal, (result) => {
           if (result.phase === "scanning") return;
           storeResult({ name: entry.name, bytes: result.root.logical,
-            incomplete: result.phase !== "complete" || result.root.missingLogical > 0 });
+            incomplete: result.phase !== "complete" || result.root.missingLogical > 0,
+            unavailable: result.phase === "error" });
         }, folderScanSudo.authorize);
       }
     }
@@ -3953,10 +4003,10 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     });
   }
 
-  function canSelectPanelMode(side: Side) {
+  function canSelectPanelMode(side: Side, includeCatalog = false) {
     const place = panes[side].place;
     return !gitView && !environmentPanels[side] && side !== previewSide && side !== gitChangesSide && !panelsHidden && activeDocument === null && !processPanels[side] &&
-      !!place && place.kind !== "connections";
+      !!place && (includeCatalog || place.kind !== "connections");
   }
 
   async function setPanelMode(side: Side, id: PanelModeId) {
@@ -4656,7 +4706,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             if (analysisPanes[side]) focus(side);
             else if (canAnalyze(target.place)) openSpaceAnalyzer(side, target.place);
           } },
-        { ...menuCommand("diskInformation", !diskSide && (!canSelectPanelMode(side) || !diskTarget(side))),
+        { ...menuCommand("diskInformation", !diskSide && (!canSelectPanelMode(side, true) || !diskTarget(side))),
           checked: diskSide === opposite(side), run: () => toggleDiskInformation(side) },
         { ...menuCommand("sortMenu", !canSelectPanelMode(side)), separatorBefore: true, run: () => showSortMenu(side) },
         menuCommand(side === "left" ? "leftLocations" : "rightLocations", activeDocument !== null, "Sources"),
@@ -4909,7 +4959,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         </Suspense>}
         {(["left", "right"] as const).map((side) => {
           const target = currentDiskTarget(side);
-          return target && <DiskInformation key={side + (target.kind === "local" ? target.path : target.id)}
+          return target && <DiskInformation key={side + (target.kind === "connections" ? target.source : placeKey(target))}
             side={side} target={target} active={active === side} onFocus={() => setActive(side)}
             light={isLightTheme(theme)} markdownSize={preferences.viewFontSizes.markdown} mermaidScale={preferences.mermaidScale}
             onClose={() => closeDiskInformation(side)} onScan={(root) => openSpaceAnalyzer(side, root, true, root.kind === "googleDrive" ? "treemap" : "sunburst")}
@@ -4933,6 +4983,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
               shortcuts={shortcuts} fileRevision={fileRevision} operationsAvailable={!busy && !modal}
               rightClickSelection={preferences.rightClickSelection}
               onItemAction={(items, command) => spaceItemAction(side, items, command)}
+              authorize={folderScanSudo.authorize}
               resolvePlace={resolveSpacePlace} onClose={() => closeSpaceAnalyzer(side)} onFocus={() => setActive(side)}
               onNavigate={(place) => navigateAnalysis(side, place, true)}
               onLocation={(location) => selectAnalysisLocation(side, analyzer.id, location)}
@@ -5444,7 +5495,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
               onClick={() => {
                 setFileMenu(null);
                 const items = transferItems(side, entry, useMarks);
-                if (toCollection) collectReferences(side, items.map(({ place, entry }) => collectionReference(place, entry)));
+                if (toCollection) collectFileItems(side, items);
                 else openTransfer("copy", item.place, items, target.search ? null : treeFolder(opposite(side)) ?? target.place, false, side);
               }}><Copy aria-hidden="true" />{actionLabel("Copy")}</ContextMenuAction>
             {canRemove && !toCollection && !(item.entry.link && (item.place.kind === "kswitcher" || item.place.kind === "archive")) &&
@@ -5635,8 +5686,14 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         }} />}
       {modal?.kind === "createArchive" && <ArchiveDialog directory={modal.directory} names={modal.names}
         showHidden={preferences.hidden} onClose={() => setModal(null)} onCreated={() => { refresh("left"); refresh("right"); }} />}
-      {modal?.kind === "archivePassword" && <ArchivePasswordDialog onClose={() => setModal(null)}
-        onOpen={async (password) => { await openArchive(modal.side, modal.path, password, modal.segments); setModal(null); }} />}
+      {modal?.kind === "archivePassword" && <ArchivePasswordDialog onClose={() => {
+        if (modal.prepared) void api.closeArchive(modal.prepared.id).catch(() => {});
+        setModal(null);
+      }} onOpen={async (password) => {
+        if (modal.prepared) await openSshArchive(modal.side, modal.prepared.source, modal.prepared.id, password);
+        else await openArchive(modal.side, modal.path, password, modal.segments);
+        setModal(null);
+      }} />}
       {modal?.kind === "deletion" && <DeletionDialog deletion={modal.deletion} side={modal.sourceSide ?? modal.searchSide ?? active} onClose={() => setModal(null)}
         onItemRemoved={(segments) => {
           if (modal.sourceSide) completeOperationItem(modal.sourceSide, segments.join("/"), true);

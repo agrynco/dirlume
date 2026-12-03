@@ -3,7 +3,7 @@ import { Button } from "./Button";
 import { Plus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Channel } from "@tauri-apps/api/core";
-import { api, describeError, isFileServer, isWritableServerPlace, isLockError, isPermissionError, kswitcherPath, placePath, windowsClient, type ArchivePlace, type ConflictPolicy, type CopyOptions, type Entry, type FilePlace, type FtpPlace, type GoogleDrivePlace, type KSwitcherPlace, type WritableServerPlace, type SshPlace, type TransferConflict, type TransferEntryDetails, type TransferEvent, type TransferProgress, type TransferSource } from "./api";
+import { api, describeError, isFileServer, isWritableServerPlace, isLockError, isPermissionError, kswitcherPath, placePath, windowsClient, type ArchivePlace, type ConflictPolicy, type CopyOptions, type Entry, type FilePlace, type FtpPlace, type GoogleDrivePlace, type KSwitcherPlace, type WritableServerPlace, type SshPlace, type SshTransferLeg, type TransferConflict, type TransferEntryDetails, type TransferEvent, type TransferProgress, type TransferSource } from "./api";
 import { Dialog } from "./Dialog";
 import { DialogIconButton } from "./DialogActions";
 import { childPlace, entryLabel, formatSize, localPath, readPlace, type Side } from "./panes";
@@ -210,6 +210,9 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
   const [mask, setMask] = useState("*");
   const [policy, setPolicy] = useState<ConflictPolicy>("ask");
   const [askReadOnly, setAskReadOnly] = useState(true);
+  const [directSsh, setDirectSsh] = useState(false);
+  const [sshRoute, setSshRoute] = useState<{ leg: SshTransferLeg }>();
+  const [offerSshRelay, setOfferSshRelay] = useState(false);
   const [phase, setPhase] = useState<"setup" | "working" | "done">("setup");
   const [progress, setProgress] = useState<TransferProgress | null>(null);
   const [bytes, setBytes] = useState(0);
@@ -260,6 +263,9 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
   const targets = manyDestinations ? [...new Set([destination, ...additional])] : [destination];
   const copies = targets.length * itemCount;
   const localCopy = !moving && localTarget && transfer.items.every(({ place }) => place.kind === "local");
+  const sshTarget = transfer.remoteDestination?.kind === "ssh" ? transfer.remoteDestination : undefined;
+  const canDirectSsh = !moving && !transfer.collection && sshTarget && transfer.items.every(({ place }) =>
+    place.kind === "ssh" && place.id !== sshTarget.id && place.origin.toLowerCase() !== sshTarget.origin.toLowerCase());
   const singleFile = !transfer.collection && !manyDestinations && itemCount === 1 && !transfer.items[0].entry.directory;
   const [promptStart, promptEnd] = t(moving ? "Move {0} to:" : verb === "Download" ? "Download {0} to:" : "Copy {0} to:").split("{0}");
   const renameName = moving && onRename && destination !== defaultDestination && destination.trim() &&
@@ -307,7 +313,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
     };
     update();
     return () => window.clearTimeout(timer);
-  }, [phase, conflict]);
+  }, [phase, conflict, sshRoute]);
 
   useEffect(() => () => {
     const id = session.current;
@@ -345,7 +351,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
     void api.cancelTransfer(running.current).catch(() => {});
   }
 
-  function transferEvents(id: number) {
+  function transferEvents(id: number, entry?: Entry) {
     return new Channel<TransferEvent>((event) => {
       if (session.current !== id || cancelled.current) return;
       if (event.kind === "conflict") {
@@ -355,6 +361,14 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
       }
       if (event.kind === "sudo_required") {
         setSudo(event);
+        return;
+      }
+      if (event.kind === "ssh_route") {
+        setSshRoute(event);
+        setEstimatedTime(undefined);
+        const item = entry && event.leg === "direct" && entry.directory ? { ...entry, directory: false, size: null } : entry;
+        estimate.current = new TransferEstimate([item ?? null], performance.now());
+        reportedBytes.current.clear();
         return;
       }
       estimate.current?.progress(event, performance.now());
@@ -382,7 +396,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
     return { profile, parent };
   }
 
-  async function run(retry: boolean, driveDestination = resolvedDestination.current) {
+  async function run(retry: boolean, driveDestination = resolvedDestination.current, useDirectSsh = !!canDirectSsh && directSsh) {
     if (running.current !== null) return;
     const previousSession = session.current;
     const id = previousSession ?? nextTransferId();
@@ -397,6 +411,8 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
     setEstimatedTime(undefined);
     setPhase("working");
     setError("");
+    setOfferSshRelay(false);
+    setSshRoute(undefined);
     setBlocked(undefined);
     let attempted: Transfer["items"][number] | undefined;
     let finished = false;
@@ -461,6 +477,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
           source: itemSource(place, entry), destination: target, moving,
           ftpDestination: remote?.kind === "ftp" ? remote.id : undefined,
           sshDestination: remote?.kind === "ssh" ? remote.id : undefined,
+          directSshCopy: useDirectSsh || undefined,
           serverDestination: server?.id,
           archiveDestination: archive ? { id: archive.id, segments: archive.segments } : undefined,
           googleDriveDestination: move ? move.googleDrive : prepared?.kind === "googleDrive" ?
@@ -470,7 +487,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
           multiple: !!transfer.collection || itemCount > 1 || manyDestinations, policy, askReadOnly, retry: retry && index === processed,
           copyOptions: localCopy ? { access, preserveTimestamps, followLinks, mask: useFilter ? mask.trim() : undefined } : undefined,
         };
-        const output = transferEvents(id);
+        const output = transferEvents(id, entry);
         const driveToLocal = place.kind === "googleDrive" && !request.googleDriveDestination &&
           !remote && !server && !archive && !request.kswitcherDestination && !request.kswitcherBroker;
         let result;
@@ -515,6 +532,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
       if (!cancelled.current) {
         setError(describeError(error));
         setBlocked(attempted);
+        setOfferSshRelay(useDirectSsh && attempted !== undefined);
       }
     } finally {
       estimate.current = null;
@@ -636,6 +654,10 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
                 <option value="inherit">{t("Inherit from destination")}</option>
               </select>
             </label>}
+            {canDirectSsh && <label className="field-checkbox">
+              <input type="checkbox" checked={directSsh} onChange={(event) => setDirectSsh(event.target.checked)} />
+              <span>{t("Copy directly between servers")}</span>
+            </label>}
             <label className="setting"><span>{t("Existing files")}</span>
               <select value={policy} onChange={(event) => setPolicy(event.target.value as ConflictPolicy)}>
                 <option value="ask">{t(sameServerMove || sameArchiveMove || transfer.kswitcherBroker && !prompt ? "Stop on conflict" : "Ask")}</option>
@@ -692,6 +714,8 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
       ) : (
         <>
           <div className="dialog-body transfer-body">
+                {sshRoute && <div className="transfer-estimate" role="status">{t(sshRoute.leg === "direct" ? "Copying directly between servers"
+                  : sshRoute.leg === "upload" ? "Uploading to the destination server" : "Downloading from the source server")}</div>}
                 <div className="transfer-meter">
                   <span data-tooltip={progress?.file}>{progress?.file ?? t("Preparing…")}</span>
                   <span>{progress?.total == null ? formatSize(progress?.bytes ?? null) : `${formatSize(progress.bytes)} / ${formatSize(progress.total)}`}</span>
@@ -724,7 +748,12 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
             {phase === "done" && error ? (
               <>
                 <Button type="button" onClick={cancel}>{t("Cancel")}</Button>
-                <Button ref={action} type="button" className="primary" onClick={() => void run(true)}>{t("Retry")}</Button>
+                <Button ref={action} type="button" className="primary" onClick={() => {
+                  if (offerSshRelay) {
+                    setDirectSsh(false);
+                    void run(true, resolvedDestination.current, false);
+                  } else void run(true);
+                }}>{t(offerSshRelay ? "Copy through this computer" : "Retry")}</Button>
               </>
             ) : phase === "done" ? (
               <Button ref={action} type="button" className="primary" onClick={onClose}>{t("Done")}</Button>

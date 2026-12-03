@@ -683,6 +683,7 @@ try {
         "Quick View", "Space Analyzer", "Environment variables", "Git View"]) {
         const origin = await enter(view, side);
         await origin.focus();
+        const focusedOrigin = await origin.elementHandle();
         for (const target of [side, opposite(side)]) {
           await page.keyboard.press(sourceKey(target));
           await sources(target).waitFor();
@@ -695,11 +696,12 @@ try {
           await page.keyboard.press("Escape");
           await sources(target).waitFor({ state: "hidden" });
           if (windows) await page.clock.runFor(32);
-          await page.waitForFunction((node) => node === document.activeElement, await origin.elementHandle()).catch(async (error) => {
+          await page.waitForFunction((node) => node === document.activeElement, focusedOrigin).catch(async (error) => {
             const focused = await page.evaluate(() => document.activeElement?.id || document.activeElement?.tagName);
             throw new Error(`${client} ${side} ${view} after closing ${target} sources left focus on ${focused}`, { cause: error });
           });
         }
+        await focusedOrigin.dispose();
         await pressBookmark(0);
         await page.getByText("No folder shortcuts in group 0.", { exact: true }).waitFor();
         await pressBookmark(9);
