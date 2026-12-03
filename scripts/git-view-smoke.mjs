@@ -28,8 +28,17 @@ try {
     const commit = (value, subject) => ({
       subject, hash: hash(value), shortHash: value.repeat(7), author: "Fixture Author", date: "2026-11-21T01:00:00Z",
     });
+    const base64 = (text) => btoa(Array.from(new TextEncoder().encode(text), (byte) => String.fromCharCode(byte)).join(""));
+    let terminal;
+    let promptNumber = 0;
+    function terminalPrompt(path) {
+      const editor = windows ? "powershell" : /Macintosh/i.test(navigator.userAgent) ? "zsh" : "bash";
+      const marker = `\x1b]2;${terminal.promptToken}:${++promptNumber}:${base64(path)}:::${editor}::\x07`;
+      terminal.output.onmessage({ event: "data", data: base64(marker + path + (windows ? "> " : " $ ")) });
+    }
     window.gitEvents = [];
     window.graphRequests = [];
+    window.gitTerminalSessions = [];
     let indexVersion = 0;
     let stashes = [];
     const remotes = [
@@ -355,8 +364,16 @@ try {
             window.gitTransfer = args.review;
             return "Updated reviewed reference";
           case "open_terminal":
-            window.gitTerminalDirectory = args.request.directory;
-            return false;
+            terminal = { promptToken: args.request.promptToken, output: args.output };
+            window.gitTerminalSessions.push(args.request.id);
+            queueMicrotask(() => terminalPrompt(args.request.directory));
+            return true;
+          case "write_terminal": {
+            const change = windows ? /Set-Location -LiteralPath '([^']+)' -ErrorAction Stop\r$/ : /cd -- '([^']+)'\r$/;
+            const path = change.exec(args.data)?.[1];
+            if (path) terminalPrompt(path);
+            return null;
+          }
           case "git_history":
             if (args.tip === hash("b")) return new Promise((resolve) => {
               window.finishOldHistory = () => resolve({ commits: [commit("b", "Stale local topic")], nextOffset: null });
@@ -1015,9 +1032,13 @@ try {
   await button(history.locator("li").filter({ hasText: linkedPath }), "Open worktree").click();
   await branches.getByText("linked repo ł", { exact: true }).waitFor();
   await button(history, "Repository tools").click();
+  const sessions = await page.evaluate(() => window.gitTerminalSessions);
+  assert.equal(sessions.length, 1);
   await button(history, "Open terminal at worktree").click();
-  await page.waitForFunction((path) => window.gitTerminalDirectory === path, linkedPath);
-  await button(page.getByRole("region", { name: "Terminal", exact: true }), "Close terminal").click();
+  const worktreeTerminal = page.getByRole("region", { name: "Terminal", exact: true });
+  await worktreeTerminal.locator(".terminal-location").getByText(linkedPath, { exact: true }).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.gitTerminalSessions), sessions);
+  await button(worktreeTerminal, "Close terminal").click();
   await button(history.locator("li").filter({ hasText: "Primary worktree" }), "Open worktree").click();
   await branches.getByText("repo ł", { exact: true }).waitFor();
   await button(history, "Repository tools").click();
