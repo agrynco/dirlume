@@ -139,6 +139,13 @@ try {
   await largeSurface.getByText("End", { exact: true }).click();
   await largeSurface.press("Home");
   await page.keyboard.insertText("Edited ");
+  const largeId = await documentWindow.evaluate((surface) => surface.closest("[data-document-id]").dataset.documentId);
+  await largeSurface.press("F6");
+  await largeSurface.and(page.locator('[contenteditable="false"]')).waitFor();
+  await largeSurface.getByText("Edited End", { exact: true }).waitFor();
+  assert.equal(await documentWindow.evaluate((surface) => surface.closest("[data-document-id]").dataset.documentId), largeId);
+  await mount.press("F6");
+  await largeSurface.and(page.locator('[contenteditable="true"]')).waitFor();
   await exactButton(documentWindow, "Save").click();
   await largeSurface.getByText("Edited End", { exact: true }).waitFor();
   await page.waitForFunction(() => [...document.querySelectorAll(".text-window button")].some((button) =>
@@ -148,7 +155,7 @@ try {
   await largeSurface.getByText("Edited Beginning", { exact: true }).waitFor();
   await largeSurface.getByText("Edited End", { exact: true }).waitFor();
   await closeDocument();
-  console.log("Verified continuous Viewer and Editor text, search, edits in both ends of a large document, and reopening.");
+  console.log("Verified continuous text, search, same-tab F6 switching, edits in both ends of a large document, and reopening.");
 
   await showDocument("guide.md", "F3");
   const markdown = documentWindow.locator(".markdown");

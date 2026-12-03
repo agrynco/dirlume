@@ -7,7 +7,7 @@ import { editPaneAddress } from "./pane-address-smoke.mjs";
 
 const draft = Array.from({ length: 180 }, (_, index) => "Line " + (index + 1)).join("\n") + "\n";
 const guide = "# Reference\n\n- [ ] Follow up\n\n" + Array.from({ length: 120 }, (_, index) => "Paragraph " + (index + 1)).join("\n\n");
-const files = { "draft.txt": draft, "reference.md": guide };
+const files = { "draft.sql": draft, "reference.md": guide };
 const longName = "review-notes-with-a-name-that-uses-the-full-width-of-the-document-tab.md";
 
 export async function testDocumentTabs(page, folder, navigate) {
@@ -25,9 +25,9 @@ export async function testDocumentTabs(page, folder, navigate) {
   await open("reference.md", "F3");
   await page.getByRole("heading", { name: "Reference", exact: true }).waitFor();
   await button(page, "Files").click();
-  await open("draft.txt", "F4");
+  await open("draft.sql", "F4");
   const editor = page.locator(".text-window[data-editing=true] .cm-content");
-  const tab = button(page, "Edit draft.txt");
+  const tab = button(page, "Edit draft.sql");
   const viewerTab = button(page, "View reference.md");
   const divider = page.getByRole("separator", { name: "Document group divider" });
   const group = () => page.locator(".document-group:not([hidden])");
@@ -119,6 +119,19 @@ export async function testDocumentTabs(page, folder, navigate) {
   assert.equal(detached.copies, 0);
   assert.ok(detached.text.endsWith("x"));
   assert.equal(detached.selection, snapshot.selection);
+  const pressDetachedF6 = () => page.evaluate(() => {
+    const popup = window.fixtureDocumentPopup;
+    const surface = popup.document.querySelector(".text-window");
+    surface.dispatchEvent(new popup.KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "F6", code: "F6" }));
+  });
+  await pressDetachedF6();
+  await page.waitForFunction(() => window.fixtureDocumentPopup.document
+    .querySelector('.text-window[data-editing=false] .cm-content[contenteditable=false]')?.textContent.endsWith("x"));
+  assert.equal(await button(page, "View draft.sql").count(), 1);
+  assert.equal(await tab.count(), 0);
+  await pressDetachedF6();
+  await page.waitForFunction(() => window.fixtureDocumentPopup.document
+    .querySelector('.text-window[data-editing=true] .cm-editor') === window.fixtureDocumentEditor);
   await button(page, "Files").click();
   await page.getByRole("listbox", { name: "left files", exact: true }).waitFor();
   await page.evaluate(() => {
@@ -132,7 +145,7 @@ export async function testDocumentTabs(page, folder, navigate) {
   assert.ok((await editor.textContent()).endsWith("Line 180"));
   await editor.press("Control+Y");
   assert.ok((await editor.textContent()).endsWith("x"));
-  await button(page.getByRole("navigation", { name: "Open documents" }), "Close tab draft.txt").press("Enter");
+  await button(page.getByRole("navigation", { name: "Open documents" }), "Close tab draft.sql").press("Enter");
   const unsaved = page.getByRole("dialog", { name: "Unsaved changes", exact: true });
   await unsaved.waitFor();
   await button(unsaved, "Discard changes").click();
@@ -149,7 +162,7 @@ export async function testDocumentTabs(page, folder, navigate) {
   });
   await page.waitForFunction(() => document.contains(window.fixtureDocumentViewer));
   assert.equal(await markdown.evaluate((element) => element.scrollTop), 700);
-  console.log("Verified the same Editor and Viewer sessions through detachment and reattachment, including drafts, selection, scrolling, undo, and unsaved-change confirmation.");
+  console.log("Verified SQL mode switching in a detached tab, plus drafts, selection, scrolling, undo, and unsaved-change confirmation through reattachment.");
 
   await button(page, "Files").click();
   await open("reference.md", "F4");
@@ -162,8 +175,8 @@ export async function testDocumentTabs(page, folder, navigate) {
   await draftInput.press("F6");
   await activeSurface.getByRole("heading", { name: "Unsaved heading", exact: true }).waitFor();
   assert.equal(await activeSurface.evaluate((surface) => surface.closest("[data-document-id]").dataset.documentId), editorId);
-  assert.equal(await viewerTab.count(), 1);
-  assert.equal(await referenceEditor.count(), 1);
+  assert.equal(await viewerTab.count(), 2);
+  assert.equal(await referenceEditor.count(), 0);
   assert.equal(await activeSurface.getByRole("checkbox").isDisabled(), true);
   await activeSurface.press("Control+s");
   if (folder) assert.equal(await readFile(join(folder, "reference.md"), "utf8"), guide);
@@ -197,11 +210,6 @@ export async function testDocumentTabs(page, folder, navigate) {
       .find((button) => button.textContent === "Keep editing").click());
     assert.equal(await page.evaluate(() => window.fixtureDocumentPopup.closed), false);
   }
-  const pressDetachedF6 = () => page.evaluate(() => {
-    const popup = window.fixtureDocumentPopup;
-    const surface = popup.document.querySelector(".text-window");
-    surface.dispatchEvent(new popup.KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "F6", code: "F6" }));
-  });
   await pressDetachedF6();
   await page.waitForFunction((id) => window.fixtureDocumentPopup?.document
     .querySelector(`[data-document-id="${id}"] .text-window[data-editing=false] .markdown h1`)?.textContent === "Unsaved heading", editorId);

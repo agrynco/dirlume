@@ -278,6 +278,12 @@ async function testDirectComputerPairing(guest) {
 }
 
 async function exitDesktop(page, closeViaTitlebar = false) {
+  // A compact terminal remains alive after the panel closes. Release its fixture directory before exiting.
+  await page.evaluate(async () => {
+    const ids = Array.from(document.querySelectorAll("[data-terminal-session]"),
+      (terminal) => Number(terminal.dataset.terminalSession));
+    await Promise.all(ids.map((id) => window.__TAURI_INTERNALS__.invoke("close_terminal", { id })));
+  });
   const exit = new Promise((complete) => child.once("exit", complete));
   const closeKey = (closeViaTitlebar
     ? page.getByRole("button", { name: "Close window", exact: true }).click()
@@ -291,6 +297,7 @@ async function exitDesktop(page, closeViaTitlebar = false) {
   browser = undefined;
 }
 
+let smokeFailed = false;
 try {
   let page = await startDesktop();
   await testNativeCompactTerminal(page);
@@ -2597,19 +2604,43 @@ try {
   await exitDesktop(page);
   console.log("Verified the main menu, keyboard navigation, focus restoration, Help, About, and update action.");
   console.log("Verified copy progress, multiple selection, move, file creation, editing, deletion, appearance persistence, keyboard shortcuts, the command line, and remote transfers.");
+} catch (error) {
+  smokeFailed = true;
+  throw error;
 } finally {
-  if (lockedBy) await close(lockedBy);
-  await browser?.close().catch(() => {});
-  if (child) await close(child);
-  if (otherVolume) await rm(otherVolume, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
-  for (let attempt = 0; ; attempt++) {
-    try {
-      await rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
-      break;
-    } catch (error) {
-      if (attempt === 4) throw error;
-      await setTimeout(400);
+  try {
+    if (lockedBy) await close(lockedBy);
+    await browser?.close().catch(() => {});
+    if (child?.pid && child.exitCode === null && child.signalCode === null) {
+      const exited = new Promise((resolve) => child.once("exit", resolve));
+      try {
+        // A PowerShell child can keep its working folder locked after the fixture app is killed.
+        execFileSync("taskkill.exe", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore", windowsHide: true, timeout: 5000 });
+        await exited;
+      } catch {
+        await close(child);
+      }
     }
+    if (otherVolume) await rm(otherVolume, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
+        break;
+      } catch (error) {
+        if (attempt === 4) {
+          const disposableRunner = process.env.GITHUB_ACTIONS === "true" && process.env.RUNNER_ENVIRONMENT === "github-hosted";
+          const lockedHistoryFolder = error.code === "EBUSY" && error.syscall === "rmdir" &&
+            resolve(error.path ?? "") === join(temp, "history-right");
+          if (smokeFailed || !disposableRunner || !lockedHistoryFolder) throw error;
+          console.warn("Windows smoke tests passed. The hosted runner will discard the locked temporary history folder.", error);
+          break;
+        }
+        await setTimeout(400);
+      }
+    }
+  } catch (error) {
+    if (!smokeFailed) throw error;
+    console.error("Windows desktop fixture cleanup also failed:", error);
   }
 }
 

@@ -897,6 +897,8 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Folder shortcuts": ["Закладки папок", "Закладки папок"],
   "Encoding": ["Кодування", "Кодировка"],
   "Text encoding": ["Кодування тексту", "Кодировка текста"],
+  "Search or enter an encoding": ["Знайдіть або введіть кодування", "Найдите или введите кодировку"],
+  "No matching encodings": ["Відповідних кодувань немає", "Подходящих кодировок нет"],
   "Unknown text encoding.": ["Невідоме кодування тексту.", "Неизвестная кодировка текста."],
   "Worksheet": ["Аркуш", "Лист"],
   "Previous rows": ["Попередні рядки", "Предыдущие строки"],
