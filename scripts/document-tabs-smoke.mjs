@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
 import { editPaneAddress } from "./pane-address-smoke.mjs";
@@ -9,6 +10,7 @@ const draft = Array.from({ length: 180 }, (_, index) => "Line " + (index + 1)).j
 const guide = "# Reference\n\n- [ ] Follow up\n\n" + Array.from({ length: 120 }, (_, index) => "Paragraph " + (index + 1)).join("\n\n");
 const files = { "draft.sql": draft, "reference.md": guide };
 const longName = "review-notes-with-a-name-that-uses-the-full-width-of-the-document-tab.md";
+const reorderNames = ["reorder-a.txt", "reorder-b.txt", "reorder-c.txt", "reorder-d.txt"];
 
 export async function testDocumentTabs(page, folder, navigate) {
   if (folder) {
@@ -287,6 +289,88 @@ async function testBottomStrip(page) {
   console.log("Verified a scrollable document strip, shortest distinct folder suffixes, full paths, and active-tab controls.");
 }
 
+export async function testTabReordering(page, folder, navigate) {
+  const [a, b, c, d] = reorderNames.map((name, index) => `${index === 2 ? "Edit" : "View"} ${name}`);
+  if (folder) {
+    for (const name of reorderNames) await writeFile(join(folder, name), name);
+    await navigate("left", folder);
+  }
+  const strip = page.getByRole("navigation", { name: "Open documents", exact: true });
+  const files = strip.getByRole("button", { name: "Files", exact: true });
+  const tab = (area, name) => area.getByRole("button", { name, exact: true });
+  const fileList = page.locator("#left-files");
+  const surface = page.locator(".text-window:not([hidden])");
+  const menu = async (area, name, action) => {
+    await tab(area, name).press("Shift+F10");
+    await page.getByRole("menuitem", { name: action, exact: true }).click();
+  };
+  const order = (area) => area.getByRole("button", { name: /^(Edit|View) reorder-/ }).evaluateAll((buttons) =>
+    buttons.map((button) => button.getAttribute("aria-label")));
+  const mark = page.locator("[data-document-insert]");
+  const drag = async (area, source, target, edge, cancel = false) => {
+    const from = await tab(area, source).boundingBox();
+    const to = await tab(area, target).boundingBox();
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + to.width * (edge === "before" ? .25 : .75), to.y + to.height / 2, { steps: 8 });
+    await mark.waitFor();
+    assert.equal(await mark.getAttribute("data-document-insert"), edge);
+    assert.ok(await mark.evaluate((element) => getComputedStyle(element, "::after").width === "3px"));
+    if (cancel) await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await mark.waitFor({ state: "detached" });
+  };
+
+  for (const [index, name] of reorderNames.entries()) {
+    if (await files.isVisible()) await files.click();
+    await fileList.locator(`[data-tooltip="${name}"]`).click();
+    await fileList.press(index === 2 ? "F4" : "F3");
+    await surface.waitFor();
+  }
+  const filesX = (await files.boundingBox()).x;
+  await drag(strip, d, b, "before");
+  assert.deepEqual(await order(strip), [a, d, b, c]);
+  await tab(strip, c).click();
+  const input = surface.locator(".cm-content");
+  await input.fill("Unsaved reorder draft");
+  await drag(strip, c, a, "before");
+  assert.deepEqual(await order(strip), [c, a, d, b]);
+  await drag(strip, c, b, "after");
+  assert.deepEqual(await order(strip), [a, d, b, c]);
+  assert.equal(await input.textContent(), "Unsaved reorder draft");
+  await drag(strip, c, a, "before", true);
+  assert.deepEqual(await order(strip), [a, d, b, c]);
+  assert.equal((await files.boundingBox()).x, filesX);
+  await menu(strip, d, "Move Tab Right");
+  assert.deepEqual(await order(strip), [a, b, d, c]);
+  assert.ok(await tab(strip, d).evaluate((button) => document.activeElement === button));
+
+  await menu(strip, a, "Split Right");
+  const first = page.getByRole("navigation", { name: "Document group 1", exact: true });
+  const second = page.getByRole("navigation", { name: "Document group 2", exact: true });
+  await menu(first, b, "Move to Other Group");
+  const before = await order(first);
+  assert.deepEqual(await order(second), [a, b]);
+  await drag(second, b, a, "before");
+  assert.deepEqual(await order(second), [b, a]);
+  assert.deepEqual(await order(first), before);
+
+  if (!folder) {
+    await page.reload();
+    await second.waitFor();
+    assert.deepEqual(await order(second), [b, a]);
+    assert.deepEqual(await order(first), before);
+  } else {
+    await tab(first, c).click();
+    await page.locator('.text-window[data-editing=true]:not([hidden]) .cm-content').press("Control+s");
+    const file = join(folder, reorderNames[2]);
+    for (let attempt = 0; attempt < 40 && await readFile(file, "utf8") !== "Unsaved reorder draft"; attempt++) await setTimeout(100);
+    assert.equal(await readFile(file, "utf8"), "Unsaved reorder draft");
+    await tab(second, b).click();
+  }
+  console.log("Verified tab insertion, cancellation, draft retention, keyboard reordering, and independent group order.");
+}
+
 async function testBrowser() {
   const browser = await chromium.launch({ channel: "chrome" });
   try {
@@ -316,7 +400,7 @@ async function testBrowser() {
           return null;
         },
       };
-    }, { ...files, "context.md": guide, [longName]: guide });
+    }, { ...files, "context.md": guide, [longName]: guide, ...Object.fromEntries(reorderNames.map((name) => [name, name])) });
     await page.goto("http://dirlume.test/");
     await testDocumentTabs(page);
     await testBottomStrip(page);
@@ -346,6 +430,11 @@ async function testBrowser() {
       await surface.getByRole("button", { name: "Close document", exact: true }).click();
     }
     console.log("Verified remapped and disabled Markdown mode switching and the file-pane F6 command.");
+    await page.evaluate(() => localStorage.removeItem("dirlume.workspace.v1"));
+    await page.evaluate(() => localStorage.removeItem("dirlume.preferences.v1"));
+    await page.setViewportSize({ width: 1280, height: 850 });
+    await page.reload();
+    await testTabReordering(page);
   } finally {
     await browser.close();
   }
