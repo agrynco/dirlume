@@ -1658,7 +1658,7 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .viewer-controls .text-toolbar { padding: 0 6px; gap: 5px; border-inline-start: 1px solid var(--line); }
 .viewer-controls .hex-toolbar form { flex-wrap: wrap; max-width: 100%; gap: 5px; }
 .markdown-viewer-header .text-toolbar {
-  gap: 4px; padding: 0; min-height: 0; border: 0; background: transparent;
+  gap: 4px; padding: 0; min-height: 0; border: 0;
 }
 .markdown-tool-group, .markdown-view-switch, .markdown-document-identity {
   display: flex; flex-wrap: wrap; align-items: center; gap: 3px; min-width: 0; max-width: 100%;
