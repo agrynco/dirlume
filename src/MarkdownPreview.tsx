@@ -1,5 +1,5 @@
 import { t } from "./i18n";
-import { createContext, isValidElement, useContext, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
+import { createContext, isValidElement, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeSlug from "rehype-slug";
@@ -12,6 +12,7 @@ import { isMarkdownFile, type MarkdownPosition, type OpenMarkdownLink } from "./
 import { MermaidDiagram } from "./MermaidDiagram";
 import type { Palette } from "./appearance";
 import { viewFontStyle } from "./viewFonts";
+import type { MarkdownCodePart } from "./markdownSyntax";
 
 export type TaskMarker = { start: number; end: number };
 type Task = TaskMarker & { label: string };
@@ -171,14 +172,34 @@ function PreviewLink({ href, children, ...props }: ComponentProps<"a">) {
     }}>{children}</a>;
 }
 
+function MarkdownCodeBlock({ source, language, className }: { source: string; language: string; className?: string }) {
+  const [colored, setColored] = useState<{ source: string; language: string; parts: MarkdownCodePart[] }>();
+  useEffect(() => {
+    if (!language || !source || source.length > 65_536) return;
+    let disposed = false;
+    void import("./markdownSyntax").then(({ highlightMarkdownCode }) => highlightMarkdownCode(source, language)).then((parts) => {
+      if (parts && !disposed) setColored({ source, language, parts });
+    }).catch(() => { /* The original text remains readable if the language parser is unavailable. */ });
+    return () => { disposed = true; };
+  }, [source, language]);
+  const parts = colored?.source === source && colored.language === language ? colored.parts : undefined;
+  return <pre className="markdown-code-block" tabIndex={0}><code className={className}>
+    {parts ? parts.map(({ text, style }, index) => style ? <span key={index} className={style}>{text}</span> : text) : source}
+  </code></pre>;
+}
+
 function PreviewCode({ children }: ComponentProps<"pre">) {
   const preview = useContext(PreviewContext);
-  if (preview && isValidElement<{ className?: string; children?: ReactNode }>(children) &&
-      children.props.className === "language-mermaid" && typeof children.props.children === "string") {
-    return <MermaidDiagram key={children.props.children} source={children.props.children} light={preview.light} colors={preview.colors}
-      sharedScale={preview.diagramScale} preferredScale={preview.mermaidScale} />;
+  if (isValidElement<{ className?: string; children?: ReactNode }>(children) && typeof children.props.children === "string") {
+    const { children: source, className } = children.props;
+    const language = className?.match(/(?:^|\s)language-(\S+)/u)?.[1] ?? "";
+    if (preview && language.toLowerCase() === "mermaid") {
+      return <MermaidDiagram key={source} source={source} light={preview.light} colors={preview.colors}
+        sharedScale={preview.diagramScale} preferredScale={preview.mermaidScale} />;
+    }
+    return <MarkdownCodeBlock source={source} language={language} className={className} />;
   }
-  return <pre>{children}</pre>;
+  return <pre className="markdown-code-block" tabIndex={0}>{children}</pre>;
 }
 
 const components: Components = {
@@ -205,7 +226,7 @@ export function ReadOnlyMarkdown({ source, light, fontSize, mermaidScale, label 
 }) {
   const diagramScale = useDiagramScale(fontSize, light);
   return <div className="markdown" tabIndex={0} role={label ? "region" : undefined} aria-label={label}
-    data-font-zoom="markdown" style={viewFontStyle(fontSize)}>
+    data-text-surface="viewer" data-font-zoom="markdown" style={viewFontStyle(fontSize)}>
     <div className="markdown-content">
       <PreviewContext.Provider value={{ writable: false, saving: false, light, diagramScale, mermaidScale }}>
         <MarkdownContent source={source} prefix="dirlume-quick-view-" />

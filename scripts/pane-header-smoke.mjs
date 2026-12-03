@@ -7,7 +7,7 @@ export async function testFolderNavigationHeader() {
   try {
     for (const layout of ["standard", "twin", "classic"]) {
       for (const side of ["left", "right"]) {
-        const page = await browser.newPage({ viewport: { width: 1000, height: 600 } });
+        const page = await browser.newPage({ viewport: { width: 1540, height: 620 }, colorScheme: side === "left" ? "light" : "dark" });
         page.setDefaultTimeout(8000);
         await page.route("http://dirlume.test/**", (route) => {
           const path = new URL(route.request().url()).pathname;
@@ -18,6 +18,7 @@ export async function testFolderNavigationHeader() {
           const windows = /Windows/i.test(navigator.userAgent);
           const home = windows ? "C:\\fixture" : "/fixture";
           const folder = home + (windows ? "\\" : "/") + "Subfolder";
+          const withoutCapacity = home + (windows ? "\\" : "/") + "Other";
           const homeEntries = [{ name: "Subfolder", directory: true, hidden: false, link: false, size: null, modified: null }];
           const folderEntries = Array.from({ length: 120 }, (_, index) =>
             ({ name: `file-${index}.txt`, directory: false, hidden: false, link: false, size: index, modified: null }));
@@ -26,15 +27,16 @@ export async function testFolderNavigationHeader() {
           window.__TAURI_INTERNALS__ = {
             transformCallback: () => 1,
             invoke: async (command, args) => {
-              if (command === "locations") return [{ label: "Home", path: home }];
+              if (command === "locations") return [{ label: "Home", path: home }, { label: "Other volume", path: withoutCapacity }];
               if (command === "list_directory") {
                 if (args.path === folder) {
                   await pendingListing;
                   return { path: folder, parent: home, entries: folderEntries, omitted: 0 };
                 }
-                return { path: home, parent: null, entries: homeEntries, omitted: 0 };
+                return { path: args.path, parent: null, entries: homeEntries, omitted: 0 };
               }
               if (command === "disk_space") {
+                if (args.path === withoutCapacity) return null;
                 if (args.path === folder) await pendingSpace;
                 return { available: args.path === folder ? 1024 : 2048, total: 4096 };
               }
@@ -45,20 +47,34 @@ export async function testFolderNavigationHeader() {
         }, layout);
         await page.goto("http://dirlume.test/");
         const pane = page.locator(`#${side}-pane`);
+        const other = page.locator(`#${side === "left" ? "right" : "left"}-pane`);
         const columns = pane.locator(".file-columns");
         const list = pane.locator(".file-list");
-        const capacity = (label) => pane.getByRole("button", { name: "Analyze space", exact: true })
+        const footer = pane.locator(".pane-footer");
+        const capacity = (label) => footer.getByRole("button", { name: "Analyze space", exact: true })
           .filter({ has: page.getByText(label, { exact: true }) });
         const bounds = () => columns.evaluate((header) => {
           const { x, y, width, height } = header.getBoundingClientRect();
           return { x, y, width, height, nameEdge: header.querySelector(".col-name").getBoundingClientRect().right };
         });
         await list.locator('[data-tooltip="Subfolder"]').click();
-        if (layout === "twin") {
-          const control = capacity("2 KiB free of 4 KiB");
-          await control.waitFor();
-          assert.equal(await control.getAttribute("data-tooltip"), "2 KiB free of 4 KiB, 2 KiB used");
-        }
+        const control = capacity("2 KiB free of 4 KiB");
+        await control.waitFor();
+        assert.equal(await control.getAttribute("data-tooltip"), "2 KiB free of 4 KiB, 2 KiB used");
+        assert.ok(await pane.evaluate((element) => {
+          const heading = element.querySelector(".pane-heading").getBoundingClientRect();
+          const places = element.querySelector(".drive-bar").getBoundingClientRect();
+          const views = element.querySelector(".pane-view-toolbar").getBoundingClientRect();
+          const navigation = element.querySelector(".navigation").getBoundingClientRect();
+          return places.top < heading.bottom && views.top < heading.bottom &&
+            Math.abs(places.top + places.height / 2 - views.top - views.height / 2) <= 2 &&
+            Math.abs(heading.bottom - navigation.top) <= 1;
+        }), `Shortcuts and view controls should fit above navigation in ${layout}.`);
+        assert.notEqual(await pane.locator(".pane-heading").evaluate((node) => getComputedStyle(node).boxShadow), "none");
+        assert.equal(await other.locator(".pane-heading").evaluate((node) => getComputedStyle(node).boxShadow), "none");
+        await list.press("Tab");
+        await page.waitForFunction((id) => document.getElementById(id)?.classList.contains("active"), await other.getAttribute("id"));
+        await list.locator('[data-tooltip="Subfolder"]').click();
         await page.evaluate(() => document.fonts.ready.then(() => undefined));
         const before = await bounds();
         await list.press("Enter");
@@ -68,13 +84,23 @@ export async function testFolderNavigationHeader() {
         await page.evaluate(() => window.showFolderContents());
         await list.locator('[data-tooltip="file-0.txt"]').waitFor();
         assert.deepEqual(await bounds(), before, `The ${layout} ${side} column header moved when the list changed.`);
+        assert.equal(await footer.locator(".pane-free-full").count(), 0, "The previous capacity is cleared while the new value loads.");
         await page.evaluate(() => window.showFolderSpace());
-        if (layout === "twin") await capacity("1 KiB free of 4 KiB").waitFor();
+        await capacity("1 KiB free of 4 KiB").waitFor();
         assert.deepEqual(await bounds(), before, `The ${layout} ${side} column header moved when free space arrived.`);
+        await list.locator('[data-tooltip="file-0.txt"]').click();
+        assert.notEqual(await list.locator("[data-current='true']").evaluate((node) => getComputedStyle(node).boxShadow), "none");
+        await page.setViewportSize({ width: 780, height: 600 });
+        for (const name of ["List", "Tree", "Folder sizes", "Filter folder", "Refresh folder", "Back", "Forward", "Parent folder"]) {
+          await pane.getByRole("button", { name, exact: true }).waitFor();
+        }
+        await pane.getByRole("button", { name: "Other volume", exact: true }).click();
+        await list.locator('[data-tooltip="Subfolder"]').waitFor();
+        assert.equal(await footer.locator(".pane-free-full").count(), 0);
         await page.close();
       }
     }
-    console.log("Verified stable column headings during Enter navigation in both panes and all three layouts.");
+    console.log("Verified compact headers, active panes, reachable narrow controls, and current capacity in both panes and all three layouts.");
   } finally {
     await browser.close();
   }
