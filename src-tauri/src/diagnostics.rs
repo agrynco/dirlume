@@ -235,6 +235,7 @@ const OTHER_OPERATIONS: &[&str] = &[
     "build_version",
     "locations",
     "requested_location",
+    "take_shell_location",
     "disk_space",
     "list_processes",
     "process_icons",

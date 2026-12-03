@@ -72,6 +72,8 @@ mod remote_transfer;
 mod screen_color;
 #[cfg(any(feature = "server", feature = "desktop"))]
 pub mod server;
+#[cfg(feature = "desktop")]
+mod shell_location;
 #[cfg(all(
     feature = "desktop",
     any(windows, target_os = "linux", target_os = "macos")

@@ -477,11 +477,7 @@ async fn user_folders() -> Result<Vec<local::Location>> {
 
 #[tauri::command]
 fn requested_location() -> Option<String> {
-    let encoded = std::env::args()
-        .find_map(|argument| argument.strip_prefix("--open-folder=").map(str::to_owned))?;
-    let path = String::from_utf8(URL_SAFE_NO_PAD.decode(encoded).ok()?).ok()?;
-    local::absolute(&path).ok()?;
-    Some(path)
+    crate::shell_location::legacy_folder(std::env::args())
 }
 
 #[tauri::command]
@@ -5209,6 +5205,15 @@ pub fn run() {
         // Attach the related-window handler before constructing the main webview.
         window.create = false;
     }
+    let pending_shell_location = crate::shell_location::PendingShellLocation::from_launch();
+    #[cfg(any(target_os = "linux", windows))]
+    let shell_handoff = match crate::shell_location::ShellHandoff::prepare(
+        &context.config().identifier,
+        &pending_shell_location,
+    ) {
+        crate::shell_location::ShellLaunch::Continue(handoff) => handoff,
+        crate::shell_location::ShellLaunch::Delivered => return,
+    };
     let builder = tauri::Builder::default()
         .on_window_event(|window, event| {
             if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
@@ -5225,6 +5230,7 @@ pub fn run() {
         })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(pending_shell_location)
         .manage(crate::updates::PendingUpdate::default())
         .manage(Connections::default())
         .manage(crate::desktop_share::DesktopShare::new(
@@ -5253,7 +5259,7 @@ pub fn run() {
         .manage(crate::file_clipboard::FileClipboard::default());
     #[cfg(windows)]
     let builder = builder.manage(crate::windows_shell::ShellIcons::default());
-    let builder = builder.setup(|app| {
+    let builder = builder.setup(move |app| {
         if let Some(config) = app
             .config()
             .app
@@ -5273,6 +5279,10 @@ pub fn run() {
         }
         #[cfg(windows)]
         crate::windows_environment::attach(app.handle());
+        #[cfg(any(target_os = "linux", windows))]
+        if let Some(handoff) = shell_handoff {
+            handoff.start(app.handle().clone());
+        }
         crate::desktop_share::restore_group_on_start(app.handle());
         crate::lan_pairing::start_discovery(app.handle());
         crate::extensions::start(app.handle());
@@ -5325,6 +5335,7 @@ pub fn run() {
         locations,
         user_folders,
         requested_location,
+        crate::shell_location::take_shell_location,
         crate::processes::list_processes,
         #[cfg(windows)]
         crate::processes::process_icons,

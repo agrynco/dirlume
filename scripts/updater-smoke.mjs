@@ -59,6 +59,119 @@ let child;
 let macPainter;
 let macInput;
 let debianPackage;
+let debianShellFiles = [];
+
+function windowsRegistry(key, ...args) {
+  const result = spawnSync("reg.exe", ["query", key, ...args], { encoding: "utf8", windowsHide: true });
+  if (result.error) throw result.error;
+  return result.status === 0 ? result.stdout.trim() : null;
+}
+
+const windowsDefaultChoices = () => [".txt", ".zip"].map((extension) => [
+  windowsRegistry(`HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\${extension}\\UserChoice`, "/v", "ProgId"),
+  windowsRegistry(`HKCR\\${extension}`, "/ve"),
+]);
+
+function assertWindowsShellRegistration(executable, installed) {
+  const classes = "HKCU\\Software\\Classes";
+  const handler = `${identifier}.Reveal`;
+  const commands = [
+    windowsRegistry(`${classes}\\${handler}\\shell\\open\\command`, "/ve"),
+    windowsRegistry(`${classes}\\Directory\\shell\\${identifier}\\command`, "/ve"),
+  ];
+  const candidates = [".txt", ".zip"].map((extension) => windowsRegistry(`${classes}\\${extension}\\OpenWithProgids`, "/v", handler));
+  if (installed) {
+    for (const command of commands) assert.ok(command?.endsWith(`"${executable}" --reveal-path "%1"`), command);
+    for (const candidate of candidates) assert.ok(candidate?.includes(handler));
+  } else {
+    assert.deepEqual([...commands, ...candidates], [null, null, null, null]);
+  }
+}
+
+async function verifyWindowsShellNavigation(executable) {
+  const { chromium } = await import("playwright-core");
+  const { port, close } = await import("./server-smoke.mjs");
+  const directory = join(work, "Дані with spaces");
+  const childFolder = join(directory, "Папка with spaces");
+  const text = "Текст with spaces.txt";
+  const zip = "Архів with spaces.zip";
+  await mkdir(childFolder, { recursive: true });
+  await writeFile(join(directory, text), "Shell fixture");
+  await writeFile(join(directory, zip), "The file is selected without opening it.");
+  const debuggingPort = await port();
+  const environment = { ...process.env, DIRLUME_TEST_SKIP_UPDATE_CHECK: "1", DIRLUME_CDP_PORT: String(debuggingPort) };
+  const primary = spawn(executable, ["--reveal-path", join(directory, text)], { windowsHide: true, env: environment });
+  let connection;
+  async function reveal(path) {
+    const launcher = spawn(executable, ["--reveal-path", path], { windowsHide: true, env: environment });
+    try {
+      await Promise.race([
+        once(launcher, "exit").then(([status]) => assert.equal(status, 0)),
+        delay(10000, undefined, { ref: false }).then(() => { throw new Error("The shell launch did not hand off the path to the open Dirlume window."); }),
+      ]);
+    } finally {
+      if (launcher.exitCode === null) await close(launcher);
+    }
+  }
+  try {
+    for (let attempt = 0; attempt < 60 && !connection; attempt++) {
+      if (primary.exitCode !== null) throw new Error("The shell launch exited before opening a window.");
+      connection = await chromium.connectOverCDP(`http://127.0.0.1:${debuggingPort}`, { timeout: 800 }).catch(() => null);
+      if (!connection) await delay(200);
+    }
+    assert.ok(connection, "The installed WebView did not start.");
+    const page = connection.contexts()[0].pages()[0];
+    page.setDefaultTimeout(10000);
+    await page.getByRole("dialog", { name: /what's new/i }).getByRole("button", { name: "Close", exact: true }).click({ timeout: 3000 }).catch(() => {});
+    const verify = (side, path, selected) => page.waitForFunction(({ side, path, selected }) => {
+      return (side ? [side] : ["left", "right"]).find((candidate) => {
+        const list = document.getElementById(candidate + "-files");
+        return document.getElementById(candidate + "-path")?.dataset.path === path && document.activeElement === list &&
+          (!selected || list.querySelector('[data-current="true"]')?.getAttribute("data-tooltip") === selected);
+      });
+    }, { side, path, selected }).catch(async (error) => {
+      const state = await page.evaluate(() => ({
+        focus: document.activeElement?.id,
+        panes: ["left", "right"].map((side) => ({
+          path: document.getElementById(side + "-path")?.dataset.path,
+          selected: document.querySelector(`#${side}-files [data-current="true"]`)?.getAttribute("data-tooltip"),
+        })),
+        message: document.querySelector(".statusbar")?.textContent,
+        dialogs: [...document.querySelectorAll("dialog[open]")].map((dialog) => dialog.textContent.slice(0, 160)),
+      }));
+      throw new Error(`Could not reveal ${selected ?? path}. ${JSON.stringify(state)}`, { cause: error });
+    });
+    const initialSide = await (await verify(null, directory, text)).jsonValue();
+    const otherSide = initialSide === "left" ? "right" : "left";
+    await page.keyboard.press("Tab");
+    await page.waitForFunction((side) => document.activeElement?.id === side + "-files", otherSide);
+    await reveal(join(directory, zip));
+    await verify(otherSide, directory, zip);
+    await reveal(childFolder);
+    await verify(otherSide, childFolder, null);
+    assert.equal(await page.locator(".document-tab-surface").count(), 0);
+    console.log("Verified installed shell navigation with spaces and Unicode in both the startup and running window.");
+  } finally {
+    await connection?.close().catch(() => {});
+    if (primary.exitCode === null) await close(primary);
+  }
+}
+
+async function verifyDebianShellFiles(packageName) {
+  const query = spawnSync("dpkg-query", ["-L", packageName], { encoding: "utf8" });
+  assert.equal(query.status, 0, query.stderr);
+  const files = query.stdout.split("\n");
+  const desktop = files.find((file) => file.startsWith("/usr/share/applications/") && file.endsWith(".desktop"));
+  const launcher = "/usr/share/nautilus-python/extensions/dirlume.py";
+  assert.ok(desktop && files.includes(launcher));
+  const entry = await readFile(desktop, "utf8");
+  assert.match(entry, /^Exec=.*dirlume --reveal-path %f$/m);
+  assert.match(entry, /^MimeType=text\/plain;application\/zip;$/m);
+  assert.match(await readFile(launcher, "utf8"), /Nautilus\.MenuProvider/);
+  return [desktop, launcher];
+}
+
+const originalWindowsChoices = windows ? windowsDefaultChoices() : undefined;
 
 function run(file, args, options = {}) {
   const result = spawnSync(file, args, { stdio: "inherit", ...options });
@@ -197,6 +310,8 @@ try {
   if (windows) {
     run(before.path, ["/S", `/D=${install}`], { windowsVerbatimArguments: true, windowsHide: true });
     executable = join(install, "dirlume.exe");
+    assertWindowsShellRegistration(executable, true);
+    assert.deepEqual(windowsDefaultChoices(), originalWindowsChoices);
   } else if (linux) {
     executable = join(install, "dirlume.AppImage");
     await copyFile(before.path, executable);
@@ -281,9 +396,17 @@ try {
   }
   await exercise(executable, target, after.signature, { tampered: true });
   await exercise(executable, target, after.signature);
+  if (windows) {
+    assertWindowsShellRegistration(executable, true);
+    assert.deepEqual(windowsDefaultChoices(), originalWindowsChoices);
+  }
   await checkLaunch(executable, { restart_check: true }, nextVersion);
 
   if (windows) {
+    const elevated = spawnSync("powershell.exe", ["-NoProfile", "-Command",
+      "([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)"], { encoding: "utf8", windowsHide: true });
+    assert.equal(elevated.status, 0, elevated.stderr);
+    if (elevated.stdout.trim() === "False") await verifyWindowsShellNavigation(executable);
     const portableTarget = target + "-portable";
     const first = before.portable.directory;
     bytes = await readFile(after.portable.path);
@@ -327,17 +450,22 @@ try {
     assert.equal(packageName.stdout.trim(), "dirlume-updater-smoke");
     debianPackage = packageName.stdout.trim();
     installDebian(before.debian);
+    debianShellFiles = await verifyDebianShellFiles(debianPackage);
     const executable = "/usr/bin/dirlume";
     const debianUrl = `https://github.com/agrynco/dirlume/releases/download/v${nextVersion}/${basename(after.debian)}`;
     await checkLaunch(executable, { debian_url: debianUrl }, installedVersion);
     installDebian(after.debian);
+    assert.deepEqual(await verifyDebianShellFiles(debianPackage), debianShellFiles);
     await checkLaunch(executable, { debian_url: debianUrl }, nextVersion);
     await checkLaunch(executable, { debian_url: debianUrl, restart_check: true }, nextVersion);
     console.log("Verified the manual Debian upgrade, offline highlights, and acknowledgment across restarts.");
   }
 } finally {
   child?.kill();
-  if (debianPackage) run("sudo", ["dpkg", "--remove", debianPackage]);
+  if (debianPackage) {
+    run("sudo", ["dpkg", "--remove", debianPackage]);
+    for (const path of debianShellFiles) await assert.rejects(stat(path), { code: "ENOENT" });
+  }
   if (macPainter?.exitCode === null && macPainter.pid) {
     const stopped = once(macPainter, "exit");
     macPainter.kill();
@@ -352,7 +480,11 @@ try {
     const installed = await stat(uninstaller).catch((error) => {
       if (error.code !== "ENOENT") throw error;
     });
-    if (installed?.isFile()) run(uninstaller, ["/S"], { windowsHide: true });
+    if (installed?.isFile()) {
+      run(uninstaller, ["/S", `_?=${dirname(uninstaller)}`], { windowsHide: true, windowsVerbatimArguments: true });
+      assertWindowsShellRegistration(join(resolvedWork, "installed", "dirlume.exe"), false);
+      assert.deepEqual(windowsDefaultChoices(), originalWindowsChoices);
+    }
   }
   await rm(resolvedWork, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
 }
