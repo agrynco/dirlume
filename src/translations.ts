@@ -1520,6 +1520,7 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Copy": ["Копіювати", "Копировать"],
   "Close terminal": ["Закрити термінал", "Закрыть терминал"],
   "Close document": ["Закрити документ", "Закрыть документ"],
+  "Close tab {0}": ["Закрити вкладку {0}", "Закрыть вкладку {0}"],
   "Hex": ["HEX", "HEX"],
   "Loading…": ["Завантаження…", "Загрузка…"],
   "Loading text tools…": ["Завантаження текстових інструментів…", "Загрузка текстовых инструментов…"],
