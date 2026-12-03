@@ -5262,6 +5262,15 @@ pub fn run() {
         .manage(crate::image_edit::ImageEdits::default())
         .manage(crate::text_pages::Documents::default())
         .manage(crate::file_clipboard::FileClipboard::default());
+    // Cancel the WebView fallback after the application's context-menu handlers have run.
+    #[cfg(not(debug_assertions))]
+    let builder = builder.plugin(
+        tauri::plugin::Builder::<_, ()>::new("dirlume-webview-context-menu")
+            .js_init_script_on_all_frames(
+                "window.addEventListener('contextmenu', (event) => event.preventDefault());",
+            )
+            .build(),
+    );
     #[cfg(windows)]
     let builder = builder.manage(crate::windows_shell::ShellIcons::default());
     let builder = builder.setup(move |app| {
