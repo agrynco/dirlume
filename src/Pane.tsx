@@ -17,7 +17,7 @@ import { bindingMatches, eventShortcut, showShortcut, type PanelLayout } from ".
 import { useTimestamps } from "./useTimestamps";
 import { viewFontStyle } from "./viewFonts";
 import { columnGroupTrack, fieldClass, FileColumns, isSizeField, panelColumnTracks, readColumnLayout, saveColumnLayout, type ColumnSamples } from "./FileColumns";
-import { defaultPanelModes, displayPanelName, isNameField, panelColumnGroups, type PanelField, type PanelMode, type PanelModeId } from "./panelModes";
+import { defaultPanelModes, displayPanelName, isNameField, panelColumnGroups, type PanelColumn, type PanelField, type PanelMode, type PanelModeId } from "./panelModes";
 import { usePanelMetadata } from "./usePanelMetadata";
 import { markedQuickSearchName, QuickSearch, quickSearchFold, quickSearchRanges, useQuickSearch } from "./QuickSearch";
 import { SpaceControl } from "./SpaceControl";
@@ -200,17 +200,20 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
   const sourceColumns = definition.list.filter(({ field }) => field !== "git" || gitListing);
   const withGit = gitListing && !sourceColumns.some(({ field }) => field === "git") ? sourceColumns.flatMap((column) =>
     isNameField(column.field) ? [column, { field: "git" as const, width: "0" }] : [column]) : sourceColumns;
-  const columnsInMode = withGit.filter(({ field }) => isNameField(field) || visibility[fieldClass[field]] !== false);
-  const modeGroups = panelColumnGroups(columnsInMode);
-  const groups = (tree ? modeGroups.slice(0, 1) : modeGroups).map((group) =>
+  const modeGroups = panelColumnGroups(withGit);
+  const configuredGroups = tree ? modeGroups.slice(0, 1) : modeGroups;
+  const withMeasuredSize = (group: PanelColumn[]): PanelColumn[] =>
     (folderSizes.active || folderSizes.branchActive) && !group.some(({ field }) => field === "size" || field === "bytes")
-      ? [...group, { field: "size" as const, width: "0" }] : group);
+      ? [...group, { field: "size", width: "0" }] : group;
+  const groups = configuredGroups.map((group) => withMeasuredSize(group.filter(({ field }) =>
+    isNameField(field) || visibility[fieldClass[field]] !== false)));
   const columns = groups.flat();
   const reserveRowActions = !catalog && !processView && !!pane.place && pane.place.kind !== "smbRoot";
   const actionTracks = reserveRowActions ? groups.map((_, index) => groups.slice(0, index + 1).flat().length - 1) : [];
   const tlsProfiles = netbox && pane.entries.some(({ connection }) =>
     connection?.kind === "ftp" && connection.encryption && connection.encryption !== "plain");
-  const tracks = driveCatalog ? "minmax(0, 2fr) minmax(0, 3fr) minmax(0, 2fr)" : netbox ? `minmax(0, 2fr) minmax(0, ${tlsProfiles ? 15 : 7}ch) minmax(0, 3fr)` : panelColumnTracks(columns, false, actionTracks);
+  const tracks = driveCatalog ? "minmax(0, 2fr) minmax(0, 3fr) minmax(0, 2fr)" : netbox ? `minmax(0, 2fr) minmax(0, ${tlsProfiles ? 15 : 7}ch) minmax(0, 3fr)`
+    : panelColumnTracks(columns, false, actionTracks, configuredGroups.flatMap(withMeasuredSize));
   const rowProbe = useRef<HTMLDivElement>(null);
   const filterField = useRef<HTMLInputElement>(null);
   const selected = paneCursorIndex(pane, entries);
