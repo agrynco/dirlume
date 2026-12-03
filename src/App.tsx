@@ -5948,7 +5948,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           if (helpTopic === "terminalShortcuts") focusTerminalInput();
         }} />
       </Suspense>}
-      <McpRequests context={{
+      <McpRequests ready={ready} context={{
         active, panes, preferences, shortcuts: folderShortcuts, remote: routeLocation, refresh,
         canConfirm: !modal && !helpRequest,
         view: openMcpFileView,
