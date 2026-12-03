@@ -328,14 +328,14 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       const cellHeight = screen.height / term.rows;
       const cellWidth = screen.width / term.cols;
       const y = screen.top + row * cellHeight;
-      const x = screen.left + Math.min(cursor.cursorX * cellWidth, screen.width - cellWidth);
-      const spaceRight = screen.right - x;
-      const spaceLeft = x - screen.left + cellWidth;
-      const alignLeft = spaceRight >= Math.min(168, spaceLeft);
-      const horizontal = alignLeft
-        ? { left: x, right: "auto", maxWidth: Math.min(320, spaceRight) }
-        : { left: "auto", right: innerWidth - x - cellWidth, maxWidth: Math.min(320, spaceLeft) };
       const gap = 4;
+      const windowWidth = document.documentElement.clientWidth;
+      const x = Math.max(gap, screen.left + Math.min(cursor.cursorX * cellWidth, screen.width - cellWidth));
+      const horizontal = {
+        left: x, right: "auto", maxWidth: Math.max(0, windowWidth - 2 * gap),
+        // The percentage uses the list's own width, including labels and padding.
+        transform: `translateX(min(0px, calc(${windowWidth - x - gap}px - 100%)))`,
+      };
       const down = screen.bottom - y - cellHeight - gap;
       const above = y - screen.top - gap;
       const fontSize = Number(term.options.fontSize) || 14;
@@ -796,7 +796,6 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     });
     const resized = term.onResize(({ rows, cols }) => {
       hoveredLink = null;
-      hideSuggestions();
       resizing = resizing.then(async () => {
         await opening;
         if (!closed && !stopped) await api.resizeTerminal(session.id, rows, cols);
@@ -809,7 +808,10 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       else renderSuggestions();
     });
     const outputChanged = term.onWriteParsed(() => { hoveredLink = null; });
-    const resize = new ResizeObserver(fit);
+    const resize = new ResizeObserver(() => {
+      fit();
+      renderSuggestions();
+    });
     resize.observe(surface);
     return () => {
       stopped = true;
