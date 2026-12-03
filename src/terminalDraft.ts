@@ -12,7 +12,7 @@ export function createTerminalSnippetTicket() {
   return "dirlume-terminal-snippet-v1:" + uuid;
 }
 
-export function trackTerminalDraft(draft: TerminalDraft, input: string): TerminalDraft | null {
+export function trackTerminalDraft(draft: TerminalDraft, input: string, overwrite = false): TerminalDraft | null {
   const { text, caret } = draft;
   const before = text.slice(0, caret);
   const after = text.slice(caret);
@@ -31,23 +31,25 @@ export function trackTerminalDraft(draft: TerminalDraft, input: string): Termina
     case "\x1b[F":
     case "\x1bOF": return { text, caret: text.length };
     default: {
-      const insert = input.startsWith("\x1b[200~") && input.endsWith("\x1b[201~") ? input.slice(6, -6) : input;
+      const paste = input.startsWith("\x1b[200~") && input.endsWith("\x1b[201~");
+      const insert = paste ? input.slice(6, -6) : input;
       if (controls.test(insert) || text.length + insert.length > 8192) return null;
-      return { text: before + insert + after, caret: caret + insert.length };
+      const tail = overwrite && !paste ? Array.from(after).slice(Array.from(insert).length).join("") : after;
+      return { text: before + insert + tail, caret: caret + insert.length };
     }
   }
 }
 
 export function replaceTerminalRange(draft: TerminalDraft, index: number, length: number, text: string, applicationCursor: boolean, bracketed: boolean) {
   const end = index + length;
-  if (!text || controls.test(text) || index < 0 || length < 0 || end > draft.text.length ||
+  if (!text && !length || controls.test(text) || index < 0 || length < 0 || end > draft.text.length ||
       draft.text.length - length + text.length > 8192) return null;
   const distance = Array.from(draft.text.slice(Math.min(draft.caret, end), Math.max(draft.caret, end))).length;
   const move = end < draft.caret ? "D" : "C";
   const erase = "\x7f".repeat(Array.from(draft.text.slice(index, end)).length);
   return {
     data: ((applicationCursor ? "\x1bO" : "\x1b[") + move).repeat(distance) + erase +
-      (bracketed ? "\x1b[200~" + text + "\x1b[201~" : text),
+      (bracketed && text ? "\x1b[200~" + text + "\x1b[201~" : text),
     draft: { text: draft.text.slice(0, index) + text + draft.text.slice(end), caret: index + text.length },
   };
 }

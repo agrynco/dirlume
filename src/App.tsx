@@ -7,7 +7,6 @@ import { WindowResizeMarker } from "./ResizeGrip";
 import { StatusFeedback, type WorkspaceStatus } from "./StatusFeedback";
 import { HistoryField } from "./HistoryField";
 import { TitlebarScheme } from "./SchemeOptions";
-import { CommandField } from "./CommandField";
 import { clampSplit, SplitDivider } from "./SplitDivider";
 import { timestampSeconds, useTimestamps } from "./useTimestamps";
 import { commandHistoryGroups, commandHistoryParts, historyLimit, readCommandHistory, saveCommandHistory, type CommandEntry } from "./commandHistory";
@@ -115,7 +114,6 @@ import {
 import { acceptWindowsPreferences, commandNames, commands, commandScope, driveSourceCommand, eventShortcut, flushWindowsPreferences, folderGroupCommand, persistPreferences, bindingMatches, commandPanelMode, panelModeCommand, commandSortMode,
   compactShortcut, preferenceKey, preferenceSnapshot, quickSearchSeed, readPreferences, shortcutBindings, showShortcut, type Command, type Preferences, type SpaceAnalyzerView } from "./preferences";
 import { countText, errorText, setLanguage, t } from "./i18n";
-import type { TerminalCompletionContext } from "./api";
 import { Message } from "./Message";
 import { readWorkspace, restorePane, restoreWorkspaceListing, saveWorkspace, type DocumentWindow, type SavedFtpLocation, type SavedRemoteLocation, type WorkspaceViews } from "./workspace";
 import type { EditorJump } from "./editorAnalysis";
@@ -495,7 +493,6 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const [attachedTerminals, setAttachedTerminals] = useState<Partial<Record<Side, { sourceKey: string; place: SshPlace }>>>({});
   const [fileOpensVisible, setFileOpensVisible] = useState(false);
   const fileOpens = useFileOpens();
-  const [terminalCompletion, setTerminalCompletion] = useState<Record<number, TerminalCompletionContext & { id: number }>>({});
   const [terminalInputFocused, setTerminalInputFocused] = useState(false);
   const [terminalHeight, setTerminalHeight] = useState(() => {
     const height = startup?.terminalHeight;
@@ -511,14 +508,11 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const terminalVisible = panelsHidden || terminalShare > 0;
   const initialSplit = administratorWorkspace?.split ?? startup?.split;
   const [split, setSplit] = useState(initialSplit !== undefined && Number.isFinite(initialSplit) ? clampSplit(initialSplit) : 50);
-  const [commandLine, setCommandLine] = useState("");
   const [pendingCommands, setPendingCommands] = useState<Record<number, TerminalCommand[]>>({});
-  const commandInput = useRef<HTMLTextAreaElement>(null);
-  const commandReturnSide = useRef<Side>(active);
+  const terminalReturnSide = useRef<Side>(active);
   const [historyItems, setHistoryItems] = useState(readCommandHistory);
   const commandTexts = useMemo(() => historyItems.map(({ text }) => text), [historyItems]);
   const localTerminalHistory = useMemo(() => historyItems.filter(({ source }) => source === "local").map(({ text }) => text), [historyItems]);
-  const commandLineHistory = useMemo(() => historyItems.filter(({ source }) => source !== "ssh").map(({ text }) => text), [historyItems]);
   const historyIndex = useRef(-1);
   const selectionAnchor = useRef<{ left: string | null; right: string | null }>({ left: null, right: null });
   const startupError = (administratorWorkspaceUnavailable ? t("Could not restore the administrator workspace.") : undefined) ?? portableUpdateError ??
@@ -660,8 +654,10 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const terminalPlace = attachedPlace ?? (terminalLocation?.kind === "local" || terminalLocation?.kind === "ssh" ? terminalLocation : null);
   const terminalKey = terminalPlace ? terminalPlace.kind === "ssh" ? "ssh:" + terminalPlace.id : "local" : null;
   const terminal = terminalKey ? terminals[terminalKey] : undefined;
+  const compactTerminal = !!terminalKey && !terminalVisible && panesAvailable && !processPanels[active];
+  const terminalShown = terminalVisible || compactTerminal;
   const visibleTerminalKey = useRef<string | null>(null);
-  visibleTerminalKey.current = terminalVisible && !fileOpensVisible && activeDocument === null ? terminalKey : null;
+  visibleTerminalKey.current = terminalShown && !fileOpensVisible && activeDocument === null ? terminalKey : null;
   const ftp = pane.place?.kind === "ftp" ? pane.place : undefined;
   const archive = pane.place?.kind === "archive" ? pane.place : undefined;
   const fileServer = isFileServer(pane.place) ? pane.place : undefined;
@@ -694,7 +690,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     return place?.kind === "extension" ? { plugin: place.plugin, topic: place.help } : undefined;
   });
   const helpTopic = helpRequest?.topic;
-  const terminalFocusHint = (terminalInputFocused || helpTopic === "terminalShortcuts") && terminalVisible && terminal && activeDocument === null
+  const terminalFocusHint = (terminalInputFocused || helpTopic === "terminalShortcuts") && terminalShown && terminal && activeDocument === null
     ? <TerminalShortcutHint panelsHidden={panelsHidden} onHelp={() => setHelpTopic("terminalShortcuts")} /> : undefined;
 
   const checkUpdates = useCallback(async (manual: boolean) => {
@@ -833,7 +829,6 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
 
   const clearTerminalState = useCallback((id: number) => {
     setPendingCommands(({ [id]: _closed, ...remaining }) => remaining);
-    setTerminalCompletion(({ [id]: _closed, ...remaining }) => remaining);
   }, []);
 
   const dropTerminal = useCallback((key: string) => {
@@ -1822,7 +1817,6 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (event.target instanceof Element && event.target.closest("dialog[open]")) return;
     const shortcut = eventShortcut(event);
     if (event.getModifierState("AltGraph") && /^Digit[0-9]$/.test(event.code)) return;
-    if (event.target === commandInput.current && bindingMatches(shortcuts.returnToFilePane, shortcut)) return;
     const settingsMatch = bindingMatches(shortcuts.settings, shortcut) ||
       (shortcuts.settings.includes(commands.settings.key) && event.code === "KeyS" &&
         !event.getModifierState("AltGraph") && eventShortcut(event, "S") === commands.settings.key);
@@ -1855,7 +1849,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       }
       if (inSources) return;
     }
-    if (element !== commandInput.current && !gitView && !environmentActive && bindingMatches(shortcuts.cancelMeasure, shortcut) && activeDocument === null &&
+    if (!gitView && !environmentActive && bindingMatches(shortcuts.cancelMeasure, shortcut) && activeDocument === null &&
         !panelsHidden && cancelFolderOperation(active)) {
       event.preventDefault();
       event.stopPropagation();
@@ -2047,7 +2041,6 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if ((event.target as HTMLElement).closest("dialog[open]")) return;
     const shortcut = eventShortcut(event);
     if (!shortcut) return;
-    if (event.target === commandInput.current && bindingMatches(shortcuts.returnToFilePane, shortcut)) return;
     const resize = bindingMatches(shortcuts.expandTerminal, shortcut) ? 1 : bindingMatches(shortcuts.collapseTerminal, shortcut) ? -1 : 0;
     if (resize && activeDocument === null) {
       event.preventDefault();
@@ -2058,6 +2051,12 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (isTerminalInput(event.target)) {
       // Only terminal layout shortcuts need to intercept keys before xterm processes them.
       const toggle = bindingMatches(shortcuts.toggleTerminal, shortcut);
+      if (bindingMatches(shortcuts.commandHistory, shortcut)) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) setModal({ kind: "commandHistory" });
+        return;
+      }
       if (toggle || bindingMatches(shortcuts.terminal, shortcut)) {
         event.preventDefault();
         event.stopPropagation();
@@ -3561,7 +3560,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   }
 
   function followShellDirectory(session: TerminalSession, path: string) {
-    if (session.id !== terminal?.id || !terminalVisible || fileOpensVisible || activeDocument !== null || processPanels[active] ||
+    if (session.id !== terminal?.id || !terminalShown || fileOpensVisible || activeDocument !== null || processPanels[active] ||
         diskActive || gitView?.terminal || attachedPlace) return;
     const place = terminalPlace;
     if (!place || (session.kind === "local" ? place.kind !== "local" :
@@ -3619,8 +3618,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
 
   const followTerminal = useEffectEvent(() => { openTerminal(false); });
   useEffect(() => {
-    if (ready && terminalVisible && !fileOpensVisible && terminalKey && !terminal && activeDocument === null) followTerminal();
-  }, [ready, terminalVisible, fileOpensVisible, terminalKey, terminal, activeDocument]);
+    if (ready && terminalShown && !fileOpensVisible && terminalKey && !terminal && activeDocument === null) followTerminal();
+  }, [ready, terminalShown, fileOpensVisible, terminalKey, terminal, activeDocument]);
   useEffect(() => {
     const syncFocus = () => setTerminalInputFocused(document.hasFocus() && hasTerminalShortcutFocus(document.activeElement));
     window.addEventListener("focus", syncFocus);
@@ -3631,15 +3630,16 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     };
   }, []);
 
-  function showCommandLine(moveFocus = true) {
-    setTerminalInputFocused(false);
+  function collapseTerminal() {
     setFileOpensVisible(false);
     setTerminalShare(0);
     setPanelsHidden(false);
-    if (moveFocus) requestAnimationFrame(() => {
-      const field = commandInput.current;
-      if (field && !field.closest(".app.has-terminal")) field.focus();
-    });
+    if (!terminalKey) requestAnimationFrame(() => focus(terminalReturnSide.current));
+  }
+
+  function returnFromTerminal() {
+    setPanelsHidden(false);
+    requestAnimationFrame(() => focus(terminalReturnSide.current));
   }
 
   async function checkSshTerminal(session: Extract<TerminalSession, { kind: "ssh" }>) {
@@ -3666,7 +3666,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   }
 
   function toggleTerminal() {
-    if (terminalVisible) showCommandLine();
+    if (terminalVisible) collapseTerminal();
     else if (!terminalPlace && fileOpens.history.length) {
       setTerminalShare(terminalHeight);
       setFileOpensVisible(true);
@@ -3722,7 +3722,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     const { height, available, row, minimum, maximum } = bounds;
     const next = Math.min(maximum, height + direction * row * preferences.terminalResizeRows);
     if (direction === -1 && next < minimum - .5) {
-      showCommandLine(!document.activeElement?.closest(".workspace"));
+      collapseTerminal();
     } else if (next > 0 && Math.abs(next - height) > .1) {
       storeTerminalHeight(next, available);
     }
@@ -3742,32 +3742,23 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (!menu) recordCommand(command, session.kind);
   }
 
-  function submitCommand(event: FormEvent) {
-    event.preventDefault();
-    if (!commandLine.trim()) {
-      if (panelsHidden && terminal) setPendingCommands((commands) => ({ ...commands, [terminal.id]: [...(commands[terminal.id] ?? []), null] }));
-      else if (!analysis && currentRow) open(active, currentRow);
-      return;
-    }
-    const session = openTerminal(!terminalVisible);
-    if (!session || !terminalPlace) return;
-    if (!terminalVisible) setTerminalShare(terminalHeight);
-    queueTerminalCommand(session, commandLine, placePath(terminalPlace));
-    setCommandLine("");
+  function editTerminalDraft(text: string, replace = false) {
+    const session = openTerminal(false);
+    if (!session) return;
+    setFileOpensVisible(false);
+    const entry = { type: "draft", text, replace } as const;
+    const surface = document.querySelector(`.terminal-card:not([hidden]) [data-terminal-session="${session.id}"]`);
+    if (surface && !surface.dispatchEvent(new CustomEvent("dirlume-terminal-draft", { cancelable: true, detail: entry }))) return;
+    terminalFocus.current = session.id;
+    setPendingCommands((commands) => ({
+      ...commands, [session.id]: [...(commands[session.id] ?? []), entry],
+    }));
+    focusTerminalInput();
   }
 
   function insertCommand(value: string, windows = windowsClient) {
-    const input = commandInput.current;
-    if (!input) return;
-    const start = input.selectionStart ?? commandLine.length;
-    const end = input.selectionEnd ?? start;
     const quoted = /^[\p{Letter}\p{Number}_.:/\\-]+$/u.test(value) ? value : shellArgument(value, windows);
-    setCommandLine(commandLine.slice(0, start) + quoted + commandLine.slice(end));
-    showCommandLine(false);
-    requestAnimationFrame(() => {
-      input.focus();
-      input.setSelectionRange(start + quoted.length, start + quoted.length);
-    });
+    editTerminalDraft(quoted);
   }
 
   function copyPath(path: string) {
@@ -4196,8 +4187,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     switch (command) {
       case "switchPane":
         if (panelsHidden || previewSide && !gitChanges) break;
-        if (document.activeElement === commandInput.current) setActive(opposite(active));
-        else focus(opposite(active));
+        focus(opposite(active));
         break;
       case "address": {
         document.getElementById(`${active}-path`)?.dispatchEvent(new Event("dirlume-edit-path"));
@@ -4229,7 +4219,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       case "terminal":
         if (panelsHidden) {
           if (terminalShare) setPanelsHidden(false);
-          else showCommandLine();
+          else collapseTerminal();
         } else if (openTerminal()) {
           setPanelsHidden(true);
           focusTerminalInput();
@@ -4254,8 +4244,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         const previous = commandTexts[historyIndex.current + 1];
         if (previous !== undefined) {
           historyIndex.current++;
-          setCommandLine(previous);
-          showCommandLine();
+          editTerminalDraft(previous, true);
         }
         break;
       }
@@ -4349,8 +4338,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         break;
       }
       case "cancelMeasure":
-        if (commandLine) { setCommandLine(""); historyIndex.current = -1; }
-        else if (pane.search && !panelsHidden) closeResults(active);
+        if (pane.search && !panelsHidden) closeResults(active);
         break;
       case "view":
       case "edit": {
@@ -4420,8 +4408,6 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (modal || helpTopic || event.defaultPrevented || native.isComposing || native.getModifierState("AltGraph")) return;
     const target = event.target as HTMLElement;
     if (target.closest("dialog[open]") || isTerminalInput(target)) return;
-    if (target === commandInput.current && event.ctrlKey && !event.altKey && !event.metaKey &&
-        (event.key === "ArrowLeft" || event.key === "ArrowRight")) return;
     const shortcut = eventShortcut(event);
     const fileKey = /^F\d{1,2}$/.test(event.key);
     // Use the physical letter for these defaults when the keyboard layout changes.
@@ -4487,8 +4473,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       }
       return;
     }
-    const inCommandLine = target === commandInput.current;
-    if (command === "cancelMeasure" && (inCommandLine || event.repeat)) return;
+    if (command === "cancelMeasure" && event.repeat) return;
     const inField = target.closest("input, select, textarea, [contenteditable]");
     if (command === "userMenu" && (!canOpenUserMenu || !onFiles || inField || event.repeat)) return;
     if (command === "quickViewPrevious" || command === "quickViewNext") {
@@ -4507,20 +4492,16 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         (inField || target.closest("[role=menu]") || (commandPanelMode(command) && !canSelectPanelMode(active)))) return;
     if (!command || command === "quickSearch") {
       const unavailable = processPanels[active] ? target !== onFiles || !onFiles?.classList.contains("process-table") : !pane.place;
-      if (panelsHidden || unavailable || (inField && !inCommandLine)) return;
+      if (panelsHidden || unavailable || inField) return;
       const seed = quickSearchSeed(native, shortcuts.quickSearch);
       if (seed !== null) {
         event.preventDefault();
         document.getElementById(active + "-pane")?.dispatchEvent(new CustomEvent("dirlume-quick-search", { detail: seed }));
-      } else if (!command && commandLineVisible && !catalog && !processPanels[active] && target.id === active + "-files" &&
+      } else if (!command && terminalPlace && filesAvailable && !catalog && target.id === active + "-files" &&
           !native.ctrlKey && !native.altKey && !native.metaKey && Array.from(native.key).length === 1 && !/[\p{Cc}\p{Cf}]/u.test(native.key)) {
-        const field = commandInput.current;
-        if (!field) return;
         event.preventDefault();
-        field.focus({ preventScroll: true });
-        field.setSelectionRange(field.value.length, field.value.length);
         historyIndex.current = -1;
-        setCommandLine((draft) => draft + native.key);
+        editTerminalDraft(native.key);
       }
       return;
     }
@@ -4530,9 +4511,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (command === "attributes" && (!onFiles || inField || panelsHidden || processPanels[active])) return;
     if (isRangeCommand(command) && (!onFiles || processPanels[active])) return;
     const fileNavigation = command in rowCommands || command === "open" || isRangeCommand(command);
-    if (inField && !fileKey && command !== "terminal" && command !== "toggleTerminal" &&
-        (!inCommandLine || (fileNavigation && (commandLine || panelsHidden)))) return;
-    if ((fileNavigation || command === "switchPane" || command === "mark") && !onFiles && !inCommandLine) return;
+    if (inField && !fileKey && command !== "terminal" && command !== "toggleTerminal") return;
+    if ((fileNavigation || command === "switchPane" || command === "mark") && !onFiles) return;
     if (panelsHidden && (fileNavigation || (["mark", "copy", "move", "recycle", "recycleAlternate", "delete"].includes(command)))) return;
     event.preventDefault();
     if (command === "open" && onFiles?.id === active + "-files" && !inField && /Linux/i.test(navigator.userAgent) && currentRow &&
@@ -4716,22 +4696,25 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
 
   const showFileActions = !showingGit && !gitChangesActive && !environmentActive && !recentActive && activeDocument === null;
   const showGitChangeActions = panesAvailable && gitChangesActive && activeDocument === null;
-  const commandLineVisible = showFileActions && !panelsHidden;
   const resizeInDocuments = !preferences.showStatusBar && documents.length > 0;
   const resizeInFileActions = !preferences.showStatusBar && !resizeInDocuments && (showFileActions || showGitChangeActions);
-  const terminalPlaceholder = terminalVisible && !fileOpensVisible && activeDocument === null ?
-    <section className="terminal-card" data-font-zoom="terminal" data-help-topic="terminal" aria-label={t("Terminal")}>
+  const terminalPlaceholder = terminalShown && !fileOpensVisible && activeDocument === null ?
+    <section className="terminal-card" data-compact={compactTerminal || undefined} data-font-zoom="terminal" data-help-topic="terminal" aria-label={t("Terminal")}>
       <header><h2>{t("Terminal")}</h2><Button type="button" data-file-opens onClick={showFileOpens}>{t("File opens")}</Button></header>
       <div className={terminalKey ? "pane-empty" : "pane-empty terminal-empty"} role="status">{t(terminalKey ? "Opening terminal…" : "Choose a local or SSH folder to open a terminal.")}</div>
     </section> : null;
 
   return (
     <ElevationContext value={{ open: openAdministrator, administrator }}>
-    <div data-font-zoom="ui" className={`app${terminalVisible ? " has-terminal" : ""}${commandLineVisible ? " has-command-line" : ""}${panelsHidden ? " panels-hidden" : ""}${activeDocument !== null ? " document-active" : ""}`}
+    <div data-font-zoom="ui" className={`app${terminalVisible ? " has-terminal" : ""}${panelsHidden ? " panels-hidden" : ""}${activeDocument !== null ? " document-active" : ""}`}
       data-layout={preferences.layout} data-status-bar={preferences.showStatusBar ? undefined : "hidden"}
       style={{ "--terminal-height": `${terminalShare}fr`, "--panes-height": `${100 - terminalShare}fr` } as CSSProperties}
       onKeyDown={keyDown} onKeyDownCapture={documentKeys}
-      onFocusCapture={(event) => setTerminalInputFocused(hasTerminalShortcutFocus(event.target))}
+      onFocusCapture={(event) => {
+        const terminalFocused = hasTerminalShortcutFocus(event.target);
+        if (terminalFocused && !hasTerminalShortcutFocus(event.relatedTarget)) terminalReturnSide.current = active;
+        setTerminalInputFocused(terminalFocused);
+      }}
       onBlurCapture={(event) => {
         if (hasTerminalShortcutFocus(event.target) && !hasTerminalShortcutFocus(event.relatedTarget)) setTerminalInputFocused(false);
       }}
@@ -4957,7 +4940,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           onInspect={(target) => target.action === "diff" ? openGitDiff(gitChangesSide, { ...target, action: "diff" }) :
             setModal({ kind: "gitPane", side: gitChangesSide, target })} />}
         {sourceMenu && paneCovered(sourceMenu.side) && paneSources(sourceMenu.side, true)}
-        {terminalVisible && !panelsHidden && <div className="terminal-divider" role="separator" data-help-topic="workspace"
+        {terminalShown && !panelsHidden && <div className="terminal-divider" role="separator" data-help-topic="workspace"
           aria-label={t("Resize terminal")} aria-orientation="horizontal" aria-valuenow={Math.round(terminalShare)} tabIndex={0}
           onPointerDown={(event) => {
             if (event.button !== 0 || !event.isPrimary) return;
@@ -4972,7 +4955,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             const start = terminalDrag.current;
             if (!start || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
             const height = Math.min(start.maximum, Math.max(start.minimum, start.height + start.y - event.clientY));
-            storeTerminalHeight(height, start.available);
+            if (start.height + start.y - event.clientY <= start.minimum) collapseTerminal();
+            else storeTerminalHeight(height, start.available);
           }}
           onLostPointerCapture={() => { terminalDrag.current = null; }}
           onKeyDown={(event) => {
@@ -5088,7 +5072,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           <TerminalPanel key={session.id} session={session}
             directory={key === terminalKey && terminalPlace && !processPanels[active] ? placePath(terminalPlace) : null}
             directoryRequest={key === terminalKey ? gitView?.terminal?.request : undefined}
-            visible={key === terminalKey && terminalVisible && !fileOpensVisible && activeDocument === null} theme={theme} scheme={scheme}
+            visible={key === terminalKey && terminalShown && !fileOpensVisible && activeDocument === null}
+            compact={compactTerminal} theme={theme} scheme={scheme}
             fontSize={preferences.viewFontSizes.terminal}
             history={localTerminalHistory}
             rowHeight={terminalRowHeight} focusRequested={terminalFocus}
@@ -5103,35 +5088,18 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
               [session.id]: (commands[session.id] ?? []).slice(count),
             }))}
             onCommandSubmitted={(text) => recordCommand(text, session.kind)} onDirectoryChange={(path) => followShellDirectory(session, path)}
-            onCompletionContext={(context) => setTerminalCompletion((current) => {
-              if (context) return { ...current, [session.id]: { id: session.id, ...context } };
-              const { [session.id]: _closed, ...remaining } = current;
-              return remaining;
-            })}
             onRestart={session.kind === "local" && !session.userMenu && terminalPlace?.kind === "local"
               ? () => openTerminal(true, terminalPlace, session.id) : undefined}
             onFileOpens={showFileOpens}
+            returnShortcut={shortcuts.returnToFilePane} onReturnToPane={returnFromTerminal}
+            onDraftSubmitted={compactTerminal ? () => setTerminalShare(terminalHeight) : undefined}
             onRunFinished={fileLocationsChanged}
-            onClose={() => { dropTerminal(key); showCommandLine(); }} />
+            onClose={() => { dropTerminal(key); collapseTerminal(); returnFromTerminal(); }} />
         ))}
         {!(terminalKey && terminals[terminalKey]) && terminalPlaceholder}
       </Suspense>
       {terminalVisible && fileOpensVisible && activeDocument === null &&
-        <FileOpensTerminal history={fileOpens.history} onBack={backFromFileOpens} onClose={() => showCommandLine()} />}
-      <form className="command-bar" data-font-zoom="command" data-help-topic="terminal" hidden={!commandLineVisible} onSubmit={submitCommand}>
-        <Button type="button" className="toolbar-button" aria-pressed={terminalVisible} onClick={toggleTerminal} shortcut={keyLabel("toggleTerminal")}>
-          <TerminalIcon /> {t("Terminal")}
-        </Button>
-        <span data-tooltip={terminalLocation ? placePath(terminalLocation) : undefined}>{terminalLocation ? placePath(terminalLocation) : ""}</span>
-        <CommandField input={commandInput} draft={commandLine} directory={processPanels[active] || terminalPlace?.kind !== "local" ? null : terminalPlace.path}
-          remote={!processPanels[active] && terminalPlace?.kind === "ssh" ? terminalPlace : null}
-          terminal={terminal ? terminalCompletion[terminal.id] : undefined}
-          history={terminalPlace?.kind === "ssh" ? [] : commandLineHistory}
-          refreshEnvironment={terminals.local?.refreshEnvironment ?? preferences.refreshEnvironment}
-          returnShortcut={shortcuts.returnToFilePane} onFocus={() => { commandReturnSide.current = active; }}
-          onReturn={() => focus(commandReturnSide.current)}
-          onChange={(draft) => { historyIndex.current = -1; setCommandLine(draft); }} />
-      </form>
+        <FileOpensTerminal history={fileOpens.history} onBack={backFromFileOpens} onClose={collapseTerminal} />}
       <div className="actionbar-row" hidden={!showFileActions && !showGitChangeActions}>
         <nav ref={setActionbar} className="actionbar" data-help-topic={showGitChangeActions ? "gitView" : "operations"}
           data-git-changes-actions={showGitChangeActions || undefined} data-button-width={preferences.actionButtonWidth}
@@ -5303,7 +5271,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         shortcuts={{ previousShortcut: shortcuts.previousChange, nextShortcut: shortcuts.nextChange, swapShortcut: shortcuts.swap }}
         onClose={() => { setModal(null); requestAnimationFrame(() => focus(modal.side)); }} />)}
       {modal?.kind === "commandHistory" && <CommandHistory commands={historyItems} onClose={() => setModal(null)}
-        onChoose={(line) => { historyIndex.current = -1; setCommandLine(line); setModal(null); showCommandLine(); }} />}
+        onChoose={(line) => { historyIndex.current = -1; setModal(null); editTerminalDraft(line, true); }} />}
       {fileMenu && !modal && (() => {
         const { side, x, y, entry, git, paneGit } = fileMenu;
         const state = panes[side];
