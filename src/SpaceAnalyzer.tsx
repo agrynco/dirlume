@@ -11,7 +11,7 @@ import { formatSize, type Side } from "./panes";
 import { bindingMatches, eventShortcut, type Bindings, type PanelLayout, type SpaceAnalyzerView } from "./preferences";
 import { SpaceSunburst } from "./SpaceSunburst";
 import { useRightClickSelection } from "./useRightClickSelection";
-import { useSudoFolderScan } from "./useSudoFolderScan";
+import type { AuthorizeFolderScan } from "./useSudoFolderScan";
 import { viewFontStyle } from "./viewFonts";
 import {
   canAnalyze, initialSpaceResult, nearestSpaceNode, scanSpace, sortedSpaceChildren, spaceLocalItem, spaceLocation, spacePath, spaceSegments,
@@ -315,7 +315,7 @@ type ItemMenu = { x: number; y: number } & ({ kind: "tree"; item: SpaceLocalItem
   { kind: "chart"; path: string[]; returnFocus?: HTMLElement });
 
 export default function SpaceAnalyzer({ ref, side, place, currentFolder, navigation, active, layout, fontSize, fileRevision, shortcuts, operationsAvailable,
-  rightClickSelection, initialView, onViewChoice, onItemAction, onClose, onFocus, onNavigate, onLocation, onReveal, resolvePlace }: {
+  rightClickSelection, initialView, onViewChoice, onItemAction, onClose, onFocus, onNavigate, onLocation, onReveal, resolvePlace, authorize }: {
   ref?: Ref<SpaceAnalyzerHandle>;
   side: Side;
   place: SpacePlace;
@@ -337,9 +337,9 @@ export default function SpaceAnalyzer({ ref, side, place, currentFolder, navigat
   onLocation: (location: { place: SpacePlace; reveal?: string }) => void;
   onReveal: (place: SpacePlace, reveal?: string) => Promise<void>;
   resolvePlace: (place: SpacePlace) => SpacePlace;
+  authorize: AuthorizeFolderScan;
 }) {
   const [result, setResult] = useState(() => initialSpaceResult(place));
-  const { authorize, prompt } = useSudoFolderScan();
   const scan = useRef<AbortController | null>(null);
   const tree = useRef<HTMLDivElement>(null);
   const viewModes = useRef<HTMLDivElement>(null);
@@ -637,6 +637,5 @@ export default function SpaceAnalyzer({ ref, side, place, currentFolder, navigat
         <ContextMenuAction bindings={shortcuts.delete} onClick={() => runMenuAction("delete")}>{t("Delete permanently")}</ContextMenuAction>
       </>}
     </FileContextMenu>}
-    {prompt}
   </section>;
 }

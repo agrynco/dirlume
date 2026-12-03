@@ -47,6 +47,35 @@ impl Relay<'_> {
         progress: &mut impl FnMut(&Path, u64, Option<u64>) -> io::Result<()>,
         ask: &mut impl FnMut(local_transfer::Conflict) -> io::Result<local_transfer::Decision>,
     ) -> Result<TransferOutcome> {
+        if self.request.direct_ssh_copy {
+            let (Endpoint::Ssh(source), Endpoint::Ssh(destination)) = (&source, &destination)
+            else {
+                return Err("Direct copy requires two SSH servers.".to_owned());
+            };
+            if self.request.moving {
+                return Err("Choose Copy to use a direct SSH transfer.".to_owned());
+            }
+            let _ = self.output.send(TransferEvent::SshRoute { leg: "direct" });
+            return ssh::DirectCopy {
+                source,
+                destination,
+                path: &self.request.destination,
+                multiple: self.request.multiple,
+                policy: self.request.policy,
+                stop: &self.transfer.cancelled,
+            }
+            .run(segments, progress, ask)
+            .map(super::transfer_outcome);
+        }
+        let ssh_relay = matches!(
+            (&source, &destination),
+            (Endpoint::Ssh(_), Endpoint::Ssh(_))
+        );
+        let report_leg = |leg| {
+            if ssh_relay {
+                let _ = self.output.send(TransferEvent::SshRoute { leg });
+            }
+        };
         let localhost = |host: &str| {
             host.eq_ignore_ascii_case("localhost")
                 || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
@@ -96,44 +125,48 @@ impl Relay<'_> {
         let staged = workspace
             .path()
             .join(local::name_component(&stage_name).map_err(message)?);
-        let publish = |progress: &mut _, ask: &mut _| match destination {
-            Endpoint::Ftp(connection) => self.publish(
-                &mut connection.open_with_cancel(Some(self.transfer.cancelled.clone()))?,
-                target_segments,
-                &staged,
-                (same_host, different_protocol),
-                progress,
-                ask,
-            ),
-            Endpoint::Ssh(connection) => self.publish(
-                &mut ssh_transfer::SshTransfer::open(
-                    connection,
-                    false,
-                    self.transfer,
-                    self.output,
-                )?,
-                target_segments,
-                &staged,
-                (same_host, different_protocol),
-                progress,
-                ask,
-            ),
-            Endpoint::Server(connection) => self.publish(
-                &mut lan_transfer::LanTransfer {
-                    connection,
-                    transfer: self.transfer,
-                },
-                target_segments,
-                &staged,
-                (same_host, different_protocol),
-                progress,
-                ask,
-            ),
-            Endpoint::Archive(archive) => {
-                self.publish_archive(archive, &stage_name, &staged, progress, ask)
+        let publish = |progress: &mut _, ask: &mut _| {
+            report_leg("upload");
+            match destination {
+                Endpoint::Ftp(connection) => self.publish(
+                    &mut connection.open_with_cancel(Some(self.transfer.cancelled.clone()))?,
+                    target_segments,
+                    &staged,
+                    (same_host, different_protocol),
+                    progress,
+                    ask,
+                ),
+                Endpoint::Ssh(connection) => self.publish(
+                    &mut ssh_transfer::SshTransfer::open(
+                        connection,
+                        false,
+                        self.transfer,
+                        self.output,
+                    )?,
+                    target_segments,
+                    &staged,
+                    (same_host, different_protocol),
+                    progress,
+                    ask,
+                ),
+                Endpoint::Server(connection) => self.publish(
+                    &mut lan_transfer::LanTransfer {
+                        connection,
+                        transfer: self.transfer,
+                    },
+                    target_segments,
+                    &staged,
+                    (same_host, different_protocol),
+                    progress,
+                    ask,
+                ),
+                Endpoint::Archive(archive) => {
+                    self.publish_archive(archive, &stage_name, &staged, progress, ask)
+                }
+                Endpoint::Drive(drive) => self.publish_drive(drive, &stage_name, &staged),
             }
-            Endpoint::Drive(drive) => self.publish_drive(drive, &stage_name, &staged),
         };
+        report_leg("download");
         match source {
             Endpoint::Ftp(connection) => {
                 let mut source =
@@ -553,6 +586,7 @@ fn relay_moves_across_ftp_archive_and_dirlume_server() {
             destination: name.to_owned(),
             ftp_destination: None,
             ssh_destination: None,
+            direct_ssh_copy: false,
             server_destination: None,
             archive_destination,
             kswitcher_destination: None,
@@ -662,6 +696,7 @@ pub(crate) fn verify_file_server_relays(
             destination: destination.to_owned(),
             ftp_destination: None,
             ssh_destination: None,
+            direct_ssh_copy: false,
             server_destination: None,
             archive_destination: None,
             kswitcher_destination: None,

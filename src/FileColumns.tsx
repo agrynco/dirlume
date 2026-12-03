@@ -38,8 +38,10 @@ export function saveColumnLayout(side: Side, mode: PanelModeId, visibility: Colu
 
 const friendlyLabel = (field: PanelField) => isNameField(field) ? "Name" : field === "bytes" ? "Size" : panelFields[field];
 
-export function columnGroupTrack(groups: PanelColumn[][], index: number): CSSProperties {
-  return { gridColumn: `${1 + groups.slice(0, index).reduce((count, group) => count + group.length, 0)} / span ${groups[index].length}` };
+export function columnGroupTrack(groups: PanelColumn[][], index: number, rowActions = false): CSSProperties {
+  const trailingTrack = rowActions ? 1 : 0;
+  const start = 1 + groups.slice(0, index).reduce((count, group) => count + group.length + trailingTrack, 0);
+  return { gridColumn: `${start} / span ${groups[index].length + trailingTrack}` };
 }
 
 const autoWidths: Record<PanelField, number> = {
@@ -50,11 +52,12 @@ const panelColumnFields = Object.keys(panelFields) as PanelField[];
 
 export const isSizeField = (field: PanelField) => field === "size" || field === "bytes";
 
-export function panelColumnTracks(columns: PanelColumn[], status = false) {
+export function panelColumnTracks(columns: PanelColumn[], status = false, rowActionTracks: readonly number[] = []) {
   const names = columns.filter(({ field }) => isNameField(field)).length;
   const flexibleNames = columns.filter(({ field, width }) => isNameField(field) && width === "0").length;
-  const minimumPerName = names ? `min(5ch, ${55 / names}%)` : "0px";
-  const nameMinimum = names ? `min(${names * 5}ch, 55%)` : "0px";
+  const contentWidth = rowActionTracks.length ? `max(0px, 100% - ${rowActionTracks.length} * var(--row-action-width))` : "100%";
+  const minimumPerName = names ? `min(5ch, calc(${contentWidth} * ${0.55 / names}))` : "0px";
+  const nameMinimum = names ? `min(${names * 5}ch, calc(${contentWidth} * .55))` : "0px";
   const preferredWidth = (field: PanelField, width: string) => {
     const variable = `--${status ? "status" : "file"}-${field}-width`;
     const padded = `calc(${Number(width) || autoWidths[field]}ch + 8px)`;
@@ -83,11 +86,11 @@ export function panelColumnTracks(columns: PanelColumn[], status = false) {
     if (slot && isSizeField(field)) {
       if (!width.endsWith("%")) return slot.expression;
       const share = Number.parseInt(width, 10) / 100;
-      return `calc(${slot.expression} + max(0px, calc((100% - (${used}) - ${nameMinimum}) * ${share})))`;
+      return `calc(${slot.expression} + max(0px, calc((${contentWidth} - (${used}) - ${nameMinimum}) * ${share})))`;
     }
     if (width.endsWith("%") && !slot) {
       const share = Number.parseInt(width, 10) / 100;
-      const extra = `max(0px, calc((100% - (${used}) - ${nameMinimum}) * ${share}))`;
+      const extra = `max(0px, calc((${contentWidth} - (${used}) - ${nameMinimum}) * ${share}))`;
       return isNameField(field) ? `calc(${minimumPerName} + ${extra})` : extra;
     }
     if (slot) {
@@ -96,7 +99,7 @@ export function panelColumnTracks(columns: PanelColumn[], status = false) {
         const minimum = isNameField(field) ? minimumPerName : "0px";
         return `minmax(${minimum}, ${preferredWidth(field, width)})`;
       }
-      const available = `(100% - ${nameMinimum})`;
+      const available = `(${contentWidth} - ${nameMinimum})`;
       const proportional = `calc(${available} * ${slot.chars / totalFixed})`;
       const remaining = `calc(${available} - (${used}) + ${slot.expression})`;
       const extra = `min(${slot.expression}, max(0px, ${proportional}, ${remaining}))`;
@@ -105,16 +108,17 @@ export function panelColumnTracks(columns: PanelColumn[], status = false) {
     if (flexibleNames <= 1) return `minmax(${minimumPerName}, 1fr)`;
     // Use content widths to distribute the space left over after fitting the metadata.
     const preferred = `var(--${status ? "status" : "file"}-${field}-width, 0px)`;
-    const share = `calc((100% - (${used}) - ${nameMinimum}) * ${(1 - percentageShare) / flexibleNames})`;
+    const share = `calc((${contentWidth} - (${used}) - ${nameMinimum}) * ${(1 - percentageShare) / flexibleNames})`;
     return `minmax(max(${minimumPerName}, min(${preferred}, calc(${minimumPerName} + ${share}))), 1fr)`;
-  }).join(" ");
+  }).map((track, index) => rowActionTracks.includes(index) ? `${track} var(--row-action-width)` : track).join(" ");
 }
 
-export function FileColumns({ container, groups, columns, tracks, samples, statusSamples, visibility, sort, onSort, onVisibility }: {
+export function FileColumns({ container, groups, columns, tracks, rowActions, samples, statusSamples, visibility, sort, onSort, onVisibility }: {
   container: Ref<HTMLDivElement>;
   groups: PanelColumn[][];
   columns: PanelColumn[];
   tracks: string;
+  rowActions?: boolean;
   samples: ColumnSamples;
   statusSamples: ColumnSamples;
   visibility: ColumnVisibility;
@@ -169,7 +173,7 @@ export function FileColumns({ container, groups, columns, tracks, samples, statu
 
   return <div className="file-columns" data-help-topic="paneColumns" ref={container} {...columnMenuBindings((_, anchor) => setMenu(anchor))}>
     <div className="file-column-grid" style={{ gridTemplateColumns: tracks }}>
-      {groups.map((group, groupIndex) => <div key={groupIndex} className="file-column-group" style={columnGroupTrack(groups, groupIndex)}>
+      {groups.map((group, groupIndex) => <div key={groupIndex} className="file-column-group" style={columnGroupTrack(groups, groupIndex, rowActions)}>
         {group.map(({ field }, index) => {
           const key = sorts[field];
           const label = friendlyLabel(field);

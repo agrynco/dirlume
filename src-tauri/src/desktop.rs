@@ -753,6 +753,10 @@ impl Connection {
                 message(error)
             }
         })?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND && action == "v1/storage" {
+            // Servers released before the storage endpoint did not advertise capacity.
+            return Ok(response);
+        }
         if response.status() == reqwest::StatusCode::NOT_FOUND
             && matches!(action, "v1/list" | "v1/download" | "v1/bytes")
         {
@@ -1318,6 +1322,8 @@ struct TransferRequest {
     destination: String,
     ftp_destination: Option<u32>,
     ssh_destination: Option<u32>,
+    #[serde(default)]
+    direct_ssh_copy: bool,
     server_destination: Option<u32>,
     archive_destination: Option<ArchiveDestination>,
     kswitcher_destination: Option<String>,
@@ -1553,6 +1559,9 @@ enum TransferEvent {
         path: String,
         bytes: u64,
         total: Option<u64>,
+    },
+    SshRoute {
+        leg: &'static str,
     },
     Conflict {
         conflict: local_transfer::Conflict,
@@ -2329,6 +2338,7 @@ pub(crate) fn verify_ssh_moves(remote: &mut ssh::Session, local_root: &Path, rem
         destination: "/".to_owned(),
         ftp_destination: None,
         ssh_destination: Some(12),
+        direct_ssh_copy: false,
         server_destination: None,
         archive_destination: None,
         kswitcher_destination: None,
@@ -3867,6 +3877,27 @@ async fn list_server(
 ) -> Result<RemoteListing> {
     let connection = state.get(id)?;
     connection.list(segments).await
+}
+
+#[tauri::command]
+async fn server_volume_space(
+    id: u32,
+    segments: Vec<String>,
+    state: State<'_, Connections>,
+) -> Result<Option<crate::disk_space::VolumeSpace>> {
+    let connection = state.get(id)?;
+    let response = connection
+        .request(
+            "v1/storage",
+            RemotePath { segments },
+            Duration::from_secs(12),
+        )
+        .await?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    let bytes = collect_response(response, 4096).await?;
+    serde_json::from_slice(&bytes).map_err(message)
 }
 
 #[tauri::command]
@@ -5412,6 +5443,8 @@ pub fn run() {
         crate::archive_create::create_archive,
         crate::archive_create::cancel_archive,
         crate::archives::open_archive,
+        crate::archives::prepare_ssh_archive,
+        crate::archives::open_prepared_archive,
         crate::archives::close_archive,
         crate::archives::list_archive,
         crate::archives::read_archive_text,
@@ -5447,6 +5480,8 @@ pub fn run() {
         server_profile_fingerprints,
         remove_server_invitation,
         list_server,
+        server_volume_space,
+        crate::ssh::ssh_volume_space,
         disconnect_server,
         crate::google_drive::google_drive_profiles,
         crate::google_drive::sign_in_google_drive,

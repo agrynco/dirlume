@@ -14,6 +14,7 @@ import { changeShellDirectory } from "./shell";
 import { bindingMatches, eventShortcut } from "./preferences";
 import { CommandSuggestions, commandSuggestions, moveSuggestion, type CommandSuggestion } from "./CommandSuggestions";
 import { createTerminalSnippetTicket, replaceTerminalRange, replaceTerminalSnippet, trackTerminalDraft, type TerminalDraft } from "./terminalDraft";
+import { createTerminalCommandHighlight } from "./terminalCommandHighlight";
 import { showTooltipAtPointer } from "./tooltips";
 import "@xterm/xterm/css/xterm.css";
 
@@ -99,7 +100,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
   const remoteTerminal = session.kind === "ssh";
   const menuRun = session.kind === "local" && !!session.userMenu;
   const container = useRef<HTMLDivElement>(null);
-  const instance = useRef<{ term: Terminal; fit: () => void; paste: () => void; copy: (text: string) => void; openLink: (href: string) => void } | null>(null);
+  const instance = useRef<{ term: Terminal; fit: () => void; paste: () => void; copy: (text: string) => void; openLink: (href: string) => void; refreshHighlight: () => void } | null>(null);
   const [shellDirectory, setShellDirectory] = useState(session.path);
   const [environmentChanged, setEnvironmentChanged] = useState(false);
   const [commandsWaiting, setCommandsWaiting] = useState(false);
@@ -153,12 +154,14 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     let dismissLinkTooltip: (() => void) | undefined;
     const term = new Terminal({
       ...terminalAppearance(), cursorBlink: true, screenReaderMode: true, rightClickSelectsWord: false,
+      allowProposedApi: session.kind === "ssh",
       linkHandler: { activate: activateLink, hover: hoverLink, leave: hideLinkTooltip },
     });
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
     term.loadAddon(new WebLinksAddon(activateLink, { hover: hoverLink, leave: hideLinkTooltip }));
     term.open(surface);
+    const bashHighlight = session.kind === "ssh" ? createTerminalCommandHighlight(term) : undefined;
 
     function trackLinkDrag(event: MouseEvent) {
       if (linkMouseDown && Math.hypot(linkMouseDown.x - event.clientX, linkMouseDown.y - event.clientY) > 4) {
@@ -208,7 +211,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       const height = surface.querySelector(".xterm-screen")?.getBoundingClientRect().height;
       if (height && term.rows) rowHeight.current = height / term.rows;
     };
-    instance.current = { term, fit, paste, copy, openLink };
+    instance.current = { term, fit, paste, copy, openLink, refreshHighlight: () => bashHighlight?.refresh() };
     fit();
     const output = new Channel<TerminalOutput>();
     let stopped = false;
@@ -329,14 +332,14 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       const cellHeight = screen.height / term.rows;
       const cellWidth = screen.width / term.cols;
       const y = screen.top + row * cellHeight;
-      const x = screen.left + Math.min(cursor.cursorX * cellWidth, screen.width - cellWidth);
-      const spaceRight = screen.right - x;
-      const spaceLeft = x - screen.left + cellWidth;
-      const alignLeft = spaceRight >= Math.min(168, spaceLeft);
-      const horizontal = alignLeft
-        ? { left: x, right: "auto", maxWidth: Math.min(320, spaceRight) }
-        : { left: "auto", right: innerWidth - x - cellWidth, maxWidth: Math.min(320, spaceLeft) };
       const gap = 4;
+      const windowWidth = document.documentElement.clientWidth;
+      const x = Math.max(gap, screen.left + Math.min(cursor.cursorX * cellWidth, screen.width - cellWidth));
+      const horizontal = {
+        left: x, right: "auto", maxWidth: Math.max(0, windowWidth - 2 * gap),
+        // The percentage uses the list's own width, including labels and padding.
+        transform: `translateX(min(0px, calc(${windowWidth - x - gap}px - 100%)))`,
+      };
       const down = screen.bottom - y - cellHeight - gap;
       const above = y - screen.top - gap;
       const fontSize = Number(term.options.fontSize) || 14;
@@ -453,6 +456,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     function endSession(reason: string, error: unknown, writeFailed = false, disconnected = false) {
       if (closed || stopped) return;
       closed = true;
+      bashHighlight?.cancel();
       clearTimeout(startupTimer);
       if (quietDirectory) clearTimeout(quietDirectory.timer);
       setSessionError(windows ? reason : null);
@@ -536,6 +540,14 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     function prompt(title: string) {
       if (!title.startsWith(promptPrefix)) return false;
       if (closed || stopped) return true;
+      if (remote && title === promptPrefix + "bash-input") {
+        bashHighlight?.start();
+        return true;
+      }
+      if (remote && title === promptPrefix + "bash-submit") {
+        bashHighlight?.submit();
+        return true;
+      }
       if (remote && title === promptPrefix + "init") {
         if (!installedPrompt) {
           installedPrompt = true;
@@ -673,6 +685,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     });
     function send(data: string, observe = true, onFailure?: (error: unknown) => void) {
       if (closed || stopped) return;
+      if (data === "\x03" || data.startsWith(internalPrefix)) bashHighlight?.cancel();
       // Readline can redraw its current prompt after canceling an edit without running the prompt hook.
       const canceledDraft = data === "\x03" && atPrompt && editable !== null;
       if (canceledDraft) {
@@ -804,7 +817,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     });
     const resized = term.onResize(({ rows, cols }) => {
       hoveredLink = null;
-      hideSuggestions();
+      bashHighlight?.refresh();
       resizing = resizing.then(async () => {
         await opening;
         if (!closed && !stopped) await api.resizeTerminal(session.id, rows, cols);
@@ -816,8 +829,15 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       if (term.buffer.active.viewportY !== term.buffer.active.baseY) hideSuggestions();
       else renderSuggestions();
     });
-    const outputChanged = term.onWriteParsed(() => { hoveredLink = null; });
-    const resize = new ResizeObserver(fit);
+    const outputChanged = term.onWriteParsed(() => {
+      hoveredLink = null;
+      bashHighlight?.update();
+    });
+    const bufferChanged = term.buffer.onBufferChange(() => bashHighlight?.refresh());
+    const resize = new ResizeObserver(() => {
+      fit();
+      renderSuggestions();
+    });
     resize.observe(surface);
     return () => {
       stopped = true;
@@ -836,6 +856,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       resized.dispose();
       scrolled.dispose();
       outputChanged.dispose();
+      bufferChanged.dispose();
       term.textarea?.removeEventListener("blur", blurTerminal);
       surface.removeEventListener("mousedown", preserveSelection, true);
       surface.removeEventListener("mousemove", trackLinkDrag, true);
@@ -870,10 +891,11 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     const match = window.matchMedia("(prefers-color-scheme: dark)");
     const update = () => {
       if (!instance.current) return;
-      const { term, fit } = instance.current;
+      const { term, fit, refreshHighlight } = instance.current;
       const appearance = terminalAppearance();
       term.options = appearance;
       fit();
+      refreshHighlight();
     };
     const frame = requestAnimationFrame(update);
     const onChange = () => requestAnimationFrame(update);
