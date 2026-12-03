@@ -2136,18 +2136,13 @@ try {
   assert.equal(await actionBarDisplay(), "flex");
   await actionButtonWidth.selectOption("full");
   const leftDrives = page.getByRole("navigation", { name: "Drives and places for left pane", exact: true });
-  for (const layout of ["twin", "classic"]) {
+  for (const layout of ["twin", "classic", "standard"]) {
     await layoutSelect.selectOption(layout);
     await featureDialog.getByRole("button", { name: "Apply", exact: true }).click();
     await page.locator(`.app[data-layout="${layout}"]`).waitFor();
     assert.ok(await leftDrives.getByRole("button").count() > 0);
     assert.equal(await actionBarDisplay(), "grid");
   }
-  await layoutSelect.selectOption("standard");
-  await featureDialog.getByRole("button", { name: "Apply", exact: true }).click();
-  await page.locator('.app[data-layout="standard"]').waitFor();
-  assert.equal(await leftDrives.count(), 0);
-  assert.equal(await actionBarDisplay(), "grid");
   await featureDialog.getByLabel("Panel background hex", { exact: true }).waitFor();
   await featureDialog.getByRole("spinbutton", { name: "Left file pane font size" }).waitFor();
   async function checkFeatureFontLayout() {
