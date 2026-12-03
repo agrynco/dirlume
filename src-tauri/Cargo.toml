@@ -13,6 +13,11 @@ path = "src/main.rs"
 required-features = ["desktop"]
 
 [[bin]]
+name = "dirlume-mcp"
+path = "src/bin/mcp.rs"
+required-features = ["desktop"]
+
+[[bin]]
 name = "dirlume-server"
 path = "src/bin/server.rs"
 required-features = ["server"]

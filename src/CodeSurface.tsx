@@ -106,13 +106,14 @@ function visibleBookmarkLine(view: EditorView) {
   return first;
 }
 
-export default function CodeSurface({ file, editing, locked, active, fontSize, readingWidth, value, onChange, indentationShortcuts,
+export default function CodeSurface({ file, editing, viewingDraft = false, locked, active, fontSize, readingWidth, value, onChange, indentationShortcuts,
   textTabWidth = defaultTextTabWidth, showTextWhitespace = false,
   ref, syntaxOverride = "auto", onSyntaxInfo, onSourceStatus, bookmarkLines, onBookmarkLine, bookmarkJump, onBookmarkResult,
   firstLine = 1, showLineNumbers = true, onEditorView, showSearchSelection = false, allowFolding = false, pageStart, partialEnd = false,
   codeJump, onFollowReference, diagnostics }: {
   file: NamedFile;
   editing: boolean;
+  viewingDraft?: boolean;
   locked: boolean;
   active: boolean;
   fontSize?: number;
@@ -156,7 +157,8 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
   const codeJumped = useRef<number | undefined>(undefined);
   const previousPageStart = useRef(pageStart);
   const fileName = file.name;
-  const label = t(editing ? "Edit {0}" : "View {0}", fileName);
+  const editSurface = editing && !viewingDraft;
+  const label = t(editSurface ? "Edit {0}" : "View {0}", fileName);
   const [unavailable, setUnavailable] = useState(false);
   const detected = useMemo(() => detectLanguage(file), [file]);
   const language = syntaxOverride === "auto" ? detected : languageChoices.find(({ name }) => name === syntaxOverride);
@@ -257,7 +259,6 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
         ],
       }),
     });
-    if (!editing) view.scrollDOM.tabIndex = 0;
     jumped.current = undefined;
     codeJumped.current = undefined;
     editor.current = view;
@@ -356,11 +357,13 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
   }, [label, labelSlot]);
 
   useEffect(() => {
-    const readOnly = !editing || locked;
-    editor.current?.dispatch({ effects: editSlot.reconfigure([
-      EditorState.readOnly.of(readOnly), EditorView.editable.of(editing),
+    const view = editor.current;
+    if (!view) return;
+    view.scrollDOM.tabIndex = editSurface ? -1 : 0;
+    view.dispatch({ effects: editSlot.reconfigure([
+      EditorState.readOnly.of(!editSurface || locked), EditorView.editable.of(editSurface),
     ]) });
-  }, [editing, locked, editSlot]);
+  }, [editing, editSurface, fileName, locked, editSlot]);
 
   useEffect(() => {
     if (active) editor.current?.requestMeasure();
@@ -369,9 +372,9 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
   useEffect(() => {
     const view = editor.current;
     if (!active || !view) return;
-    if (editing) view.focus();
-    else if (view.dom.ownerDocument.activeElement === view.dom.closest(".text-window")) view.scrollDOM.focus({ preventScroll: true });
-  }, [active, editing]);
+    if (editSurface) view.focus();
+    else if (viewingDraft || view.dom.ownerDocument.activeElement === view.dom.closest(".text-window")) view.scrollDOM.focus({ preventScroll: true });
+  }, [active, editSurface, viewingDraft]);
 
   useEffect(() => {
     const view = editor.current;

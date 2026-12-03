@@ -25,16 +25,22 @@ export async function editPaneAddress(page, side = "left") {
 }
 
 export async function clickBreadcrumbAncestor(breadcrumbs, name) {
+  await breadcrumbs.evaluate(() => new Promise((ready) => requestAnimationFrame(() => requestAnimationFrame(ready))));
   const visible = breadcrumbs.locator(".address-crumbs").getByRole("button", { name, exact: true });
   if (await visible.isVisible()) {
-    await visible.click();
-  } else {
-    const previous = await breadcrumbs.locator(".address-forward button").evaluateAll(
-      (buttons, name) => buttons.some((button) => button.textContent === name), name,
-    );
-    await breadcrumbs.getByRole("button", { name: previous ? "Show previous path" : "Show parent folders", exact: true }).click();
-    await breadcrumbs.locator(previous ? ".address-previous" : ".address-parents").getByRole("button", { name, exact: true }).click();
+    try {
+      await visible.click({ timeout: 1000 });
+      return;
+    } catch (error) {
+      if (error.name !== "TimeoutError" || await visible.isVisible()) throw error;
+      // The resize observer can move a breadcrumb into overflow during Playwright's click checks.
+    }
   }
+  const previous = await breadcrumbs.locator(".address-forward button").evaluateAll(
+    (buttons, name) => buttons.some((button) => button.textContent === name), name,
+  );
+  await breadcrumbs.getByRole("button", { name: previous ? "Show previous path" : "Show parent folders", exact: true }).click();
+  await breadcrumbs.locator(previous ? ".address-previous" : ".address-parents").getByRole("button", { name, exact: true }).click();
 }
 
 export async function checkAddressFocusLoss(page, side, path, name, parentName) {

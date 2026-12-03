@@ -63,7 +63,7 @@ export function TextWindow({ diagnosticLog, ...props }: TextWindowProps & { diag
 }
 
 function StandardTextWindow(props: TextWindowProps) {
-  const { file, editing, active, fontSizes, onClose } = props;
+  const { file, editing, viewingDraft, active, fontSizes, onClose } = props;
   const fileKey = JSON.stringify([documentPath(file), file.driveItem, editing]);
   const [encoding, setEncoding] = useState({ fileKey, name: "" });
   const selectedEncoding = encoding.fileKey === fileKey ? encoding.name : "";
@@ -122,19 +122,19 @@ function StandardTextWindow(props: TextWindowProps) {
     return <section hidden={!active} className="text-window" aria-label={file.name}>
       <div className="dialog-body">
         <span role="status">{t("Loading…")}</span>
-        <Button type="button" onClick={onClose}>{t("Close document")}</Button>
+        <Button type="button" data-close-document onClick={onClose}>{t("Close document")}</Button>
       </div>
     </section>;
   }
   if (key !== null && opened?.pages) return <Suspense>
-    <PagedTextWindow key={opened.pages.id} initial={opened.pages} {...props} fontSize={fontSizes[editing ? "editor" : "viewer"]}
+    <PagedTextWindow key={opened.pages.id} initial={opened.pages} {...props} fontSize={fontSizes[editing && !viewingDraft ? "editor" : "viewer"]}
       onEncodingChange={onEncodingChange} />
   </Suspense>;
   return <WholeTextWindow {...props} openPaged={openPaged} encodingSelection={selectedEncoding} onEncodingChange={onEncodingChange}
     initialBinary={key !== null && opened?.key === key ? opened.binary : undefined} />;
 }
 
-function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, viewerContentWidth, viewerMarkdownContentWidth, mermaidScale, colors,
+function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, shortcuts, fontSizes, viewerContentWidth, viewerMarkdownContentWidth, mermaidScale, colors,
   textTabWidth, showTextWhitespace, onToggleTextWhitespace,
   onOptions, onCopyPath, onSwitchMode, position, canGoBack, canGoForward, onNavigate, onOpenDocument, onDirtyChange, onSaved, onClose,
   fileBookmarks, bookmarkJump, onBookmark, onFileBookmarks, openPaged, encodingSelection, onEncodingChange, initialBinary,
@@ -154,7 +154,8 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   colors?: Palette;
   onOptions: (section?: "editor" | "viewer") => void;
   onCopyPath: (path: string) => void;
-  onSwitchMode: (withinTab?: boolean) => void;
+  viewingDraft?: boolean;
+  onSwitchMode: (options?: { reopenAsViewer?: boolean }) => void;
   position?: MarkdownPosition;
   canGoBack: boolean;
   canGoForward: boolean;
@@ -188,9 +189,9 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   const [document, setDocument] = useState<TextDocument | null>(null);
   const [text, setText] = useState("");
   const [previewSelected, setPreview] = useState(!editing && (!bookmarkJump || "anchor" in bookmarkJump) && isMarkdownFile(file.name));
-  const [draftPreview, setDraftPreview] = useState(false);
-  const preview = previewSelected || draftPreview;
-  const editSurface = editing && !draftPreview;
+  const isMarkdown = isMarkdownFile(file.name);
+  const preview = previewSelected || (isMarkdown && viewingDraft);
+  const editSurface = editing && !viewingDraft;
   const [htmlFormatting, setHtmlFormatting] = useState(true);
   const [hex, setHex] = useState(false);
   const [hexControls, setHexControls] = useState<HTMLDivElement | null>(null);
@@ -235,7 +236,6 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   const [confirm, setConfirm] = useState(false);
   const dirty = Boolean(document && normalized(document.text) !== text);
   const markdownSource = document && !dirty ? document.text : text;
-  const isMarkdown = isMarkdownFile(file.name);
   const writable = !alternateText && writableTextPlace(file.place, file.extension);
   const path = documentPath(file);
   const filenameStart = path.endsWith(file.name) ? path.length - file.name.length : path.lastIndexOf("/") + 1;
@@ -249,8 +249,8 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   const markdownReader = isMarkdown && !editing;
   const contentWidth = markdownViewer ? viewerMarkdownContentWidth ?? viewerContentWidth : viewerContentWidth;
   const sourceVisible = Boolean(document && !preview && !hex);
-  const canAnalyzeCode = editing && sourceVisible && syntax !== "plain" && editorLanguage(file.name) !== null;
-  const canCheckCode = editing && sourceVisible && syntax !== "plain" && diagnosticsLanguage(file.name) !== null;
+  const canAnalyzeCode = editSurface && sourceVisible && syntax !== "plain" && editorLanguage(file.name) !== null;
+  const canCheckCode = editSurface && sourceVisible && syntax !== "plain" && diagnosticsLanguage(file.name) !== null;
   const symbolsOpen = !!editorNavigation?.symbolsOpen;
   const problemsOpen = !!editorNavigation?.problemsOpen;
   const shellCheck = editorNavigation?.shellCheck ?? false;
@@ -269,7 +269,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
       new TextEncoder().encode(text).length + (encoding === "utf8_bom" ? 3 : 0);
   }, [document]);
   const fileSize = binary?.length ?? alternateText?.bytes ?? byteSize;
-  const fontView = hex ? "hex" : preview && !binary ? "markdown" : editing ? "editor" : "viewer";
+  const fontView = hex ? "hex" : preview && !binary ? "markdown" : editSurface ? "editor" : "viewer";
   const fontSize = fontSizes[fontView];
   const light = isLightTheme(theme);
 
@@ -360,8 +360,8 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   }, [active]);
 
   useLayoutEffect(() => {
-    if (active && draftPreview && markdownContent) markdownScroll.current?.focus({ preventScroll: true });
-  }, [active, draftPreview, markdownContent]);
+    if (active && viewingDraft && markdownContent) markdownScroll.current?.focus({ preventScroll: true });
+  }, [active, viewingDraft, markdownContent]);
 
   useEffect(() => {
     if (position && isMarkdown) {
@@ -611,7 +611,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   }
 
   function toggleTask({ start, end }: TaskMarker, checked: boolean) {
-    if (diskBusy.current || !writable || draftPreview) return;
+    if (diskBusy.current || !writable || viewingDraft) return;
     const updated = markdownSource.slice(0, start) + (checked ? "x" : " ") + markdownSource.slice(end);
     if (editing && dirty) setText(updated);
     else void write(updated);
@@ -677,14 +677,10 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   }
 
   function switchTextMode() {
-    if (!isMarkdown || !editing) {
-      onSwitchMode(isMarkdown);
-      return;
-    }
     setSearchOpen(false);
     setHex(false);
     setPreview(false);
-    setDraftPreview(!draftPreview);
+    onSwitchMode(editing && !document ? { reopenAsViewer: true } : undefined);
   }
 
   function selectAllText() {
@@ -704,8 +700,8 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   const closeAction = action("Close", "closeText", close, saving);
   closeAction.shortcut ||= key("cancelText");
   const navigate = (direction: "back" | "forward") => onNavigate(direction, markdownScroll.current?.scrollTop ?? 0);
-  const back = action("Back", "documentBack", () => navigate("back"), draftPreview || !canGoBack);
-  const forward = action("Forward", "documentForward", () => navigate("forward"), draftPreview || !canGoForward);
+  const back = action("Back", "documentBack", () => navigate("back"), viewingDraft || !canGoBack);
+  const forward = action("Forward", "documentForward", () => navigate("forward"), viewingDraft || !canGoForward);
   const searchAction = action("Search", "documentSearch", find);
   const hexAction = action("Hex", "viewAsHex", () => setHex((active) => !active));
   const bookmarkAction = action("Bookmark line", "bookmarkLine", () => {
@@ -722,11 +718,11 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   }, !hasBookmarkSelection);
   const bookmarksAction = action("File bookmarks", "fileBookmarks", onFileBookmarks);
   const switchMode = action(editSurface ? "Open in Viewer" : "Open in Editor", "switchDocumentMode", switchTextMode,
-    saving || sudoAction !== null || (!editing && (!writable || !document)) || (editing && isMarkdown && !document));
+    saving || sudoAction !== null || (!document && (!editing || !readError)) || (!editing && !writable));
   const fileActions: Action[] = [...(editSurface ? [saveAction] : []), switchMode,
     closeAction];
   const selectionActions = [
-    ...(editing && sourceVisible ? [
+    ...(editSurface && sourceVisible ? [
       action("Undo", "documentUndo", () => sourceActions.current?.undo(), saving || !sourceStatus.canUndo),
       action("Redo", "documentRedo", () => sourceActions.current?.redo(), saving || !sourceStatus.canRedo),
     ] : []),
@@ -793,7 +789,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
     {canCheckCode && <Button type="button" shortcut={showShortcut(shortcuts.documentProblems[0])} aria-expanded={problemsOpen}
       onClick={toggleProblems}><CircleAlert aria-hidden="true" />{t("Problems")}</Button>}
   </>;
-  const viewingMode = draftPreview ? <Button shortcut={switchMode.shortcut} disabled={switchMode.disabled} onClick={switchMode.run}>{t(switchMode.label)}</Button> :
+  const viewingMode = viewingDraft ? <Button shortcut={switchMode.shortcut} disabled={switchMode.disabled} onClick={switchMode.run}>{t(switchMode.label)}</Button> :
     isMarkdown && document && !hex && (markdownReader ? <div className="markdown-view-switch" role="group" aria-label={t("Markdown view")}>
       <Button type="button" aria-pressed={preview} onClick={() => setPreview(true)}>{t("Preview")}</Button>
       <Button type="button" aria-pressed={!preview} onClick={() => setPreview(false)}>{t("Source")}</Button>
@@ -936,7 +932,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
       </form>}
       {(error || (readError && !hex)) && <div className="pane-error">
         <span role="alert">{errorText(error || readError)}</span>
-        {file.place.kind === "ssh" && !saving && !draftPreview && (deniedWrite !== null && (!editing || dirty)
+        {file.place.kind === "ssh" && !saving && !viewingDraft && (deniedWrite !== null && (!editing || dirty)
           ? <Button type="button" onClick={() => setSudoAction("save")}>{t("Save with sudo…")}</Button>
           : !error && isPermissionError(readError) &&
             <Button type="button" onClick={() => setSudoAction("read")}>{t("Open with sudo…")}</Button>)}
@@ -959,14 +955,14 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
           <Suspense fallback={<p className="text-view" role="status">{t("Loading text tools…")}</p>}>
           <MarkdownPreview file={file} source={markdownSource} active={active} position={position} light={light} colors={colors}
             scroll={markdownScroll} onContent={setMarkdownContent} fontSize={fontSizes.markdown} mermaidScale={mermaidScale}
-            writable={writable && !draftPreview} saving={saving} htmlFormatting={htmlFormatting} onToggleTask={toggleTask}
+            writable={writable && !viewingDraft} saving={saving} htmlFormatting={htmlFormatting} onToggleTask={toggleTask}
             onOpenDocument={(target, newTab, next) => onOpenDocument(target, newTab, next, markdownScroll.current?.scrollTop ?? 0)} onError={setError} />
           </Suspense>
         )}
         <div className="source-surface" hidden={!sourceVisible}>
           <Suspense fallback={<p className="text-view" role="status">{t("Loading text tools…")}</p>}>
-            <CodeSurface key={sourceRevision} file={file} editing={editing} locked={saving || !writable} active={active && sourceVisible} allowFolding
-              fontSize={fontSize} readingWidth={editing ? undefined : viewerContentWidth} value={text} onChange={setText}
+            <CodeSurface key={sourceRevision} file={file} editing={editing} viewingDraft={viewingDraft} locked={saving || !writable} active={active && sourceVisible} allowFolding
+              fontSize={fontSize} readingWidth={editSurface ? undefined : viewerContentWidth} value={text} onChange={setText}
               indentationShortcuts={shortcuts}
               textTabWidth={textTabWidth} showTextWhitespace={showTextWhitespace}
               showSearchSelection={sourceVisible && searchOpen}

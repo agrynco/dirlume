@@ -72,6 +72,14 @@ export async function testContinuousLargeText(page, folder) {
   await line(500_000).click();
   await content.press("Home");
   await page.keyboard.insertText("EDITED END ");
+  const tabId = await window.evaluate((element) => element.closest("[data-document-id]").dataset.documentId);
+  await content.press("F6");
+  await window.and(page.locator('[data-editing="false"]')).waitFor();
+  await content.and(page.locator('[contenteditable="false"]')).waitFor();
+  await content.getByText(/^EDITED END 500000 /).waitFor();
+  assert.equal(await window.evaluate((element) => element.closest("[data-document-id]").dataset.documentId), tabId);
+  await scroller.press("F6");
+  await content.and(page.locator('[contenteditable="true"]')).waitFor();
   await content.press("F2");
   await window.locator(".document-modified").waitFor({ state: "hidden" });
   assert.equal(await button("Save").isDisabled(), true);

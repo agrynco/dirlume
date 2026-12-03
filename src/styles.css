@@ -1556,6 +1556,39 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .document-bar:empty { height: 0; }
 .document-bar button { flex: none; max-width: 220px; border-color: var(--line); }
 .document-bar button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.document-bar.document-workspace-tabs:not(:empty) {
+  align-items: stretch; gap: 0; padding: 0; overflow: hidden;
+  background: var(--raised); border-block-start: 1px solid var(--line);
+}
+.document-workspace-tabs > .document-files-tab {
+  align-self: center; margin-inline: 5px; padding-inline: 9px; position: relative;
+  border: 0; background: transparent;
+}
+.document-workspace-tabs > .document-files-tab::after {
+  content: ""; position: absolute; inset-block: 4px; inset-inline-end: -5px;
+  inline-size: 1px; background: var(--line);
+}
+.document-workspace-tabs > .document-files-tab[aria-pressed="true"] { background: var(--active-row); }
+.document-tab-scroll {
+  flex: 1; min-width: 0; display: flex; overflow: auto hidden; scrollbar-width: thin;
+}
+.document-strip-tab {
+  display: flex; flex: 0 0 auto; align-items: stretch; min-width: 0;
+  max-width: min(310px, 100%); padding-block-end: 2px;
+}
+.document-strip-tab[data-active="true"] { background: var(--surface); box-shadow: inset 0 -2px var(--accent); }
+.document-strip-tab > button:not(.document-tab-close) {
+  justify-content: start; flex: 1 1 auto; min-width: 0; max-width: none;
+  padding-inline: 10px; border: 0; border-radius: 0; color: var(--ink); background: transparent;
+}
+.document-strip-tab[data-active="true"] > button:not(.document-tab-close) { font-weight: 650; }
+.document-strip-tab > .document-tab-close {
+  align-self: center; margin-inline: 0 4px; min-width: 26px; width: 26px; height: 25px;
+  padding: 0; border: 0; background: transparent;
+}
+.document-strip-tab > button:hover:not(:disabled), .document-workspace-tabs > .document-files-tab:hover:not(:disabled) { background: var(--hover); }
+.document-workspace-tabs button:focus-visible { outline-offset: -2px; }
+.document-tab-folder { flex: 0 1 auto; max-width: 45%; color: var(--muted); font-weight: normal; font-size: .88em; }
 .document-workspace {
   display: grid; grid-template: "single" minmax(0, 1fr) / minmax(0, 1fr);
   min-width: 0; min-height: 0; padding: 12px;
@@ -1674,11 +1707,15 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 }
 .syntax-picker { display: grid; gap: 6px; min-width: 0; }
 .syntax-picker input { width: 100%; }
-.syntax-results { max-height: min(48vh, 360px); min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); }
-.syntax-results [role="option"] { display: flex; justify-content: space-between; width: 100%; min-height: 24px; padding: 2px 7px; text-align: start; border-radius: 0; }
-.syntax-results [data-highlighted] { background: var(--panel-selection); color: var(--panel-selected-ink); }
-.syntax-results svg { width: 14px; height: 14px; }
-.syntax-results p { margin: 0; padding: 7px; color: var(--muted); }
+:is(.syntax-results, .encoding-options) { max-height: min(48vh, 360px); min-height: 0; overflow: auto; border: 1px solid var(--line); border-radius: var(--radius); }
+:is(.syntax-results, .encoding-options) [role="option"] { display: flex; justify-content: space-between; width: 100%; min-height: 24px; padding: 2px 7px; text-align: start; border-radius: 0; }
+:is(.syntax-results, .encoding-options) [data-highlighted] { background: var(--panel-selection); color: var(--panel-selected-ink); }
+:is(.syntax-results, .encoding-options) svg { width: 14px; height: 14px; }
+:is(.syntax-results, .encoding-options) p { margin: 0; padding: 7px; color: var(--muted); }
+.encoding-picker { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.encoding-picker > :is(.field, .dialog-error) { flex: none; }
+.encoding-picker > .dialog-error { margin: 0; }
+.dialog:has(> .encoding-picker) > .dialog-footer { flex: none; }
 kbd { background: var(--raised); border-radius: 3px; color: var(--muted); padding: 0 4px; font: .78em/1.55 var(--mono); }
 .statusbar { justify-content: space-between; gap: 12px; padding: 0 12px; font-size: .88em; color: var(--muted); background: var(--surface); border-top: 1px solid var(--line); }
 .statusbar-message, .statusbar-location { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
