@@ -3,8 +3,8 @@ import { createPortal } from "react-dom";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Window as NativeWindow } from "@tauri-apps/api/window";
-import { Eye, FolderTree, Maximize2, Minimize2, MoveRight, Pencil, SquareArrowOutUpRight } from "lucide-react";
-import { placePath, type NamedFile } from "./api";
+import { Eye, FolderTree, Maximize2, Minimize2, MoveRight, Pencil, SquareArrowOutUpRight, X } from "lucide-react";
+import { documentPath, windowsClient, type NamedFile } from "./api";
 import { Button } from "./Button";
 import { ContextMenuAction, FileContextMenu } from "./FileContextMenu";
 import { t } from "./i18n";
@@ -32,6 +32,29 @@ type Drag = { id: number; pointer: number; x: number; y: number; dragging: boole
 const groups = [0, 1] as const;
 const other = (group: Group): Group => group === 0 ? 1 : 0;
 const splitLabels = { left: "Split Left", right: "Split Right", top: "Split Above", bottom: "Split Below" } as const;
+
+function documentTabLabels(tabs: readonly Tab[]) {
+  const labels = tabs.map((tab) => {
+    const path = documentPath(tab.file);
+    const uri = /^[a-z][a-z\d+.-]*:\/\//i.test(path);
+    const windows = windowsClient && tab.file.place.kind === "local" && !uri;
+    const parts = path.split(windows ? /[\\/]/ : "/").slice(0, -1).filter(Boolean);
+    const folders = uri ? parts.map((part) => {
+      try { return decodeURIComponent(part); } catch { return part; }
+    }) : parts;
+    return { id: tab.id, title: tabTitle(tab), path, folders, separator: windows ? "\\" : "/" };
+  });
+  const folded = (text: string) => text.normalize("NFC").toLowerCase();
+  return new Map(labels.map(({ id, title, path, folders, separator }) => {
+    const duplicates = labels.filter((other) => other.path !== path && folded(other.title) === folded(title));
+    const suffix = (size: number) => folded(folders.slice(-size).join("/"));
+    let length = 1;
+    while (length < folders.length && duplicates.some((other) =>
+      folded(other.folders.slice(-length).join("/")) === suffix(length))) length++;
+    const qualifier = duplicates.length ? folders.slice(-length).join(separator) || separator : undefined;
+    return [id, { path, qualifier }] as const;
+  }));
+}
 
 function getDropTarget(root: HTMLElement, x: number, y: number): Drop | undefined {
   for (const group of groups) {
@@ -191,6 +214,7 @@ export function DocumentTabSurface({ slot, owner, visible, foreground, id, captu
 export function useDocumentTabs(tabs: readonly Tab[], active: number | null, updateActive: (id: number | null) => void,
   shortcuts: Bindings, fail: () => void, saved?: DocumentLayout) {
   const workspace = useRef<HTMLDivElement>(null);
+  const tabScroll = useRef<HTMLDivElement>(null);
   const captureRef = useRef(new Map<number, () => void>()).current;
   const [locations, setLocations] = useState<Record<number, Group>>(() => Object.fromEntries(tabs.map(({ id }) =>
     [id, saved?.locations?.[id] === 1 ? 1 : 0])));
@@ -210,9 +234,27 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
   const local = tabs.filter(({ id }) => !detached[id]);
   const members = (group: Group) => local.filter(({ id }) => groupOf(id) === group);
   const split = groups.every((group) => members(group).length > 0);
+  const tabLabels = useMemo(() => documentTabLabels(tabs), [tabs]);
   const horizontal = edge === "left" || edge === "right";
   const reversed = edge === "left" || edge === "top";
   const captureLayout = () => { for (const capture of captureRef.values()) capture(); };
+
+  useLayoutEffect(() => {
+    const strip = tabScroll.current;
+    if (!strip) return;
+    const reveal = () => {
+      const current = strip.querySelector<HTMLElement>("[data-active='true']");
+      if (!current) return;
+      const bounds = strip.getBoundingClientRect();
+      const tab = current.getBoundingClientRect();
+      if (tab.left < bounds.left) strip.scrollLeft += tab.left - bounds.left;
+      else if (tab.right > bounds.right) strip.scrollLeft += tab.right - bounds.right;
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(strip);
+    return () => observer.disconnect();
+  }, [active, split, tabs.length]);
 
   function select(id: number) {
     const child = detached[id];
@@ -292,9 +334,11 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
     return split ? (members(groupOf(id)).find((tab) => tab.id !== id) ?? members(other(groupOf(id)))[0])?.id : undefined;
   }
 
-  const requestClose = useEffectEvent((id: number) => {
-    detached[id]?.content.querySelector<HTMLButtonElement>(".text-window:not([hidden]) .document-heading [data-close-document]")?.click();
-  });
+  function closeTab(id: number) {
+    mount(id)?.querySelector<HTMLButtonElement>(`[data-document-id="${id}"] .text-window:not([hidden]) [data-close-document]`)?.click();
+  }
+
+  const requestClose = useEffectEvent(closeTab);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -360,10 +404,13 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
   function tabButton(tab: Tab, compact = false) {
     const { id, file, editing } = tab;
     const child = detached[id];
+    const title = tabTitle(tab);
+    const { path, qualifier } = tabLabels.get(id)!;
+    const label = tab.diagnosticLog ? title : t(editing ? "Edit {0}" : "View {0}", file.name);
     const openMenu = (anchor: HTMLButtonElement, x: number, y: number) => setMenu({ tab, anchor, x, y });
-    return <Button key={id} type="button" aria-label={tab.diagnosticLog ? tabTitle(tab) : t(editing ? "Edit {0}" : "View {0}", file.name)}
+    return <Button key={id} type="button" aria-label={qualifier ? `${label} (${qualifier})` : label}
       aria-pressed={compact ? child ? true : selectedTab(groupOf(id)) === id : active === id}
-      tooltip={placePath(file.place)} onClick={() => {
+      tooltip={path} data-tooltip-on-focus="true" onClick={() => {
         if (drag.current?.dragging) return;
         select(id);
       }} onDoubleClick={() => !child && toggleMaximize(groupOf(id))}
@@ -416,15 +463,24 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
         drag.current = null;
         setPreview(undefined);
       }}>
-      {editing ? <Pencil /> : <Eye />}<span>{tabTitle(tab)}</span>
+      {editing ? <Pencil /> : <Eye />}<span>{title}</span>
+      {qualifier && <span className="document-tab-folder">{qualifier}</span>}
     </Button>;
   }
 
   const bar = (resize: ReactNode, showFiles: () => void) => <div className="document-bar-row" data-populated={tabs.length > 0 || undefined}>
-    <nav className="document-bar" aria-label={t("Open documents")} aria-hidden={!tabs.length}>
+    <nav className="document-bar document-workspace-tabs" aria-label={t("Open documents")} aria-hidden={!tabs.length}>
       {!!tabs.length && <>
-        <Button type="button" aria-pressed={active === null} onClick={() => { captureLayout(); showFiles(); }}><FolderTree /> {t("Files")}</Button>
-        {(split && active !== null ? tabs.filter(({ id }) => detached[id]) : tabs).map((tab) => tabButton(tab))}
+        <Button type="button" className="document-files-tab" aria-pressed={active === null}
+          onClick={() => { captureLayout(); showFiles(); }}><FolderTree /> {t("Files")}</Button>
+        <div className="document-tab-scroll" ref={tabScroll}>
+          {(split && active !== null ? tabs.filter(({ id }) => detached[id]) : tabs).map((tab) =>
+            <span className="document-strip-tab" data-active={active === tab.id || undefined} key={tab.id}>
+              {tabButton(tab)}
+              {active === tab.id && <Button type="button" className="icon-button document-tab-close"
+                aria-label={t("Close tab {0}", tabTitle(tab))} onClick={() => closeTab(tab.id)}><X /></Button>}
+            </span>)}
+        </div>
       </>}
     </nav>
     {resize}
