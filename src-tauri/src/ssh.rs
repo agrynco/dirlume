@@ -940,6 +940,22 @@ pub fn disconnect_ssh(id: u32, state: State<'_, SshState>) -> Result<()> {
 }
 
 #[tauri::command]
+pub(crate) async fn ssh_volume_space(
+    id: u32,
+    segments: Vec<String>,
+    state: State<'_, SshState>,
+) -> Result<Option<crate::disk_space::VolumeSpace>> {
+    let connection = state.connection(id)?;
+    blocking(move || {
+        connection
+            .open()?
+            .volume_space(&segments)
+            .map_err(Into::into)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn list_ssh(
     id: u32,
     segments: Vec<String>,

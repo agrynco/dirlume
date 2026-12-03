@@ -312,7 +312,9 @@ export function collectionReference(place: TextPlace, entry: Pick<Entry, "name" 
   const origin: Origin = (() => {
     switch (place.kind) {
       case "local": return { kind: "local", path: place.smb ? mountedSmbPath(place.path, place.smb) : place.path };
-      case "archive": return { kind: "archive", path: place.path, segments: place.segments };
+      case "archive":
+        if (place.remoteArchive) throw new Error("Items in a remote archive cannot be saved in Collections.");
+        return { kind: "archive", path: place.path, segments: place.segments };
       case "googleDrive": return { kind: "googleDrive", profileId: place.id, account: place.email ?? place.address,
         item: entry.name, folders: place.folders };
       case "extension": {

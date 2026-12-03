@@ -211,7 +211,8 @@ export type FileLocation =
   | { kind: "server"; id: number; share: string; address: string; origin: string; segments: string[]; writable?: boolean; pairedComputer?: boolean; profileId?: string; groupPeer?: string }
   | { kind: "ftp"; id: number; profileId: string; address: string; origin: string; segments: string[];
       directories?: DirectoryPreferences; environment?: EnvironmentPreferences }
-  | { kind: "archive"; id: number; path: string; parent: string; segments: string[]; writable: boolean; canAdd: boolean; address: string }
+  | { kind: "archive"; id: number; path: string; parent: string; segments: string[]; writable: boolean; canAdd: boolean; address: string;
+      remoteArchive?: RemoteArchiveSource }
   | { kind: "ssh"; id: number; profileId: string; address: string; origin: string; segments: string[];
       directories?: DirectoryPreferences; environment?: EnvironmentPreferences }
   | { kind: "kswitcher"; directory: string; peer: string; address: string; path: string; parent: string | null; capabilities?: KSwitcherCapabilities };
@@ -259,6 +260,9 @@ export function supportsFileTree(place: Place | null | undefined): place is Tree
     (place.kind !== "kswitcher" || !!place.path) && (!isLanGroupPlace(place) || !!place.segments.length);
 }
 export type ArchivePlace = Extract<Place, { kind: "archive" }>;
+export type RemoteArchiveSource = { folder: SshPlace; name: string };
+export type ArchivePreparation = { bytes: number; total: number | null };
+type OpenedArchive = { id: number; path: string; parent: string; writable: boolean; canAdd: boolean; listing: Listing };
 export type ArchiveChange = { kind: "folder"; parent: string[]; name: string }
   | { kind: "text"; parent: string[]; name: string; encoding: TextEncoding }
   | { kind: "rename"; segments: string[]; name: string };
@@ -457,6 +461,8 @@ export interface DiskSpace {
   total: number;
 }
 
+export type VolumeCapacity = DiskSpace & { used?: number | null };
+
 export interface GoogleDriveQuota {
   limit: number | null;
   usage: number | null;
@@ -477,7 +483,7 @@ export interface VolumeInformation {
   filesystem: string | null;
   driveType: "removable" | "fixed" | "network" | "optical" | "memory" | null;
   identifier: string | null;
-  capacity: (DiskSpace & { used?: number | null }) | null;
+  capacity: VolumeCapacity | null;
 }
 
 export interface DiskSystemInformation {
@@ -809,6 +815,7 @@ export interface SizeResult {
   name: string;
   bytes: number;
   incomplete: boolean;
+  unavailable?: boolean;
 }
 
 export type Operation =
@@ -985,7 +992,9 @@ export const api = {
   locations: () => invoke<QuickLocation[]>("locations"),
   userFolders: () => invoke<QuickLocation[]>("user_folders"),
   spaceMount: (path: string) => invoke<{ path: string; share: boolean }>("space_mount", { path }),
-  volumeInformation: (path: string) => invoke<VolumeInformation>("volume_information", { path }),
+  volumeInformation: (path: string, smbUri?: string) => invoke<VolumeInformation>("volume_information", { path, smbUri }),
+  sshVolumeSpace: (id: number, segments: string[]) => invoke<VolumeCapacity | null>("ssh_volume_space", { id, segments }),
+  serverVolumeSpace: (id: number, segments: string[]) => invoke<VolumeCapacity | null>("server_volume_space", { id, segments }),
   diskSystemInformation: () => invoke<DiskSystemInformation>("disk_system_information"),
   diskFolderReadme: (path: string) => invoke<DiskFolderReadme>("disk_folder_readme", { path }),
   scanLocalSpace: (root: string, id: string, output: Channel<SpaceScanEvent>) =>
@@ -1141,7 +1150,12 @@ export const api = {
   cancelArchive: (id: number) => invoke<void>("cancel_archive", { id }),
   closeArchive: (id: number) => invoke<void>("close_archive", { id }),
   openArchive: (path: string, password?: string) =>
-    invoke<{ id: number; path: string; parent: string; writable: boolean; canAdd: boolean; listing: Listing }>("open_archive", { path, password: password ?? null }),
+    invoke<OpenedArchive>("open_archive", { path, password: password ?? null }),
+  prepareSshArchive: (source: RemoteArchiveSource, output: Channel<ArchivePreparation>, signal: AbortSignal) =>
+    netBoxRequest(signal, (request) => invoke<number>("prepare_ssh_archive",
+      { id: source.folder.id, segments: [...source.folder.segments, source.name], request, output })),
+  openPreparedArchive: (id: number, password?: string) =>
+    invoke<OpenedArchive>("open_prepared_archive", { id, password: password ?? null }),
   listArchive: (id: number, segments: string[]) => invoke<Listing>("list_archive", { id, segments }),
   readArchiveText: (id: number, segments: string[]) => invoke<TextDocument>("read_archive_text", { id, segments }),
   readArchiveBytes: (id: number, segments: string[], offset: number) => invoke<BytePage>("read_archive_bytes", { id, segments, offset }),
@@ -1524,6 +1538,7 @@ export function folderLabel(place: Place) {
   if (place.kind === "connections") return connectionSourceNames[place.source];
   if (place.kind === "server" || isFileServer(place)) return place.segments.at(-1) ?? place.address;
   if (place.kind === "archive" && place.segments.length) return place.segments.at(-1)!;
+  if (place.kind === "archive" && place.remoteArchive) return place.remoteArchive.name;
   if (place.kind === "kswitcher" && !place.path) return place.address;
   if (place.kind === "smbRoot" && /^smb:\/\//i.test(place.path)) return smbHost(place) ?? place.path;
   if (place.kind === "local" && place.smb?.root === place.path) {

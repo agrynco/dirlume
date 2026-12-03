@@ -112,3 +112,27 @@ pub(super) fn mount_share(url: &Url, credentials: Option<&Credentials>) -> io::R
         ))
     })
 }
+
+pub(super) fn volume_space(url: &Url) -> io::Result<Option<crate::disk_space::VolumeSpace>> {
+    let info = match gio::File::for_uri(url.as_str()).query_filesystem_info(
+        "filesystem::size,filesystem::free,filesystem::used",
+        gio::Cancellable::NONE,
+    ) {
+        Ok(info) => info,
+        Err(error) if error.matches(gio::IOErrorEnum::NotSupported) => return Ok(None),
+        Err(error) => return Err(smb_error(error, false)),
+    };
+    let bytes = |name| {
+        info.has_attribute(name)
+            .then(|| info.attribute_uint64(name))
+    };
+    let (Some(total), Some(available)) = (bytes("filesystem::size"), bytes("filesystem::free"))
+    else {
+        return Ok(None);
+    };
+    Ok(Some(crate::disk_space::VolumeSpace::from_bytes(
+        total,
+        available,
+        bytes("filesystem::used"),
+    )))
+}

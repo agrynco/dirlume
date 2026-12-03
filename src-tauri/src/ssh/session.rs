@@ -124,6 +124,25 @@ fn valid_name(name: &str) -> bool {
 }
 
 impl Session {
+    pub(crate) fn volume_space(
+        &self,
+        segments: &[String],
+    ) -> SftpResult<Option<crate::disk_space::VolumeSpace>> {
+        if !self.sftp.support_statvfs() {
+            return Ok(None);
+        }
+        let path = Self::absolute(segments)?;
+        let stat = self.wait(self.sftp.fs().statvfs(path))?;
+        Ok((stat.frsize > 0).then(|| {
+            crate::disk_space::VolumeSpace::from_blocks(
+                stat.blocks,
+                stat.bfree,
+                stat.bavail,
+                stat.frsize,
+            )
+        }))
+    }
+
     pub(super) fn create_private_directory(&mut self, segments: &[String]) -> SftpResult<()> {
         let path = Self::absolute(segments)?;
         self.wait(

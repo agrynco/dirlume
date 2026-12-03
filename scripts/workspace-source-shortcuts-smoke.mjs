@@ -276,7 +276,11 @@ try {
       assert.deepEqual(await columns(remote), ["Name", "Free", "Total", "Key"]);
       assert.deepEqual(await sizes(button(remote, "Full disk")).allTextContents(), ["0 B", "100 GiB"]);
       assert.deepEqual(await sizes(button(remote, "Older disk")).allTextContents(), ["", ""]);
-      assert.ok(await width(remote) > rootWidth);
+      await page.waitForFunction((popup) => {
+        const { top, bottom } = popup.getBoundingClientRect();
+        return top >= 0 && bottom <= document.documentElement.clientHeight;
+      }, await remote.elementHandle());
+      await noScroll(remote);
       assert.deepEqual(await remote.evaluate((popup) => {
         const header = [...popup.querySelectorAll(".source-columns > span")];
         return [...popup.querySelectorAll(".source-computer-drive")].flatMap((row) => {
@@ -679,6 +683,7 @@ try {
         "Quick View", "Space Analyzer", "Environment variables", "Git View"]) {
         const origin = await enter(view, side);
         await origin.focus();
+        const focusedOrigin = await origin.elementHandle();
         for (const target of [side, opposite(side)]) {
           await page.keyboard.press(sourceKey(target));
           await sources(target).waitFor();
@@ -691,11 +696,12 @@ try {
           await page.keyboard.press("Escape");
           await sources(target).waitFor({ state: "hidden" });
           if (windows) await page.clock.runFor(32);
-          await page.waitForFunction((node) => node === document.activeElement, await origin.elementHandle()).catch(async (error) => {
+          await page.waitForFunction((node) => node === document.activeElement, focusedOrigin).catch(async (error) => {
             const focused = await page.evaluate(() => document.activeElement?.id || document.activeElement?.tagName);
             throw new Error(`${client} ${side} ${view} after closing ${target} sources left focus on ${focused}`, { cause: error });
           });
         }
+        await focusedOrigin.dispose();
         await pressBookmark(0);
         await page.getByText("No folder shortcuts in group 0.", { exact: true }).waitFor();
         await pressBookmark(9);
@@ -1102,6 +1108,7 @@ try {
       ["light", [windows ? { label: "C:", path: "C:\\" } : { label: "File system", path: "/" }]],
       ["dark", windows ? [{ label: "C:", path: "C:\\" }, { label: "D:", path: "D:\\" }] : [{ label: "File system", path: "/" }]],
     ]) {
+      const expectedGroups = ["Local drives", "Other pane location", "Local places", "Connections", "Tools"];
       await page.evaluate(({ theme, drives }) => {
         const key = "dirlume.preferences.v1";
         const saved = JSON.parse(localStorage.getItem(key) ?? "{}");
@@ -1115,11 +1122,11 @@ try {
         await files(side).press(sourceKey(side));
         const root = sources(side).locator(".pane-source-popup:not(.pane-source-submenu)");
         assert.deepEqual(await root.locator(".location-source-group").evaluateAll((items) => items.map((item) => item.getAttribute("aria-label"))),
-          ["Local drives", "Local places", "Connections", "Tools"]);
+          expectedGroups);
         const drive = button(root, drives[0].label);
         assert.ok(await drive.evaluate((item) => item === document.activeElement));
         if (windows) assert.equal(await drive.locator("kbd").textContent(), "C");
-        for (const next of [...drives.slice(1).map(({ label }) => label), "User folders"]) {
+        for (const next of [...drives.slice(1).map(({ label }) => label), "Other pane location", "User folders"]) {
           await page.keyboard.press("ArrowDown");
           assert.ok(await button(root, next).evaluate((item) => item === document.activeElement));
         }
@@ -1143,7 +1150,7 @@ try {
           await page.keyboard.press("PageDown");
         }
         assert.equal(await nextPage.isEnabled(), false);
-        assert.deepEqual([...groups], ["Local drives", "Local places", "Connections", "Tools"]);
+        assert.deepEqual([...groups], expectedGroups);
         await page.keyboard.press("4");
         const remote = sources(side).locator(".pane-source-submenu");
         await remote.waitFor();

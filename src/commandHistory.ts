@@ -6,6 +6,16 @@ export type CommandEntry = { text: string; date: number | null; source?: "local"
 const posixTokens = /\\[\s\S]|(?<comment>(?<!\S)#[^\r\n]*)|(?<string>\$'(?:\\[\s\S]|[^'\\])*(?:'|$)|'[^']*(?:'|$)|"(?:\\[\s\S]|[^"\\])*(?:"|$))|(?<option>(?<!\S)--?[A-Za-z][\w-]*)|(?<operator>\|[|&]?|&&|>>?|<<-?|[;&<>])/g;
 const powerShellTokens = /`[\s\S]|(?<comment><#[\s\S]*?(?:#>|$)|(?<!\S)#[^\r\n]*)|(?<string>@(?:"[\s\S]*?(?:\r?\n"@|$)|'[\s\S]*?(?:\r?\n'@|$))|'(?:''|[^'])*(?:'|$)|"(?:`[\s\S]|""|[^"`])*(?:"|$))|(?<option>(?<!\S)--?[A-Za-z][\w-]*)|(?<operator>\|\|?|&&|>>?|[;&])/g;
 
+const bashInputTokens = new RegExp(posixTokens.source + String.raw`|(?<variable>\$(?:\{[^}\r\n]*\}?|[A-Za-z_]\w*|[0-9?#$!@*-]))`, "g");
+
+export function* bashCommandColors(text: string) {
+  for (const match of text.matchAll(bashInputTokens)) {
+    const { string, option, operator, comment, variable } = match.groups!;
+    const color = string ? "green" : option ? "blue" : operator ? "magenta" : comment ? "yellow" : variable ? "cyan" : null;
+    if (color) yield { start: match.index, end: match.index + match[0].length, color } as const;
+  }
+}
+
 export function commandHistoryParts(entry: CommandEntry, windows: boolean) {
   if (!entry.source) return [{ start: 0, text: entry.text }];
   const tokens = entry.source === "local" && windows ? powerShellTokens : posixTokens;
