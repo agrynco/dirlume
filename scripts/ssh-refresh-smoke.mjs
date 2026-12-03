@@ -194,7 +194,12 @@ async function fixture(browser, refresh) {
             args.output.onmessage({ kind: "sudo_required", ticket: path, address: "fixture:22", path });
           });
           if (!allowed) throw new Error("SSH permission denied.");
-          await state.remove("/destination", args.request.segments.at(-1));
+          if (path === "/destination/locked") {
+            if (!args.request.recursive) throw new Error("Folder deletion must include its contents.");
+            state.measureFixture = false;
+          } else {
+            await state.remove("/destination", args.request.segments.at(-1));
+          }
           return null;
         }
         if (command === "rename_ssh") {
@@ -621,7 +626,8 @@ try {
   await button(deletion, "Delete permanently").click();
   await permissions.getByText("/destination/upload.txt", { exact: true }).waitFor();
   await button(permissions, "Cancel").click();
-  await deletion.waitFor({ state: "hidden" });
+  const deletionProgress = sudoPage.getByRole("dialog", { name: "Deletion progress", exact: true });
+  await deletionProgress.waitFor({ state: "hidden" });
   assert.equal(await row(sudoPage, "right", "upload.txt").count(), 1);
   await row(sudoPage, "right", "upload.txt").click();
   await list(sudoPage, "right").press("Shift+Delete");
@@ -662,6 +668,15 @@ try {
   await button(downloadMove, "Move").click();
   await row(sudoPage, "left", "renamed.txt").waitFor();
   await row(sudoPage, "right", "renamed.txt").waitFor({ state: "detached" });
+  await row(sudoPage, "right", "locked").click();
+  await list(sudoPage, "right").press("Shift+Delete");
+  await deletion.getByText("Selected folders and all their contents will be deleted.", { exact: true }).waitFor();
+  await button(deletion, "Delete permanently").click();
+  await deletionProgress.getByRole("progressbar", { name: "Overall progress" }).waitFor();
+  await permissions.getByText("/destination/locked", { exact: true }).waitFor();
+  await password.fill("fixture-password");
+  await button(permissions, "Continue with sudo").click();
+  await row(sudoPage, "right", "locked").waitFor({ state: "detached" });
   await sudoPage.close();
   console.log("Verified SSH uploads during listing and navigation, failures, skips, cancellation, pane refresh, and custom or disabled bindings.");
   console.log("Verified SFTP connection identity, local-to-remote move, editable paths, and cleanup retry in both pane positions.");

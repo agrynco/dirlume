@@ -13,7 +13,7 @@ type Locked = Extract<DeletionEvent, { phase: "locked" }>;
 type Removal = Extract<DeletionEvent, { phase: "removed" }>;
 let nextDeletion = 0;
 
-function Meter({ label, current, total, secondary }: { label: string; current?: number; total?: number; secondary?: boolean }) {
+export function DeletionMeter({ label, current, total, secondary }: { label: string; current?: number; total?: number; secondary?: boolean }) {
   const id = useId();
   const language = locale();
   return <div className="deletion-meter" data-secondary={secondary || undefined}>
@@ -197,9 +197,9 @@ export function DeletionDialog({ deletion, side, onClose, onItemRemoved, onFinis
         {error && <p className="dialog-error" role="alert">{errorText(error)}</p>}
         {cancelling && !result && !error && <p role="status">{t("Cancelling deletion…")}</p>}
         {!result && (progress ? <>
-          <Meter label="Overall progress" current={processed} total={prepared} />
-          <Meter label="Current item progress" current={progress.currentProcessed} total={progress.currentTotal} secondary />
-        </> : !error && <Meter label="Preparing selection…" />)}
+          <DeletionMeter label="Overall progress" current={processed} total={prepared} />
+          <DeletionMeter label="Current item progress" current={progress.currentProcessed} total={progress.currentTotal} secondary />
+        </> : !error && <DeletionMeter label="Preparing selection…" />)}
         {selection && <SelectionDetails selection={selection} permanent={deletion.permanent}
           available={result ? result.availableAfter : selection.availableBefore} finished={Boolean(result)} />}
         {result?.failures.length ? <details className="deletion-failures">
