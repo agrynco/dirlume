@@ -6,6 +6,9 @@ import { strToU8, zipSync } from "fflate";
 import iconv from "iconv-lite";
 import { editPaneAddress } from "./pane-address-smoke.mjs";
 
+const searchFile = "nginx-search.conf";
+const searchText = "proxy_pass http://$backend;\nproxy_redirect http://$BACKEND;\nproxy_pass http://${backend};\n";
+
 export function workbookFixture() {
   const relationships = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
   const packageRelationships = "http://schemas.openxmlformats.org/package/2006/relationships";
@@ -121,12 +124,49 @@ async function verifyEncodingDialog(page, view) {
   await view.getByRole("button", { name: "Encoding", exact: true }).waitFor();
 }
 
+async function verifyLiveSearch(page) {
+  const viewer = await openViewer(page, "left", searchFile);
+  const mac = await page.evaluate(() => navigator.userAgent.includes("Macintosh"));
+  await viewer.locator(".cm-scroller").press(mac ? "Meta+f" : "Control+f");
+  const search = viewer.getByRole("searchbox", { name: "Search text", exact: true });
+  const highlights = viewer.locator(".source-search-match");
+  await search.fill("$backend");
+  await highlights.nth(1).waitFor();
+  assert.deepEqual(await highlights.allTextContents(), ["$backend", "$BACKEND"]);
+  assert.notEqual(await highlights.first().evaluate((match) => getComputedStyle(match).backgroundColor), "rgba(0, 0, 0, 0)");
+  const selectedMatch = async (index) => {
+    await page.waitForFunction((index) => {
+      const editor = document.querySelector(".text-window:not([hidden]) .cm-editor");
+      const highlight = editor?.querySelectorAll(".source-search-match")[index]?.getBoundingClientRect();
+      return highlight && [...editor.querySelectorAll(".cm-selectionBackground")].some((selection) => {
+        const rect = selection.getBoundingClientRect();
+        return rect.left < highlight.right && rect.right > highlight.left && rect.top < highlight.bottom && rect.bottom > highlight.top;
+      });
+    }, index);
+  };
+  for (const index of [0, 1, 0]) {
+    await viewer.getByRole("button", { name: "Find next", exact: true }).click();
+    await selectedMatch(index);
+  }
+  await search.fill("${backend}");
+  await highlights.filter({ hasText: "${backend}" }).waitFor();
+  assert.deepEqual(await highlights.allTextContents(), ["${backend}"]);
+  await search.fill("");
+  await highlights.first().waitFor({ state: "detached" });
+  await search.fill("$backend");
+  await highlights.nth(1).waitFor();
+  await viewer.getByRole("button", { name: "Close search", exact: true }).click();
+  await highlights.first().waitFor({ state: "detached" });
+  await viewer.getByRole("button", { name: "Close document", exact: true }).click();
+}
+
 export async function testNativeFileViewer(page, root) {
   const directory = join(root, "file-viewer");
   await mkdir(directory);
   await writeFile(join(directory, "Workbook.xlsx"), workbookFixture());
   await writeFile(join(directory, "Unknown"), binaryFixture());
   await writeFile(join(directory, "Broken.xlsx"), binaryFixture());
+  await writeFile(join(directory, searchFile), searchText);
   const odt = zipSync({ mimetype: strToU8("application/vnd.oasis.opendocument.text"),
     "content.xml": strToU8('<?xml version="1.0"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"/>') },
   { level: 0 });
@@ -142,6 +182,7 @@ export async function testNativeFileViewer(page, root) {
   const previous = await address.inputValue();
   await address.fill(directory);
   await address.press("Enter");
+  await verifyLiveSearch(page);
   await verifyWorkbook(page, "left", "Workbook.xlsx");
   await verifyBinary(page, "left", "Unknown");
   await verifyBinary(page, "left", "Broken.xlsx");
@@ -177,7 +218,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       const path = new URL(route.request().url()).pathname;
       return route.fulfill({ path: join("dist", path === "/" ? "index.html" : path) });
     });
-    await page.addInitScript((bytes) => {
+    await page.addInitScript(({ bytes, searchFile, searchText }) => {
       const name = "notes.md";
       const path = /Windows/.test(navigator.userAgent) ? "C:\\fixture" : "/fixture";
       window.__TAURI_INTERNALS__ = {
@@ -185,17 +226,28 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
         invoke: async (command, args) => {
           if (command === "locations") return [{ label: "Home", path }];
           if (command === "list_directory") return { path, parent: null, omitted: 0,
-            entries: [{ name, directory: false, hidden: false, link: false, size: bytes.length, modified: null }] };
+            entries: [{ name, size: bytes.length }, { name: searchFile, size: searchText.length }].map((entry) =>
+              ({ ...entry, directory: false, hidden: false, link: false, modified: null })) };
           if (command === "file_icons") return args.items.map(() => null);
           if (command === "read_bytes") return { data: bytes.slice(args.offset), length: bytes.length };
           if (command === "read_preview_image") return new Uint8Array(bytes).buffer;
-          if (command === "read_text") throw new Error("The file contains binary data.");
+          if (command === "read_text") {
+            if (args.name === searchFile) return { text: searchText, encoding: "utf8" };
+            throw new Error("The file contains binary data.");
+          }
           return null;
         },
       };
-    }, [...iconv.encode("Привет", "CP866")]);
+    }, { bytes: [...iconv.encode("Привет", "CP866")], searchFile, searchText });
     await page.goto("http://dirlume.test/");
-    await verifyEncodingDialog(page, await openViewer(page, "left", "notes.md"));
+    const encoding = await openViewer(page, "left", "notes.md");
+    await verifyEncodingDialog(page, encoding);
+    await encoding.getByRole("button", { name: "Close document", exact: true }).click();
+    for (const colorScheme of ["light", "dark"]) {
+      await page.emulateMedia({ colorScheme });
+      await verifyLiveSearch(page);
+    }
+    console.log("Verified live literal highlights, current result, wraparound, and clearing Viewer search in both themes.");
     console.log("Verified keyboard and pointer encoding choices, aliases, invalid input, and a fixed footer in a narrow Viewer.");
   } finally {
     await browser.close();
