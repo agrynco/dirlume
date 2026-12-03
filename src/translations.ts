@@ -1515,6 +1515,7 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Settings preview": ["Попередній перегляд налаштувань", "Предпросмотр настроек"],
   "Preview settings": ["Попередній перегляд налаштувань", "Предпросмотр настроек"],
   "Preview": ["Перегляд", "Предпросмотр"],
+  "Markdown view": ["Режим перегляду Markdown", "Режим просмотра Markdown"],
   "Copy report.pdf": ["Копіювати report.pdf", "Копировать report.pdf"],
   "Downloads": ["Завантаження", "Загрузки"],
   "Copy": ["Копіювати", "Копировать"],

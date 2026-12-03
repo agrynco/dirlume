@@ -246,6 +246,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   const searchField = useRef<HTMLInputElement>(null);
   const markdownVisible = Boolean(document && preview && !hex);
   const markdownViewer = markdownVisible && !editSurface;
+  const markdownReader = isMarkdown && !editing;
   const contentWidth = markdownViewer ? viewerMarkdownContentWidth ?? viewerContentWidth : viewerContentWidth;
   const sourceVisible = Boolean(document && !preview && !hex);
   const canAnalyzeCode = editing && sourceVisible && syntax !== "plain" && editorLanguage(file.name) !== null;
@@ -775,13 +776,13 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
     });
   }
 
-  const toolbar = <div className="text-toolbar document-search-toolbar">
+  const navigationTools = <>
     {markdownViewer && <>
-      <Button type="button" shortcut={back.shortcut} disabled={back.disabled} onClick={back.run}>
-        <ArrowLeft aria-hidden="true" /> {t(back.label)}
+      <Button type="button" aria-label={t(back.label)} shortcut={back.shortcut} disabled={back.disabled} onClick={back.run}>
+        <ArrowLeft aria-hidden="true" />
       </Button>
-      <Button type="button" shortcut={forward.shortcut} disabled={forward.disabled} onClick={forward.run}>
-        <ArrowRight aria-hidden="true" /> {t(forward.label)}
+      <Button type="button" aria-label={t(forward.label)} shortcut={forward.shortcut} disabled={forward.disabled} onClick={forward.run}>
+        <ArrowRight aria-hidden="true" />
       </Button>
     </>}
     {(markdownViewer || sourceVisible) && <Button type="button" shortcut={searchAction.shortcut} aria-expanded={searchOpen} onClick={searchAction.run}>
@@ -791,8 +792,13 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
       onClick={toggleSymbols}><ListTree aria-hidden="true" />{t("Symbols")}</Button>}
     {canCheckCode && <Button type="button" shortcut={showShortcut(shortcuts.documentProblems[0])} aria-expanded={problemsOpen}
       onClick={toggleProblems}><CircleAlert aria-hidden="true" />{t("Problems")}</Button>}
-    {draftPreview ? <Button shortcut={switchMode.shortcut} disabled={switchMode.disabled} onClick={switchMode.run}>{t(switchMode.label)}</Button> :
-      isMarkdown && document && !hex && <Button onClick={() => setPreview(!preview)}>{preview ? t("Source") : t("Preview")}</Button>}
+  </>;
+  const viewingMode = draftPreview ? <Button shortcut={switchMode.shortcut} disabled={switchMode.disabled} onClick={switchMode.run}>{t(switchMode.label)}</Button> :
+    isMarkdown && document && !hex && (markdownReader ? <div className="markdown-view-switch" role="group" aria-label={t("Markdown view")}>
+      <Button type="button" aria-pressed={preview} onClick={() => setPreview(true)}>{t("Preview")}</Button>
+      <Button type="button" aria-pressed={!preview} onClick={() => setPreview(false)}>{t("Source")}</Button>
+    </div> : <Button onClick={() => setPreview(!preview)}>{preview ? t("Source") : t("Preview")}</Button>);
+  const documentTools = <>
     {isMarkdown && document && preview && !hex && (
       <Button type="button" aria-pressed={htmlFormatting} onClick={() => setHtmlFormatting((enabled) => !enabled)}>
         {t("HTML formatting")}
@@ -806,7 +812,42 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
     {!editSurface && <Button type="button" shortcut={bookmarksAction.shortcut} onClick={bookmarksAction.run}>
       <Bookmark aria-hidden="true" /><span className="viewer-compact-label">{t(bookmarksAction.label)}</span>
     </Button>}
+  </>;
+  const toolbar = <div className="text-toolbar document-search-toolbar">
+    {markdownReader ? <>
+      {(markdownViewer || sourceVisible) && <div className="markdown-tool-group markdown-navigation">{navigationTools}</div>}
+      {viewingMode}
+      <div className="markdown-tool-group markdown-document-tools">{documentTools}</div>
+    </> : <>{navigationTools}{viewingMode}{documentTools}</>}
   </div>;
+
+  const documentIdentity = <>
+    <div className="document-path">
+      <h2 data-tooltip={path} tabIndex={markdownReader ? 0 : undefined} data-tooltip-on-focus={markdownReader ? "true" : undefined}>
+        {!markdownReader && <span className="document-directory">{path.slice(0, filenameStart)}</span>}
+        <span className="document-filename">{markdownReader ? file.name : path.slice(filenameStart)}</span>
+      </h2>
+      <Button type="button" className="icon-button" aria-label={t("Copy file path")} onClick={() => onCopyPath(path)}>
+        <Copy aria-hidden="true" />
+      </Button>
+    </div>
+    <div className="document-status">
+      {!hex && <span>{t(editSurface ? "Edit" : "View")}</span>}
+      {document && !hex && <span className="document-encoding">{alternateText?.encoding ?? textEncodingLabels[document.encoding]}</span>}
+      {sourceVisible && <div className="syntax-toolbar">
+        <Button ref={syntaxButton} aria-label={t("Syntax")} aria-haspopup="dialog" onClick={(event) => openSyntax(event.currentTarget)}>
+          {syntax === "auto" ? t("Automatic ({0})", syntaxInfo?.detected ?? t("Plain text")) :
+            syntax === "plain" ? t("Plain text") : syntax}
+        </Button>
+        {syntaxInfo?.unavailable && <span role="status">{t("Syntax unavailable.")}</span>}
+      </div>}
+      {!hex && fileSize !== undefined && <span>{t("{0} bytes", fileSize.toLocaleString(locale()))}</span>}
+      {sourceVisible && <span>{t("Ln {0}, Col {1}", sourceStatus.line, sourceStatus.column)}</span>}
+      {(saving || dirty) && <span className="document-modified">{t(saving ? "Saving…" : "Modified")}</span>}
+    </div>
+    <Button className="icon-button" type="button" data-close-document aria-label={t("Close document")} shortcut={closeAction.shortcut}
+      onClick={close} disabled={saving}><X /></Button>
+  </>;
 
   return (
     <section ref={section} style={{ ...viewFontStyle(fontSize),
@@ -854,7 +895,8 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
             saveMarkdownBookmark(selectionMenu.anchor);
           }}><Bookmark aria-hidden="true" />{t("Bookmark selection")}</ContextMenuAction>
         </FileContextMenu>}
-      <header className={editSurface ? "document-heading text-document-heading" : "document-heading viewer-controls"}>
+      <header className={editSurface ? "document-heading text-document-heading" :
+        `document-heading viewer-controls${markdownReader ? " markdown-viewer-header" : ""}`}>
         <div className="document-menu">
           <MainMenu key={sourceVisible ? "source" : markdownViewer ? "markdown" : "other"}
             groups={menuGroups} label="Document menu" />
@@ -865,28 +907,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
         </div>
         {!editSurface && toolbar}
         {!editing && <div className="viewer-hex-slot" ref={setHexControls} />}
-        <div className="document-path">
-          <h2 data-tooltip={path}><span className="document-directory">{path.slice(0, filenameStart)}</span><span className="document-filename">{path.slice(filenameStart)}</span></h2>
-          <Button type="button" className="icon-button" aria-label={t("Copy file path")} onClick={() => onCopyPath(path)}>
-            <Copy aria-hidden="true" />
-          </Button>
-        </div>
-        <div className="document-status">
-          {!hex && <span>{t(editSurface ? "Edit" : "View")}</span>}
-          {document && !hex && <span className="document-encoding">{alternateText?.encoding ?? textEncodingLabels[document.encoding]}</span>}
-          {sourceVisible && <div className="syntax-toolbar">
-            <Button ref={syntaxButton} aria-label={t("Syntax")} aria-haspopup="dialog" onClick={(event) => openSyntax(event.currentTarget)}>
-              {syntax === "auto" ? t("Automatic ({0})", syntaxInfo?.detected ?? t("Plain text")) :
-                syntax === "plain" ? t("Plain text") : syntax}
-            </Button>
-            {syntaxInfo?.unavailable && <span role="status">{t("Syntax unavailable.")}</span>}
-          </div>}
-          {!hex && fileSize !== undefined && <span>{t("{0} bytes", fileSize.toLocaleString(locale()))}</span>}
-          {sourceVisible && <span>{t("Ln {0}, Col {1}", sourceStatus.line, sourceStatus.column)}</span>}
-          {(saving || dirty) && <span className="document-modified">{t(saving ? "Saving…" : "Modified")}</span>}
-        </div>
-        <Button className="icon-button" type="button" data-close-document aria-label={t("Close document")} shortcut={closeAction.shortcut}
-          onClick={close} disabled={saving}><X /></Button>
+        {markdownReader ? <div className="markdown-document-identity">{documentIdentity}</div> : documentIdentity}
       </header>
       {editSurface && toolbar}
       {markdownViewer && searchOpen && <form className="markdown-search document-search-toolbar" onSubmit={(event) => { event.preventDefault(); search.move(1); }}>

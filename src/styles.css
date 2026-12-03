@@ -1617,9 +1617,41 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .viewer-controls > :is(.document-status, .viewer-hex-slot):empty { display: none; }
 .viewer-controls .text-toolbar { padding: 0 6px; gap: 5px; border-inline-start: 1px solid var(--line); }
 .viewer-controls .hex-toolbar form { flex-wrap: wrap; max-width: 100%; gap: 5px; }
+.markdown-viewer-header .text-toolbar {
+  gap: 4px; padding: 0; min-height: 0; border: 0; background: transparent;
+}
+.markdown-tool-group, .markdown-view-switch, .markdown-document-identity {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 3px; min-width: 0; max-width: 100%;
+}
+.markdown-tool-group, .markdown-view-switch { padding-inline: 6px 2px; border-inline-start: 1px solid var(--line); }
+.markdown-document-identity { flex: 1 1 260px; flex-wrap: nowrap; justify-content: flex-end; gap: 3px 6px; }
+.markdown-document-identity > .document-path { flex: 0 1 auto; max-width: min(260px, 100%); }
+.markdown-document-identity .document-status:empty { display: none; }
+.markdown-document-identity h2 { display: block; }
+.markdown-document-identity h2 .document-filename { display: block; }
+.markdown-viewer-header :is(.document-menu, .markdown-tool-group, .markdown-view-switch, .markdown-document-identity, .document-path) > button {
+  max-width: 100%; padding-inline: 5px; border-color: transparent; background: transparent;
+}
+.markdown-viewer-header :is(.document-menu, .markdown-tool-group, .markdown-view-switch, .markdown-document-identity, .document-path) > button:hover:not(:disabled) {
+  background: var(--hover);
+}
+.markdown-viewer-header :is(.markdown-view-switch, .markdown-tool-group) > button[aria-pressed="true"] {
+  background: var(--panel-selection); color: var(--panel-selected-ink);
+}
+.markdown-view-switch > button[aria-pressed="true"] { font-weight: 650; }
+.markdown-viewer-header :is(button, h2):focus-visible { outline-offset: -2px; }
+.markdown-navigation > button:disabled { color: var(--muted); opacity: .65; }
+.markdown-document-tools > button:has(> .viewer-compact-label) .viewer-compact-label {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+}
+@media (max-width: 600px) {
+  .markdown-document-identity { flex-basis: 100%; flex-wrap: wrap; }
+  .markdown-document-identity > .document-path { flex: 1 1 9rem; }
+}
 @media (max-width: 110rem) {
   .viewer-controls .viewer-compact-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
+.markdown-navigation .viewer-compact-label { position: static; width: auto; height: auto; clip-path: none; }
 @media (max-width: 800px) {
   .text-document-heading { grid-template-columns: fit-content(55%) minmax(0, 1fr) auto; }
   .text-document-heading > .document-status { grid-column: 1 / -1; grid-row: 2; }

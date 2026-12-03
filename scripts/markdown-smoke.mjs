@@ -179,7 +179,9 @@ export async function testMarkdown(page, source, wheelFont) {
   }
 
   await openCatalogue();
-  assert.equal(await catalogueViewer.locator(".document-heading h2").textContent(), catalogue);
+  const filename = catalogueViewer.locator(".document-heading h2");
+  assert.equal(await filename.textContent(), "catalogue.md");
+  assert.equal(await filename.getAttribute("data-tooltip"), catalogue);
   assert.ok(await toolbarButton(catalogueViewer, "Back").isDisabled());
   assert.ok(await toolbarButton(catalogueViewer, "Forward").isDisabled());
   const diagram = catalogueViewer.getByRole("img", { name: "Mermaid diagram" });
