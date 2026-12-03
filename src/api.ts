@@ -963,6 +963,7 @@ export const api = {
   googleDriveSpacePage: (id: string, folder: string, pageToken: string | null, validateFolder: boolean) =>
     invoke<GoogleDriveSpacePage>("google_drive_space_page", { id, folder, pageToken, validateFolder }),
   changeGoogleDrive: (id: string, change: GoogleDriveChange) => invoke<string | null>("change_google_drive", { id, change }),
+  mcpCliReady: () => invoke<void>("mcp_cli_ready"),
   startMcp: () => invoke<McpConnection>("start_mcp"),
   stopMcp: () => invoke<void>("stop_mcp"),
   mcpConnection: () => invoke<McpConnection | null>("mcp_connection"),

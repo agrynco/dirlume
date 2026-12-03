@@ -5216,7 +5216,11 @@ pub fn run() {
     };
     let builder = tauri::Builder::default()
         .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, WindowEvent::Focused(true)) {
+                let _ = window.state::<crate::mcp::cli::CliDesktop>().focus();
+            }
             if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
+                window.state::<crate::mcp::cli::CliDesktop>().close();
                 for (label, tool) in window.app_handle().webview_windows() {
                     if label == "options"
                         || label.starts_with("compare-")
@@ -5254,12 +5258,16 @@ pub fn run() {
         .manage(crate::processes::ProcessMonitor::default())
         .manage(crate::extensions::ExtensionHost::default())
         .manage(crate::mcp::McpService::default())
+        .manage(crate::mcp::cli::CliDesktop::default())
         .manage(crate::image_edit::ImageEdits::default())
         .manage(crate::text_pages::Documents::default())
         .manage(crate::file_clipboard::FileClipboard::default());
     #[cfg(windows)]
     let builder = builder.manage(crate::windows_shell::ShellIcons::default());
     let builder = builder.setup(move |app| {
+        if let Err(error) = app.state::<crate::mcp::cli::CliDesktop>().register() {
+            eprintln!("Could not register the Dirlume MCP instance: {error}");
+        }
         if let Some(config) = app
             .config()
             .app
@@ -5341,6 +5349,7 @@ pub fn run() {
         crate::processes::process_icons,
         crate::processes::terminate_processes,
         crate::mcp::start_mcp,
+        crate::mcp::cli::mcp_cli_ready,
         crate::mcp::stop_mcp,
         crate::mcp::mcp_connection,
         crate::mcp::mcp_decision,
