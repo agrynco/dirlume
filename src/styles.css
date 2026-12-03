@@ -578,8 +578,13 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .locking-process-target { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 9px; }
 .locking-process-target span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .process-properties { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 7px 16px; margin: 0; }
-.process-properties dt { color: var(--muted); }
+.process-properties dt { display: flex; align-items: start; gap: 7px; color: var(--muted); }
+.process-properties dt svg, .process-end-action svg { flex: none; width: 1em; height: 1em; }
+.process-properties dt svg { margin-block-start: .2em; }
 .process-properties dd { margin: 0; overflow-wrap: anywhere; }
+.process-browser .process-footer { flex-flow: row wrap; align-items: center; justify-content: space-between; gap: 4px 8px; padding-block: 3px; }
+.process-footer-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; max-width: 100%; margin-inline-start: auto; }
+.process-footer-actions > button { max-width: 100%; white-space: normal; }
 .process-scroll { min-height: 0; flex: 1; overflow: auto; scrollbar-width: thin; }
 .process-table.file-list { width: 100%; table-layout: fixed; border-spacing: 0; padding: 0; }
 .process-table :is(th, td) { padding: 4px 7px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
