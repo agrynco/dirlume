@@ -4,7 +4,7 @@ import { ColumnMenu, columnMenuBindings, type ColumnMenuAnchor } from "./ColumnM
 import { ColumnResizeHandle, clampColumnWidth } from "./ColumnResizeHandle";
 import { QuickSearch, useQuickSearch } from "./QuickSearch";
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Cpu } from "lucide-react";
+import { AppWindow, ArrowDown, ArrowUp, Cpu, FolderOpen, Hash, MemoryStick, Square } from "lucide-react";
 import { api, describeError, windowsClient, type ProcessInfo } from "./api";
 import { Dialog } from "./Dialog";
 import { FileContextMenu } from "./FileContextMenu";
@@ -147,16 +147,18 @@ function ProcessProperties({ process, onClose, onEnd }: {
   return <Dialog title={t("Process properties")} onClose={onClose}>
     <div className="dialog-body">
       <dl className="process-properties">
-        <dt>{t("Process")}</dt><dd>{process.name || t("Process")}</dd>
-        <dt>{t("PID")}</dt><dd>{process.pid}</dd>
-        <dt>{t("CPU")}</dt><dd>{processCpu(process.cpu)}</dd>
-        <dt>{t("Memory")}</dt><dd>{formatSize(process.memory)}</dd>
-        <dt>{t("Executable path")}</dt><dd>{process.executable ?? "—"}</dd>
+        <dt><AppWindow aria-hidden="true" />{t("Process")}</dt><dd>{process.name || t("Process")}</dd>
+        <dt><Hash aria-hidden="true" />{t("PID")}</dt><dd>{process.pid}</dd>
+        <dt><Cpu aria-hidden="true" />{t("CPU")}</dt><dd>{processCpu(process.cpu)}</dd>
+        <dt><MemoryStick aria-hidden="true" />{t("Memory")}</dt><dd>{formatSize(process.memory)}</dd>
+        <dt><FolderOpen aria-hidden="true" />{t("Executable path")}</dt><dd>{process.executable ?? "—"}</dd>
       </dl>
     </div>
     <footer className="dialog-footer">
       <Button type="button" data-initial-focus onClick={onClose}>{t("Close")}</Button>
-      <Button type="button" className="negative" disabled={!process.canTerminate} onClick={onEnd}>{t("End process")}</Button>
+      <Button type="button" className="negative process-end-action" disabled={!process.canTerminate} onClick={onEnd}>
+        <Square aria-hidden="true" />{t("End process")}
+      </Button>
     </footer>
   </Dialog>;
 }
@@ -306,7 +308,6 @@ export function ProcessBrowser({ side, lockingPath, menuShortcut, onShowExecutab
   }
 
   function openRowMenu(process: ProcessInfo, x: number, y: number) {
-    if (!loaded) return;
     focusTable();
     const key = processKey(process);
     setFocused(key);
@@ -432,9 +433,13 @@ export function ProcessBrowser({ side, lockingPath, menuShortcut, onShowExecutab
       </FileContextMenu>}
       {partial && <p role="status" className="pane-error">{t("Only some files could be checked.")}</p>}
       {error && <p role="alert" className="pane-error">{errorText(error)}</p>}
-      <div className="pane-footer"><span>{countText(items.length, "process")}</span>
-        <Button type="button" disabled={!focusedProcess} onClick={() => setProperties(focusedProcess ?? null)}>{t("Properties")}</Button>
-        <Button type="button" disabled={!marked.length} onClick={() => setEnding(marked)}>{t("End selected")}</Button></div>
+      <div className="pane-footer process-footer">
+        <span>{countText(items.length, "process")}</span>
+        <div className="process-footer-actions">
+          <Button type="button" disabled={!focusedProcess} onClick={() => setProperties(focusedProcess ?? null)}>{t("Properties")}</Button>
+          <Button type="button" disabled={!marked.length} onClick={() => setEnding(marked)}>{t("End selected")}</Button>
+        </div>
+      </div>
       {properties && <ProcessProperties process={properties} onClose={() => setProperties(null)} onEnd={() => setEnding([properties])} />}
       {ending.length > 0 && (
         <EndProcesses items={ending} onClose={() => setEnding([])} onAttempted={() => setRevision((previous) => previous + 1)} onFinished={() => {

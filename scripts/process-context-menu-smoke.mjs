@@ -52,7 +52,15 @@ async function fixture(browser, userAgent, shortcuts, language = "en") {
             ? window.missingExecutable ? [] : [entry("worker.exe")] : [entry("locked.txt")] };
         }
         if (command === "list_processes") return structuredClone(window.fixtureProcesses);
-        if (command === "locking_processes") return { processes: structuredClone(window.fixtureProcesses), incomplete: false };
+        if (command === "locking_processes") {
+          const results = () => structuredClone(window.fixtureProcesses);
+          if (window.holdLockScan) {
+            window.updateLockResults = () => args.output.onmessage({ checked: 4, processes: results() });
+            window.updateLockResults();
+            await new Promise((resolve) => { window.finishLockScan = resolve; });
+          }
+          return { processes: results(), incomplete: false };
+        }
         if (command === "windows_item_menu") return window.windowsMenus.push(args) > 0;
         if (command === "file_icons") return args.items.map(() => null);
         if (command === "process_icons") return args.ids.map(() => null);
@@ -225,7 +233,7 @@ try {
   assert.equal(await menu(page).count(), 0);
   await page.close();
 
-  const { page: lock } = await fixture(browser, platforms[0], []);
+  const { page: lock } = await fixture(browser, platforms[0], ["Ctrl+Alt+M"]);
   const lockedItem = pane(lock, "left").getByRole("option", { name: /^locked\.txt/ });
   const fileMenu = lock.getByRole("menu", { name: "File actions", exact: true });
   const nativeMenu = fileMenu.getByRole("menuitem", { name: "Windows context menu…", exact: true });
@@ -276,19 +284,64 @@ try {
   }
   await nativeMenu.click();
   assert.deepEqual(await lock.evaluate(() => window.windowsMenus.map(({ name }) => name)), ["locked.txt"]);
+  await lock.evaluate(() => { window.holdLockScan = true; });
   await lockedItem.click({ button: "right" });
   await lockingMenu.click();
   const lockGrid = grid(lock, "right");
   const owner = row(lock, "right", 9101);
+  const marked = row(lock, "right", 9102);
+  const protectedProcess = row(lock, "right", 9104);
+  const lockPane = pane(lock, "right");
+  const scanning = lockPane.locator(".process-browser > p[role=status]");
+  await scanning.waitFor();
   await owner.click();
+  await marked.click({ modifiers: [markModifier] });
+  const footer = lockPane.locator(".process-footer");
+  assert.ok(await footer.evaluate((element) => {
+    const count = element.querySelector("span").getBoundingClientRect();
+    const [properties, end] = [...element.querySelectorAll("button")].map((button) => button.getBoundingClientRect());
+    const center = (rect) => rect.top + rect.height / 2;
+    return count.right < properties.left && properties.right < end.left &&
+      Math.abs(center(count) - center(properties)) <= 1 && Math.abs(center(properties) - center(end)) <= 1;
+  }));
   await lockGrid.press("Shift+F10");
   assert.equal(await menu(lock).count(), 0);
+  await lockGrid.press("Control+Alt+m");
+  await item(lock, "Properties").waitFor();
+  await lock.keyboard.press("Escape");
+  await protectedProcess.click({ button: "right" });
+  assert.equal(await item(lock, "End process…").isDisabled(), true);
+  await lock.keyboard.press("Escape");
   await owner.click({ button: "right" });
   await item(lock, "Properties").waitFor();
   assert.equal(await item(lock, "Show in other pane").count(), 0);
+  await item(lock, "Properties").click();
+  const properties = lock.getByRole("dialog", { name: "Process properties", exact: true });
+  assert.equal(await properties.locator("dt svg[aria-hidden=true]").count(), 5);
+  assert.equal(await button(properties, "End process").locator("svg[aria-hidden=true]").count(), 1);
+  await button(properties, "Close").click();
+  await owner.click({ button: "right" });
+  await item(lock, "End process…").click();
+  const lockConfirmation = lock.getByRole("dialog", { name: "End processes", exact: true });
+  assert.deepEqual(await lockConfirmation.locator("li").allTextContents(), ["worker (PID 9101)"]);
+  await button(lockConfirmation, "Cancel").click();
+  assert.deepEqual(await lock.evaluate(() => window.terminationRequests), []);
+  assert.equal(await owner.getAttribute("aria-selected"), "true");
+  assert.equal(await marked.getAttribute("aria-selected"), "true");
+  await button(footer, "End selected").click();
+  assert.deepEqual(await lockConfirmation.locator("li").allTextContents(), ["worker (PID 9101)", "worker (PID 9102)"]);
+  await button(lockConfirmation, "Cancel").click();
+  const changing = row(lock, "right", 9103);
+  await changing.click({ button: "right" });
+  await item(lock, "Properties").waitFor();
+  await lock.evaluate(() => { window.fixtureProcesses[2].started = 11; window.updateLockResults(); });
+  await menu(lock).waitFor({ state: "hidden" });
+  await owner.click({ button: "right" });
   await item(lock, "Copy PID").click();
   assert.equal(await lock.evaluate(() => window.clipboardWrites.at(-1)), "9101");
   assert.equal(await lockedItem.getAttribute("data-current"), "true");
+  await lock.evaluate(() => window.finishLockScan());
+  await scanning.waitFor({ state: "hidden" });
   await lock.close();
 
   const { page: translated } = await fixture(browser, platforms[1], undefined, "uk");
