@@ -5286,7 +5286,11 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         shortcuts={{ previousShortcut: shortcuts.previousChange, nextShortcut: shortcuts.nextChange, swapShortcut: shortcuts.swap }}
         onClose={() => { setModal(null); requestAnimationFrame(() => focus(modal.side)); }} />)}
       {modal?.kind === "commandHistory" && <CommandHistory commands={historyItems} onClose={() => setModal(null)}
-        onChoose={(line) => { historyIndex.current = -1; setModal(null); editTerminalDraft(line, true); }} />}
+        onChoose={(line) => {
+          historyIndex.current = -1;
+          setModal(null);
+          requestAnimationFrame(() => editTerminalDraft(line, true));
+        }} />}
       {fileMenu && !modal && (() => {
         const { side, x, y, entry, git, paneGit } = fileMenu;
         const state = panes[side];

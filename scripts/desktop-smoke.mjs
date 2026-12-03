@@ -1807,9 +1807,10 @@ try {
   await terminalInput.press("Alt+F8");
   const commandHistory = page.getByRole("dialog", { name: "Command history", exact: true });
   await commandHistory.getByRole("button", { name: /command-bar-ok/ }).click();
+  await page.waitForFunction(() => document.activeElement?.matches(".xterm-helper-textarea"));
+  await terminalInput.press("F12");
   await waitForDraft("command-bar-ok");
   await terminalInput.press("Control+c");
-  await toggleTerminal.click();
   await navigate("left", src);
   await waitForDirectory(src);
   await input.pressSequentially('[Console]::WriteLine(("$([char]27)[93m" + "dirlume-" + "yellow-probe" + "$([char]27)[0m"))');
