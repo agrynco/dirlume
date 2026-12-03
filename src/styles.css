@@ -575,8 +575,9 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 }
 .pane.drop-target { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: -2px; }
 .process-browser { display: flex; flex: 1; min-height: 0; flex-direction: column; }
-.locking-process-target { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 9px; }
+.locking-process-target { display: flex; align-items: center; gap: 4px; padding: 5px 9px; }
 .locking-process-target span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.locking-process-target .icon-button { flex: none; }
 .process-properties { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 7px 16px; margin: 0; }
 .process-properties dt { display: flex; align-items: start; gap: 7px; color: var(--muted); }
 .process-properties dt svg, .process-end-action svg { flex: none; width: 1em; height: 1em; }
