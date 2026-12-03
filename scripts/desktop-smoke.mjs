@@ -1708,11 +1708,11 @@ try {
   await pasteTerminal(terminalInput, "preserved across resize");
   await toggleTerminal.click();
   await compactTerminal.waitFor();
-  await waitForDraft("preserved across resize");
   assert.equal(await paneHeight(), compactHeight);
   await toggleTerminal.click();
   await terminal.waitFor();
   assert.equal(await paneHeight(), draggedHeight);
+  await waitForDraft("preserved across resize");
   await terminalInput.press("Control+c");
   await toggleTerminal.click();
   await compactTerminal.waitFor();
@@ -1731,7 +1731,17 @@ try {
   await toggleTerminal.click();
   await terminal.getByRole("button", { name: "Close terminal", exact: true }).click();
   await compactTerminal.waitFor();
-  await pasteTerminal(terminalInput, "Write-Output ('dirlume-' + 'command-bar-ok')");
+  const compactCommand = "Write-Output ('dirlume-' + 'command-bar-ok')";
+  async function submitRecalledCompactCommand() {
+    await page.waitForFunction(() => document.activeElement?.matches(".terminal-card[data-compact] .xterm-helper-textarea"));
+    const before = await page.evaluate((text) => JSON.parse(localStorage.getItem("dirlume.command-history") ?? "[]")
+      .filter((command) => command.text === text).length, compactCommand);
+    await terminalInput.press("Enter");
+    await compactTerminal.waitFor({ state: "hidden" });
+    await page.waitForFunction(({ text, before }) => JSON.parse(localStorage.getItem("dirlume.command-history") ?? "[]")
+      .filter((command) => command.text === text).length === before + 1, { text: compactCommand, before });
+  }
+  await pasteTerminal(terminalInput, compactCommand);
   await terminalInput.press("Enter");
   try {
     await page.waitForFunction(() => document.querySelector(".xterm-accessibility-tree")?.textContent?.includes("dirlume-command-bar-ok"));
@@ -1743,9 +1753,7 @@ try {
   await page.waitForFunction(() => (document.querySelector(".xterm-accessibility-tree")?.textContent?.match(/dirlume-command-bar-ok/g)?.length ?? 0) >= 2);
   await toggleTerminal.click();
   await page.locator("#left-files").press("Control+e");
-  await waitForDraft("command-bar-ok");
-  await terminalInput.press("Control+c");
-  await toggleTerminal.click();
+  await submitRecalledCompactCommand();
 
   const input = terminalInput;
   await left.getByRole("option", { name: /^notes\.txt/ }).click();
@@ -1807,10 +1815,7 @@ try {
   await terminalInput.press("Alt+F8");
   const commandHistory = page.getByRole("dialog", { name: "Command history", exact: true });
   await commandHistory.getByRole("button", { name: /command-bar-ok/ }).click();
-  await page.waitForFunction(() => document.activeElement?.matches(".xterm-helper-textarea"));
-  await terminalInput.press("F12");
-  await waitForDraft("command-bar-ok");
-  await terminalInput.press("Control+c");
+  await submitRecalledCompactCommand();
   await navigate("left", src);
   await waitForDirectory(src);
   await input.pressSequentially('[Console]::WriteLine(("$([char]27)[93m" + "dirlume-" + "yellow-probe" + "$([char]27)[0m"))');

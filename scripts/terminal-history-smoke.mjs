@@ -113,15 +113,16 @@ export async function testTerminalHistory({ page, root, startDesktop, exitDeskto
   const entry = historyDialog.getByRole("button", { name: direct, exact: true });
   assert.equal(await entry.count(), 1);
   await entry.click();
-  const waitForDraft = (text) => page.waitForFunction((value) =>
-    document.querySelector(".terminal-card:not([hidden]) .xterm-rows")?.textContent.includes(value), text);
-  await waitForDraft(direct);
-  await terminalInput().press("Escape");
+  await page.waitForFunction(() => document.activeElement?.matches(".terminal-card[data-compact] .xterm-helper-textarea"));
+  const priorRecalls = (await stored()).filter(({ text }) => text === direct).length;
+  await terminalInput().press("Enter");
+  await waitForCommand(direct, priorRecalls + 1);
+  await waitForPowerShellPrompt();
   await terminalInput().press("Alt+F8");
   await search.fill("multiline-history");
   await historyDialog.getByRole("button", { name: /if \(\$true\) \{ Write-Output 'multiline-history' \}/ }).click();
-  await toggleTerminal();
-  await waitForDraft(Buffer.from(multiline).toString("base64"));
+  await page.waitForFunction((value) => document.querySelector(".terminal-card:not([hidden]) .xterm-rows")
+    ?.textContent.includes(value), Buffer.from(multiline).toString("base64"));
   await terminalInput().press("Escape");
   await pasteTerminal(terminalInput(), "Write-Output 'shared-history-");
   const suggestion = page.getByRole("listbox", { name: "Command suggestions" }).getByRole("option", { name: /shared-history-direct/ });
