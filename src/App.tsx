@@ -4435,6 +4435,11 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     const command = profileCommand ?? commandNames.find((command) => shortcut && command !== "settings" && commandScope(command) === "main" &&
       bindingMatches(shortcuts[command], shortcut)) ?? (["hidden", "attributes", "copyFullPath"] as const).find((command) =>
       commands[command].key === physical && shortcuts[command].includes(physical));
+    if (command === "commandSearch") {
+      event.preventDefault();
+      if (!event.repeat) mainMenu.current?.search();
+      return;
+    }
     if (activeDocument !== null) return;
     const inGitChanges = target.closest(".git-changes-pane, [data-git-changes-actions]");
     if (command === "gitChanges") {
@@ -4561,15 +4566,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const currentFile = fileFor(active);
   const collectionFile = current?.collection?.kind === "reference" && !current.collection.directory;
   const currentDriveEditor = driveEditorLink(currentItem?.entry);
-  const fileActions = diskActive ? [] : analysis ? ([
-    { command: "copy", label: "Copy", Icon: Copy, disabled: analysis.root.kind !== "local" || busy },
-    { command: "move", label: "Move", Icon: ArrowLeftRight, disabled: analysis.root.kind !== "local" || busy },
-    { command: "recycle", label: "Trash", Icon: Trash2, disabled: analysis.root.kind !== "local" || busy },
-  ] as const) : catalog ? ([
-    { command: connectionCommands[catalog.source][0], label: "Add connection", Icon: FilePlus, disabled: pane.loading },
-    { command: connectionCommands[catalog.source][1], label: "Edit connection", Icon: Pencil, disabled: !current?.connection || pane.loading },
-    { command: "recycle", label: "Remove connection", Icon: Trash2, disabled: !current?.connection || pane.loading },
-  ] as const) : ([
+  const standardFileActions = [
     { command: "view", label: measureParent || measureEntries.length ? "Measure" : "View", Icon: measureParent || measureEntries.length ? Calculator : Eye,
       disabled: !collectionFile && !fileFor(active) && !measureEntries.length },
     { command: "edit", label: currentDriveEditor ? "Edit in browser" : "Edit", Icon: Pencil,
@@ -4589,7 +4586,16 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       disabled: !selectionActions.remove || !!pane.search && !localSearchRoot(pane) || !current || busy },
     { command: "compare", label: "Compare", Icon: FileDiff, disabled: comparison === null },
     { command: "mark", label: "Mark", Icon: CheckSquare, disabled: !current },
-  ] as const);
+  ] as const;
+  const fileActions = diskActive ? [] : analysis ? ([
+    { command: "copy", label: "Copy", Icon: Copy, disabled: analysis.root.kind !== "local" || busy },
+    { command: "move", label: "Move", Icon: ArrowLeftRight, disabled: analysis.root.kind !== "local" || busy },
+    { command: "recycle", label: "Trash", Icon: Trash2, disabled: analysis.root.kind !== "local" || busy },
+  ] as const) : catalog ? ([
+    { command: connectionCommands[catalog.source][0], label: "Add connection", Icon: FilePlus, disabled: pane.loading },
+    { command: connectionCommands[catalog.source][1], label: "Edit connection", Icon: Pencil, disabled: !current?.connection || pane.loading },
+    { command: "recycle", label: "Remove connection", Icon: Trash2, disabled: !current?.connection || pane.loading },
+  ] as const) : standardFileActions;
   const filesAvailable = panesAvailable && !analysis && !diskActive && !gitView && !gitChangesActive &&
     !environmentActive && !recentActive && !processPanels[active] && !pane.loading;
   const canOpenUserMenu = filesAvailable && !modal && !panelsHidden && !!local && !smbHost(local) && !pane.search;
@@ -4670,6 +4676,10 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
 
   const commandWithIcon = (Icon: LucideIcon, command: Command, disabled = false, label?: string) =>
     ({ ...menuCommand(command, disabled, label), Icon });
+  const rowActions = standardFileActions.filter(({ command }) => command === "view" || command === "copy" || command === "edit")
+    .map(({ command, label, Icon, disabled }) => commandWithIcon(Icon, command, disabled, label));
+  const commandSearchItems = standardFileActions.filter(({ command }) => command !== "compare" && command !== "mark")
+    .map(({ Icon, command, disabled, label }) => ({ ...commandWithIcon(Icon, command, disabled || !filesAvailable || !!catalog, label), section: "File operations" }));
 
   const menuGroups: MenuGroup[] = [
     paneMenu("left"),
@@ -4684,29 +4694,35 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       ...(permanentDelete || archive ? [] : [menuCommand("delete", !filesAvailable || !local && !remoteTrash ||
         !!pane.search && !localSearchRoot(pane) || !current || busy)]),
     ] },
-    { label: "Commands", items: [
-      { ...commandWithIcon(ScanEye, "quickView", !canToggleQuickView), checked: quickViewSource !== null },
-      { ...commandWithIcon(GitBranch, "gitView", !canToggleGitView), checked: showingGit },
-      { ...commandWithIcon(FileDiff, "gitChanges", !gitChanges && !gitChangesPath(active)), checked: !!gitChanges },
-      { ...commandWithIcon(Braces, "environmentVariables", !environmentCommandAvailable), checked: environmentActive },
-      commandWithIcon(FolderTree, "analyzeSpace", !analysis && (!filesAvailable || showingEnvironment || !canAnalyze(pane.place))),
-      commandWithIcon(Bookmark, "fileBookmarks"),
-      commandWithIcon(Search, "search", !filesAvailable || !pane.place || pane.place.kind === "smbRoot"),
-      commandWithIcon(FileDiff, "compare", !filesAvailable || comparison === null),
-      commandWithIcon(ClipboardCopy, "copyFullPath", currentFullPath === null),
-      commandWithIcon(Copy, "copyItemNames", !canCopyItemNames),
-      commandWithIcon(ArrowLeftRight, "swap", !panesAvailable || !canSwapPanes),
-      commandWithIcon(History, "commandHistory", activeDocument !== null),
-      commandWithIcon(TerminalIcon, "userMenu", !canOpenUserMenu, "User Menu"),
-      commandWithIcon(History, "fileOperationHistory", !!modal || activeDocument !== null),
-      commandWithIcon(Undo2, "undoFileOperation", !!modal || activeDocument !== null),
-      commandWithIcon(Redo2, "redoFileOperation", !!modal || activeDocument !== null),
-      commandWithIcon(Bookmark, "folderShortcuts", !panesAvailable),
-      commandWithIcon(TerminalIcon, "toggleTerminal", activeDocument !== null),
-      ...(isTauri() ? [
-        { label: "MCP server", Icon: Plug, run: () => setModal({ kind: "mcp" }) },
-        { label: "Check for updates", Icon: RefreshCw, run: () => { void checkUpdates(true); } },
-      ] : []),
+    { label: "Commands", search: { shortcut: keyLabel("commandSearch") }, items: [
+      ...commandSearchItems,
+      ...[
+        commandWithIcon(ArrowLeftRight, "switchPane", !panesAvailable || panelsHidden || !!previewSide && !gitChanges),
+        commandWithIcon(ArrowLeftRight, "swap", !panesAvailable || !canSwapPanes),
+        commandWithIcon(Bookmark, "folderShortcuts", !panesAvailable),
+        commandWithIcon(Search, "search", !filesAvailable || !pane.place || pane.place.kind === "smbRoot"),
+      ].map((action) => ({ ...action, section: "Navigation" })),
+      ...[
+        { ...commandWithIcon(ScanEye, "quickView", !canToggleQuickView), checked: quickViewSource !== null },
+        { ...commandWithIcon(GitBranch, "gitView", !canToggleGitView), checked: showingGit },
+        { ...commandWithIcon(FileDiff, "gitChanges", !gitChanges && !gitChangesPath(active)), checked: !!gitChanges },
+        { ...commandWithIcon(Braces, "environmentVariables", !environmentCommandAvailable), checked: environmentActive },
+        commandWithIcon(FolderTree, "analyzeSpace", !analysis && (!filesAvailable || showingEnvironment || !canAnalyze(pane.place))),
+        commandWithIcon(Bookmark, "fileBookmarks"),
+        commandWithIcon(FileDiff, "compare", !filesAvailable || comparison === null),
+        commandWithIcon(ClipboardCopy, "copyFullPath", currentFullPath === null),
+        commandWithIcon(Copy, "copyItemNames", !canCopyItemNames),
+        commandWithIcon(History, "commandHistory", activeDocument !== null),
+        commandWithIcon(TerminalIcon, "userMenu", !canOpenUserMenu, "User Menu"),
+        commandWithIcon(History, "fileOperationHistory", !!modal || activeDocument !== null),
+        commandWithIcon(Undo2, "undoFileOperation", !!modal || activeDocument !== null),
+        commandWithIcon(Redo2, "redoFileOperation", !!modal || activeDocument !== null),
+        commandWithIcon(TerminalIcon, "toggleTerminal", activeDocument !== null),
+        ...(isTauri() ? [
+          { label: "MCP server", Icon: Plug, run: () => setModal({ kind: "mcp" }) },
+          { label: "Check for updates", Icon: RefreshCw, run: () => { void checkUpdates(true); } },
+        ] : []),
+      ].map((action) => ({ ...action, section: "Tools" })),
     ] },
     { label: "Options", items: [menuCommand("settings"), menuCommand("hidden")] },
     paneMenu("right"),
@@ -4865,6 +4881,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             onShowExecutable={(path) => revealProcessExecutable(side, path)}
             onProcessFeedback={(text, error) => setStatus({ text, error })}
             onContext={(x, y, entry, held) => contextActions(side, x, y, entry, held)}
+            rowActions={side === active && filesAvailable && !catalog && !rowRename ? rowActions : undefined}
             onRevealResult={(entry) => {
               const item = paneItem(panes[side], entry);
               if (item) revealResult(side, item.place, item.entry.name);
