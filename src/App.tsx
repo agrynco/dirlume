@@ -475,6 +475,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const manualUpdateCheck = useRef(false);
   const installingUpdate = useRef(false);
   const [documents, setDocuments] = useState<DocumentTab[]>(startup?.documents ?? []);
+  const closedDocuments = useRef<Pick<DocumentTab, "file" | "editing" | "diagnosticLog">[]>([]);
   const [codeHistory, setCodeHistory] = useState<{ file: NamedFile; offset: number }[]>([]);
   const [editorSymbolsOpen, setEditorSymbolsOpen] = useState(false);
   const [editorProblemsOpen, setEditorProblemsOpen] = useState(false);
@@ -1504,6 +1505,34 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     });
   }
 
+  const openShellLocation = useEffectEvent(async () => {
+    if (!ready || modal || helpTopic) return;
+    try {
+      const target = await api.takeShellLocation();
+      if (!target) return;
+      const side = active;
+      setActiveDocument(null);
+      setPanelsHidden(false);
+      setSourceMenu(null);
+      revealWorkspaceSide(side);
+      if (processPanels[side]) setProcessPanels((panels) => ({ ...panels, [side]: null }));
+      if (await load(side, filesystemPlace(target.directory), "push", target.selected ?? undefined)) focusRevealedSide(side);
+    } catch (error) {
+      setStatus({ text: describeError(error), error: true });
+    }
+  });
+
+  useEffect(() => {
+    if (!isTauri() || !ready || modal || helpTopic) return;
+    let stopped = false;
+    const listening = listen("dirlume:shell-location", () => { if (!stopped) void openShellLocation(); });
+    void listening.catch(() => {}).then(() => { if (!stopped) void openShellLocation(); });
+    return () => {
+      stopped = true;
+      void listening.then((unlisten) => unlisten()).catch(() => {});
+    };
+  }, [ready, modal, helpTopic]);
+
   function otherPaneFolder(side: Side) {
     const other = opposite(side);
     const place = panes[other].place;
@@ -1838,6 +1867,12 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     }
     const element = event.target instanceof HTMLElement ? event.target : null;
     if (element?.closest("[role=menu], .inline-rename")) return;
+    if (bindingMatches(shortcuts.reopenClosedDocument, shortcut)) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) reopenClosedDocument();
+      return;
+    }
     if (activeDocument === null && shortcut) {
       const command = commandNames.find((name) => name !== "settings" && commandScope(name) === "main" && bindingMatches(shortcuts[name], shortcut));
       const sourceSide = command === "leftLocations" ? "left" : command === "rightLocations" ? "right" : null;
@@ -2019,15 +2054,24 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     const index = documents.findIndex((document) => document.id === id);
     if (index < 0) return;
     const remaining = documents.filter((document) => document.id !== id);
+    const { file, editing, viewingDraft, diagnosticLog, returnTo } = documents[index];
+    closedDocuments.current.push({ file, editing: editing && !viewingDraft, diagnosticLog });
     const neighbor = documentTabs.remove(id);
     setDocuments(remaining);
     dirtyDocuments.current.delete(id);
     if (activeDocument === id) {
-      const origin = documents[index].returnTo;
-      if (origin?.kind === "document" && remaining.some((tab) => tab.id === origin.id)) selectDocument(origin.id);
+      if (returnTo?.kind === "document" && remaining.some((tab) => tab.id === returnTo.id)) selectDocument(returnTo.id);
       else if (neighbor !== undefined) selectDocument(neighbor);
-      else selectDocument(null, origin?.kind !== "document" ? origin : undefined);
+      else selectDocument(null, returnTo?.kind !== "document" ? returnTo : undefined);
     }
+  }
+
+  function reopenClosedDocument() {
+    const closed = closedDocuments.current.pop();
+    if (!closed) return;
+    const { file, editing, diagnosticLog } = closed;
+    const editable = imageType(file.name) ? canEditImage(file) : writableTextPlace(file.place, file.extension);
+    openDocument(file, editing && editable, { diagnosticLog });
   }
 
   async function openErrorLog() {

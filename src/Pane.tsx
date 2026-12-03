@@ -385,7 +385,6 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
   const markedBytes = marked.reduce((bytes, entry) => bytes +
     (pane.backgroundSizes?.get(entry.name)?.bytes ?? folderMeasurement(pane, entry)?.bytes ?? entry.size ?? 0), 0);
 
-  const twin = layout === "twin";
   const current = selected >= 0 ? entries[selected] : undefined;
   const missing = "—";
   const searchName = (entry: Entry) => matches?.get(entry.name)?.entry.name ?? entry.tree?.segments.at(-1) ?? entryLabel(entry);
@@ -491,14 +490,19 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
   const collectionView = pane.place?.kind === "collection" && !pane.loading;
   const driveView = pane.place?.kind === "googleDrive" && !pane.loading;
   const treeView = !pane.search && !pane.loading && supportsFileTree(pane.place);
+  const showPlaces = !processView && !search && locations.length > 0;
   const viewControls = !catalog && !processView && !search && pane.place && <div className="pane-view-toolbar" data-help-topic="paneViews">
       <div className="pane-view-modes" role="group" aria-label={t("File pane view")}>
-          <Button type="button" aria-pressed={!tree} disabled={!treeView} onClick={() => onFileView("list")}><List aria-hidden="true" />{t("List")}</Button>
-          <Button type="button" aria-pressed={tree} disabled={!treeView} onClick={() => onFileView("tree")}><ListTree aria-hidden="true" />{t("Tree")}</Button>
+          <Button type="button" aria-pressed={!tree} disabled={!treeView} onClick={() => onFileView("list")}>
+            <List aria-hidden="true" /><span className="pane-tool-label">{t("List")}</span>
+          </Button>
+          <Button type="button" aria-pressed={tree} disabled={!treeView} onClick={() => onFileView("tree")}>
+            <ListTree aria-hidden="true" /><span className="pane-tool-label">{t("Tree")}</span>
+          </Button>
         </div>
         <Button type="button" aria-pressed={driveView ? undefined : folderSizes.active}
           disabled={!localView && !collectionView && (!driveView || !availableEntries.some(({ googleDrive }) => googleDrive?.directory))} onClick={onFolderSizes}>
-          <Ruler aria-hidden="true" />{t("Folder sizes")}
+          <Ruler aria-hidden="true" /><span className="pane-tool-label">{t("Folder sizes")}</span>
         </Button>
         {folderSizes.active && (folderSizes.support
           ? <select value={folderSizes.metric} aria-label={t("Size metric")} onChange={(event) => folderSizes.setMetric(event.target.value as Metric)}>
@@ -515,15 +519,15 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
       data-row-actions={reserveRowActions ? grouped ? "compact" : "full" : undefined}
       data-panel-mode={catalog || processView ? undefined : modeId}
       data-help-topic={processView ? "processes" : search ? "search" : catalog ? "remote" : "files"}
-      data-drop-pane={side} data-pane-side={side} data-layout={layout} className={`pane${active ? " active" : ""}${dropTarget ? " drop-target" : ""}`}
+      data-drop-pane={side} data-pane-side={side} data-layout={layout} className={`pane file-pane${active ? " active" : ""}${dropTarget ? " drop-target" : ""}`}
       aria-label={t(side === "left" ? "left pane" : "right pane")}
       onPointerDown={activate} onFocus={activate}>
-      <header className={`pane-heading${(catalog || localFolder && !host) && !processView && !search ? " local-heading" : ""}`}>
-        {layout !== "standard" && <nav className="drive-bar" data-help-topic="paneSources" aria-label={t(side === "left" ? "Drives and places for left pane" : "Drives and places for right pane")}>
+      <header className={`pane-heading${(showPlaces || catalog || localFolder && !host) && !processView && !search ? " local-heading" : ""}`}>
+        {showPlaces && <nav className="drive-bar" data-help-topic="paneSources" aria-label={t(side === "left" ? "Drives and places for left pane" : "Drives and places for right pane")}>
           {locations.map((location) => (
             <Button key={location.path} type="button" data-tooltip={location.path} aria-pressed={location === currentLocation}
               onClick={() => onLocalLocation(location)}>
-              {twin && (/^[a-z]:$/i.test(location.label) ? <HardDrive aria-hidden="true" /> : <Folder aria-hidden="true" />)}{t(location.label)}
+              {/^[a-z]:$/i.test(location.label) ? <HardDrive aria-hidden="true" /> : <Folder aria-hidden="true" />}{t(location.label)}
             </Button>
           ))}
         </nav>}
@@ -536,7 +540,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
             {pane.place.kind === "googleDrive" || pane.place.kind === "extension" ? pane.place.address : pane.place.kind === "archive" ? t(pane.place.address) : t("Remote")}</span>}
           {!processView && host && <span className="remote-name" data-tooltip={path}>SMB · {host}</span>}
         </div>
-        {layout === "standard" && viewControls}
+        {viewControls}
         <div className="pane-tools">
           {processView && <Button className="icon-button" aria-label={t("Close processes")}
             onClick={() => onProcesses(false)}><X /></Button>}
@@ -563,12 +567,6 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
           </Button>}
         </div>
       </header>
-      {layout !== "standard" && viewControls}
-      {twin && spaceControl && <div className="pane-volume">
-        {localFolder && <><HardDrive aria-hidden="true" />
-          <span className="pane-volume-name">{currentLocation ? t(currentLocation.label) : localFolder}</span></>}
-        {spaceControl}
-      </div>}
       <div className="navigation" data-help-topic="paneNavigation">
         <Button className="icon-button" aria-label={t("Back")} disabled={!processView && !search && pane.position <= 0} onClick={() => onHistory(-1)}><ArrowLeft /></Button>
         <Button className="icon-button" aria-label={t("Forward")} disabled={pane.position + 1 >= pane.history.length} onClick={() => onHistory(1)}><ArrowRight /></Button>
@@ -849,8 +847,8 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
               {marked.length > 0 ? <span className="pane-marked">{t("{0} marked · {1}{2}", marked.length, complete ? "" : "≥ ", formatSize(markedBytes))}</span> :
                 <span className="pane-note">{sortPending ? t("Loading sort metadata…") : search ? pane.search?.incomplete ? t("Partial results") : "" :
                   pane.omitted ? t("{0} unavailable", pane.omitted) : ""}</span>}
-              {!twin && spaceControl}
             </div>
+            {spaceControl}
           </div>
         </>}
       </footer>

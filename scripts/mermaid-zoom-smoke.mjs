@@ -12,6 +12,39 @@ export const diagramFixture = ["# Diagram zoom", "", mermaid(wide), mermaid(tall
 const button = (parent, name) => parent.getByRole("button", { name, exact: true });
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1, `${actual} vs ${expected}`);
 
+async function verifyMarkdownHeader(page, fullPath) {
+  const viewer = page.getByRole("region", { name: "diagrams.md", exact: true });
+  const header = viewer.locator(".document-heading");
+  const modes = header.getByRole("group", { name: "Markdown view", exact: true });
+  const filename = header.getByRole("heading", { name: "diagrams.md", exact: true });
+  await modes.getByRole("button", { name: "Preview", exact: true, pressed: true }).waitFor();
+  assert.equal(await filename.getAttribute("data-tooltip"), fullPath);
+  await filename.press("Tab");
+  const copy = button(header, "Copy file path");
+  assert.equal(await copy.evaluate((node) => node === document.activeElement), true);
+  await copy.press("Enter");
+  assert.equal(await page.evaluate(() => window.markdownCopiedPath), fullPath);
+  await button(modes, "Source").press("Enter");
+  await modes.getByRole("button", { name: "Source", exact: true, pressed: true }).waitFor();
+  assert.ok(await button(modes, "Source").evaluate((node) => node.matches(":focus-visible")));
+  await button(modes, "Preview").click();
+  await viewer.getByRole("heading", { name: "Diagram zoom", exact: true }).waitFor();
+  const [menu, tools, identity] = await header.evaluate((element) =>
+    [".document-menu", ".text-toolbar", ".markdown-document-identity"].map((selector) => {
+      const { width, y, height } = element.querySelector(selector).getBoundingClientRect();
+      return { width, center: y + height / 2 };
+    }));
+  assert.ok(Math.abs(menu.center - tools.center) <= 2 && Math.abs(menu.center - identity.center) <= 2,
+    `The wide Markdown header fits in one row: ${JSON.stringify({ menu, tools, identity })}`);
+  const original = page.viewportSize();
+  await page.setViewportSize({ width: 480, height: original.height });
+  assert.equal(await header.evaluate((element) => element.scrollWidth <= element.clientWidth), true);
+  for (const name of ["Preview", "Source", "Search", "Hex", "Encoding", "File bookmarks", "Close document"]) {
+    assert.ok(await button(header, name).isVisible(), `Available in the narrow toolbar: ${name}`);
+  }
+  await page.setViewportSize(original);
+}
+
 export async function verifyMermaidToolbar(page, surface) {
   const toolbars = surface.locator(".mermaid-tools");
   const toolbar = toolbars.first();
@@ -295,6 +328,7 @@ async function browserSmoke() {
                 { name: "diagrams.md", directory: false, hidden: false, size: source.length, modified: null },
               ] };
               if (name === "read_text") return { text: source, encoding: "utf8" };
+              if (name === "copy_path") window.markdownCopiedPath = args.path;
               if (name === "file_icons" || name === "installed_fonts") return [];
               return null;
             },
@@ -310,6 +344,7 @@ async function browserSmoke() {
           await files.press("F3");
         };
         await openMarkdown();
+        await verifyMarkdownHeader(page, home + (platform.startsWith("Windows") ? "\\" : "/") + "diagrams.md");
         await page.getByRole("button", { name: `Switch to favorite ${colorScheme === "light" ? "dark" : "light"} scheme`, exact: true }).waitFor();
         const changeOptions = async (change) => {
           await button(page, "Viewer options").click();
@@ -330,6 +365,19 @@ async function browserSmoke() {
         await button(page.getByRole("region", { name: "diagrams.md", exact: true }), "Close document").click();
         await button(page, "Quick View").click();
         await verifyMermaidToolbar(page, page.locator(".quick-view .markdown"));
+        await page.evaluate(() => {
+          const key = "dirlume.preferences.v1";
+          localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key) ?? "{}"), language: "uk" }));
+        });
+        await page.reload();
+        await page.setViewportSize({ width: 480, height: 650 });
+        await openMarkdown();
+        const localized = page.locator(".markdown-viewer-header:visible");
+        await localized.getByRole("button", { name: "Перегляд", exact: true, pressed: true }).waitFor();
+        for (const label of ["Вихідний текст", "Пошук", "Кодування", "Закладки файлів", "Закрити документ"]) {
+          await button(localized, label).waitFor();
+        }
+        assert.equal(await localized.evaluate((element) => element.scrollWidth <= element.clientWidth), true);
       } finally { await context.close(); }
     }
   } finally { await browser.close(); }
