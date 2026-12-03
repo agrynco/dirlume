@@ -151,9 +151,16 @@ async function checkViews(page) {
   await list(page, "left").waitFor();
   assert.equal(await row(page, "left", "02-beta.txt").getAttribute("data-current"), "true");
 
-  await list(page, "left").press("ArrowDown");
-  await row(page, "left", "03-guide.md").and(list(page, "left").locator('[data-current="true"]')).waitFor();
-  await list(page, "left").press("Control+q");
+  const leftFiles = list(page, "left");
+  const currentRow = leftFiles.locator('[data-current="true"]');
+  const markdown = row(page, "left", "03-guide.md");
+  // The native sort smoke leaves a group that sorts Markdown after the other files.
+  const index = (row) => row.evaluate((element) => Number(element.dataset.entryIndex));
+  const distance = await index(markdown) - await index(currentRow);
+  const direction = distance < 0 ? "ArrowUp" : "ArrowDown";
+  for (let step = 0; step < Math.abs(distance); step++) await leftFiles.press(direction);
+  await markdown.and(currentRow).waitFor();
+  await leftFiles.press("Control+q");
   await heading("Markdown heading").waitFor().catch(async (error) => {
     throw new Error(await page.locator("body").innerText(), { cause: error });
   });
@@ -661,7 +668,12 @@ export async function testBrowserQuickView(userAgent) {
     await page.addInitScript(({ front, back, png, largePng, editPng, imageTimes, binaryHeader, largeBytes, middleByte, middleMarker, endMarker }) => {
       if (location.hostname !== "dirlume.test") return;
       const path = /Windows/i.test(navigator.userAgent) ? "C:\\fixture\\" : "/fixture/";
-      const panel = (name) => ({ place: { kind: "local", path: path + name, parent: null } });
+      const panel = (name) => ({ place: { kind: "local", path: path + name, parent: null }, sort: {
+        column: "name", asc: true, directoriesFirst: false, markedFirst: true, groups: name === "left",
+      } });
+      localStorage.setItem("dirlume.preferences.v1", JSON.stringify({
+        sortSettings: { groups: [{ mask: "*.zz", position: "before" }, { mask: "*.md", position: "after" }] },
+      }));
       localStorage.setItem("dirlume.workspace.v1", JSON.stringify({
         panels: { left: panel("left"), right: panel("right") }, active: "left", split: 50, documents: [],
       }));
