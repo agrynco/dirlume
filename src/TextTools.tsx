@@ -965,7 +965,7 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
               fontSize={fontSize} readingWidth={editSurface ? undefined : viewerContentWidth} value={text} onChange={setText}
               indentationShortcuts={shortcuts}
               textTabWidth={textTabWidth} showTextWhitespace={showTextWhitespace}
-              showSearchSelection={sourceVisible && searchOpen}
+              showSearchSelection={sourceVisible && searchOpen} searchQuery={searchQuery}
               bookmarkLines={bookmarkLines} bookmarkJump={bookmarkJump && "line" in bookmarkJump ? bookmarkJump : undefined} onBookmarkResult={setBookmarkResult}
               onBookmarkLine={localBookmarkPath ? (line, lineText) =>
                 onBookmark({ path: localBookmarkPath, line, fingerprint: lineFingerprint(lineText) }) : undefined}
