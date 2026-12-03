@@ -33,6 +33,12 @@ export function SpaceControl({ place, free, onAnalyze, disabled }: {
   return <div className="space-control" data-help-topic="spaceScope">
     <Button className="space-control-main" aria-label={t("Analyze space")} aria-description={capacityDetail}
       tooltip={capacityDetail ?? t("Open Space Analyzer to scan the current folder.")} data-tooltip-on-focus={free ? "true" : undefined}
+      onPointerDown={(event) => {
+        if (event.button !== 0) return;
+        // On click, opening the analyzer activates this pane. Activating it on press can move the footer under the pointer.
+        event.preventDefault();
+        event.stopPropagation();
+      }}
       onClick={() => onAnalyze(place)} disabled={disabled}>
       <HardDrive className="space-control-icon" aria-hidden="true" />
       {free ? <>
