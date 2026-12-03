@@ -152,6 +152,7 @@ export const commands = {
   searchHelp: { label: "Search Help", key: `${documentModifier}+F` },
   nextDocument: { label: "Next open window", key: "Ctrl+Tab" },
   previousDocument: { label: "Previous open window", key: "Ctrl+Shift+Tab" },
+  reopenClosedDocument: { label: "Reopen closed document tab", key: "Ctrl+Shift+T" },
   viewAsHex: { label: "Toggle hexadecimal viewer", key: "F4" },
   imagePrevious: { label: "Previous image", key: "ArrowLeft" },
   imageNext: { label: "Next image", key: "ArrowRight" },
@@ -261,7 +262,7 @@ export function commandLabel(command: Command) {
 }
 
 export function commandScope(command: Command) {
-  if (command === "help" || command === "menu" || command === "menuAlternate") return "global";
+  if (command === "help" || command === "menu" || command === "menuAlternate" || command === "reopenClosedDocument") return "global";
   if (command === "searchHelp") return "help";
   if (command === "zoomFont") return "wheel";
   if (command === "pasteTerminalText" || command === "copyTerminalText") return "terminal";
