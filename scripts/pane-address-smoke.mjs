@@ -25,16 +25,21 @@ export async function editPaneAddress(page, side = "left") {
 }
 
 export async function clickBreadcrumbAncestor(breadcrumbs, name) {
-  const visible = breadcrumbs.locator(".address-crumbs").getByRole("button", { name, exact: true });
-  if (await visible.isVisible()) {
-    await visible.click();
-  } else {
-    const previous = await breadcrumbs.locator(".address-forward button").evaluateAll(
-      (buttons, name) => buttons.some((button) => button.textContent === name), name,
-    );
-    await breadcrumbs.getByRole("button", { name: previous ? "Show previous path" : "Show parent folders", exact: true }).click();
-    await breadcrumbs.locator(previous ? ".address-previous" : ".address-parents").getByRole("button", { name, exact: true }).click();
-  }
+  const previous = await breadcrumbs.locator(".address-forward button").evaluateAll(
+    (buttons, name) => buttons.some((button) => button.textContent === name), name,
+  );
+  const visible = breadcrumbs.locator(".address-crumbs .address-ancestor:not([hidden])")
+    .getByRole("button", { name, exact: true });
+  const hidden = breadcrumbs.page().locator(".address-crumbs .address-ancestor[hidden]")
+    .getByRole("button", { name, exact: true, includeHidden: true });
+  const overflow = breadcrumbs.filter({ has: hidden })
+    .getByRole("button", { name: previous ? "Show previous path" : "Show parent folders", exact: true });
+  // Let Playwright re-resolve the route if a resize moves the crumb during the click.
+  await visible.or(overflow).click();
+  const menuItem = breadcrumbs.locator(previous ? ".address-previous" : ".address-parents").getByRole("button", { name, exact: true });
+  const arrived = breadcrumbs.locator("[aria-current=location]").getByText(name, { exact: true });
+  await menuItem.or(arrived).first().waitFor();
+  if (await menuItem.isVisible()) await menuItem.click();
 }
 
 export async function checkAddressFocusLoss(page, side, path, name, parentName) {
