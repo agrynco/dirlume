@@ -52,7 +52,7 @@ const panelColumnFields = Object.keys(panelFields) as PanelField[];
 
 export const isSizeField = (field: PanelField) => field === "size" || field === "bytes";
 
-export function panelColumnTracks(columns: PanelColumn[], status = false, rowActionTracks: readonly number[] = []) {
+export function panelColumnTracks(columns: PanelColumn[], status = false, rowActionTracks: readonly number[] = [], actionSizingColumns = columns) {
   const names = columns.filter(({ field }) => isNameField(field)).length;
   const flexibleNames = columns.filter(({ field, width }) => isNameField(field) && width === "0").length;
   const preferredWidth = (field: PanelField, width: string) => {
@@ -61,16 +61,19 @@ export function panelColumnTracks(columns: PanelColumn[], status = false, rowAct
     if (width === "0") return `var(${variable}, ${padded})`;
     return padded;
   };
-  const preferred = columns.map(({ field, width }) => {
+  const preferredColumnWidth = ({ field, width }: PanelColumn) => {
     const variable = `--${status ? "status" : "file"}-${field}-width`;
     const measuredWidth = `var(${variable}, 0px)`;
     if (isSizeField(field)) return width.endsWith("%") ? measuredWidth : `max(${measuredWidth}, ${preferredWidth(field, width)})`;
     if (width.endsWith("%") || width === "0" && isNameField(field)) return null;
     return preferredWidth(field, width);
-  });
-  // Give inline actions the space left after the metadata and a usable filename width.
-  const readingWidth = columns.map(({ field }, i) => isNameField(field)
-    ? `max(16ch, ${preferred[i] ?? "0px"})` : preferred[i]).filter(Boolean).join(" + ") || "0px";
+  };
+  const preferred = columns.map(preferredColumnWidth);
+  // Keep the action track stable when the visibility menu hides a configured column.
+  const readingWidth = actionSizingColumns.map((column) => {
+    const width = preferredColumnWidth(column);
+    return isNameField(column.field) ? `max(16ch, ${width ?? "0px"})` : width;
+  }).filter(Boolean).join(" + ") || "0px";
   const actionWidth = rowActionTracks.length
     ? `clamp(var(--row-action-min), calc((100% - (${readingWidth})) / ${rowActionTracks.length}), var(--row-action-max))` : "0px";
   const contentWidth = rowActionTracks.length ? `max(0px, 100% - ${rowActionTracks.length} * ${actionWidth})` : "100%";

@@ -90,6 +90,22 @@ try {
     assert.equal(await width(size(left, 159)), beforeScroll, "Scrolling to a longer size changed the column width.");
     const rightBefore = await width(size(right));
 
+    // This width allows the row actions to grow if they borrow the hidden Size track.
+    await page.setViewportSize({ width: 890, height: 640 });
+    const dateHeader = left.locator(".col-modified");
+    const datePosition = () => dateHeader.evaluate((header) => header.getBoundingClientRect().left);
+    const dateBefore = await datePosition();
+    const sizeLabel = language === "uk" ? "Розмір" : "Size";
+    await dateHeader.click({ button: "right" });
+    const sizeOption = page.getByRole("menuitemcheckbox", { name: sizeLabel, exact: true });
+    await sizeOption.click();
+    await left.locator(".col-size").waitFor({ state: "hidden" });
+    assert.ok(Math.abs(await datePosition() - dateBefore) <= 1, "Hiding Size must keep the following Date column in place.");
+    await sizeOption.click();
+    await left.locator(".col-size").waitFor();
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({ width: 1940, height: 640 });
+
     await left.locator(".file-columns").click({ button: "right" });
     const menu = page.getByRole("menu");
     await menu.getByRole("menuitemcheckbox", { name: language === "uk" ? "Дата" : "Date", exact: true }).click();
