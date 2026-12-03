@@ -188,7 +188,9 @@ export async function testDocumentMode(page, root) {
   await editBinding((options) => options.getByRole("button", { name: `Remove Ctrl+Shift+F6 from ${label}`, exact: true }).click());
   await editor.press("Control+Shift+F6");
   assert.equal(await editor.isVisible(), true);
-  await editor.getByRole("button", { name: /Open in Viewer/ }).click();
+  const editorMenu = editor.getByRole("menubar", { name: "Document menu", exact: true });
+  await editorMenu.getByRole("menuitem", { name: "File", exact: true }).click();
+  await editorMenu.getByRole("menuitem", { name: "Open in Viewer", exact: true }).click();
   await verifyViewerShortcutHint("");
   await viewer.press("Control+Shift+F6");
   assert.equal(await viewer.isVisible(), true);
