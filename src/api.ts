@@ -211,7 +211,8 @@ export type FileLocation =
   | { kind: "server"; id: number; share: string; address: string; origin: string; segments: string[]; writable?: boolean; pairedComputer?: boolean; profileId?: string; groupPeer?: string }
   | { kind: "ftp"; id: number; profileId: string; address: string; origin: string; segments: string[];
       directories?: DirectoryPreferences; environment?: EnvironmentPreferences }
-  | { kind: "archive"; id: number; path: string; parent: string; segments: string[]; writable: boolean; canAdd: boolean; address: string }
+  | { kind: "archive"; id: number; path: string; parent: string; segments: string[]; writable: boolean; canAdd: boolean; address: string;
+      remoteArchive?: RemoteArchiveSource }
   | { kind: "ssh"; id: number; profileId: string; address: string; origin: string; segments: string[];
       directories?: DirectoryPreferences; environment?: EnvironmentPreferences }
   | { kind: "kswitcher"; directory: string; peer: string; address: string; path: string; parent: string | null; capabilities?: KSwitcherCapabilities };
@@ -259,6 +260,9 @@ export function supportsFileTree(place: Place | null | undefined): place is Tree
     (place.kind !== "kswitcher" || !!place.path) && (!isLanGroupPlace(place) || !!place.segments.length);
 }
 export type ArchivePlace = Extract<Place, { kind: "archive" }>;
+export type RemoteArchiveSource = { folder: SshPlace; name: string };
+export type ArchivePreparation = { bytes: number; total: number | null };
+type OpenedArchive = { id: number; path: string; parent: string; writable: boolean; canAdd: boolean; listing: Listing };
 export type ArchiveChange = { kind: "folder"; parent: string[]; name: string }
   | { kind: "text"; parent: string[]; name: string; encoding: TextEncoding }
   | { kind: "rename"; segments: string[]; name: string };
@@ -457,6 +461,8 @@ export interface DiskSpace {
   total: number;
 }
 
+export type VolumeCapacity = DiskSpace & { used?: number | null };
+
 export interface GoogleDriveQuota {
   limit: number | null;
   usage: number | null;
@@ -477,7 +483,7 @@ export interface VolumeInformation {
   filesystem: string | null;
   driveType: "removable" | "fixed" | "network" | "optical" | "memory" | null;
   identifier: string | null;
-  capacity: (DiskSpace & { used?: number | null }) | null;
+  capacity: VolumeCapacity | null;
 }
 
 export interface DiskSystemInformation {
@@ -796,19 +802,21 @@ export interface EnvironmentSave {
   integration: EnvironmentOutcome | null;
 }
 
-import type { MenuRun, MenuEntry, MenuSource, MenuSourceVersion } from "./userMenu";
+import type { MenuRun, MenuEntry, MenuSource, MenuSourceVersion, PreparedMenuRun } from "./userMenu";
 
 export type TerminalOutput = { event: "data"; data: string } | { event: "finished"; code: number } | { event: "closed" | "disconnected" };
-export type TerminalCommand = { command: string; directory: string } | null;
+export type TerminalInvocation = { command: string; directory: string; menu?: boolean };
+export type TerminalDraftInput = { type: "draft"; text: string; replace?: boolean };
+export type TerminalCommand = TerminalInvocation | TerminalDraftInput | null;
 export type TerminalSession = { id: number; path: string; refreshEnvironment: boolean } &
   ({ kind: "local"; userMenu?: MenuRun } | { kind: "ssh"; connection: number; address: string; segments: string[] });
 export type CommandCompletion = { index: number; length: number; exclusive?: boolean; matches: { label: string; text: string; directory: boolean }[] };
 export type ShellCompletionEnvironment = Record<string, string | null>;
-export type TerminalCompletionContext = { searchPath?: string; environment?: ShellCompletionEnvironment };
 export interface SizeResult {
   name: string;
   bytes: number;
   incomplete: boolean;
+  unavailable?: boolean;
 }
 
 export type Operation =
@@ -955,6 +963,7 @@ export const api = {
   googleDriveSpacePage: (id: string, folder: string, pageToken: string | null, validateFolder: boolean) =>
     invoke<GoogleDriveSpacePage>("google_drive_space_page", { id, folder, pageToken, validateFolder }),
   changeGoogleDrive: (id: string, change: GoogleDriveChange) => invoke<string | null>("change_google_drive", { id, change }),
+  mcpCliReady: () => invoke<void>("mcp_cli_ready"),
   startMcp: () => invoke<McpConnection>("start_mcp"),
   stopMcp: () => invoke<void>("stop_mcp"),
   mcpConnection: () => invoke<McpConnection | null>("mcp_connection"),
@@ -985,7 +994,9 @@ export const api = {
   locations: () => invoke<QuickLocation[]>("locations"),
   userFolders: () => invoke<QuickLocation[]>("user_folders"),
   spaceMount: (path: string) => invoke<{ path: string; share: boolean }>("space_mount", { path }),
-  volumeInformation: (path: string) => invoke<VolumeInformation>("volume_information", { path }),
+  volumeInformation: (path: string, smbUri?: string) => invoke<VolumeInformation>("volume_information", { path, smbUri }),
+  sshVolumeSpace: (id: number, segments: string[]) => invoke<VolumeCapacity | null>("ssh_volume_space", { id, segments }),
+  serverVolumeSpace: (id: number, segments: string[]) => invoke<VolumeCapacity | null>("server_volume_space", { id, segments }),
   diskSystemInformation: () => invoke<DiskSystemInformation>("disk_system_information"),
   diskFolderReadme: (path: string) => invoke<DiskFolderReadme>("disk_folder_readme", { path }),
   scanLocalSpace: (root: string, id: string, output: Channel<SpaceScanEvent>) =>
@@ -1102,6 +1113,7 @@ export const api = {
   saveEnvironment: (scope: EnvironmentScope, edits: EnvironmentEdit[], integrate = false) =>
     invoke<EnvironmentSave>("save_environment", { scope, edits, integrate }),
   requestedLocation: () => invoke<string | null>("requested_location"),
+  takeShellLocation: () => invoke<{ directory: string; selected: string | null } | null>("take_shell_location"),
   listProcesses: () => invoke<ProcessInfo[]>("list_processes"),
   processIcons: (ids: ProcessId[]) => invoke<(string | null)[]>("process_icons", { ids }),
   streamSortSupported: (directory: string) => invoke<boolean>("stream_sort_supported", { directory }),
@@ -1141,7 +1153,12 @@ export const api = {
   cancelArchive: (id: number) => invoke<void>("cancel_archive", { id }),
   closeArchive: (id: number) => invoke<void>("close_archive", { id }),
   openArchive: (path: string, password?: string) =>
-    invoke<{ id: number; path: string; parent: string; writable: boolean; canAdd: boolean; listing: Listing }>("open_archive", { path, password: password ?? null }),
+    invoke<OpenedArchive>("open_archive", { path, password: password ?? null }),
+  prepareSshArchive: (source: RemoteArchiveSource, output: Channel<ArchivePreparation>, signal: AbortSignal) =>
+    netBoxRequest(signal, (request) => invoke<number>("prepare_ssh_archive",
+      { id: source.folder.id, segments: [...source.folder.segments, source.name], request, output })),
+  openPreparedArchive: (id: number, password?: string) =>
+    invoke<OpenedArchive>("open_prepared_archive", { id, password: password ?? null }),
   listArchive: (id: number, segments: string[]) => invoke<Listing>("list_archive", { id, segments }),
   readArchiveText: (id: number, segments: string[]) => invoke<TextDocument>("read_archive_text", { id, segments }),
   readArchiveBytes: (id: number, segments: string[], offset: number) => invoke<BytePage>("read_archive_bytes", { id, segments, offset }),
@@ -1289,7 +1306,8 @@ export const api = {
   changeKSwitcher: (_peer: string, _path: string, _change: KSwitcherChange) => rejectRetiredKSwitcher(),
   installedFonts: () => invoke<string[]>("installed_fonts"),
   computerName: () => invoke<string | null>("computer_name"),
-  userMenuSources: (folder: string) => invoke<MenuSource[]>("user_menu_sources", { folder }),
+  userMenuSources: (folder: string | null) => invoke<MenuSource[]>("user_menu_sources", { folder }),
+  prepareUserMenuCommand: (request: MenuRun, remote: number | null) => invoke<PreparedMenuRun>("prepare_user_menu_command", { request, remote }),
   approveUserMenu: (source: MenuSourceVersion) => invoke<void>("approve_user_menu", { source }),
   saveUserMenu: (source: MenuSourceVersion, entries: MenuEntry[]) => invoke<MenuSource>("save_user_menu", { source, entries }),
   openTerminal: (session: TerminalSession, promptToken: string, rows: number, cols: number, output: Channel<TerminalOutput>) =>
@@ -1524,6 +1542,7 @@ export function folderLabel(place: Place) {
   if (place.kind === "connections") return connectionSourceNames[place.source];
   if (place.kind === "server" || isFileServer(place)) return place.segments.at(-1) ?? place.address;
   if (place.kind === "archive" && place.segments.length) return place.segments.at(-1)!;
+  if (place.kind === "archive" && place.remoteArchive) return place.remoteArchive.name;
   if (place.kind === "kswitcher" && !place.path) return place.address;
   if (place.kind === "smbRoot" && /^smb:\/\//i.test(place.path)) return smbHost(place) ?? place.path;
   if (place.kind === "local" && place.smb?.root === place.path) {

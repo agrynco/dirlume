@@ -395,14 +395,15 @@ if ([McpFixtureWindow]::IsIconic($fixture) -ne (${state} -eq 6)) { throw 'Test w
   await reviewCollection(page, "left").waitFor();
   const optionsWindow = await openOptionsWindow(page);
   const options = optionsWindow.getByRole("dialog", { name: "Options", exact: true });
-  if (!await options.getByRole("button", { name: "Window", exact: true }).isVisible()) {
-    await options.getByRole("button", { name: "Appearance", exact: true }).click();
-  }
-  await options.getByRole("button", { name: "Window", exact: true }).click();
+  const settingSearch = options.getByRole("searchbox", { name: "Search settings", exact: true });
+  await settingSearch.fill("Color scheme");
+  await settingSearch.press("Enter");
   const selector = options.getByLabel("Color scheme", { exact: true });
   await selector.getByRole("option", { name: "MCP smoke scheme", exact: true }).waitFor({ state: "attached" });
   assert.equal(await selector.locator("option:checked").textContent(), "MCP smoke scheme");
-  await closeToolWindow(optionsWindow);
+  await settingSearch.fill("");
+  await options.getByRole("button", { name: "Main File Panels", exact: true }).waitFor();
+  await closeToolWindow(optionsWindow, () => button(options, "Close window").click());
   await page.waitForFunction(() => document.documentElement.style.getPropertyValue("--panel-bg") === "#264457");
   const restarted = await serverDialog();
   await button(restarted, "Start server").click();

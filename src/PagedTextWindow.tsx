@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { cursorCharLeft, cursorCharRight, cursorLineDown, cursorLineUp, cursorPageDown, cursorPageUp,
   selectCharLeft, selectCharRight, selectLineDown, selectLineUp, selectPageDown, selectPageUp } from "@codemirror/commands";
 import { EditorView, type Command as EditorCommand } from "@codemirror/view";
-import { ArrowDown, Copy, Search, Settings2, X } from "lucide-react";
+import { ArrowDown, Brackets, CodeXml, Copy, FileType, Maximize2, Pilcrow, Search, Settings2, WandSparkles, X } from "lucide-react";
 import { api, describeError, documentPath, isPermissionError, textEncodingLabels, writableTextPlace, type NamedFile, type TextPages, type TextPoint } from "./api";
 import { Button } from "./Button";
 import CodeSurface, { runStructureCommand } from "./CodeSurface";
@@ -32,13 +32,14 @@ type DocumentSelection = { anchor: TextPoint; head: TextPoint };
 type VisiblePosition = { point: TextPoint; inset: number };
 type ViewPosition = DocumentSelection & { top?: VisiblePosition; replay?: EditorCommand; focus?: boolean };
 
-export function PagedTextWindow({ initial, file, active, editing, shortcuts, fontSize,
+export function PagedTextWindow({ initial, file, active, editing, viewingDraft = false, shortcuts, fontSize,
   textTabWidth, showTextWhitespace, onToggleTextWhitespace,
   onOptions, onCopyPath, onSwitchMode, onDirtyChange, onSaved, onClose, onEncodingChange, logSource = false }: {
   initial: TextPages;
   file: NamedFile;
   active: boolean;
   editing: boolean;
+  viewingDraft?: boolean;
   shortcuts: Bindings;
   fontSize?: number;
   textTabWidth: number;
@@ -79,7 +80,8 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
   const dirtyPage = buffer?.parts.some(({ raw, text }) => normalized(raw) !== text) ?? false;
   const dirty = dirtyPages || dirtyPage;
   const writable = !logSource && writableTextPlace(file.place, file.extension);
-  const fontView = hex ? "hex" : editing ? "editor" : "viewer";
+  const editSurface = editing && !viewingDraft;
+  const fontView = hex ? "hex" : editSurface ? "editor" : "viewer";
   const last = info.pageCount - 1;
 
   const reportDirty = useRef(onDirtyChange);
@@ -109,8 +111,8 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
       } });
     }
     position.replay?.(view);
-    if (position.focus) (editing ? view.contentDOM : view.scrollDOM).focus({ preventScroll: true });
-  }, [buffer, editing]);
+    if (position.focus) (editSurface ? view.contentDOM : view.scrollDOM).focus({ preventScroll: true });
+  }, [buffer, editSurface]);
 
   useEffect(() => {
     let stopped = false;
@@ -208,7 +210,7 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
   }
 
   function replaceExtended(text: string) {
-    if (!editing || !writable || !buffer || busy || processing.current || !extendedAnchor.current) return false;
+    if (!editSurface || !writable || !buffer || busy || processing.current || !extendedAnchor.current) return false;
     const range = selection();
     const [from, to] = compareTextPoints(range.anchor, range.head) <= 0 ? [range.anchor, range.head] : [range.head, range.anchor];
     if (!compareTextPoints(from, to)) return false;
@@ -237,11 +239,11 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
   function closeSearch() {
     setSearchOpen(false);
     const view = editor.current;
-    if (view) (editing ? view.contentDOM : view.scrollDOM).focus({ preventScroll: true });
+    if (view) (editSurface ? view.contentDOM : view.scrollDOM).focus({ preventScroll: true });
   }
 
   async function save(sudoPassword?: string) {
-    if (!editing || !writable || !dirty) return;
+    if (!editSurface || !writable || !dirty) return;
     await perform(async () => {
       const { head } = selection();
       await rememberCurrentEdit();
@@ -261,20 +263,28 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
   }
 
   function switchMode() {
-    if (!busy && writable) onSwitchMode();
+    if (busy || !writable) return;
+    setHex(false);
+    setSearchOpen(false);
+    onSwitchMode();
+  }
+
+  function openSearch() {
+    setSearchOpen(true);
+    searchField.current?.focus();
   }
 
   const toolbar = <div className="text-toolbar document-search-toolbar">
-    {!logSource && <Button type="button" onClick={switchMode} disabled={busy || !writable}>
-      {t(editing ? "Open in Viewer" : "Open in Editor")}
+    {!logSource && <Button type="button" shortcut={showShortcut(shortcuts.switchDocumentMode[0])} onClick={switchMode} disabled={busy || !writable}>
+      {t(editSurface ? "Open in Viewer" : "Open in Editor")}
     </Button>}
-    {!logSource && (editing ? <Button type="button" shortcut={showShortcut(shortcuts.saveText[0])} onClick={() => void save()} disabled={busy || !writable || !dirty}>{t("Save")}</Button> :
-      <>
+    {!logSource && (editSurface ? <Button type="button" shortcut={showShortcut(shortcuts.saveText[0])} onClick={() => void save()} disabled={busy || !writable || !dirty}>{t("Save")}</Button> :
+      !editing && <>
         <Button type="button" aria-pressed={hex} onClick={() => setHex(!hex)}>{t("Hex")}</Button>
         <ViewerEncoding onChange={onEncodingChange} />
       </>)}
-    {!hex && <Button type="button" shortcut={showShortcut(shortcuts.documentSearch[0])} aria-expanded={searchOpen}
-      onClick={() => { setSearchOpen(true); searchField.current?.focus(); }}>
+    {!editSurface && !hex && <Button type="button" shortcut={showShortcut(shortcuts.documentSearch[0])} aria-expanded={searchOpen}
+      onClick={openSearch}>
       <Search aria-hidden="true" /><span className="viewer-compact-label">{t("Search")}</span>
     </Button>}
     {!hex && <Button type="button" aria-label={t("Syntax")} onClick={() => setSyntaxOpen(true)}>
@@ -285,7 +295,7 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
 
   return <section ref={section} hidden={!active} style={viewFontStyle(fontSize)}
     className="text-window" aria-label={logSource ? t("Source") : file.name} tabIndex={-1}
-    data-editing={editing} data-text-surface={fontView} data-font-zoom={fontView} data-help-topic={editing ? "editor" : "viewer"}
+    data-editing={editSurface} data-text-surface={fontView} data-font-zoom={fontView} data-help-topic={editSurface ? "editor" : "viewer"}
     onScrollCapture={(event) => {
       const scroll = editor.current?.scrollDOM;
       if (!scroll || event.target !== scroll) return;
@@ -309,16 +319,18 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
     }}
     onKeyDownCapture={(event) => {
       if (confirm || sudo || syntaxOpen || event.nativeEvent.isComposing) return;
+      if ((event.target as Element).closest?.("[role=menu], [role=menubar]")) return;
       const shortcut = eventShortcut(event);
       if (!shortcut) return;
       const base = shortcut.replace(/\bShift\+/, "");
       const handler = bindingMatches(shortcuts.saveText, shortcut) ? () => void save() :
         bindingMatches(shortcuts.cancelText, shortcut) || bindingMatches(shortcuts.closeText, shortcut) ? searchOpen ? closeSearch : close :
-        bindingMatches(shortcuts.switchDocumentMode, shortcut) ? switchMode :
-        !hex && bindingMatches(shortcuts.documentSearch, shortcut) ? () => { setSearchOpen(true); searchField.current?.focus(); } :
-        editing && event.target !== searchField.current && bindingMatches(shortcuts.documentMatchDelimiter, shortcut) ?
+        bindingMatches(shortcuts.switchDocumentMode, shortcut) ? () => { if (!event.repeat) switchMode(); } :
+        !hex && bindingMatches(shortcuts.documentSearch, shortcut) ? openSearch :
+        !hex && bindingMatches(shortcuts.documentWhitespace, shortcut) ? () => { if (!event.repeat) onToggleTextWhitespace(); } :
+        editSurface && event.target !== searchField.current && bindingMatches(shortcuts.documentMatchDelimiter, shortcut) ?
           () => runStructureCommand(editor.current, "documentMatchDelimiter") :
-        editing && event.target !== searchField.current && bindingMatches(shortcuts.documentExpandSelection, shortcut) ?
+        editSurface && event.target !== searchField.current && bindingMatches(shortcuts.documentExpandSelection, shortcut) ?
           () => runStructureCommand(editor.current, "documentExpandSelection") :
         !hex && event.target !== searchField.current && (bindingMatches(shortcuts.documentStart, shortcut) || bindingMatches(shortcuts.documentStart, base)) ?
           () => goTo(documentStart, event.shiftKey) :
@@ -341,7 +353,7 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
       }
       if (!event.shiftKey) extendedAnchor.current = null;
       const motion = movement[event.key as keyof typeof movement];
-      if (!motion || !editing) return;
+      if (!motion || !editSurface) return;
       const [direction, move, extend] = motion;
       const { doc, selection: cursor } = view.state;
       const horizontal = event.key === "ArrowLeft" || event.key === "ArrowRight";
@@ -352,25 +364,29 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
         event.stopPropagation();
       }
     }}>
-    <header className={editing ? "document-heading text-document-heading" : "document-heading viewer-controls"}>
+    <header className="document-heading viewer-controls">
       <div className="document-menu">
-        {!hex && <MainMenu label="Document menu" groups={[...(editing ? [{ label: "Navigate", items: [
-          { label: "Go to matching delimiter", shortcut: showShortcut(shortcuts.documentMatchDelimiter[0]),
-            run: () => runStructureCommand(editor.current, "documentMatchDelimiter") },
-          { label: "Expand selection", shortcut: showShortcut(shortcuts.documentExpandSelection[0]),
-            run: () => runStructureCommand(editor.current, "documentExpandSelection") },
-        ] }] : []), { label: "Display", items: [
-          { label: "Show whitespace", checked: showTextWhitespace, checkbox: true, run: onToggleTextWhitespace },
+        {!hex && <MainMenu label="Document menu" groups={[{ label: "Navigate", items: [
+          { label: "Search", Icon: Search, shortcut: showShortcut(shortcuts.documentSearch[0]), run: openSearch },
+          ...(editSurface ? [
+            { label: "Go to matching delimiter", Icon: Brackets, shortcut: showShortcut(shortcuts.documentMatchDelimiter[0]),
+              run: () => runStructureCommand(editor.current, "documentMatchDelimiter") },
+            { label: "Expand selection", Icon: Maximize2, shortcut: showShortcut(shortcuts.documentExpandSelection[0]),
+              run: () => runStructureCommand(editor.current, "documentExpandSelection") },
+          ] : []),
+        ] }, { label: "Display", items: [
+          { label: "Show whitespace", Icon: Pilcrow, shortcut: showShortcut(shortcuts.documentWhitespace[0]),
+            checked: showTextWhitespace, checkbox: true, run: onToggleTextWhitespace },
         ] }, { label: "Syntax", items: [
-          { label: "Automatic", run: () => setSyntax("auto") },
-          { label: "Plain text", run: () => setSyntax("plain") },
-          { label: "Choose syntax…", run: () => setSyntaxOpen(true) },
+          { label: "Automatic", Icon: WandSparkles, run: () => setSyntax("auto") },
+          { label: "Plain text", Icon: FileType, run: () => setSyntax("plain") },
+          { label: "Choose syntax…", Icon: CodeXml, run: () => setSyntaxOpen(true) },
         ] }]} />}
         <Button type="button" onClick={onOptions}>
-          {!editing && <Settings2 aria-hidden="true" />}<span className="viewer-compact-label">{t("Options")}</span>
+          <Settings2 aria-hidden="true" /><span className="viewer-compact-label">{t("Options")}</span>
         </Button>
       </div>
-      {!editing && toolbar}
+      {toolbar}
       {!editing && <div className="viewer-hex-slot" ref={setHexControls} />}
       <div className="document-path">
         <h2 data-tooltip={path}>{path}</h2>
@@ -389,7 +405,6 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
         <X aria-hidden="true" />
       </Button>}
     </header>
-    {editing && toolbar}
     {!hex && searchOpen && <form className="markdown-search document-search-toolbar" onSubmit={(event) => { event.preventDefault(); nextMatch(); }}>
       <input ref={searchField} type="search" aria-label={t("Search text")} value={query} maxLength={1024}
         onChange={(event) => { setQuery(event.target.value); setMissing(false); }} />
@@ -402,21 +417,21 @@ export function PagedTextWindow({ initial, file, active, editing, shortcuts, fon
       </Button>
     </form>}
     {error && <div className="pane-error"><span role="alert">{errorText(error)}</span>
-      {file.place.kind === "ssh" && editing && dirty && isPermissionError(error) &&
+      {file.place.kind === "ssh" && editSurface && dirty && isPermissionError(error) &&
         <Button type="button" onClick={() => setSudo(true)}>{t("Save with sudo…")}</Button>}
     </div>}
     {hex ? <HexViewer file={file} revision={0} controlsTarget={hexControls} /> :
       buffer && <div className="source-surface">
-        <CodeSurface file={file} editing={editing} locked={busy || editing && !writable} active={active} firstLine={buffer.firstLine}
+        <CodeSurface file={file} editing={editing} viewingDraft={viewingDraft} locked={busy || editing && !writable} active={active} firstLine={buffer.firstLine}
           showLineNumbers={!logSource} allowFolding={!logSource} pageStart={buffer.start} partialEnd={buffer.start + buffer.parts.length < info.pageCount}
           syntaxOverride={syntax} onSyntaxInfo={setSyntaxInfo}
-          showSearchSelection={searchOpen}
+          showSearchSelection={searchOpen} searchQuery={query}
           fontSize={fontSize} value={buffer.parts.map(({ text }) => text).join("")} onChange={(_, changes) =>
             setBuffer((current) => current && applyTextChanges(current, changes))} indentationShortcuts={shortcuts}
           onEditorView={(view) => { editor.current = view; }}
           textTabWidth={textTabWidth} showTextWhitespace={showTextWhitespace} />
       </div>}
-    {syntaxOpen && <SyntaxPicker syntax={syntax} editing={editing}
+    {syntaxOpen && <SyntaxPicker syntax={syntax} editing={editSurface}
       onSelect={(choice) => { setSyntax(choice); setSyntaxOpen(false); }}
       onClose={() => setSyntaxOpen(false)} />}
     {confirm && <Dialog title={t("Unsaved changes")} tone="warning" onClose={() => setConfirm(false)}>

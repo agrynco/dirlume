@@ -22,6 +22,21 @@ pub(crate) struct DirectCopy<'a> {
 }
 
 impl DirectCopy<'_> {
+    pub(crate) fn can_copy_on_server(&self) -> bool {
+        self.source.same_copy_route(self.destination)
+            && self.source.profile.compatibility.sftp_command.is_empty()
+            && !self.stop.is_cancelled()
+            && self
+                .source
+                .git_read(
+                    "command -v rsync >/dev/null 2>&1 && printf dirlume-rsync",
+                    64,
+                )
+                .is_ok_and(|result| {
+                    result.status == 0 && result.stdout.as_deref() == Some(b"dirlume-rsync")
+                })
+    }
+
     pub(crate) fn run(
         &self,
         segments: &[String],

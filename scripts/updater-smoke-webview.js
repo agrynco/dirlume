@@ -97,6 +97,13 @@ async ({ upgraded, reject, portable, replacementFailure, checkClipboard, checkSc
       await waitFor(`the ${side} menu to close`, () => bar.hidden && control.getAttribute("aria-expanded") === "false");
     }
   }
+  function checkWebviewContextMenu(target) {
+    for (const button of [2, 0]) {
+      if (target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button }))) {
+        throw new Error(`The WebView context menu was not suppressed on ${target.localName} (button ${button}).`);
+      }
+    }
+  }
   async function checkPanelModes() {
     const pane = await waitFor("the left file pane", () => document.querySelector('#left-files[aria-busy="false"]'));
     const panel = pane.closest(".pane");
@@ -162,6 +169,7 @@ async ({ upgraded, reject, portable, replacementFailure, checkClipboard, checkSc
       document.querySelector('#left-path .address-breadcrumbs[data-editable="true"]')?.click();
       return null;
     });
+    checkWebviewContextMenu(address);
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(address, fixtureDirectory);
     address.dispatchEvent(new Event("input", { bubbles: true }));
     await new Promise(requestAnimationFrame);
@@ -174,14 +182,45 @@ async ({ upgraded, reject, portable, replacementFailure, checkClipboard, checkSc
       const view = document.querySelector(`.text-window[data-editing="${editing}"][aria-label="${fileName}"]:not([hidden])`);
       return view?.querySelector(".cm-content")?.textContent === text && view;
     }, { recordPhase });
-    const viewer = await mode(false);
-    key(viewer, "F6");
+    const tab = (view) => view.closest("[data-document-id]");
+    const tabs = () => document.querySelectorAll(".document-tab-surface[data-document-id]").length;
+    const firstViewer = await mode(false);
+    const initialTab = tab(firstViewer);
+    const initialCount = tabs();
+    key(firstViewer, "F6");
+    const firstEditor = await mode(true);
+    if (!initialTab || tab(firstEditor) !== initialTab || tabs() !== initialCount) throw new Error("F6 moved the document out of its tab.");
+    key(firstEditor, "F6");
+    const readOnly = await mode(false);
+    if (tab(readOnly) !== initialTab || tabs() !== initialCount) throw new Error("F6 moved the document while switching back to Viewer.");
+    key(readOnly, "F10");
+    await waitFor("the file pane after closing the switched tab", () => document.activeElement === pane && !initialTab.isConnected);
+
+    key(pane, "F3");
+    const independentViewer = tab(await mode(false));
+    const files = [...document.querySelectorAll(".document-bar button")].find((button) => button.textContent.trim() === "Files");
+    files.click();
+    await waitFor("the file pane before opening a separate Editor", () => document.activeElement === pane);
+    key(pane, "F4");
     const editor = await mode(true);
+    const editorTab = tab(editor);
+    const twoTabs = tabs();
+    if (independentViewer === editorTab || !independentViewer?.isConnected || twoTabs !== initialCount + 1) {
+      throw new Error("The fixture did not open separate Viewer and Editor tabs.");
+    }
     key(editor, "F6");
-    if (await mode(false) !== viewer) throw new Error("F6 duplicated the existing Viewer.");
+    const switched = await mode(false);
+    if (tab(switched) !== editorTab || !independentViewer.isConnected || tabs() !== twoTabs) {
+      throw new Error("F6 activated the independent Viewer or added another tab.");
+    }
+    key(switched, "F6");
+    if (tab(await mode(true)) !== editorTab || tabs() !== twoTabs) throw new Error("F6 moved the Editor out of its tab.");
+    const documentButton = (label) => document.querySelector(`.document-bar button[aria-label="${label} ${fileName}"]`);
+    documentButton("View").click();
+    await mode(false);
     await record("an in-place document update");
     await mode(false, "Edited in place", false);
-    key(viewer, "F6");
+    documentButton("Edit").click();
     await mode(true);
     const changeDialog = () => [...document.querySelectorAll("dialog[open]")]
       .find((dialog) => document.getElementById(dialog.getAttribute("aria-labelledby"))?.textContent === "File changed on disk");
@@ -194,14 +233,14 @@ async ({ upgraded, reject, portable, replacementFailure, checkClipboard, checkSc
     reload(replaced).click();
     key(await mode(true, "Replaced file"), "F10");
     await waitFor("return to the file pane after closing Editor", () => document.activeElement === pane);
-    const retainedViewer = await waitFor("the retained Viewer tab", () =>
-      document.querySelector(`[aria-label="Open documents"] button[aria-label="View ${fileName}"]`));
+    const retainedViewer = await waitFor("the retained Viewer tab", () => documentButton("View"));
     retainedViewer.click();
     key(await mode(false, "Replaced file"), "F10");
     await waitFor("return to the file pane", () => document.activeElement === pane);
     key(pane, "F6");
     const rename = await waitFor("the unchanged file pane F6 shortcut", () => [...document.querySelectorAll("dialog[open]")]
       .find((dialog) => document.getElementById(dialog.getAttribute("aria-labelledby"))?.textContent === "Rename or move"));
+    checkWebviewContextMenu(rename);
     rename.querySelector('button[aria-label="Close dialog"]').click();
     await waitFor("the rename dialog to close", () => !rename.open);
   }
@@ -334,6 +373,8 @@ async ({ upgraded, reject, portable, replacementFailure, checkClipboard, checkSc
       await checkTooltip(netbox);
       locations.click();
       await checkHeaderMenus();
+      await record("the release WebView context menu policy");
+      checkWebviewContextMenu(document.querySelector("#left-pane .navigation"));
       await checkPanelModes();
       await checkFileSort();
       if (fixtureDirectory) await checkDocumentMode();

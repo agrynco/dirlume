@@ -1,5 +1,6 @@
 import { editPaneAddress } from "./pane-address-smoke.mjs";
 import assert from "node:assert/strict";
+import { pasteTerminal } from "./terminal-smoke-helpers.mjs";
 import { execFileSync } from "node:child_process";
 import { copyFile, mkdir, readdir, writeFile } from "node:fs/promises";
 import { basename, join, parse } from "node:path";
@@ -50,6 +51,13 @@ class Program {
       string path = Path.Combine(Environment.CurrentDirectory, String.IsNullOrEmpty(project) ? "compose.yaml" : project);
       if (!File.Exists(path)) return 1;
       foreach (string service in File.ReadAllLines(path)) Console.WriteLine(service);
+      return 0;
+    }
+    if (args.Length >= 2 && (args[0] == "compose" || args[0] == "container") && args[1] == "logs") {
+      string command = String.Join("|", args);
+      if (command == "compose|logs|--tail|20|web|--follow") Console.WriteLine("completion-caret-ok");
+      else if (command == "container|logs|web-api") Console.WriteLine("completion-container-ok");
+      else { Console.WriteLine("Unexpected completion arguments: " + command); return 3; }
       return 0;
     }
     if (args.Length != 6 || String.Join(" ", args, 0, 5) != "container ls --all --no-trunc --format" ||
@@ -113,27 +121,58 @@ export async function testCommandCompletion(page, root, docker) {
   await address.fill(cwd);
   await address.press("Enter");
   await page.locator("#left-files").getByRole("option", { name: /^completion folder/ }).click();
-  await page.locator(".command-bar > span").getByText(cwd, { exact: true }).waitFor();
-  const input = page.getByRole("combobox", { name: "Command line", exact: true });
+  const toggle = page.getByRole("button", { name: "Toggle terminal", exact: true });
+  const close = page.getByRole("region", { name: "Terminal", exact: true }).getByRole("button", { name: "Close terminal", exact: true });
+  if (!await close.isVisible()) await toggle.click();
+  await close.click();
+  await page.waitForFunction(() => /PS .*?>/.test(document.querySelector(".terminal-card[data-compact]:not([hidden]) .xterm-accessibility-tree")?.textContent ?? ""));
+  await page.waitForFunction((path) => document.querySelector(".terminal-card:not([hidden]) .terminal-location")?.textContent === path, cwd);
+  const input = page.locator(".terminal-card:not([hidden]) .xterm-helper-textarea");
   const list = page.getByRole("listbox", { name: "Command suggestions" });
   const option = (name) => list.getByRole("option", { name, exact: typeof name === "string" });
+  const waitForDraft = (value) => page.waitForFunction((value) =>
+    document.querySelector(".terminal-card:not([hidden]) .xterm-rows")?.textContent.includes(value), value);
+  const terminalOutput = page.locator(".terminal-card:not([hidden]) .xterm-accessibility-tree");
+  const atPrompt = () => page.waitForFunction(() => document.querySelector(".terminal-card:not([hidden]) .xterm-accessibility-tree")?.textContent.trim().endsWith(">"));
+  async function submitCompletedCommand(input, command, confirmation) {
+    await input.press("Enter");
+    try {
+      await terminalOutput.getByText(confirmation, { exact: true }).waitFor();
+    } catch (error) {
+      throw new Error(`The Docker fixture did not receive the expected completion. Terminal output: ${await terminalOutput.textContent()}`, { cause: error });
+    }
+    await waitForSubmission(command);
+  }
+  const submissionCount = ({ command }) => JSON.parse(localStorage.getItem("dirlume.command-history") ?? "[]")
+    .filter(({ text }) => text === command).length;
+  async function waitForSubmission(command, count = 1) {
+    await page.waitForFunction(({ command, count }) => JSON.parse(localStorage.getItem("dirlume.command-history") ?? "[]")
+      .filter(({ text }) => text === command).length >= count, { command, count });
+    await atPrompt();
+  }
+  async function replace(value) {
+    if (await list.isVisible()) await input.press("Escape");
+    await input.press("Escape");
+    await pasteTerminal(input, value);
+  }
   async function draft(value, suggestion) {
-    await input.fill(value);
+    await replace(value);
     await option(suggestion).waitFor({ timeout: 15_000 });
   }
 
   await draft("cl", "cls");
+  await waitForDraft("cl");
   await input.press("Escape");
   await list.waitFor({ state: "hidden" });
-  assert.equal(await input.inputValue(), "cl");
+  await waitForDraft("cl");
 
   await draft("ipconfig /re", "/renew");
   await option("/renew").click();
-  assert.equal(await input.inputValue(), "ipconfig /renew");
+  await waitForDraft("ipconfig /renew");
   await draft("reg q", "query");
   await input.press("ArrowDown");
   await input.press("Enter");
-  assert.equal(await input.inputValue(), "reg query");
+  await waitForDraft("reg query");
   await draft("docker co", "container");
   await option("compose").waitFor();
   await draft("docker ps ", "--all");
@@ -159,26 +198,34 @@ export async function testCommandCompletion(page, root, docker) {
   await option("--follow").waitFor();
   await draft("docker compose up wo", "worker");
   await draft("docker compose --file alternate.yaml logs --tail 20 we", "web-alternate");
-  await input.fill('docker compose logs --tail 20 "we" --follow');
-  await input.press("End");
-  for (let step = 0; step < " --follow".length; step++) await input.press("ArrowLeft");
-  await option("web").click();
-  assert.equal(await input.inputValue(), 'docker compose logs --tail 20 "web" --follow');
   await draft("git checkout fixture-", "fixture-completion");
   await input.press("Tab");
-  assert.equal(await input.inputValue(), "git checkout fixture-completion");
+  await list.waitFor({ state: "hidden" });
+  await input.press("Enter");
+  await waitForSubmission("git checkout fixture-completion");
+  assert.equal(execFileSync("git", ["branch", "--show-current"], { cwd, encoding: "utf8", windowsHide: true }).trim(),
+    "fixture-completion");
 
-  await input.fill("git ch --quiet");
-  assert.equal(await input.inputValue(), "git ch --quiet");
+  await replace("git ch --quiet");
+  await waitForDraft("git ch --quiet");
   await input.press("Home");
   for (let i = 0; i < 6; i++) await input.press("ArrowRight");
   await option("checkout").click();
-  assert.equal(await input.inputValue(), "git checkout --quiet");
+  await waitForDraft("git checkout --quiet");
 
   await draft("cd comp", /completion folder/);
   assert.deepEqual(await option(/completion file/).allTextContents(), []);
   await option(/completion folder/).click();
-  assert.match(await input.inputValue(), /^cd .*completion folder/);
+  await waitForDraft("completion folder");
+
+  await replace('docker compose logs --tail 20 "we" --follow');
+  await input.press("End");
+  for (let step = 0; step < " --follow".length; step++) await input.press("ArrowLeft");
+  await option("web").click();
+  // ConPTY can wrap the rendered draft in a compact row. Check what the shell submitted and the arguments it executed.
+  await submitCompletedCommand(input, 'docker compose logs --tail 20 "web" --follow', "completion-caret-ok");
+  await close.click();
+  await page.locator(".terminal-card[data-compact]:not([hidden]) .xterm-helper-textarea").waitFor();
 
   const openTerminal = () => page.locator("#left-files").press("F12");
   const terminal = page.getByRole("region", { name: "Terminal", exact: true });
@@ -186,12 +233,11 @@ export async function testCommandCompletion(page, root, docker) {
   const terminalOptions = terminal.getByRole("listbox", { name: "Command suggestions", exact: true });
   const terminalOption = (name) => terminalOptions.getByRole("option", { name, exact: true });
   const closeTerminal = () => terminal.getByRole("button", { name: "Close terminal", exact: true }).click();
-  const atPrompt = () => page.waitForFunction(() => document.querySelector(".terminal-card:not([hidden]) .xterm-accessibility-tree")?.textContent.trim().endsWith(">"));
 
   // The .NET completer uses the application environment. Start a fresh terminal with
   // automatic environment refresh disabled so it resolves the synthetic dotnet.exe.
   if (await page.locator(".terminal-card").count()) {
-    if (!await terminal.isVisible()) await openTerminal();
+    if (!await terminal.getByRole("button", { name: "Close terminal", exact: true }).isVisible()) await openTerminal();
     await closeTerminal();
   }
   await openTerminal();
@@ -205,7 +251,7 @@ export async function testCommandCompletion(page, root, docker) {
   await setEnvironmentRefresh(true);
   for (const suffix of ["first", "second", "first"]) {
     const value = `Write-Output 'completion-history-${suffix}'`;
-    await input.fill(value);
+    await replace(value);
     if (suffix === "second") await input.press("Enter");
     else await input.press("Shift+Enter");
     await page.waitForFunction((output) => document.querySelector(".xterm-accessibility-tree")?.textContent?.includes(output),
@@ -215,9 +261,13 @@ export async function testCommandCompletion(page, root, docker) {
   await draft("Write-Output 'completion-history-", /completion-history-first/);
   assert.match(await list.getByRole("option").nth(0).innerText(), /completion-history-first/);
   assert.match(await list.getByRole("option").nth(1).innerText(), /completion-history-second/);
+  const recalled = "Write-Output 'completion-history-first'";
+  const previousSubmissions = await page.evaluate(submissionCount, { command: recalled });
   await input.press("ArrowDown");
   await input.press("Enter");
-  assert.equal(await input.inputValue(), "Write-Output 'completion-history-first'");
+  await list.waitFor({ state: "hidden" });
+  await input.press("Enter");
+  await waitForSubmission(recalled, previousSubmissions + 1);
   console.log("Verified PowerShell command completions, editing at the caret, and command history suggestions.");
 
   await openTerminal();
@@ -244,15 +294,19 @@ export async function testCommandCompletion(page, root, docker) {
     }
     await terminalInput.press("Escape");
     await terminalOptions.waitFor({ state: "hidden" });
-    await terminalInput.press("Control+c");
-    await page.waitForFunction(() => document.querySelector(".terminal-card:not([hidden]) .xterm-accessibility-tree")?.textContent.trim().endsWith(">"));
+    await terminalInput.press("Escape");
+    await atPrompt();
   }
   await terminalInput.pressSequentially("git ch --quiet");
   for (let i = 0; i < " --quiet".length; i++) await terminalInput.press("ArrowLeft");
   await terminalOptions.getByRole("option", { name: "checkout", exact: true }).click();
   await screen.getByText(/git checkout --quiet/).waitFor();
-  await terminalInput.press("Control+c");
-  const cancel = async () => { await terminalInput.press("Control+c"); await atPrompt(); };
+  await terminalInput.press("Escape");
+  const cancel = async () => {
+    if (await terminalOptions.isVisible()) await terminalInput.press("Escape");
+    await terminalInput.press("Escape");
+    await atPrompt();
+  };
   await atPrompt();
   const drive = parse(process.env.SystemRoot ?? cwd).root;
   const knownRootFolder = basename(process.env.SystemRoot ?? cwd.split(/\\/).slice(0, 2).join("\\"));
@@ -299,9 +353,7 @@ export async function testCommandCompletion(page, root, docker) {
   await cancel();
   await terminalInput.pressSequentially("docker image ls --for");
   await terminalOption("--format").waitFor();
-  await terminalInput.press("Escape");
-  await terminalInput.press("Control+c");
-  await atPrompt();
+  await cancel();
   await terminalInput.pressSequentially("docker cont");
   await terminalOption("container").waitFor();
   await terminalInput.press("Tab");
@@ -313,11 +365,12 @@ export async function testCommandCompletion(page, root, docker) {
   assert.equal(await terminalOption("inspect").count(), 0);
   await terminalInput.press("ArrowDown");
   await terminalInput.press("Enter");
+  await terminalOptions.waitFor({ state: "hidden" });
+  await waitForDraft("docker container logs");
   await terminalInput.pressSequentially(" web");
   await terminalOption("web-api").click();
   await terminalOptions.waitFor({ state: "hidden" });
-  await screen.getByText(/docker container logs web-api/).waitFor();
-  await cancel();
+  await submitCompletedCommand(terminalInput, "docker container logs web-api", "completion-container-ok");
 
   await terminalInput.pressSequentially("docker container inspect aabb");
   await terminalOption(/^aabbccddeeff/).waitFor();

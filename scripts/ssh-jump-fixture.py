@@ -7,6 +7,7 @@ import json
 import logging
 import os
 from pathlib import Path, PurePosixPath
+import re
 import secrets
 import socket
 import sys
@@ -94,9 +95,29 @@ class Server(paramiko.ServerInterface):
         if command == b"unsupported-sftp":
             return False
 
+        token = re.search(rb"DIRLUME_PROMPT_TOKEN=(Dirlume-[A-Za-z0-9-]+)", command)
+
         def respond():
             try:
-                channel.sendall(b"jump-shell-ready\r\n")
+                ready = b"jump-shell-ready\r\n"
+                if token:
+                    # The desktop buffers keyboard input until it has received a tracked prompt.
+                    # Paramiko can send the first data before acknowledging this exec request.
+                    ready += b"\x1b]2;" + token[1] + b":0:Lw==\x07"
+                    channel.settimeout(0.25)
+                    while True:
+                        channel.sendall(ready)
+                        try:
+                            first = channel.recv(4096)
+                            break
+                        except socket.timeout:
+                            pass
+                    channel.settimeout(None)
+                    if not first:
+                        return
+                    channel.sendall(first)
+                else:
+                    channel.sendall(ready)
                 while data := channel.recv(4096):
                     channel.sendall(data)
             except (EOFError, OSError):

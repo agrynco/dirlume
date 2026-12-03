@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent, type Ref } from "react";
-import { BookOpen, Bug, Check, ChevronRight, CodeXml, Coffee, Package, X, type LucideIcon } from "lucide-react";
+import { BookOpen, Bug, Check, ChevronRight, CodeXml, Coffee, Package, Search, X, type LucideIcon } from "lucide-react";
 import { Button } from "./Button";
 import { helpIsOpen } from "./contextHelp";
 import { Dialog } from "./Dialog";
@@ -27,12 +27,25 @@ export interface MenuAction {
   checkbox?: boolean;
   translated?: boolean;
   Icon?: LucideIcon;
+  section?: string;
   run: () => void;
 }
 
 type MenuItem = MenuAction | (Omit<MenuAction, "run"> & { items: MenuAction[] });
-export type MenuGroup = { label: string; items: MenuItem[] };
-export type MainMenuHandle = { open: () => void };
+export type MenuGroup = { label: string; items: MenuItem[]; search?: { shortcut: string } };
+export type MainMenuHandle = { open: () => void; search: () => void };
+
+function menuItemContent({ label, shortcut, checked, translated, Icon }: MenuItem) {
+  const legacyChoice = !Icon && checked !== undefined;
+  return <>
+    {Icon && <Icon className="main-menu-action-icon" aria-hidden="true" focusable="false" />}
+    <span className={Icon ? "main-menu-action-label" : legacyChoice ? "main-menu-choice" : undefined}>
+      {legacyChoice && <span aria-hidden="true">{checked && <Check />}</span>}
+      {translated ? label : t(label)}
+    </span>{shortcut && <kbd aria-hidden="true">{shortcut}</kbd>}
+    {Icon && checked && <Check className="main-menu-action-check" aria-hidden="true" focusable="false" />}
+  </>;
+}
 
 export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByDefault = false }: {
   groups: MenuGroup[];
@@ -49,6 +62,11 @@ export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByD
   const [expanded, setExpanded] = useState<number | null>(null);
   const [cursor, setCursor] = useState(0);
   const [submenu, setSubmenu] = useState<{ item: number; cursor: number } | null>(null);
+  const [query, setQuery] = useState("");
+  const openGroup = expanded === null ? undefined : groups[expanded];
+  const filterWords = query.trim().toLocaleLowerCase().split(/\s+/u).filter(Boolean);
+  const visibleActions = openGroup?.items.filter(({ label, translated }) => !openGroup.search ||
+    filterWords.every((word) => (translated ? label : t(label)).toLocaleLowerCase().includes(word))) ?? [];
 
   function close(restore: boolean) {
     setExpanded(null);
@@ -65,8 +83,9 @@ export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByD
   function open(index: number, item = 0) {
     setActive(index);
     setExpanded(index);
-    setCursor(item);
+    setCursor(groups[index].search ? -1 : item);
     setSubmenu(null);
+    setQuery("");
   }
 
   useImperativeHandle(ref, () => ({
@@ -80,7 +99,16 @@ export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByD
         else bar.current?.querySelector<HTMLElement>(`[data-menu-group="${active}"]`)?.focus();
       }
     },
-  }), [active, expanded, hiddenByDefault]);
+    search: () => {
+      const index = groups.findIndex(({ search }) => search !== undefined);
+      if (index < 0) return;
+      if (expanded === index) { close(true); return; }
+      const focused = document.activeElement;
+      if (!bar.current?.contains(focused)) priorFocus.current = focused instanceof HTMLElement ? focused : null;
+      if (hiddenByDefault) setTemporarilyVisible(true);
+      open(index);
+    },
+  }), [active, expanded, groups, hiddenByDefault]);
 
   useLayoutEffect(() => {
     if (hiddenByDefault && visible) bar.current?.querySelector<HTMLElement>('[data-menu-group][tabindex="0"]')?.focus();
@@ -88,7 +116,8 @@ export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByD
 
   useLayoutEffect(() => {
     if (expanded !== null) {
-      const selector = submenu ? `[data-submenu-item="${submenu.cursor}"]` : `[data-menu-item="${cursor}"]`;
+      const selector = submenu ? `[data-submenu-item="${submenu.cursor}"]` : cursor < 0
+        ? ".main-menu-search input" : `[data-menu-item="${cursor}"]`;
       bar.current?.querySelector<HTMLElement>(selector)?.focus();
     }
   }, [expanded, cursor, submenu]);
@@ -107,7 +136,7 @@ export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByD
     return () => window.removeEventListener("resize", place);
   }, [expanded]);
 
-  const submenuItem = expanded !== null && submenu ? groups[expanded].items[submenu.item] : undefined;
+  const submenuItem = submenu ? visibleActions[submenu.item] : undefined;
   const submenuIndex = submenu?.item;
   useLayoutEffect(() => {
     if (submenuIndex === undefined) return;
@@ -148,7 +177,16 @@ export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByD
     const moveCursor = (position: number, count: number) => key === "Home" ? 0 : key === "End" ? count - 1 :
       (position + count + (key === "ArrowUp" ? -1 : 1)) % count;
     const vertical = key === "ArrowUp" || key === "ArrowDown" || key === "Home" || key === "End";
-    if (key === "Escape" && hiddenByDefault) {
+    if (openGroup?.search && (event.target as HTMLElement).closest(".main-menu-search")) {
+      if (event.nativeEvent.isComposing) return;
+      if (key === "Escape") close(true);
+      else if (key === "Enter") {
+        const result = visibleActions.find((action): action is MenuAction => !action.disabled && "run" in action);
+        if (result) { close(true); result.run(); }
+      } else if (key === "ArrowDown" || key === "ArrowUp") {
+        if (visibleActions.length) setCursor(key === "ArrowUp" ? visibleActions.length - 1 : 0);
+      } else return;
+    } else if (key === "Escape" && hiddenByDefault) {
       close(true);
     } else if (submenu && submenuItem && "items" in submenuItem) {
       if (key === "Escape" || key === "ArrowLeft") setSubmenu(null);
@@ -158,7 +196,7 @@ export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByD
     } else if (key === "Escape") {
       close(true);
     } else if (key === "ArrowLeft" || key === "ArrowRight") {
-      const selected = inDropdown ? groups[active].items[cursor] : undefined;
+      const selected = inDropdown ? visibleActions[cursor] : undefined;
       if (key === "ArrowRight" && selected && "items" in selected && !selected.disabled && selected.items.length) {
         setSubmenu({ item: cursor, cursor: 0 });
       } else {
@@ -167,10 +205,13 @@ export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByD
         else bar.current?.querySelector<HTMLElement>(`[data-menu-group="${index}"]`)?.focus();
       }
     } else if (vertical) {
-      const count = groups[active].items.length;
+      const count = inDropdown ? visibleActions.length : groups[active].items.length;
       const last = key === "ArrowUp" || key === "End";
-      if (inDropdown) setCursor(moveCursor(cursor, count));
+      if (inDropdown && count) setCursor(moveCursor(cursor, count));
       else open(active, last ? count - 1 : 0);
+    } else if (inDropdown && openGroup?.search && key.length === 1 && key !== " " && !(event.ctrlKey || event.metaKey || event.altKey)) {
+      setQuery(query + key);
+      setCursor(-1);
     } else if (inDropdown && (key === "Enter" || key === " ")) {
       event.stopPropagation();
       return;
@@ -189,54 +230,62 @@ export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByD
       }}
       onBlur={(event) => { if (!helpIsOpen() && !event.currentTarget.contains(event.relatedTarget)) close(false); }}
       onKeyDown={keyDown}>
-      <div className="main-menu-strip" role="none">{groups.map(({ label, items }, index) => {
+      <div className="main-menu-strip" role="none">{groups.map(({ label, items, search }, index) => {
         const shown = expanded === index;
+        const actions = shown && visibleActions.map((action, item) => {
+          const { label, shortcut, disabled, separatorBefore, checked, checkbox, id } = action;
+          const nested = "items" in action;
+          return <Fragment key={id ?? label}>
+            {action.section && action.section !== visibleActions[item - 1]?.section &&
+              <div className="main-menu-section" role="presentation">{t(action.section)}</div>}
+            {separatorBefore && <div className="main-menu-separator" role="separator" />}
+            <Button type="button" role={checked === undefined ? "menuitem" : checkbox ? "menuitemcheckbox" : "menuitemradio"}
+              aria-checked={checked} tabIndex={-1} data-menu-item={item}
+              aria-disabled={disabled || undefined} shortcut={shortcut} aria-haspopup={nested ? "menu" : undefined}
+              aria-expanded={nested ? submenu?.item === item : undefined}
+              onFocus={() => { setCursor(item); if (submenu && submenu.item !== item) setSubmenu(null); }}
+              onClick={() => {
+                if (disabled) return;
+                if ("items" in action) {
+                  if (action.items.length) setSubmenu(submenu?.item === item ? null : { item, cursor: 0 });
+                } else {
+                  close(true);
+                  action.run();
+                }
+              }}>
+              {menuItemContent(action)}
+              {nested && <ChevronRight className="main-menu-submenu-arrow" aria-hidden="true" focusable="false" />}
+            </Button>
+          </Fragment>;
+        });
         return <div key={label} className="main-menu-group" role="none">
           <Button type="button" role="menuitem" data-menu-group={index} tabIndex={active === index ? 0 : -1}
-            shortcut={shortcut} aria-haspopup="menu" aria-expanded={shown} onFocus={() => setActive(index)}
+            shortcut={search?.shortcut ?? shortcut} aria-haspopup="menu" aria-expanded={shown} onFocus={() => setActive(index)}
             onClick={() => { if (shown) close(true); else open(index); }}>{t(label)}</Button>
-          {shown && <div className="main-menu-dropdown" role="menu" aria-label={t(label)}
-            data-action-icons={items.some(({ Icon }) => Icon) || undefined} data-tauri-drag-region="false">
-            {items.map((action, item) => {
-              const { label, shortcut, disabled, separatorBefore, checked, checkbox, id, translated, Icon } = action;
-              const legacyChoice = !Icon && checked !== undefined;
-              const nested = "items" in action;
-              return <Fragment key={id ?? label}>
-                  {separatorBefore && <div className="main-menu-separator" role="separator" />}
-                  <Button type="button" role={checked === undefined ? "menuitem" : checkbox ? "menuitemcheckbox" : "menuitemradio"}
-                    aria-checked={checked} tabIndex={-1} data-menu-item={item}
-                    aria-disabled={disabled || undefined} shortcut={shortcut} aria-haspopup={nested ? "menu" : undefined}
-                    aria-expanded={nested ? submenu?.item === item : undefined}
-                    onFocus={() => { setCursor(item); if (submenu && submenu.item !== item) setSubmenu(null); }}
-                    onClick={() => {
-                      if (disabled) return;
-                      if ("items" in action) {
-                        if (action.items.length) setSubmenu(submenu?.item === item ? null : { item, cursor: 0 });
-                      } else {
-                        close(true);
-                        action.run();
-                      }
-                    }}>
-                    {Icon && <Icon className="main-menu-action-icon" aria-hidden="true" focusable="false" />}
-                    <span className={Icon ? "main-menu-action-label" : legacyChoice ? "main-menu-choice" : undefined}>
-                      {legacyChoice && <span aria-hidden="true">{checked && <Check />}</span>}
-                      {translated ? label : t(label)}
-                    </span>{shortcut && <kbd aria-hidden="true">{shortcut}</kbd>}
-                    {Icon && checked && <Check className="main-menu-action-check" aria-hidden="true" focusable="false" />}
-                    {nested && <ChevronRight aria-hidden="true" />}
-                  </Button>
-                </Fragment>;
-            })}
+          {shown && <div className="main-menu-dropdown" data-searchable={!!search || undefined} data-tauri-drag-region="false"
+            role={search ? undefined : "menu"} aria-label={search ? undefined : t(label)}
+            data-action-icons={!search && items.some(({ Icon }) => Icon) || undefined}>
+            {search ? <>
+              <label className="main-menu-search"><Search aria-hidden="true" />
+                <input type="search" aria-label={t("Find a command")} placeholder={`${t("Find a command")}…`} value={query}
+                  onChange={(event) => { setQuery(event.target.value); setCursor(-1); }} />
+                {search.shortcut && <kbd aria-hidden="true">{search.shortcut}</kbd>}
+              </label>
+              {!visibleActions.length && <div className="main-menu-empty" role="status">{t("No matching commands.")}</div>}
+              <div className="main-menu-results" role="menu" aria-label={t(label)} data-action-icons>{actions}</div>
+            </> : actions}
           </div>}
           {shown && submenuItem && "items" in submenuItem && (
-            <div className="main-menu-dropdown main-menu-submenu" role="menu" aria-label={t(submenuItem.label)} data-tauri-drag-region="false">
-              {submenuItem.items.map(({ label, disabled, run }, item) => (
-                <Button key={label} type="button" role="menuitem" tabIndex={-1} data-submenu-item={item}
-                  aria-disabled={disabled || undefined} onClick={() => {
-                    if (disabled) return;
+            <div className="main-menu-dropdown main-menu-submenu" role="menu" aria-label={t(submenuItem.label)}
+              data-tauri-drag-region="false" data-action-icons={submenuItem.items.some(({ Icon }) => Icon) || undefined}>
+              {submenuItem.items.map((action, item) => (
+                <Button key={action.id ?? action.label} type="button" tabIndex={-1} data-submenu-item={item}
+                  role={action.checked === undefined ? "menuitem" : action.checkbox ? "menuitemcheckbox" : "menuitemradio"}
+                  aria-checked={action.checked} aria-disabled={action.disabled || undefined} shortcut={action.shortcut} onClick={() => {
+                    if (action.disabled) return;
                     close(true);
-                    run();
-                  }}><span>{t(label)}</span></Button>
+                    action.run();
+                  }}>{menuItemContent(action)}</Button>
               ))}
             </div>
           )}

@@ -3,8 +3,8 @@ import { createPortal } from "react-dom";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Window as NativeWindow } from "@tauri-apps/api/window";
-import { Eye, FolderTree, Maximize2, Minimize2, MoveRight, Pencil, SquareArrowOutUpRight } from "lucide-react";
-import { placePath, type NamedFile } from "./api";
+import { Eye, FolderTree, Maximize2, Minimize2, MoveRight, Pencil, SquareArrowOutUpRight, X } from "lucide-react";
+import { documentPath, windowsClient, type NamedFile } from "./api";
 import { Button } from "./Button";
 import { ContextMenuAction, FileContextMenu } from "./FileContextMenu";
 import { t } from "./i18n";
@@ -18,6 +18,7 @@ type Tab = { id: number; file: NamedFile; editing: boolean; diagnosticLog?: true
 const tabTitle = (tab: Tab) => tab.diagnosticLog ? t("Log Viewer") : tab.file.name;
 type Group = 0 | 1;
 type Edge = "left" | "right" | "top" | "bottom";
+type TabStrip = "workspace" | Group;
 export type DocumentLayout = {
   locations: Record<number, Group>;
   selected: Partial<Record<Group, number>>;
@@ -25,13 +26,39 @@ export type DocumentLayout = {
   size: number;
   maximized: Group | null;
   detached: number[];
+  order?: number[];
 };
 type Drop = { group: Group; edge?: Edge };
+type TabInsertion = { strip: TabStrip; tab: number; position: "before" | "after" };
+type DropTarget = Drop | TabInsertion;
 type Detached = { popup: Window; content: HTMLElement; heading: HTMLElement; frame?: HTMLElement; handle?: NativeWindow; dispose: () => void };
-type Drag = { id: number; pointer: number; x: number; y: number; dragging: boolean; sampling?: boolean };
+type Drag = { id: number; pointer: number; x: number; y: number; dragging: boolean; canceled?: boolean; sampling?: boolean };
 const groups = [0, 1] as const;
 const other = (group: Group): Group => group === 0 ? 1 : 0;
 const splitLabels = { left: "Split Left", right: "Split Right", top: "Split Above", bottom: "Split Below" } as const;
+
+function documentTabLabels(tabs: readonly Tab[]) {
+  const labels = tabs.map((tab) => {
+    const path = documentPath(tab.file);
+    const uri = /^[a-z][a-z\d+.-]*:\/\//i.test(path);
+    const windows = windowsClient && tab.file.place.kind === "local" && !uri;
+    const parts = path.split(windows ? /[\\/]/ : "/").slice(0, -1).filter(Boolean);
+    const folders = uri ? parts.map((part) => {
+      try { return decodeURIComponent(part); } catch { return part; }
+    }) : parts;
+    return { id: tab.id, title: tabTitle(tab), path, folders, separator: windows ? "\\" : "/" };
+  });
+  const folded = (text: string) => text.normalize("NFC").toLowerCase();
+  return new Map(labels.map(({ id, title, path, folders, separator }) => {
+    const duplicates = labels.filter((other) => other.path !== path && folded(other.title) === folded(title));
+    const suffix = (size: number) => folded(folders.slice(-size).join("/"));
+    let length = 1;
+    while (length < folders.length && duplicates.some((other) =>
+      folded(other.folders.slice(-length).join("/")) === suffix(length))) length++;
+    const qualifier = duplicates.length ? folders.slice(-length).join(separator) || separator : undefined;
+    return [id, { path, qualifier }] as const;
+  }));
+}
 
 function getDropTarget(root: HTMLElement, x: number, y: number): Drop | undefined {
   for (const group of groups) {
@@ -47,6 +74,21 @@ function getDropTarget(root: HTMLElement, x: number, y: number): Drop | undefine
     const [edge, distance] = edges.reduce((nearest, candidate) => candidate[1] < nearest[1] ? candidate : nearest);
     return distance < .22 ? { group, edge } : { group };
   }
+}
+
+function insertionAt(element: HTMLElement, strip: TabStrip, x: number, y: number, moving: number): TabInsertion | undefined {
+  const bounds = element.getBoundingClientRect();
+  if (x < bounds.left || x >= bounds.right || y < bounds.top || y >= bounds.bottom) return;
+  let last: number | undefined;
+  for (const tab of element.querySelectorAll<HTMLElement>("[data-document-order-id]")) {
+    const id = Number(tab.dataset.documentOrderId);
+    if (id === moving) continue;
+    const rect = tab.getBoundingClientRect();
+    if (rect.right <= bounds.left || rect.left >= bounds.right) continue;
+    if (x < (rect.left + rect.right) / 2) return { strip, tab: id, position: "before" };
+    last = id;
+  }
+  if (last !== undefined) return { strip, tab: last, position: "after" };
 }
 
 function mirrorAppearance(target: Document) {
@@ -191,6 +233,7 @@ export function DocumentTabSurface({ slot, owner, visible, foreground, id, captu
 export function useDocumentTabs(tabs: readonly Tab[], active: number | null, updateActive: (id: number | null) => void,
   shortcuts: Bindings, fail: () => void, saved?: DocumentLayout) {
   const workspace = useRef<HTMLDivElement>(null);
+  const tabScroll = useRef<HTMLDivElement>(null);
   const captureRef = useRef(new Map<number, () => void>()).current;
   const [locations, setLocations] = useState<Record<number, Group>>(() => Object.fromEntries(tabs.map(({ id }) =>
     [id, saved?.locations?.[id] === 1 ? 1 : 0])));
@@ -199,20 +242,45 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
   const [size, setSize] = useState(() => saved && Number.isFinite(saved.size) ? Math.max(15, Math.min(85, saved.size)) : 50);
   const [maximized, setMaximized] = useState<Group | null>(saved?.maximized === 0 || saved?.maximized === 1 ? saved.maximized : null);
   const [detached, setDetached] = useState<Record<number, Detached>>({});
+  const [order, setOrder] = useState<number[]>(() => Array.isArray(saved?.order) ? saved.order : []);
   const opening = useRef(new Set<number>());
   const liveTabs = useRef(tabs);
   liveTabs.current = tabs;
   const pendingClose = useRef(new Map<number, Detached>());
-  const [preview, setPreview] = useState<Drop>();
+  const [preview, setPreview] = useState<DropTarget>();
   const drag = useRef<Drag | null>(null);
-  const [menu, setMenu] = useState<{ tab: Tab; anchor: HTMLButtonElement; x: number; y: number }>();
+  const [menu, setMenu] = useState<{ tab: Tab; strip?: TabStrip; anchor: HTMLButtonElement; x: number; y: number }>();
+  const reorderedTabFocus = useRef<HTMLButtonElement | null>(null);
   const groupOf = (id: number): Group => locations[id] ?? 0;
-  const local = tabs.filter(({ id }) => !detached[id]);
+  const ordered = useMemo(() => {
+    const positions = new Map(order.map((id, index) => [id, index]));
+    return [...tabs].sort((a, b) => (positions.get(a.id) ?? order.length) - (positions.get(b.id) ?? order.length));
+  }, [order, tabs]);
+  const local = ordered.filter(({ id }) => !detached[id]);
   const members = (group: Group) => local.filter(({ id }) => groupOf(id) === group);
   const split = groups.every((group) => members(group).length > 0);
+  const workspaceTabs = split && active !== null ? ordered.filter(({ id }) => detached[id]) : ordered;
+  const tabLabels = useMemo(() => documentTabLabels(tabs), [tabs]);
   const horizontal = edge === "left" || edge === "right";
   const reversed = edge === "left" || edge === "top";
   const captureLayout = () => { for (const capture of captureRef.values()) capture(); };
+
+  useLayoutEffect(() => {
+    const strip = tabScroll.current;
+    if (!strip) return;
+    const reveal = () => {
+      const current = strip.querySelector<HTMLElement>("[data-active='true']");
+      if (!current) return;
+      const bounds = strip.getBoundingClientRect();
+      const tab = current.getBoundingClientRect();
+      if (tab.left < bounds.left) strip.scrollLeft += tab.left - bounds.left;
+      else if (tab.right > bounds.right) strip.scrollLeft += tab.right - bounds.right;
+    };
+    reveal();
+    const observer = new ResizeObserver(reveal);
+    observer.observe(strip);
+    return () => observer.disconnect();
+  }, [active, split, tabs.length, order]);
 
   function select(id: number) {
     const child = detached[id];
@@ -271,7 +339,20 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
     if (child) window.focus();
   }
 
+  function reorder(id: number, { tab, position }: TabInsertion) {
+    const next = ordered.map((item) => item.id).filter((item) => item !== id);
+    const index = next.indexOf(tab);
+    if (index < 0) return;
+    next.splice(index + (position === "after" ? 1 : 0), 0, id);
+    if (next.some((item, index) => item !== ordered[index].id)) setOrder(next);
+  }
+
   useLayoutEffect(() => {
+    if (!menu && reorderedTabFocus.current) {
+      const tab = reorderedTabFocus.current;
+      reorderedTabFocus.current = null;
+      tab.focus({ preventScroll: true });
+    }
     // Run after the tab surfaces have been adopted by their main-window slot.
     for (const [id, child] of pendingClose.current) {
       if (child.content.childElementCount === 0) {
@@ -292,9 +373,11 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
     return split ? (members(groupOf(id)).find((tab) => tab.id !== id) ?? members(other(groupOf(id)))[0])?.id : undefined;
   }
 
-  const requestClose = useEffectEvent((id: number) => {
-    detached[id]?.content.querySelector<HTMLButtonElement>(".text-window:not([hidden]) .document-heading [data-close-document]")?.click();
-  });
+  function closeTab(id: number) {
+    mount(id)?.querySelector<HTMLButtonElement>(`[data-document-id="${id}"] .text-window:not([hidden]) [data-close-document]`)?.click();
+  }
+
+  const requestClose = useEffectEvent(closeTab);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -340,30 +423,48 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
     };
   }
 
-  function dropTarget({ x, y }: { x: number; y: number }, id: number) {
+  function dropTarget({ x, y }: { x: number; y: number }, id: number, strip?: TabStrip): DropTarget | undefined {
+    if (strip !== undefined) {
+      const element = strip === "workspace" ? tabScroll.current
+        : workspace.current?.querySelector<HTMLElement>(`[data-document-group="${strip}"] .document-group-tabs`);
+      if (element) {
+        const insertion = insertionAt(element, strip, x, y, id);
+        if (insertion) return insertion;
+      }
+    }
     const target = workspace.current && getDropTarget(workspace.current, x, y);
     if (target) return target.edge && !canSplit(id, target.group) ? { group: target.group } : target;
-    const strip = document.querySelector(".document-bar-row")?.getBoundingClientRect();
-    if (strip && x >= strip.left && x < strip.right && y >= strip.top && y < strip.bottom) return { group: members(0).length ? 0 : 1 } as const;
+    const bar = document.querySelector(".document-bar-row")?.getBoundingClientRect();
+    if (bar && x >= bar.left && x < bar.right && y >= bar.top && y < bar.bottom) return { group: members(0).length ? 0 : 1 } as const;
     return undefined;
   }
 
-  function previewDrop(event: PointerEvent<HTMLButtonElement>, current: Drag, child?: Detached) {
-    if (!child || !isTauri()) { setPreview(dropTarget(mainPoint(event, child), current.id)); return; }
+  function previewDrop(event: PointerEvent<HTMLButtonElement>, current: Drag, child?: Detached, strip?: TabStrip) {
+    if (!child || !isTauri()) { setPreview(dropTarget(mainPoint(event, child), current.id, strip)); return; }
     if (current.sampling) return;
     current.sampling = true;
     void invoke<[number, number]>("document_drop_position").then(([x, y]) => {
-      if (drag.current === current && current.dragging) setPreview(dropTarget({ x, y }, current.id));
+      if (drag.current === current && current.dragging && !current.canceled) setPreview(dropTarget({ x, y }, current.id));
     }, () => {}).finally(() => { current.sampling = false; });
   }
 
-  function tabButton(tab: Tab, compact = false) {
+  function insertionMark(id: number, strip: TabStrip) {
+    return preview && "strip" in preview && preview.strip === strip && preview.tab === id ? preview.position : undefined;
+  }
+
+  function tabButton(tab: Tab, compact = false, strip?: TabStrip) {
     const { id, file, editing } = tab;
     const child = detached[id];
-    const openMenu = (anchor: HTMLButtonElement, x: number, y: number) => setMenu({ tab, anchor, x, y });
-    return <Button key={id} type="button" aria-label={tab.diagnosticLog ? tabTitle(tab) : t(editing ? "Edit {0}" : "View {0}", file.name)}
+    const sourceWindow = strip === undefined ? child : undefined;
+    const title = tabTitle(tab);
+    const { path, qualifier } = tabLabels.get(id)!;
+    const label = tab.diagnosticLog ? title : t(editing ? "Edit {0}" : "View {0}", file.name);
+    const openMenu = (anchor: HTMLButtonElement, x: number, y: number) => setMenu({ tab, strip, anchor, x, y });
+    return <Button key={id} type="button" aria-label={qualifier ? `${label} (${qualifier})` : label}
       aria-pressed={compact ? child ? true : selectedTab(groupOf(id)) === id : active === id}
-      tooltip={placePath(file.place)} onClick={() => {
+      data-document-order-id={typeof strip === "number" ? id : undefined}
+      data-document-insert={typeof strip === "number" ? insertionMark(id, strip) : undefined}
+      tooltip={path} data-tooltip-on-focus="true" onClick={() => {
         if (drag.current?.dragging) return;
         select(id);
       }} onDoubleClick={() => !child && toggleMaximize(groupOf(id))}
@@ -372,8 +473,10 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
         event.preventDefault();
         openMenu(event.currentTarget, event.clientX, event.clientY);
       }} onKeyDown={(event) => {
-        if (event.key === "Escape" && drag.current) {
-          drag.current = null;
+        if (event.key === "Escape" && drag.current?.dragging) {
+          drag.current.canceled = true;
+          event.preventDefault();
+          event.stopPropagation();
           setPreview(undefined);
           return;
         }
@@ -389,42 +492,54 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
         event.currentTarget.setPointerCapture(event.pointerId);
       }} onPointerMove={(event) => {
         const current = drag.current;
-        if (!current || current.id !== id || current.pointer !== event.pointerId) return;
+        if (!current || current.canceled || current.id !== id || current.pointer !== event.pointerId) return;
         if (!current.dragging && Math.hypot(event.clientX - current.x, event.clientY - current.y) < 7) return;
         current.dragging = true;
-        previewDrop(event, current, child);
+        previewDrop(event, current, sourceWindow, strip);
       }} onPointerUp={(event) => {
         const current = drag.current;
         if (!current || current.id !== id || current.pointer !== event.pointerId) return;
         setPreview(undefined);
         if (current.dragging) {
           event.preventDefault();
-          if (child && isTauri()) {
+          setTimeout(() => { if (drag.current === current) drag.current = null; }, 0);
+          if (current.canceled) return;
+          if (sourceWindow && isTauri()) {
             void invoke<[number, number]>("document_drop_position").then(([x, y]) => {
               const target = dropTarget({ x, y }, id);
-              if (target) move(id, target);
+              if (target && "group" in target) move(id, target);
               setPreview(undefined);
             }, fail);
           } else {
-            const target = dropTarget(mainPoint(event, child), id);
-            if (target) move(id, target);
+            const target = dropTarget(mainPoint(event, sourceWindow), id, strip);
+            if (target && "strip" in target) reorder(id, target);
+            else if (target) move(id, target);
             else if (!child && (event.clientX < 0 || event.clientX >= innerWidth || event.clientY < 0 || event.clientY >= innerHeight)) void detach(tab);
           }
-          setTimeout(() => { if (drag.current === current) drag.current = null; }, 0);
         } else drag.current = null;
       }} onPointerCancel={() => {
         drag.current = null;
         setPreview(undefined);
       }}>
-      {editing ? <Pencil /> : <Eye />}<span>{tabTitle(tab)}</span>
+      {editing ? <Pencil /> : <Eye />}<span>{title}</span>
+      {qualifier && <span className="document-tab-folder">{qualifier}</span>}
     </Button>;
   }
 
   const bar = (resize: ReactNode, showFiles: () => void) => <div className="document-bar-row" data-populated={tabs.length > 0 || undefined}>
-    <nav className="document-bar" aria-label={t("Open documents")} aria-hidden={!tabs.length}>
+    <nav className="document-bar document-workspace-tabs" aria-label={t("Open documents")} aria-hidden={!tabs.length}>
       {!!tabs.length && <>
-        <Button type="button" aria-pressed={active === null} onClick={() => { captureLayout(); showFiles(); }}><FolderTree /> {t("Files")}</Button>
-        {(split && active !== null ? tabs.filter(({ id }) => detached[id]) : tabs).map((tab) => tabButton(tab))}
+        <Button type="button" className="document-files-tab" aria-pressed={active === null}
+          onClick={() => { captureLayout(); showFiles(); }}><FolderTree /> {t("Files")}</Button>
+        <div className="document-tab-scroll" ref={tabScroll}>
+          {workspaceTabs.map((tab) =>
+            <span className="document-strip-tab" data-active={active === tab.id || undefined} key={tab.id}
+              data-document-order-id={tab.id} data-document-insert={insertionMark(tab.id, "workspace")}>
+              {tabButton(tab, false, "workspace")}
+              {active === tab.id && <Button type="button" className="icon-button document-tab-close"
+                aria-label={t("Close tab {0}", tabTitle(tab))} onClick={() => closeTab(tab.id)}><X /></Button>}
+            </span>)}
+        </div>
       </>}
     </nav>
     {resize}
@@ -432,15 +547,19 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
 
   function render(children: ReactNode) {
     const splitView = split && maximized === null;
+    const docking = preview && "group" in preview ? preview : undefined;
+    const menuStrip = menu?.strip;
+    const menuTabs = menuStrip === "workspace" ? workspaceTabs : menuStrip === undefined ? [] : members(menuStrip);
+    const menuIndex = menuTabs.findIndex(({ id }) => id === menu?.tab.id);
     return <>
       <div className="document-workspace" ref={workspace} hidden={active === null}
         data-document-split={splitView ? horizontal ? "horizontal" : "vertical" : undefined}
         style={{ "--document-split": size + "%" } as CSSProperties}>
         {groups.map((group) => <section key={group} data-document-group={group}
-          className="document-group" hidden={!visible(group)} data-document-preview={preview?.group === group ? preview.edge ?? "center" : undefined}
+          className="document-group" hidden={!visible(group)} data-document-preview={docking?.group === group ? docking.edge ?? "center" : undefined}
           style={{ gridArea: splitView ? (reversed ? group === 1 : group === 0) ? "first" : "second" : "single" }}>
           {split && <nav className="document-bar document-group-tabs" aria-label={t("Document group {0}", group + 1)}>
-            {members(group).map((tab) => tabButton(tab, true))}
+            {members(group).map((tab) => tabButton(tab, true, group))}
             <Button className="document-maximize-group" aria-label={t(maximized === group ? "Restore Group" : "Maximize Group")}
               onClick={() => toggleMaximize(group)}>{maximized === group ? <Minimize2 /> : <Maximize2 />}</Button>
           </nav>}
@@ -467,6 +586,14 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
       })}
       {menu && <FileContextMenu x={menu.x} y={menu.y} label="Document tab actions" helpTopic="viewer"
         onClose={() => setMenu(undefined)} onReturn={() => menu.anchor.focus()}>
+        {menuStrip !== undefined && menuTabs.length > 1 && (["before", "after"] as const).map((position) => {
+          const neighbor = menuTabs[menuIndex + (position === "before" ? -1 : 1)];
+          return <ContextMenuAction key={position} disabled={!neighbor} onClick={() => {
+            reorderedTabFocus.current = menu.anchor;
+            reorder(menu.tab.id, { strip: menuStrip, tab: neighbor.id, position });
+            setMenu(undefined);
+          }}>{t(position === "before" ? "Move Tab Left" : "Move Tab Right")}</ContextMenuAction>;
+        })}
         {Object.entries(splitLabels).map(([edge, label]) => <ContextMenuAction key={edge} disabled={!canSplit(menu.tab.id, groupOf(menu.tab.id))}
           onClick={() => { move(menu.tab.id, { group: groupOf(menu.tab.id), edge: edge as Edge }); setMenu(undefined); }}>{t(label)}</ContextMenuAction>)}
         {split && <ContextMenuAction onClick={() => { move(menu.tab.id, { group: other(groupOf(menu.tab.id)) }); setMenu(undefined); }}>
@@ -480,8 +607,8 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
     </>;
   }
 
-  const layout = useMemo<DocumentLayout>(() => ({ locations, selected, edge, size, maximized, detached: Object.keys(detached).map(Number) }),
-    [locations, selected, edge, size, maximized, detached]);
+  const layout = useMemo<DocumentLayout>(() => ({ locations, selected, edge, size, maximized, order: ordered.map(({ id }) => id),
+    detached: Object.keys(detached).map(Number) }), [locations, selected, edge, size, maximized, ordered, detached]);
   return { register, select, remove, mount, render, bar, detached, captureRef, layout,
     local, isVisible: (id: number) => !!detached[id] || active !== null && visible(groupOf(id)) && selectedTab(groupOf(id)) === id };
 }

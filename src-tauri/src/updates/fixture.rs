@@ -281,6 +281,21 @@ pub async fn updater_fixture_options_window(app: AppHandle) -> DesktopResult<()>
         Ok(options.is_visible().map_err(message)? && options.is_focused().map_err(message)?)
     })
     .await?;
+    let (result, mut context_menu) = tokio::sync::mpsc::unbounded_channel();
+    options
+        .eval_with_callback(
+            "!document.body.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }))",
+            move |value| {
+                let _ = result.send(value);
+            },
+        )
+        .map_err(message)?;
+    let suppressed = tokio::time::timeout(Duration::from_secs(10), context_menu.recv())
+        .await
+        .map_err(|_| "Timed out checking the WebView context menu in Options.")?;
+    if suppressed.as_deref() != Some("true") {
+        return Err("The WebView context menu was not suppressed in Options.".to_owned());
+    }
     options.close().map_err(message)?;
     main.set_size(original_size).map_err(message)?;
     main.set_position(original).map_err(message)?;

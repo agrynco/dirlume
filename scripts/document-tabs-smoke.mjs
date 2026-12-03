@@ -1,14 +1,19 @@
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { resolve, join } from "node:path";
+import { setTimeout } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
+import { editPaneAddress } from "./pane-address-smoke.mjs";
 
 const draft = Array.from({ length: 180 }, (_, index) => "Line " + (index + 1)).join("\n") + "\n";
 const guide = "# Reference\n\n- [ ] Follow up\n\n" + Array.from({ length: 120 }, (_, index) => "Paragraph " + (index + 1)).join("\n\n");
-const files = { "draft.txt": draft, "reference.md": guide };
+const files = { "draft.sql": draft, "reference.md": guide };
+const longName = "review-notes-with-a-name-that-uses-the-full-width-of-the-document-tab.md";
+const reorderNames = ["reorder-a.txt", "reorder-b.txt", "reorder-c.txt", "reorder-d.txt"];
 
 export async function testDocumentTabs(page, folder, navigate) {
+  const mac = await page.evaluate(() => navigator.userAgent.includes("Macintosh"));
   if (folder) {
     for (const [name, text] of Object.entries(files)) await writeFile(join(folder, name), text);
     await navigate("left", folder);
@@ -23,9 +28,9 @@ export async function testDocumentTabs(page, folder, navigate) {
   await open("reference.md", "F3");
   await page.getByRole("heading", { name: "Reference", exact: true }).waitFor();
   await button(page, "Files").click();
-  await open("draft.txt", "F4");
+  await open("draft.sql", "F4");
   const editor = page.locator(".text-window[data-editing=true] .cm-content");
-  const tab = button(page, "Edit draft.txt");
+  const tab = button(page, "Edit draft.sql");
   const viewerTab = button(page, "View reference.md");
   const divider = page.getByRole("separator", { name: "Document group divider" });
   const group = () => page.locator(".document-group:not([hidden])");
@@ -33,7 +38,7 @@ export async function testDocumentTabs(page, folder, navigate) {
     await tab.press("Shift+F10");
     await page.getByRole("menuitem", { name: action, exact: true }).click();
   };
-  await editor.press("Control+End");
+  await editor.press(mac ? "Meta+ArrowDown" : "Control+End");
   await editor.press("x");
   await editor.press("Shift+ArrowLeft");
   const snapshot = await editor.evaluate((content) => {
@@ -117,6 +122,19 @@ export async function testDocumentTabs(page, folder, navigate) {
   assert.equal(detached.copies, 0);
   assert.ok(detached.text.endsWith("x"));
   assert.equal(detached.selection, snapshot.selection);
+  const pressDetachedF6 = () => page.evaluate(() => {
+    const popup = window.fixtureDocumentPopup;
+    const surface = popup.document.querySelector(".text-window");
+    surface.dispatchEvent(new popup.KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "F6", code: "F6" }));
+  });
+  await pressDetachedF6();
+  await page.waitForFunction(() => window.fixtureDocumentPopup.document
+    .querySelector('.text-window[data-editing=false] .cm-content[contenteditable=false]')?.textContent.endsWith("x"));
+  assert.equal(await button(page, "View draft.sql").count(), 1);
+  assert.equal(await tab.count(), 0);
+  await pressDetachedF6();
+  await page.waitForFunction(() => window.fixtureDocumentPopup.document
+    .querySelector('.text-window[data-editing=true] .cm-editor') === window.fixtureDocumentEditor);
   await button(page, "Files").click();
   await page.getByRole("listbox", { name: "left files", exact: true }).waitFor();
   await page.evaluate(() => {
@@ -126,11 +144,11 @@ export async function testDocumentTabs(page, folder, navigate) {
   await editor.waitFor();
   assert.ok(await editor.evaluate((node) => node.closest(".cm-editor") === window.fixtureDocumentEditor));
   await page.waitForFunction(() => window.fixtureDocumentPopup.closed);
-  await editor.press("Control+Z");
+  await editor.press(mac ? "Meta+Z" : "Control+Z");
   assert.ok((await editor.textContent()).endsWith("Line 180"));
-  await editor.press("Control+Y");
+  await editor.press(mac ? "Meta+Shift+Z" : "Control+Y");
   assert.ok((await editor.textContent()).endsWith("x"));
-  await button(page.locator(".text-window[data-editing=true]"), "Close document").click();
+  await button(page.getByRole("navigation", { name: "Open documents" }), "Close tab draft.sql").press("Enter");
   const unsaved = page.getByRole("dialog", { name: "Unsaved changes", exact: true });
   await unsaved.waitFor();
   await button(unsaved, "Discard changes").click();
@@ -147,7 +165,7 @@ export async function testDocumentTabs(page, folder, navigate) {
   });
   await page.waitForFunction(() => document.contains(window.fixtureDocumentViewer));
   assert.equal(await markdown.evaluate((element) => element.scrollTop), 700);
-  console.log("Verified the same Editor and Viewer sessions through detachment and reattachment, including drafts, selection, scrolling, undo, and unsaved-change confirmation.");
+  console.log("Verified SQL mode switching in a detached tab, plus drafts, selection, scrolling, undo, and unsaved-change confirmation through reattachment.");
 
   await button(page, "Files").click();
   await open("reference.md", "F4");
@@ -160,8 +178,8 @@ export async function testDocumentTabs(page, folder, navigate) {
   await draftInput.press("F6");
   await activeSurface.getByRole("heading", { name: "Unsaved heading", exact: true }).waitFor();
   assert.equal(await activeSurface.evaluate((surface) => surface.closest("[data-document-id]").dataset.documentId), editorId);
-  assert.equal(await viewerTab.count(), 1);
-  assert.equal(await referenceEditor.count(), 1);
+  assert.equal(await viewerTab.count(), 2);
+  assert.equal(await referenceEditor.count(), 0);
   assert.equal(await activeSurface.getByRole("checkbox").isDisabled(), true);
   await activeSurface.press("Control+s");
   if (folder) assert.equal(await readFile(join(folder, "reference.md"), "utf8"), guide);
@@ -195,11 +213,6 @@ export async function testDocumentTabs(page, folder, navigate) {
       .find((button) => button.textContent === "Keep editing").click());
     assert.equal(await page.evaluate(() => window.fixtureDocumentPopup.closed), false);
   }
-  const pressDetachedF6 = () => page.evaluate(() => {
-    const popup = window.fixtureDocumentPopup;
-    const surface = popup.document.querySelector(".text-window");
-    surface.dispatchEvent(new popup.KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "F6", code: "F6" }));
-  });
   await pressDetachedF6();
   await page.waitForFunction((id) => window.fixtureDocumentPopup?.document
     .querySelector(`[data-document-id="${id}"] .text-window[data-editing=false] .markdown h1`)?.textContent === "Unsaved heading", editorId);
@@ -229,10 +242,140 @@ export async function testDocumentTabs(page, folder, navigate) {
   console.log("Verified same-tab Markdown F6, independent drafts, read-only Preview, and detached mode switching.");
 }
 
-async function testBrowser() {
+async function testBottomStrip(page) {
+  const windows = await page.evaluate(() => /Windows/.test(navigator.userAgent));
+  const separator = windows ? "\\" : "/";
+  const root = windows ? "C:\\fixture" : "/fixture";
+  const folder = (name) => `${name}${separator}docs`;
+  const bar = page.getByRole("navigation", { name: "Open documents" });
+  const filesTab = bar.getByRole("button", { name: "Files", exact: true });
+  async function open(part, name) {
+    if (await filesTab.isVisible()) await filesTab.click();
+    const address = await editPaneAddress(page, "left");
+    await address.fill(`${root}${separator}${part}`);
+    await address.press("Enter");
+    const list = page.locator("#left-files");
+    await page.waitForFunction((path) => document.getElementById("left-path")?.dataset.path === path, `${root}${separator}${part}`);
+    await list.locator(`[data-tooltip=${JSON.stringify(name)}]`).click();
+    await list.press("F3");
+    await page.locator(`.text-window:not([hidden])[aria-label=${JSON.stringify(name)}]`).waitFor();
+  }
+  await open(folder("one"), "context.md");
+  await open(folder("two"), "context.md");
+  const contextTab = (part) => bar.getByRole("button", { name: `View context.md (${folder(part)})`, exact: true });
+  assert.equal(await contextTab("one").locator(".document-tab-folder").textContent(), folder("one"));
+  assert.equal(await contextTab("two").getAttribute("data-tooltip"), `${root}${separator}${folder("two")}${separator}context.md`);
+  await open(folder("two"), longName);
+  const last = bar.getByRole("button", { name: `View ${longName}`, exact: true });
+  assert.equal(await last.locator(".document-tab-folder").count(), 0);
+  await page.setViewportSize({ width: 365, height: 570 });
+  const strip = bar.locator(".document-tab-scroll");
+  const close = bar.getByRole("button", { name: `Close tab ${longName}`, exact: true });
+  await close.waitFor();
+  await page.waitForFunction(() => {
+    const strip = document.querySelector(".document-tab-scroll").getBoundingClientRect();
+    const tab = document.querySelector(".document-strip-tab[data-active]").getBoundingClientRect();
+    return tab.left >= strip.left - 1 && tab.right <= strip.right + 1;
+  });
+  assert.equal(await strip.evaluate((node) => node.scrollWidth > node.clientWidth), true);
+  assert.ok((await filesTab.boundingBox()).x < (await strip.boundingBox()).x);
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme });
+    await close.press("Shift+Tab");
+    assert.equal(await last.evaluate((node) => node.matches(":focus-visible") && getComputedStyle(node).outlineStyle === "solid"), true);
+    assert.notEqual(await last.evaluate((node) => getComputedStyle(node.parentElement).boxShadow), "none");
+  }
+  await close.click();
+  await last.waitFor({ state: "detached" });
+  console.log("Verified a scrollable document strip, shortest distinct folder suffixes, full paths, and active-tab controls.");
+}
+
+export async function testTabReordering(page, folder, navigate) {
+  const [a, b, c, d] = reorderNames.map((name, index) => `${index === 2 ? "Edit" : "View"} ${name}`);
+  if (folder) {
+    for (const name of reorderNames) await writeFile(join(folder, name), name);
+    await navigate("left", folder);
+  }
+  const strip = page.getByRole("navigation", { name: "Open documents", exact: true });
+  const files = strip.getByRole("button", { name: "Files", exact: true });
+  const tab = (area, name) => area.getByRole("button", { name, exact: true });
+  const fileList = page.locator("#left-files");
+  const surface = page.locator(".text-window:not([hidden])");
+  const menu = async (area, name, action) => {
+    await tab(area, name).press("Shift+F10");
+    await page.getByRole("menuitem", { name: action, exact: true }).click();
+  };
+  const order = (area) => area.getByRole("button", { name: /^(Edit|View) reorder-/ }).evaluateAll((buttons) =>
+    buttons.map((button) => button.getAttribute("aria-label")));
+  const mark = page.locator("[data-document-insert]");
+  const drag = async (area, source, target, edge, cancel = false) => {
+    const from = await tab(area, source).boundingBox();
+    const to = await tab(area, target).boundingBox();
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + to.width * (edge === "before" ? .25 : .75), to.y + to.height / 2, { steps: 8 });
+    await mark.waitFor();
+    assert.equal(await mark.getAttribute("data-document-insert"), edge);
+    assert.ok(await mark.evaluate((element) => getComputedStyle(element, "::after").width === "3px"));
+    if (cancel) await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await mark.waitFor({ state: "detached" });
+  };
+
+  for (const [index, name] of reorderNames.entries()) {
+    if (await files.isVisible()) await files.click();
+    await fileList.locator(`[data-tooltip="${name}"]`).click();
+    await fileList.press(index === 2 ? "F4" : "F3");
+    await surface.waitFor();
+  }
+  const filesX = (await files.boundingBox()).x;
+  await drag(strip, d, b, "before");
+  assert.deepEqual(await order(strip), [a, d, b, c]);
+  await tab(strip, c).click();
+  const input = surface.locator(".cm-content");
+  await input.fill("Unsaved reorder draft");
+  await drag(strip, c, a, "before");
+  assert.deepEqual(await order(strip), [c, a, d, b]);
+  await drag(strip, c, b, "after");
+  assert.deepEqual(await order(strip), [a, d, b, c]);
+  assert.equal(await input.textContent(), "Unsaved reorder draft");
+  await drag(strip, c, a, "before", true);
+  assert.deepEqual(await order(strip), [a, d, b, c]);
+  assert.equal((await files.boundingBox()).x, filesX);
+  await menu(strip, d, "Move Tab Right");
+  assert.deepEqual(await order(strip), [a, b, d, c]);
+  assert.ok(await tab(strip, d).evaluate((button) => document.activeElement === button));
+
+  await menu(strip, a, "Split Right");
+  const first = page.getByRole("navigation", { name: "Document group 1", exact: true });
+  const second = page.getByRole("navigation", { name: "Document group 2", exact: true });
+  await menu(first, b, "Move to Other Group");
+  const before = await order(first);
+  assert.deepEqual(await order(second), [a, b]);
+  await drag(second, b, a, "before");
+  assert.deepEqual(await order(second), [b, a]);
+  assert.deepEqual(await order(first), before);
+
+  if (!folder) {
+    await page.reload();
+    await second.waitFor();
+    assert.deepEqual(await order(second), [b, a]);
+    assert.deepEqual(await order(first), before);
+  } else {
+    await tab(first, c).click();
+    await page.locator('.text-window[data-editing=true]:not([hidden]) .cm-content').press("Control+s");
+    const file = join(folder, reorderNames[2]);
+    for (let attempt = 0; attempt < 40 && await readFile(file, "utf8") !== "Unsaved reorder draft"; attempt++) await setTimeout(100);
+    assert.equal(await readFile(file, "utf8"), "Unsaved reorder draft");
+    await tab(second, b).click();
+  }
+  console.log("Verified tab insertion, cancellation, draft retention, keyboard reordering, and independent group order.");
+}
+
+export async function testBrowser(userAgent) {
   const browser = await chromium.launch({ channel: "chrome" });
   try {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 850 } });
+    const page = await browser.newPage({ userAgent, viewport: { width: 1280, height: 850 } });
     page.setDefaultTimeout(7000);
     await page.context().route("http://dirlume.test/**", (route) => {
       const path = new URL(route.request().url()).pathname;
@@ -247,7 +390,7 @@ async function testBrowser() {
         transformCallback: () => 1,
         invoke: async (command, args) => {
           if (command === "locations") return [{ label: "Home", path }];
-          if (command === "list_directory") return { path, parent: null, entries, omitted: 0 };
+          if (command === "list_directory") return { path: args.path, parent: null, entries, omitted: 0 };
           if (command === "read_text") return { text: files[args.name], encoding: "utf8" };
           if (command === "read_bytes") {
             const data = Array.from(new TextEncoder().encode(files[args.name] ?? ""));
@@ -258,9 +401,10 @@ async function testBrowser() {
           return null;
         },
       };
-    }, files);
+    }, { ...files, "context.md": guide, [longName]: guide, ...Object.fromEntries(reorderNames.map((name) => [name, name])) });
     await page.goto("http://dirlume.test/");
     await testDocumentTabs(page);
+    await testBottomStrip(page);
     for (const keys of [["Ctrl+Shift+F6"], []]) {
       await page.evaluate((keys) => {
         const key = "dirlume.preferences.v1";
@@ -287,6 +431,11 @@ async function testBrowser() {
       await surface.getByRole("button", { name: "Close document", exact: true }).click();
     }
     console.log("Verified remapped and disabled Markdown mode switching and the file-pane F6 command.");
+    await page.evaluate(() => localStorage.removeItem("dirlume.workspace.v1"));
+    await page.evaluate(() => localStorage.removeItem("dirlume.preferences.v1"));
+    await page.setViewportSize({ width: 1280, height: 850 });
+    await page.reload();
+    await testTabReordering(page);
   } finally {
     await browser.close();
   }

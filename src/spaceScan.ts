@@ -352,7 +352,7 @@ export async function scanSpace(
     const { entry, place } = job;
     const children: typeof jobs = [];
     try {
-      const listing: Listing = await readPlace(place, undefined, undefined, signal).then(({ listing }) => listing).catch((error: unknown) => {
+      const listing: Listing = await readPlace(place, undefined, place.kind === "ssh", signal).then(({ listing }) => listing).catch((error: unknown) => {
         if (!signal.aborted && place.kind === "ssh" && authorize &&
             (error instanceof Error ? error.message : String(error)) === "SSH permission denied.") {
           return authorize(place, signal);

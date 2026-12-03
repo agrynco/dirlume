@@ -2,7 +2,10 @@ import { countText, errorText, locale, t } from "./i18n";
 import { Message } from "./Message";
 import { Button } from "./Button";
 import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bookmark, CircleAlert, Copy, ListTree, Search, Settings2, X } from "lucide-react";
+import type { ChangeSet, Text } from "@codemirror/state";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Binary, Bookmark, Brackets, CircleAlert, CodeXml, Copy, Eye,
+  FileType, ListEnd, ListStart, ListTree, Maximize2, Pencil, Pilcrow, Redo2, Save, ScanText, Search, Settings2,
+  Undo2, WandSparkles, X, type LucideIcon } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauri } from "@tauri-apps/api/core";
 import { api, describeError, documentPath, isPermissionError, openPlaceTextPages, readPlaceBytes, readPlacePreviewBytes, readPlaceText, savePlaceText, textEncodingLabels, watchDirectory, writableTextPlace, type BytePage, type NamedFile, type TextDocument, type TextPages } from "./api";
@@ -19,7 +22,8 @@ import { useDocumentOwner } from "./documentOwner";
 import { MainMenu, type MenuAction, type MenuGroup } from "./MainMenu";
 import { ContextMenuAction, FileContextMenu } from "./FileContextMenu";
 import type { SourceActions, SourceStatus } from "./CodeSurface";
-import { bookmarkKey, bookmarkPath, lineFingerprint, type BookmarkJump, type BookmarkResult, type FileBookmark, type MarkdownAnchor } from "./fileBookmarks";
+import { bookmarkPath, bookmarksForFile, lineFingerprint, trackLineBookmarks, type BookmarkJump, type BookmarkResult,
+  type FileBookmark, type LineFileBookmark, type MarkdownAnchor } from "./fileBookmarks";
 import { captureMarkdownAnchor, locateMarkdownAnchor, markdownSelection } from "./markdownBookmarks";
 import { bindingMatches, eventShortcut, showShortcut, type Bindings, type Command } from "./preferences";
 import { isLightTheme, type BaseTheme, type Palette } from "./appearance";
@@ -63,7 +67,7 @@ export function TextWindow({ diagnosticLog, ...props }: TextWindowProps & { diag
 }
 
 function StandardTextWindow(props: TextWindowProps) {
-  const { file, editing, active, fontSizes, onClose } = props;
+  const { file, editing, viewingDraft, active, fontSizes, onClose } = props;
   const fileKey = JSON.stringify([documentPath(file), file.driveItem, editing]);
   const [encoding, setEncoding] = useState({ fileKey, name: "" });
   const selectedEncoding = encoding.fileKey === fileKey ? encoding.name : "";
@@ -122,22 +126,23 @@ function StandardTextWindow(props: TextWindowProps) {
     return <section hidden={!active} className="text-window" aria-label={file.name}>
       <div className="dialog-body">
         <span role="status">{t("Loading…")}</span>
-        <Button type="button" onClick={onClose}>{t("Close document")}</Button>
+        <Button type="button" data-close-document onClick={onClose}>{t("Close document")}</Button>
       </div>
     </section>;
   }
   if (key !== null && opened?.pages) return <Suspense>
-    <PagedTextWindow key={opened.pages.id} initial={opened.pages} {...props} fontSize={fontSizes[editing ? "editor" : "viewer"]}
+    <PagedTextWindow key={opened.pages.id} initial={opened.pages} {...props} fontSize={fontSizes[editing && !viewingDraft ? "editor" : "viewer"]}
       onEncodingChange={onEncodingChange} />
   </Suspense>;
   return <WholeTextWindow {...props} openPaged={openPaged} encodingSelection={selectedEncoding} onEncodingChange={onEncodingChange}
     initialBinary={key !== null && opened?.key === key ? opened.binary : undefined} />;
 }
 
-function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, viewerContentWidth, viewerMarkdownContentWidth, mermaidScale, colors,
+function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, shortcuts, fontSizes, viewerContentWidth, viewerMarkdownContentWidth, mermaidScale, colors,
   textTabWidth, showTextWhitespace, onToggleTextWhitespace,
   onOptions, onCopyPath, onSwitchMode, position, canGoBack, canGoForward, onNavigate, onOpenDocument, onDirtyChange, onSaved, onClose,
-  fileBookmarks, bookmarkJump, onBookmark, onFileBookmarks, openPaged, encodingSelection, onEncodingChange, initialBinary,
+  fileBookmarks, draftLineBookmarks, bookmarkJump, onBookmark, onUpdateLineBookmarks, onResetLineBookmarks,
+  onFileBookmarks, openPaged, encodingSelection, onEncodingChange, initialBinary,
   editorNavigation }: {
   file: NamedFile;
   editing: boolean;
@@ -154,7 +159,8 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   colors?: Palette;
   onOptions: (section?: "editor" | "viewer") => void;
   onCopyPath: (path: string) => void;
-  onSwitchMode: (withinTab?: boolean) => void;
+  viewingDraft?: boolean;
+  onSwitchMode: (options?: { reopenAsViewer?: boolean }) => void;
   position?: MarkdownPosition;
   canGoBack: boolean;
   canGoForward: boolean;
@@ -164,8 +170,11 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   onSaved: () => void;
   onClose: () => void;
   fileBookmarks: readonly FileBookmark[];
+  draftLineBookmarks?: readonly LineFileBookmark[];
   bookmarkJump?: BookmarkJump;
   onBookmark: (bookmark: FileBookmark) => void;
+  onUpdateLineBookmarks: (path: string, change: (bookmarks: readonly LineFileBookmark[]) => LineFileBookmark[]) => void;
+  onResetLineBookmarks: () => void;
   onFileBookmarks: () => void;
   openPaged: (password?: string) => Promise<boolean>;
   encodingSelection: string;
@@ -188,9 +197,9 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   const [document, setDocument] = useState<TextDocument | null>(null);
   const [text, setText] = useState("");
   const [previewSelected, setPreview] = useState(!editing && (!bookmarkJump || "anchor" in bookmarkJump) && isMarkdownFile(file.name));
-  const [draftPreview, setDraftPreview] = useState(false);
-  const preview = previewSelected || draftPreview;
-  const editSurface = editing && !draftPreview;
+  const isMarkdown = isMarkdownFile(file.name);
+  const preview = previewSelected || (isMarkdown && viewingDraft);
+  const editSurface = editing && !viewingDraft;
   const [htmlFormatting, setHtmlFormatting] = useState(true);
   const [hex, setHex] = useState(false);
   const [hexControls, setHexControls] = useState<HTMLDivElement | null>(null);
@@ -235,7 +244,6 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   const [confirm, setConfirm] = useState(false);
   const dirty = Boolean(document && normalized(document.text) !== text);
   const markdownSource = document && !dirty ? document.text : text;
-  const isMarkdown = isMarkdownFile(file.name);
   const writable = !alternateText && writableTextPlace(file.place, file.extension);
   const path = documentPath(file);
   const filenameStart = path.endsWith(file.name) ? path.length - file.name.length : path.lastIndexOf("/") + 1;
@@ -246,19 +254,21 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   const searchField = useRef<HTMLInputElement>(null);
   const markdownVisible = Boolean(document && preview && !hex);
   const markdownViewer = markdownVisible && !editSurface;
+  const markdownReader = isMarkdown && !editing;
   const contentWidth = markdownViewer ? viewerMarkdownContentWidth ?? viewerContentWidth : viewerContentWidth;
   const sourceVisible = Boolean(document && !preview && !hex);
-  const canAnalyzeCode = editing && sourceVisible && syntax !== "plain" && editorLanguage(file.name) !== null;
-  const canCheckCode = editing && sourceVisible && syntax !== "plain" && diagnosticsLanguage(file.name) !== null;
+  const canAnalyzeCode = editSurface && sourceVisible && syntax !== "plain" && editorLanguage(file.name) !== null;
+  const canCheckCode = editSurface && sourceVisible && syntax !== "plain" && diagnosticsLanguage(file.name) !== null;
   const symbolsOpen = !!editorNavigation?.symbolsOpen;
   const problemsOpen = !!editorNavigation?.problemsOpen;
   const shellCheck = editorNavigation?.shellCheck ?? false;
   const roslynChecks = editorNavigation?.roslynChecks ?? false;
   const diagnosticsKey = JSON.stringify([path, shellCheck, roslynChecks]);
   const currentDiagnostics = diagnostics?.key === diagnosticsKey && diagnostics.text === text ? diagnostics : undefined;
-  const localBookmarkPath = !editing && !hex ? bookmarkPath(file) : null;
-  const bookmarkLines = useMemo(() => localBookmarkPath ? new Set(fileBookmarks.flatMap((item) =>
-    "line" in item && bookmarkKey(item.path) === bookmarkKey(localBookmarkPath) ? [item.line] : [])) : undefined, [fileBookmarks, localBookmarkPath]);
+  const localBookmarkPath = !hex && (!editing || file.place.kind === "local") ? bookmarkPath(file) : null;
+  const fileLineBookmarks = useMemo(() => localBookmarkPath ? draftLineBookmarks ?? bookmarksForFile(fileBookmarks, localBookmarkPath) : undefined,
+    [localBookmarkPath, draftLineBookmarks, fileBookmarks]);
+  const bookmarkLines = useMemo(() => fileLineBookmarks && new Set(fileLineBookmarks.map(({ line }) => line)), [fileLineBookmarks]);
   const search = useMarkdownSearch(markdownContent, markdownScroll, searchOpen ? searchQuery.trim() : "",
     active && markdownViewer, markdownSource, htmlFormatting);
   const byteSize = useMemo(() => {
@@ -268,7 +278,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
       new TextEncoder().encode(text).length + (encoding === "utf8_bom" ? 3 : 0);
   }, [document]);
   const fileSize = binary?.length ?? alternateText?.bytes ?? byteSize;
-  const fontView = hex ? "hex" : preview && !binary ? "markdown" : editing ? "editor" : "viewer";
+  const fontView = hex ? "hex" : preview && !binary ? "markdown" : editSurface ? "editor" : "viewer";
   const fontSize = fontSizes[fontView];
   const light = isLightTheme(theme);
 
@@ -359,8 +369,8 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   }, [active]);
 
   useLayoutEffect(() => {
-    if (active && draftPreview && markdownContent) markdownScroll.current?.focus({ preventScroll: true });
-  }, [active, draftPreview, markdownContent]);
+    if (active && viewingDraft && markdownContent) markdownScroll.current?.focus({ preventScroll: true });
+  }, [active, viewingDraft, markdownContent]);
 
   useEffect(() => {
     if (position && isMarkdown) {
@@ -569,6 +579,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
     setReloadError("");
     try {
       replaceDocument(await readPlaceText(file, undefined, editing ? "editor" : "viewer"));
+      onResetLineBookmarks();
       setSourceRevision((revision) => revision + 1);
       setSourceStatus({ line: 1, column: 1, canUndo: false, canRedo: false });
     } catch (error) {
@@ -610,7 +621,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   }
 
   function toggleTask({ start, end }: TaskMarker, checked: boolean) {
-    if (diskBusy.current || !writable || draftPreview) return;
+    if (diskBusy.current || !writable || viewingDraft) return;
     const updated = markdownSource.slice(0, start) + (checked ? "x" : " ") + markdownSource.slice(end);
     if (editing && dirty) setText(updated);
     else void write(updated);
@@ -676,14 +687,10 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
   }
 
   function switchTextMode() {
-    if (!isMarkdown || !editing) {
-      onSwitchMode(isMarkdown);
-      return;
-    }
     setSearchOpen(false);
     setHex(false);
     setPreview(false);
-    setDraftPreview(!draftPreview);
+    onSwitchMode(editing && !document ? { reopenAsViewer: true } : undefined);
   }
 
   function selectAllText() {
@@ -695,23 +702,40 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
     }
   }
 
+  function changeText(value: string, changes: ChangeSet, previous: Text) {
+    setText(value);
+    if (draftLineBookmarks && document && value === normalized(document.text)) onResetLineBookmarks();
+    else if (localBookmarkPath && fileLineBookmarks?.length) {
+      onUpdateLineBookmarks(localBookmarkPath, (bookmarks) => trackLineBookmarks(bookmarks, previous, changes));
+    }
+  }
+
+  function bookmarkLine(line: number, value: string) {
+    if (!localBookmarkPath) return;
+    const bookmark = { path: localBookmarkPath, line, fingerprint: lineFingerprint(value) };
+    if (editing && (dirty || draftLineBookmarks)) {
+      onUpdateLineBookmarks(localBookmarkPath, (bookmarks) => bookmarks.some((item) => item.line === line)
+        ? [...bookmarks] : [...bookmarks, bookmark]);
+    } else onBookmark(bookmark);
+  }
+
   type Action = MenuAction & { command?: Command };
   const key = (command: Command) => showShortcut(shortcuts[command][0]);
-  const action = (label: string, command: Command, run: () => void, disabled = false): Action =>
-    ({ label, command, run, disabled, shortcut: key(command) });
-  const saveAction = action("Save", "saveText", () => void save(), !dirty || !writable || saving);
-  const closeAction = action("Close", "closeText", close, saving);
+  const action = (label: string, Icon: LucideIcon, command: Command, run: () => void, disabled = false): Action =>
+    ({ label, Icon, command, run, disabled, shortcut: key(command) });
+  const saveAction = action("Save", Save, "saveText", () => void save(), !dirty || !writable || saving);
+  const closeAction = action("Close", X, "closeText", close, saving);
   closeAction.shortcut ||= key("cancelText");
   const navigate = (direction: "back" | "forward") => onNavigate(direction, markdownScroll.current?.scrollTop ?? 0);
-  const back = action("Back", "documentBack", () => navigate("back"), draftPreview || !canGoBack);
-  const forward = action("Forward", "documentForward", () => navigate("forward"), draftPreview || !canGoForward);
-  const searchAction = action("Search", "documentSearch", find);
-  const hexAction = action("Hex", "viewAsHex", () => setHex((active) => !active));
-  const bookmarkAction = action("Bookmark line", "bookmarkLine", () => {
+  const back = action("Back", ArrowLeft, "documentBack", () => navigate("back"), viewingDraft || !canGoBack);
+  const forward = action("Forward", ArrowRight, "documentForward", () => navigate("forward"), viewingDraft || !canGoForward);
+  const searchAction = action("Search", Search, "documentSearch", find);
+  const hexAction = action("Hex", Binary, "viewAsHex", () => setHex((active) => !active));
+  const bookmarkAction = action("Bookmark line", Bookmark, "bookmarkLine", () => {
     const line = sourceActions.current?.bookmarkLine();
-    if (line && localBookmarkPath) onBookmark({ path: localBookmarkPath, line: line.line, fingerprint: lineFingerprint(line.text) });
+    if (line) bookmarkLine(line.line, line.text);
   });
-  const bookmarkSelection = action("Bookmark selection", "bookmarkLine", () => {
+  const bookmarkSelection = action("Bookmark selection", Bookmark, "bookmarkLine", () => {
     if (!markdownContent || !localBookmarkPath) return;
     const range = markdownSelection(markdownContent) ?? (owner.getSelection()?.isCollapsed ? menuSelection.current : null);
     menuSelection.current = null;
@@ -719,47 +743,48 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
     const anchor = captureMarkdownAnchor(markdownContent, range);
     if (anchor) saveMarkdownBookmark(anchor);
   }, !hasBookmarkSelection);
-  const bookmarksAction = action("File bookmarks", "fileBookmarks", onFileBookmarks);
-  const switchMode = action(editSurface ? "Open in Viewer" : "Open in Editor", "switchDocumentMode", switchTextMode,
-    saving || sudoAction !== null || (!editing && (!writable || !document)) || (editing && isMarkdown && !document));
+  const bookmarksAction = action("File bookmarks", Bookmark, "fileBookmarks", onFileBookmarks);
+  const switchMode = action(editSurface ? "Open in Viewer" : "Open in Editor", editSurface ? Eye : Pencil, "switchDocumentMode", switchTextMode,
+    saving || sudoAction !== null || (!document && (!editing || !readError)) || (!editing && !writable));
   const fileActions: Action[] = [...(editSurface ? [saveAction] : []), switchMode,
     closeAction];
   const selectionActions = [
-    ...(editing && sourceVisible ? [
-      action("Undo", "documentUndo", () => sourceActions.current?.undo(), saving || !sourceStatus.canUndo),
-      action("Redo", "documentRedo", () => sourceActions.current?.redo(), saving || !sourceStatus.canRedo),
+    ...(editSurface && sourceVisible ? [
+      action("Undo", Undo2, "documentUndo", () => sourceActions.current?.undo(), saving || !sourceStatus.canUndo),
+      action("Redo", Redo2, "documentRedo", () => sourceActions.current?.redo(), saving || !sourceStatus.canRedo),
     ] : []),
-    action("Copy", "documentCopy", copySelection),
-    action("Select all", "documentSelectAll", selectAllText),
+    action("Copy", Copy, "documentCopy", copySelection),
+    action("Select all", ScanText, "documentSelectAll", selectAllText),
   ];
   const navigationActions = [...(markdownViewer ? [back, forward, searchAction] : sourceVisible ? [
     searchAction,
-    action("Go to start", "documentStart", () => sourceActions.current?.goToStart()),
-    action("Go to end", "documentEnd", () => sourceActions.current?.goToEnd()),
+    action("Go to start", ListStart, "documentStart", () => sourceActions.current?.goToStart()),
+    action("Go to end", ListEnd, "documentEnd", () => sourceActions.current?.goToEnd()),
     ...(editing ? [
-      action("Go to matching delimiter", "documentMatchDelimiter", () => sourceActions.current?.structure("documentMatchDelimiter")),
-      action("Expand selection", "documentExpandSelection", expandSelection),
-      action("Symbols", "documentSymbols", toggleSymbols, !canAnalyzeCode),
-      action("Go to implementation", "documentFollowReference", () => followReference(sourceActions.current?.caret() ?? 0), !canAnalyzeCode),
-      action("Navigate back", "documentCodeBack", () => editorNavigation?.back(), !editorNavigation?.canBack),
+      action("Go to matching delimiter", Brackets, "documentMatchDelimiter", () => sourceActions.current?.structure("documentMatchDelimiter")),
+      action("Expand selection", Maximize2, "documentExpandSelection", expandSelection),
+      action("Symbols", ListTree, "documentSymbols", toggleSymbols, !canAnalyzeCode),
+      action("Go to implementation", CodeXml, "documentFollowReference", () => followReference(sourceActions.current?.caret() ?? 0), !canAnalyzeCode),
+      action("Navigate back", ArrowLeft, "documentCodeBack", () => editorNavigation?.back(), !editorNavigation?.canBack),
     ] : []),
   ] : []), ...(localBookmarkPath && document ? [
     ...(markdownViewer ? [bookmarkSelection] : sourceVisible ? [bookmarkAction] : []),
-  ] : []), ...(!editSurface || isMarkdown ? [bookmarksAction] : [])];
+  ] : []), ...(!editSurface || isMarkdown || localBookmarkPath ? [bookmarksAction] : [])];
+  const displayActions: Action[] = sourceVisible ? [
+    { ...action("Show whitespace", Pilcrow, "documentWhitespace", onToggleTextWhitespace), checked: showTextWhitespace, checkbox: true },
+    ...(canCheckCode ? [{ ...action("Problems", CircleAlert, "documentProblems", toggleProblems), checked: problemsOpen, checkbox: true }] : []),
+  ] : [];
   const menuGroups: MenuGroup[] = [
     { label: "File", items: fileActions },
     { label: editSurface ? "Edit" : "Selection", items: selectionActions },
     ...(navigationActions.length || !editSurface ? [
       { label: "Navigate", items: [...navigationActions, ...(!editing && !markdownViewer ? [hexAction] : [])] },
     ] : []),
-    ...(sourceVisible ? [{ label: "Display", items: [
-      { label: "Show whitespace", checked: showTextWhitespace, checkbox: true, run: onToggleTextWhitespace },
-      ...(canCheckCode ? [{ ...action("Problems", "documentProblems", toggleProblems), checked: problemsOpen, checkbox: true }] : []),
-    ] }] : []),
+    ...(displayActions.length ? [{ label: "Display", items: displayActions }] : []),
     ...(sourceVisible ? [{ label: "Syntax", items: [
-      { label: "Automatic", run: () => setSyntax("auto") },
-      { label: "Plain text", run: () => setSyntax("plain") },
-      { label: "Choose syntax…", run: () => openSyntax(section.current?.querySelector<HTMLElement>(
+      { label: "Automatic", Icon: WandSparkles, run: () => setSyntax("auto") },
+      { label: "Plain text", Icon: FileType, run: () => setSyntax("plain") },
+      { label: "Choose syntax…", Icon: CodeXml, run: () => openSyntax(section.current?.querySelector<HTMLElement>(
         '[data-menu-group="' + menuGroups.findIndex(({ label }) => label === "Syntax") + '"]') ?? null) },
     ] }] : []),
   ];
@@ -775,24 +800,29 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
     });
   }
 
-  const toolbar = <div className="text-toolbar document-search-toolbar">
+  const navigationTools = <>
     {markdownViewer && <>
-      <Button type="button" shortcut={back.shortcut} disabled={back.disabled} onClick={back.run}>
-        <ArrowLeft aria-hidden="true" /> {t(back.label)}
+      <Button type="button" aria-label={t(back.label)} shortcut={back.shortcut} disabled={back.disabled} onClick={back.run}>
+        <ArrowLeft aria-hidden="true" />
       </Button>
-      <Button type="button" shortcut={forward.shortcut} disabled={forward.disabled} onClick={forward.run}>
-        <ArrowRight aria-hidden="true" /> {t(forward.label)}
+      <Button type="button" aria-label={t(forward.label)} shortcut={forward.shortcut} disabled={forward.disabled} onClick={forward.run}>
+        <ArrowRight aria-hidden="true" />
       </Button>
     </>}
-    {(markdownViewer || sourceVisible) && <Button type="button" shortcut={searchAction.shortcut} aria-expanded={searchOpen} onClick={searchAction.run}>
+    {!editSurface && (markdownViewer || sourceVisible) && <Button type="button" shortcut={searchAction.shortcut} aria-expanded={searchOpen} onClick={searchAction.run}>
       <Search aria-hidden="true" /><span className="viewer-compact-label">{t(searchAction.label)}</span>
     </Button>}
     {canAnalyzeCode && <Button type="button" shortcut={showShortcut(shortcuts.documentSymbols[0])} aria-expanded={symbolsOpen}
       onClick={toggleSymbols}><ListTree aria-hidden="true" />{t("Symbols")}</Button>}
     {canCheckCode && <Button type="button" shortcut={showShortcut(shortcuts.documentProblems[0])} aria-expanded={problemsOpen}
       onClick={toggleProblems}><CircleAlert aria-hidden="true" />{t("Problems")}</Button>}
-    {draftPreview ? <Button shortcut={switchMode.shortcut} disabled={switchMode.disabled} onClick={switchMode.run}>{t(switchMode.label)}</Button> :
-      isMarkdown && document && !hex && <Button onClick={() => setPreview(!preview)}>{preview ? t("Source") : t("Preview")}</Button>}
+  </>;
+  const viewingMode = viewingDraft ? <Button shortcut={switchMode.shortcut} disabled={switchMode.disabled} onClick={switchMode.run}>{t(switchMode.label)}</Button> :
+    isMarkdown && document && !hex && (markdownReader ? <div className="markdown-view-switch" role="group" aria-label={t("Markdown view")}>
+      <Button type="button" aria-pressed={preview} onClick={() => setPreview(true)}>{t("Preview")}</Button>
+      <Button type="button" aria-pressed={!preview} onClick={() => setPreview(false)}>{t("Source")}</Button>
+    </div> : <Button onClick={() => setPreview(!preview)}>{preview ? t("Source") : t("Preview")}</Button>);
+  const documentTools = <>
     {isMarkdown && document && preview && !hex && (
       <Button type="button" aria-pressed={htmlFormatting} onClick={() => setHtmlFormatting((enabled) => !enabled)}>
         {t("HTML formatting")}
@@ -803,10 +833,45 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
       setHex(false);
       onEncodingChange(value);
     }} />}
-    {!editSurface && <Button type="button" shortcut={bookmarksAction.shortcut} onClick={bookmarksAction.run}>
+    {(!editSurface || localBookmarkPath) && <Button type="button" shortcut={bookmarksAction.shortcut} onClick={bookmarksAction.run}>
       <Bookmark aria-hidden="true" /><span className="viewer-compact-label">{t(bookmarksAction.label)}</span>
     </Button>}
+  </>;
+  const toolbar = <div className="text-toolbar document-search-toolbar">
+    {markdownReader ? <>
+      {(markdownViewer || sourceVisible) && <div className="markdown-tool-group markdown-navigation">{navigationTools}</div>}
+      {viewingMode}
+      <div className="markdown-tool-group markdown-document-tools">{documentTools}</div>
+    </> : <>{navigationTools}{viewingMode}{documentTools}</>}
   </div>;
+
+  const documentIdentity = <>
+    <div className="document-path">
+      <h2 data-tooltip={path} tabIndex={markdownReader ? 0 : undefined} data-tooltip-on-focus={markdownReader ? "true" : undefined}>
+        {!markdownReader && <span className="document-directory">{path.slice(0, filenameStart)}</span>}
+        <span className="document-filename">{markdownReader ? file.name : path.slice(filenameStart)}</span>
+      </h2>
+      <Button type="button" className="icon-button" aria-label={t("Copy file path")} onClick={() => onCopyPath(path)}>
+        <Copy aria-hidden="true" />
+      </Button>
+    </div>
+    <div className="document-status">
+      {!hex && <span>{t(editSurface ? "Edit" : "View")}</span>}
+      {document && !hex && <span className="document-encoding">{alternateText?.encoding ?? textEncodingLabels[document.encoding]}</span>}
+      {sourceVisible && <div className="syntax-toolbar">
+        <Button ref={syntaxButton} aria-label={t("Syntax")} aria-haspopup="dialog" onClick={(event) => openSyntax(event.currentTarget)}>
+          {syntax === "auto" ? t("Automatic ({0})", syntaxInfo?.detected ?? t("Plain text")) :
+            syntax === "plain" ? t("Plain text") : syntax}
+        </Button>
+        {syntaxInfo?.unavailable && <span role="status">{t("Syntax unavailable.")}</span>}
+      </div>}
+      {!hex && fileSize !== undefined && <span>{t("{0} bytes", fileSize.toLocaleString(locale()))}</span>}
+      {sourceVisible && <span>{t("Ln {0}, Col {1}", sourceStatus.line, sourceStatus.column)}</span>}
+      {(saving || dirty) && <span className="document-modified">{t(saving ? "Saving…" : "Modified")}</span>}
+    </div>
+    <Button className="icon-button" type="button" data-close-document aria-label={t("Close document")} shortcut={closeAction.shortcut}
+      onClick={close} disabled={saving}><X /></Button>
+  </>;
 
   return (
     <section ref={section} style={{ ...viewFontStyle(fontSize),
@@ -829,7 +894,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
       if (cancel && target.hasAttribute?.("data-history-open")) return;
       const action = [
         ...fileActions, ...navigationActions, ...(!editing ? [hexAction] : []),
-        ...(canCheckCode ? [{ command: "documentProblems" as const, run: toggleProblems, disabled: false }] : []),
+        ...displayActions,
         ...(!target.closest?.("input, select, textarea") ? selectionActions : []),
       ].find(({ command }) => command && bindingMatches(shortcuts[command], shortcut));
       if (!cancel && !action) return;
@@ -838,7 +903,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
       if (cancel && symbolsOpen && target.closest(".editor-symbols")) closeSymbols();
       else if (cancel && problemsOpen && target.closest(".editor-problems")) toggleProblems();
       else if (cancel) (searchOpen && (markdownViewer || sourceVisible) ? closeSearch : close)();
-      else if (action && !action.disabled && !(action === switchMode && event.repeat)) action.run();
+      else if (action && !action.disabled && !(event.repeat && (action === switchMode || action.command === "documentWhitespace"))) action.run();
     }}>
       {selectionMenu && active && markdownViewer && selectionMenu.path === localBookmarkPath &&
         <FileContextMenu x={selectionMenu.x} y={selectionMenu.y} label="Markdown selection" helpTopic="viewer"
@@ -854,7 +919,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
             saveMarkdownBookmark(selectionMenu.anchor);
           }}><Bookmark aria-hidden="true" />{t("Bookmark selection")}</ContextMenuAction>
         </FileContextMenu>}
-      <header className={editSurface ? "document-heading text-document-heading" : "document-heading viewer-controls"}>
+      <header className={`document-heading viewer-controls${markdownReader ? " markdown-viewer-header" : ""}`}>
         <div className="document-menu">
           <MainMenu key={sourceVisible ? "source" : markdownViewer ? "markdown" : "other"}
             groups={menuGroups} label="Document menu" />
@@ -863,32 +928,10 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
             <Settings2 aria-hidden="true" /><span className="viewer-compact-label">{t("Options")}</span>
           </Button>
         </div>
-        {!editSurface && toolbar}
+        {toolbar}
         {!editing && <div className="viewer-hex-slot" ref={setHexControls} />}
-        <div className="document-path">
-          <h2 data-tooltip={path}><span className="document-directory">{path.slice(0, filenameStart)}</span><span className="document-filename">{path.slice(filenameStart)}</span></h2>
-          <Button type="button" className="icon-button" aria-label={t("Copy file path")} onClick={() => onCopyPath(path)}>
-            <Copy aria-hidden="true" />
-          </Button>
-        </div>
-        <div className="document-status">
-          {!hex && <span>{t(editSurface ? "Edit" : "View")}</span>}
-          {document && !hex && <span className="document-encoding">{alternateText?.encoding ?? textEncodingLabels[document.encoding]}</span>}
-          {sourceVisible && <div className="syntax-toolbar">
-            <Button ref={syntaxButton} aria-label={t("Syntax")} aria-haspopup="dialog" onClick={(event) => openSyntax(event.currentTarget)}>
-              {syntax === "auto" ? t("Automatic ({0})", syntaxInfo?.detected ?? t("Plain text")) :
-                syntax === "plain" ? t("Plain text") : syntax}
-            </Button>
-            {syntaxInfo?.unavailable && <span role="status">{t("Syntax unavailable.")}</span>}
-          </div>}
-          {!hex && fileSize !== undefined && <span>{t("{0} bytes", fileSize.toLocaleString(locale()))}</span>}
-          {sourceVisible && <span>{t("Ln {0}, Col {1}", sourceStatus.line, sourceStatus.column)}</span>}
-          {(saving || dirty) && <span className="document-modified">{t(saving ? "Saving…" : "Modified")}</span>}
-        </div>
-        <Button className="icon-button" type="button" data-close-document aria-label={t("Close document")} shortcut={closeAction.shortcut}
-          onClick={close} disabled={saving}><X /></Button>
+        {markdownReader ? <div className="markdown-document-identity">{documentIdentity}</div> : documentIdentity}
       </header>
-      {editSurface && toolbar}
       {markdownViewer && searchOpen && <form className="markdown-search document-search-toolbar" onSubmit={(event) => { event.preventDefault(); search.move(1); }}>
         <input ref={searchField} type="search" aria-label={t("Search rendered Markdown")} placeholder={t("Search rendered Markdown")}
           value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)}
@@ -915,7 +958,7 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
       </form>}
       {(error || (readError && !hex)) && <div className="pane-error">
         <span role="alert">{errorText(error || readError)}</span>
-        {file.place.kind === "ssh" && !saving && !draftPreview && (deniedWrite !== null && (!editing || dirty)
+        {file.place.kind === "ssh" && !saving && !viewingDraft && (deniedWrite !== null && (!editing || dirty)
           ? <Button type="button" onClick={() => setSudoAction("save")}>{t("Save with sudo…")}</Button>
           : !error && isPermissionError(readError) &&
             <Button type="button" onClick={() => setSudoAction("read")}>{t("Open with sudo…")}</Button>)}
@@ -938,20 +981,19 @@ function WholeTextWindow({ file, editing, active, theme, shortcuts, fontSizes, v
           <Suspense fallback={<p className="text-view" role="status">{t("Loading text tools…")}</p>}>
           <MarkdownPreview file={file} source={markdownSource} active={active} position={position} light={light} colors={colors}
             scroll={markdownScroll} onContent={setMarkdownContent} fontSize={fontSizes.markdown} mermaidScale={mermaidScale}
-            writable={writable && !draftPreview} saving={saving} htmlFormatting={htmlFormatting} onToggleTask={toggleTask}
+            writable={writable && !viewingDraft} saving={saving} htmlFormatting={htmlFormatting} onToggleTask={toggleTask}
             onOpenDocument={(target, newTab, next) => onOpenDocument(target, newTab, next, markdownScroll.current?.scrollTop ?? 0)} onError={setError} />
           </Suspense>
         )}
         <div className="source-surface" hidden={!sourceVisible}>
           <Suspense fallback={<p className="text-view" role="status">{t("Loading text tools…")}</p>}>
-            <CodeSurface key={sourceRevision} file={file} editing={editing} locked={saving || !writable} active={active && sourceVisible} allowFolding
-              fontSize={fontSize} readingWidth={editing ? undefined : viewerContentWidth} value={text} onChange={setText}
+            <CodeSurface key={sourceRevision} file={file} editing={editing} viewingDraft={viewingDraft} locked={saving || !writable} active={active && sourceVisible} allowFolding
+              fontSize={fontSize} readingWidth={viewerContentWidth} value={text} onChange={changeText}
               indentationShortcuts={shortcuts}
               textTabWidth={textTabWidth} showTextWhitespace={showTextWhitespace}
-              showSearchSelection={sourceVisible && searchOpen}
+              showSearchSelection={sourceVisible && searchOpen} searchQuery={searchQuery}
               bookmarkLines={bookmarkLines} bookmarkJump={bookmarkJump && "line" in bookmarkJump ? bookmarkJump : undefined} onBookmarkResult={setBookmarkResult}
-              onBookmarkLine={localBookmarkPath ? (line, lineText) =>
-                onBookmark({ path: localBookmarkPath, line, fingerprint: lineFingerprint(lineText) }) : undefined}
+              onBookmarkLine={localBookmarkPath ? bookmarkLine : undefined}
               codeJump={editing ? editorNavigation?.jump : undefined}
               onFollowReference={canAnalyzeCode ? followReference : undefined}
               diagnostics={canCheckCode ? currentDiagnostics?.findings : undefined}

@@ -477,11 +477,7 @@ async fn user_folders() -> Result<Vec<local::Location>> {
 
 #[tauri::command]
 fn requested_location() -> Option<String> {
-    let encoded = std::env::args()
-        .find_map(|argument| argument.strip_prefix("--open-folder=").map(str::to_owned))?;
-    let path = String::from_utf8(URL_SAFE_NO_PAD.decode(encoded).ok()?).ok()?;
-    local::absolute(&path).ok()?;
-    Some(path)
+    crate::shell_location::legacy_folder(std::env::args())
 }
 
 #[tauri::command]
@@ -753,6 +749,10 @@ impl Connection {
                 message(error)
             }
         })?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND && action == "v1/storage" {
+            // Servers released before the storage endpoint did not advertise capacity.
+            return Ok(response);
+        }
         if response.status() == reqwest::StatusCode::NOT_FOUND
             && matches!(action, "v1/list" | "v1/download" | "v1/bytes")
         {
@@ -1319,7 +1319,7 @@ struct TransferRequest {
     ftp_destination: Option<u32>,
     ssh_destination: Option<u32>,
     #[serde(default)]
-    direct_ssh_copy: bool,
+    direct_ssh_copy: Option<bool>,
     server_destination: Option<u32>,
     archive_destination: Option<ArchiveDestination>,
     kswitcher_destination: Option<String>,
@@ -2334,7 +2334,7 @@ pub(crate) fn verify_ssh_moves(remote: &mut ssh::Session, local_root: &Path, rem
         destination: "/".to_owned(),
         ftp_destination: None,
         ssh_destination: Some(12),
-        direct_ssh_copy: false,
+        direct_ssh_copy: None,
         server_destination: None,
         archive_destination: None,
         kswitcher_destination: None,
@@ -3876,6 +3876,27 @@ async fn list_server(
 }
 
 #[tauri::command]
+async fn server_volume_space(
+    id: u32,
+    segments: Vec<String>,
+    state: State<'_, Connections>,
+) -> Result<Option<crate::disk_space::VolumeSpace>> {
+    let connection = state.get(id)?;
+    let response = connection
+        .request(
+            "v1/storage",
+            RemotePath { segments },
+            Duration::from_secs(12),
+        )
+        .await?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    let bytes = collect_response(response, 4096).await?;
+    serde_json::from_slice(&bytes).map_err(message)
+}
+
+#[tauri::command]
 async fn disconnect_server(id: u32, state: State<'_, Connections>) -> Result<()> {
     state.connections.lock().map_err(message)?.remove(&id);
     Ok(())
@@ -5184,9 +5205,22 @@ pub fn run() {
         // Attach the related-window handler before constructing the main webview.
         window.create = false;
     }
+    let pending_shell_location = crate::shell_location::PendingShellLocation::from_launch();
+    #[cfg(any(target_os = "linux", windows))]
+    let shell_handoff = match crate::shell_location::ShellHandoff::prepare(
+        &context.config().identifier,
+        &pending_shell_location,
+    ) {
+        crate::shell_location::ShellLaunch::Continue(handoff) => handoff,
+        crate::shell_location::ShellLaunch::Delivered => return,
+    };
     let builder = tauri::Builder::default()
         .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, WindowEvent::Focused(true)) {
+                let _ = window.state::<crate::mcp::cli::CliDesktop>().focus();
+            }
             if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
+                window.state::<crate::mcp::cli::CliDesktop>().close();
                 for (label, tool) in window.app_handle().webview_windows() {
                     if label == "options"
                         || label.starts_with("compare-")
@@ -5200,6 +5234,7 @@ pub fn run() {
         })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(pending_shell_location)
         .manage(crate::updates::PendingUpdate::default())
         .manage(Connections::default())
         .manage(crate::desktop_share::DesktopShare::new(
@@ -5223,12 +5258,25 @@ pub fn run() {
         .manage(crate::processes::ProcessMonitor::default())
         .manage(crate::extensions::ExtensionHost::default())
         .manage(crate::mcp::McpService::default())
+        .manage(crate::mcp::cli::CliDesktop::default())
         .manage(crate::image_edit::ImageEdits::default())
         .manage(crate::text_pages::Documents::default())
         .manage(crate::file_clipboard::FileClipboard::default());
+    // Cancel the WebView fallback after the application's context-menu handlers have run.
+    #[cfg(not(debug_assertions))]
+    let builder = builder.plugin(
+        tauri::plugin::Builder::<_, ()>::new("dirlume-webview-context-menu")
+            .js_init_script_on_all_frames(
+                "window.addEventListener('contextmenu', (event) => event.preventDefault());",
+            )
+            .build(),
+    );
     #[cfg(windows)]
     let builder = builder.manage(crate::windows_shell::ShellIcons::default());
-    let builder = builder.setup(|app| {
+    let builder = builder.setup(move |app| {
+        if let Err(error) = app.state::<crate::mcp::cli::CliDesktop>().register() {
+            eprintln!("Could not register the Dirlume MCP instance: {error}");
+        }
         if let Some(config) = app
             .config()
             .app
@@ -5248,6 +5296,10 @@ pub fn run() {
         }
         #[cfg(windows)]
         crate::windows_environment::attach(app.handle());
+        #[cfg(any(target_os = "linux", windows))]
+        if let Some(handoff) = shell_handoff {
+            handoff.start(app.handle().clone());
+        }
         crate::desktop_share::restore_group_on_start(app.handle());
         crate::lan_pairing::start_discovery(app.handle());
         crate::extensions::start(app.handle());
@@ -5300,11 +5352,13 @@ pub fn run() {
         locations,
         user_folders,
         requested_location,
+        crate::shell_location::take_shell_location,
         crate::processes::list_processes,
         #[cfg(windows)]
         crate::processes::process_icons,
         crate::processes::terminate_processes,
         crate::mcp::start_mcp,
+        crate::mcp::cli::mcp_cli_ready,
         crate::mcp::stop_mcp,
         crate::mcp::mcp_connection,
         crate::mcp::mcp_decision,
@@ -5418,6 +5472,8 @@ pub fn run() {
         crate::archive_create::create_archive,
         crate::archive_create::cancel_archive,
         crate::archives::open_archive,
+        crate::archives::prepare_ssh_archive,
+        crate::archives::open_prepared_archive,
         crate::archives::close_archive,
         crate::archives::list_archive,
         crate::archives::read_archive_text,
@@ -5453,6 +5509,8 @@ pub fn run() {
         server_profile_fingerprints,
         remove_server_invitation,
         list_server,
+        server_volume_space,
+        crate::ssh::ssh_volume_space,
         disconnect_server,
         crate::google_drive::google_drive_profiles,
         crate::google_drive::sign_in_google_drive,
@@ -5542,6 +5600,7 @@ pub fn run() {
         crate::user_menu::user_menu_sources,
         crate::user_menu::approve_user_menu,
         crate::user_menu::save_user_menu,
+        crate::user_menu::prepare_user_menu_command,
         crate::completion::complete_command,
         crate::completion::complete_ssh_terminal,
         crate::completion::complete_ssh_command,

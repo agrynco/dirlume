@@ -248,6 +248,86 @@ fn direct_fixture_connection(port: &str) -> Connection {
 }
 
 #[test]
+fn copies_on_one_openssh_server_without_an_outbound_connection() {
+    let Ok(port) = std::env::var("DIRLUME_SAME_SSH_TEST_PORT") else {
+        return;
+    };
+    use crate::local_transfer::Policy;
+    use crate::remote_transfer::{child, UploadSession};
+    let source = direct_fixture_connection(&port);
+    let mut on_source = source.open().unwrap();
+    let root = [
+        "home".to_owned(),
+        "dirlume-fixture".to_owned(),
+        Uuid::new_v4().to_string(),
+    ];
+    on_source.create_folder(&root).unwrap();
+    let original = child(&root, "folder with spaces");
+    let nested = child(&original, "nested 'folder'");
+    on_source.create_folder(&original).unwrap();
+    on_source.create_folder(&nested).unwrap();
+    let contents = b"same-server test";
+    on_source
+        .create_file(&child(&nested, "archive & notes.txt"), contents)
+        .unwrap();
+    let same_server_target = child(&root, "same server destination");
+    on_source.create_folder(&same_server_target).unwrap();
+    let same_server_path = Session::absolute(&same_server_target).unwrap();
+    let same_server = DirectCopy {
+        source: &source,
+        destination: &source,
+        path: &same_server_path,
+        multiple: false,
+        policy: Policy::Ask,
+        stop: &CancellationToken::new(),
+    };
+    assert!(same_server.can_copy_on_server());
+    assert!(same_server
+        .run(
+            &original,
+            |_, _, _| Ok(()),
+            |_| panic!("unexpected conflict")
+        )
+        .unwrap());
+    let copied_on_source = child(
+        &child(
+            &child(&same_server_target, "folder with spaces"),
+            "nested 'folder'",
+        ),
+        "archive & notes.txt",
+    );
+    assert_eq!(
+        on_source
+            .read_limited(&copied_on_source, 0, contents.len() as u64)
+            .unwrap(),
+        contents
+    );
+    let nested_path = Session::absolute(&nested).unwrap();
+    assert!(DirectCopy {
+        path: &nested_path,
+        ..same_server
+    }
+    .run(
+        &original,
+        |_, _, _| Ok(()),
+        |_| panic!("unexpected conflict")
+    )
+    .unwrap_err()
+    .contains("outside the source item"));
+    on_source.clear_copy_stage(&root);
+
+    if let Ok(port) = std::env::var("DIRLUME_SFTP_ONLY_TEST_PORT") {
+        let sftp_only = direct_fixture_connection(&port);
+        assert!(!DirectCopy {
+            source: &sftp_only,
+            destination: &sftp_only,
+            ..same_server
+        }
+        .can_copy_on_server());
+    }
+}
+
+#[test]
 fn copies_directly_between_two_openssh_servers() {
     let (Ok(source_port), Ok(destination_port)) = (
         std::env::var("DIRLUME_DIRECT_SSH_SOURCE_PORT"),
@@ -255,7 +335,6 @@ fn copies_directly_between_two_openssh_servers() {
     ) else {
         return;
     };
-
     let source = direct_fixture_connection(&source_port);
     let destination = direct_fixture_connection(&destination_port);
     let root = [
@@ -341,75 +420,6 @@ fn copies_directly_between_two_openssh_servers() {
         .unwrap()
         .iter()
         .all(|entry| !entry.name().starts_with(".dirlume-copy-")));
-    on_source.clear_copy_stage(&root);
-}
-
-#[test]
-fn copies_on_one_openssh_server_without_an_outbound_connection() {
-    let Ok(port) = std::env::var("DIRLUME_SAME_SSH_TEST_PORT") else {
-        return;
-    };
-    use crate::local_transfer::Policy;
-    use crate::remote_transfer::{child, UploadSession};
-    let source = direct_fixture_connection(&port);
-    let mut on_source = source.open().unwrap();
-    let root = [
-        "home".to_owned(),
-        "dirlume-fixture".to_owned(),
-        Uuid::new_v4().to_string(),
-    ];
-    on_source.create_folder(&root).unwrap();
-    let original = child(&root, "folder with spaces");
-    let nested = child(&original, "nested 'folder'");
-    on_source.create_folder(&original).unwrap();
-    on_source.create_folder(&nested).unwrap();
-    let contents = b"same-server test";
-    on_source
-        .create_file(&child(&nested, "archive & notes.txt"), contents)
-        .unwrap();
-    let same_server_target = child(&root, "same server destination");
-    on_source.create_folder(&same_server_target).unwrap();
-    let same_server_path = Session::absolute(&same_server_target).unwrap();
-    let same_server = DirectCopy {
-        source: &source,
-        destination: &source,
-        path: &same_server_path,
-        multiple: false,
-        policy: Policy::Ask,
-        stop: &CancellationToken::new(),
-    };
-    assert!(same_server
-        .run(
-            &original,
-            |_, _, _| Ok(()),
-            |_| panic!("unexpected conflict")
-        )
-        .unwrap());
-    let copied_on_source = child(
-        &child(
-            &child(&same_server_target, "folder with spaces"),
-            "nested 'folder'",
-        ),
-        "archive & notes.txt",
-    );
-    assert_eq!(
-        on_source
-            .read_limited(&copied_on_source, 0, contents.len() as u64)
-            .unwrap(),
-        contents
-    );
-    let nested_path = Session::absolute(&nested).unwrap();
-    assert!(DirectCopy {
-        path: &nested_path,
-        ..same_server
-    }
-    .run(
-        &original,
-        |_, _, _| Ok(()),
-        |_| panic!("unexpected conflict")
-    )
-    .unwrap_err()
-    .contains("outside the source item"));
     on_source.clear_copy_stage(&root);
 }
 

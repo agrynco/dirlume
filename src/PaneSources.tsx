@@ -10,7 +10,7 @@ import { readRemoteProfiles } from "./savedConnections";
 
 type RemoteDrive = { host: LanPeer; drive: string };
 type LanComputer = { host: LanPeer; drives?: ComputerDrive[]; error?: string; reconnecting?: boolean };
-export type PaneSource = QuickLocation | RemoteDrive | { profile: SavedConnection } | { extension: ExtensionChoice } | ConnectionSource | "processes" | "recent" | "collections";
+export type PaneSource = QuickLocation | RemoteDrive | { profile: SavedConnection } | { extension: ExtensionChoice } | ConnectionSource | "processes" | "recent" | "collections" | "otherPane";
 type Submenu = "folders" | "remote" | "extensions";
 const minimumRowHeight = 28;
 const focusableSource = "button:not(:disabled), [data-source-status]";
@@ -55,13 +55,14 @@ function SourceStatus({ message, warning }: { message: string; warning?: boolean
   </span>;
 }
 
-export function PaneSources({ side, overlay, open, initialRemote, locations, userFolders, shortcuts, onToggle, onClose, onPick }: {
+export function PaneSources({ side, overlay, open, initialRemote, locations, userFolders, otherPaneLocation, shortcuts, onToggle, onClose, onPick }: {
   side: Side;
   overlay?: boolean;
   open: boolean;
   initialRemote?: boolean;
   locations: readonly QuickLocation[];
   userFolders?: readonly QuickLocation[];
+  otherPaneLocation?: string;
   shortcuts: Bindings;
   onToggle: () => void;
   onClose: (restoreFocus: boolean) => void;
@@ -258,8 +259,15 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, use
   }
 
   const [processes, netbox, smb, drive] = sources;
+  const otherPaneLabel = t("Other pane location");
+  const otherPane: SourceRow = { key: "otherPane", content:
+    <Button className="source-action" aria-description={otherPaneLocation} tooltip={otherPaneLocation} onClick={() => onPick("otherPane")}>
+      <SourceCells name={otherPaneLabel} icon={<Folder aria-hidden="true" />} />
+    </Button>,
+  };
   const top: SourceSection[] = [
     ...(pinned.length ? [{ label: t("Local drives"), heading: true, blocks: [{ key: "drives", rows: pinned.map(sourceRow) }] }] : []),
+    ...(otherPaneLocation ? [{ label: otherPaneLabel, blocks: [{ key: "otherPane", rows: [otherPane] }] }] : []),
     { label: t("Local places"), heading: true, blocks: [{ key: "places", rows: [
       ...(userFolders?.length ? [branch("folders", foldersLabel, [])] : []), sourceRow(recent), sourceRow(collections),
     ] }] },
@@ -356,7 +364,7 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, use
   const submenuSections = submenu === "folders" ? [{ label: t("Folders"), blocks: [{ key: "folders", rows: (userFolders ?? []).map(locationRow).map(sourceRow) }] }]
     : submenu === "extensions" ? extensionSections : remote;
 
-  const topHeight = (countRows(top) + top.length + 1) * metrics.row + 9 * (top.length - 1);
+  const topHeight = sourceHeight(top, metrics.row);
   const opensAbove = topHeight + 10 > metrics.below && metrics.above > metrics.below;
   const rootPage = sourcePage(top, page, opensAbove ? metrics.above : metrics.below, metrics.row);
   const childSections = narrow ? [{ label: t("Back"), blocks: [{ key: "back", rows: [{
@@ -388,7 +396,7 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, use
     observer.observe(parent);
     observer.observe(child);
     return () => observer.disconnect();
-  }, [open, submenu, metrics, rootPage.current, childPage.current, narrow]);
+  }, [open, submenu, metrics, rootPage.current, rootPage.pageSize, childPage.current, childPage.pageSize, narrow]);
 
   useLayoutEffect(() => {
     if (!open) return;
@@ -485,25 +493,28 @@ function countRows(sections: SourceSection[]) {
   return sections.reduce((count, { blocks }) => count + blocks.reduce((total, { rows }) => total + rows.length, 0), 0);
 }
 
+function sourceHeight(sections: SourceSection[], rowHeight: number) {
+  const headings = sections.filter(({ heading }) => heading).length;
+  return (countRows(sections) + headings + 1) * rowHeight + 9 * Math.max(0, sections.length - 1);
+}
+
 function sourcePage(sections: SourceSection[], page: number, height: number, rowHeight: number) {
   const rows = countRows(sections);
   const starts = [0];
-  if (sections.every(({ heading }) => heading)) {
-    const contentHeight = (rows + sections.length + 1) * rowHeight + 9 * (sections.length - 1);
-    if (contentHeight > height - 10) {
-      // Reserve the column header and pager. Start each continued section with
-      // its heading and at least one selectable row.
+  if (sections.some(({ heading }) => heading)) {
+    if (sourceHeight(sections, rowHeight) > height - 10) {
+      // Reserve the column header and pager, then count each section's actual heading.
       const available = Math.max(2 * rowHeight, height - 10 - 2 * rowHeight);
       let used = 0;
       let index = 0;
       for (const section of sections) {
         const length = countRows([section]);
         for (let row = 0; row < length; row++, index++) {
-          let cost = rowHeight + (row === 0 ? rowHeight + (used ? 9 : 0) : 0);
+          let cost = rowHeight + (row === 0 ? (section.heading ? rowHeight : 0) + (used ? 9 : 0) : 0);
           if (used && used + cost > available) {
             starts.push(index);
             used = 0;
-            cost = 2 * rowHeight;
+            cost = (section.heading || row > 0 ? 2 : 1) * rowHeight;
           }
           used += cost;
         }

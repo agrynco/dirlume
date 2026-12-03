@@ -1,0 +1,13 @@
+{
+  "version": "0.1.72",
+  "highlights": [
+    "Connect an MCP client once with the Dirlume CLI and work with the last active window or start Dirlume when it is closed.",
+    "Use the same terminal session in a compact row or an expanded panel, including its draft and output.",
+    "Read Bash syntax and longer suggestions in the SSH terminal, and run User Menu commands in the active shell with its current folder and variables.",
+    "Search file commands and open common actions next to the selected file.",
+    "Open Disk information for every file-pane source and see the metrics each source provides.",
+    "Reuse sudo approval while measuring folders on the same SSH connection.",
+    "Browse NetBox SFTP archives from the file pane with progress and cancellation while they load.",
+    "Copy directly between SSH servers with rsync or see the download and upload stages when copying through this computer."
+  ]
+}

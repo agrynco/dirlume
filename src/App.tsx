@@ -7,7 +7,6 @@ import { WindowResizeMarker } from "./ResizeGrip";
 import { StatusFeedback, type WorkspaceStatus } from "./StatusFeedback";
 import { HistoryField } from "./HistoryField";
 import { TitlebarScheme } from "./SchemeOptions";
-import { CommandField } from "./CommandField";
 import { clampSplit, SplitDivider } from "./SplitDivider";
 import { timestampSeconds, useTimestamps } from "./useTimestamps";
 import { commandHistoryGroups, commandHistoryParts, historyLimit, readCommandHistory, saveCommandHistory, type CommandEntry } from "./commandHistory";
@@ -22,7 +21,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview, type DragDropEvent } from "@tauri-apps/api/webview";
 import { getAllWebviewWindows } from "@tauri-apps/api/webviewWindow";
 import { listen } from "@tauri-apps/api/event";
-import { api, connectFtpLocation, describeError, documentPath, folderLabel, isFileServer, isLockError, isPermissionError, kswitcherPath, placePath, smbHost, watchDirectory, writableTextPlace, windowsClient, type ArchivePlace, type Entry, type FtpPlace, type KSwitcherPlace, type Listing, type NamedFile, type Operation, type Place, type QuickLocation, type RemotePlace, type SizeResult, type SshPlace } from "./api";
+import { api, connectFtpLocation, describeError, documentPath, folderLabel, isFileServer, isLockError, isPermissionError, kswitcherPath, placePath, smbHost, watchDirectory, writableTextPlace, windowsClient, type ArchivePlace, type ArchivePreparation, type Entry, type FtpPlace, type KSwitcherPlace, type Listing, type NamedFile, type Operation, type Place, type QuickLocation, type RemoteArchiveSource, type RemotePlace, type SizeResult, type SshPlace } from "./api";
 import { extensionApi, googleDriveSignInRequired, retiredKSwitcherLan, smbLocation, uncParts, type AdministratorWorkspace, type ConnectionSource, type ExtensionChoice, type ExtensionConnection, type FileLocation, type GoogleDrivePlace, type SavedConnection, type SshHostVerification } from "./api";
 import { connectExtension, extensionDisconnected, extensionEntry } from "./panes";
 import type { ExtensionLinkAction } from "./ExtensionViewerWindow";
@@ -48,7 +47,7 @@ import { GoogleDriveConnectionDialog } from "./GoogleDriveConnectionDialog";
 import { connectionCommands, RemoveConnectionDialog, SavedConnectionDialog } from "./SavedConnectionDialog";
 import { FileHistoryDialog } from "./FileHistoryDialog";
 import { UserMenuDialog } from "./UserMenuDialog";
-import type { MenuContext, MenuRun } from "./userMenu";
+import { interactiveMenuScript, type MenuContext, type MenuRun } from "./userMenu";
 import { VerifyHostDialog } from "./SshDialog";
 import { RemoteScriptDialog } from "./RemoteScriptDialog";
 import { remoteScriptDirectory, remoteScriptSource, type RemoteScriptRoute } from "./remoteScripts";
@@ -59,7 +58,8 @@ import { ContextMenuAction, FileContextMenu, FileContextSubmenu } from "./FileCo
 import { canCreateIn, canRenameItem, fileSourceActions } from "./fileSourceActions";
 import { FolderShortcutsDialog, type FolderShortcutScreen } from "./FolderShortcutsDialog";
 import { FileBookmarksDialog } from "./FileBookmarksDialog";
-import { bookmarkFile, fileBookmarkKey, readFileBookmarks, saveFileBookmarks, type BookmarkJump, type FileBookmark } from "./fileBookmarks";
+import { bookmarkFile, bookmarkKey, bookmarksForFile, fileBookmarkKey, readFileBookmarks, replaceLineBookmarks, saveFileBookmarks,
+  type BookmarkJump, type FileBookmark, type LineFileBookmark } from "./fileBookmarks";
 import { persistFolderShortcuts, readFolderShortcuts, shortcutFromPlace, shortcutFromRecent, type FolderGroup, type FolderShortcut } from "./folderShortcuts";
 import type { HelpTopic } from "./helpTopics";
 import { TerminalShortcutHint } from "./TerminalShortcutHint";
@@ -85,7 +85,7 @@ import { NewFolderDialog } from "./NewFolderDialog";
 import { ArchiveDialog, ArchivePasswordDialog, isArchiveName, passwordError } from "./ArchiveDialog";
 import { findFiles, SearchDialog } from "./SearchDialog";
 import { ElevationButton, ElevationContext, LockDialog } from "./ProcessTools";
-import { DeletionDialog } from "./DeletionDialog";
+import { DeletionDialog, DeletionMeter } from "./DeletionDialog";
 import { DiskInformation, type DiskInformationTarget } from "./DiskInformation";
 import type { Deletion } from "./api";
 import { Settings } from "./Settings";
@@ -115,7 +115,6 @@ import {
 import { acceptWindowsPreferences, commandNames, commands, commandScope, driveSourceCommand, eventShortcut, flushWindowsPreferences, folderGroupCommand, persistPreferences, bindingMatches, commandPanelMode, panelModeCommand, commandSortMode,
   compactShortcut, preferenceKey, preferenceSnapshot, quickSearchSeed, readPreferences, shortcutBindings, showShortcut, type Command, type Preferences, type SpaceAnalyzerView } from "./preferences";
 import { countText, errorText, setLanguage, t } from "./i18n";
-import type { TerminalCompletionContext } from "./api";
 import { Message } from "./Message";
 import { readWorkspace, restorePane, restoreWorkspaceListing, saveWorkspace, type DocumentWindow, type SavedFtpLocation, type SavedRemoteLocation, type WorkspaceViews } from "./workspace";
 import type { EditorJump } from "./editorAnalysis";
@@ -160,6 +159,7 @@ type PaneDocumentOrigin = { kind: "pane"; side: Side; file: NamedFile };
 type GitChangeDocumentOrigin = { kind: "gitChange"; side: Side; row: string };
 type DocumentOrigin = PaneDocumentOrigin | GitChangeDocumentOrigin | { kind: "document"; id: number };
 type DocumentTab = DocumentWindow & {
+  viewingDraft?: boolean;
   returnTo?: DocumentOrigin;
   position?: MarkdownPosition;
   bookmarkJump?: BookmarkJump;
@@ -221,13 +221,13 @@ type Modal =
   | { kind: "gitPane"; side: Side; target: GitPaneTarget | GitCommitDiffTarget }
   | { kind: "transfer"; side: Side; transfer: Transfer; temporary?: Resource[] }
   | { kind: "fileHistory"; direction?: "undo" | "redo" }
-  | { kind: "userMenu"; side: Side; context: MenuContext }
+  | { kind: "userMenu"; side: Side; context: MenuContext; target: Extract<Place, { kind: "local" | "ssh" }> | null }
   | { kind: "deletion"; deletion: Deletion; searchSide?: Side; sourceSide?: Side }
   | { kind: "search"; side: Side; place: FileLocation }
   | { kind: "mkdir"; side: Side; place: Extract<Place, { kind: "local" | "archive" | "kswitcher" | "ftp" | "ssh" }> |
       WritableServerPlace | GoogleDrivePlace | CollectionPlace }
   | { kind: "createArchive"; side: Side; directory: string; names: string[] }
-  | { kind: "archivePassword"; side: Side; path: string; segments?: string[] }
+  | { kind: "archivePassword"; side: Side; path: string; segments?: string[]; prepared?: { id: number; source: RemoteArchiveSource } }
   | { kind: "sudoBrowse"; side: Side; target: DeniedSshListing }
   | { kind: "attributes"; item: NonNullable<ReturnType<typeof paneItem>> }
   | { kind: "folderShortcuts"; side: Side; screen: FolderShortcutScreen }
@@ -476,15 +476,19 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const manualUpdateCheck = useRef(false);
   const installingUpdate = useRef(false);
   const [documents, setDocuments] = useState<DocumentTab[]>(startup?.documents ?? []);
+  const closedDocuments = useRef<Pick<DocumentTab, "file" | "editing" | "diagnosticLog">[]>([]);
   const [codeHistory, setCodeHistory] = useState<{ file: NamedFile; offset: number }[]>([]);
   const [editorSymbolsOpen, setEditorSymbolsOpen] = useState(false);
   const [editorProblemsOpen, setEditorProblemsOpen] = useState(false);
   const codeJumpRequest = useRef(0);
   const [extensionConnections, setExtensionConnections] = useState<{ side: Side; choice: ExtensionChoice } | null>(null);
   const [fileBookmarks, setFileBookmarks] = useState(readFileBookmarks);
+  const [bookmarkDrafts, setBookmarkDrafts] = useState<Partial<Record<number, { path: string; lines: LineFileBookmark[] }>>>({});
   const [fileBookmarksOpen, setFileBookmarksOpen] = useState(false);
   const bookmarkRequest = useRef(0);
   const [activeDocument, setActiveDocument] = useState<number | null>(startup?.activeDocument ?? null);
+  const activeBookmarkDraft = activeDocument === null || documents.some((tab) => tab.id === activeDocument && tab.viewingDraft)
+    ? undefined : bookmarkDrafts[activeDocument];
   const nextDocument = useRef(Math.max(0, ...(startup?.documents ?? []).map(({ id }) => id)));
   const dirtyDocuments = useRef(new Set<number>());
   const imageEditors = useRef(new Map<number, ImageEditorHandle>());
@@ -493,11 +497,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const busy = modal?.kind === "transfer";
   const [terminals, setTerminals] = useState<Record<string, TerminalSession>>({});
   const [attachedTerminals, setAttachedTerminals] = useState<Partial<Record<Side, { sourceKey: string; place: SshPlace }>>>({});
-  const [userMenuOutput, setUserMenuOutput] = useState(false);
-  const userMenuInProgress = useRef<number | null>(null);
   const [fileOpensVisible, setFileOpensVisible] = useState(false);
   const fileOpens = useFileOpens();
-  const [terminalCompletion, setTerminalCompletion] = useState<Record<number, TerminalCompletionContext & { id: number }>>({});
   const [terminalInputFocused, setTerminalInputFocused] = useState(false);
   const [terminalHeight, setTerminalHeight] = useState(() => {
     const height = startup?.terminalHeight;
@@ -513,14 +514,11 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const terminalVisible = panelsHidden || terminalShare > 0;
   const initialSplit = administratorWorkspace?.split ?? startup?.split;
   const [split, setSplit] = useState(initialSplit !== undefined && Number.isFinite(initialSplit) ? clampSplit(initialSplit) : 50);
-  const [commandLine, setCommandLine] = useState("");
   const [pendingCommands, setPendingCommands] = useState<Record<number, TerminalCommand[]>>({});
-  const commandInput = useRef<HTMLTextAreaElement>(null);
-  const commandReturnSide = useRef<Side>(active);
+  const terminalReturnSide = useRef<Side>(active);
   const [historyItems, setHistoryItems] = useState(readCommandHistory);
   const commandTexts = useMemo(() => historyItems.map(({ text }) => text), [historyItems]);
   const localTerminalHistory = useMemo(() => historyItems.filter(({ source }) => source === "local").map(({ text }) => text), [historyItems]);
-  const commandLineHistory = useMemo(() => historyItems.filter(({ source }) => source !== "ssh").map(({ text }) => text), [historyItems]);
   const historyIndex = useRef(-1);
   const selectionAnchor = useRef<{ left: string | null; right: string | null }>({ left: null, right: null });
   const startupError = (administratorWorkspaceUnavailable ? t("Could not restore the administrator workspace.") : undefined) ?? portableUpdateError ??
@@ -662,9 +660,10 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const terminalPlace = attachedPlace ?? (terminalLocation?.kind === "local" || terminalLocation?.kind === "ssh" ? terminalLocation : null);
   const terminalKey = terminalPlace ? terminalPlace.kind === "ssh" ? "ssh:" + terminalPlace.id : "local" : null;
   const terminal = terminalKey ? terminals[terminalKey] : undefined;
-  const terminalViewKey = userMenuOutput && terminals.userMenu ? "userMenu" : terminalKey;
+  const compactTerminal = !!terminalKey && !terminalVisible && panesAvailable && !processPanels[active];
+  const terminalShown = terminalVisible || compactTerminal;
   const visibleTerminalKey = useRef<string | null>(null);
-  visibleTerminalKey.current = terminalVisible && !fileOpensVisible && activeDocument === null ? terminalViewKey : null;
+  visibleTerminalKey.current = terminalShown && !fileOpensVisible && activeDocument === null ? terminalKey : null;
   const ftp = pane.place?.kind === "ftp" ? pane.place : undefined;
   const archive = pane.place?.kind === "archive" ? pane.place : undefined;
   const fileServer = isFileServer(pane.place) ? pane.place : undefined;
@@ -676,11 +675,12 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const selectionActions = fileSourceActions(collectionActive ? pane.place : currentItem?.place ?? null);
   const canTransfer = selectionActions.copy && (currentItem?.place.kind !== "kswitcher" || !currentItem.entry.link);
   const shortcuts = shortcutBindings(preferences);
-  const documentTabs = useDocumentTabs(documents, activeDocument, setActiveDocument, shortcuts, () => {
+  const tabsByMode = useMemo(() => documents.map((tab) => tab.viewingDraft ? { ...tab, editing: false } : tab), [documents]);
+  const documentTabs = useDocumentTabs(tabsByMode, activeDocument, setActiveDocument, shortcuts, () => {
     setStatus({ text: "Could not open the document window.", error: true });
   }, startup?.documentLayout);
   const detachedDocuments = useMemo(() => Object.values(documentTabs.detached).map(({ content }) => content.ownerDocument), [documentTabs.detached]);
-  const editingDocument = documents.find(({ id }) => id === activeDocument)?.editing;
+  const editingDocument = tabsByMode.find(({ id }) => id === activeDocument)?.editing;
   const usedExtensionSessions = JSON.stringify([...new Set([
     panes.left.place, panes.right.place, ...documents.map(({ file }) => file.place),
     ...(modal?.kind === "transfer" ? modal.transfer.items.map(({ place }) => place) : []),
@@ -697,7 +697,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     return place?.kind === "extension" ? { plugin: place.plugin, topic: place.help } : undefined;
   });
   const helpTopic = helpRequest?.topic;
-  const terminalFocusHint = (terminalInputFocused || helpTopic === "terminalShortcuts") && terminalVisible && terminal && activeDocument === null
+  const terminalFocusHint = (terminalInputFocused || helpTopic === "terminalShortcuts") && terminalShown && terminal && activeDocument === null
     ? <TerminalShortcutHint panelsHidden={panelsHidden} onHelp={() => setHelpTopic("terminalShortcuts")} /> : undefined;
 
   const checkUpdates = useCallback(async (manual: boolean) => {
@@ -824,7 +824,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   function cancelLoading(side: Side, pending = latest.current[side].loading) {
     if (!pending) return false;
     const addressRevision = invalidateListing(side);
-    updatePane(side, (pane) => ({ ...pane, loading: false, loadingPath: undefined, addressRevision }));
+    updatePane(side, (pane) => ({ ...pane, loading: false, loadingPath: undefined, archivePreparation: undefined, addressRevision }));
     return true;
   }
 
@@ -836,7 +836,6 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
 
   const clearTerminalState = useCallback((id: number) => {
     setPendingCommands(({ [id]: _closed, ...remaining }) => remaining);
-    setTerminalCompletion(({ [id]: _closed, ...remaining }) => remaining);
   }, []);
 
   const dropTerminal = useCallback((key: string) => {
@@ -927,7 +926,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (action !== "refresh" && !background) cancelScan(side);
     const { ticket, signal } = beginListing(side, background);
     if (!background) updatePane(side, (pane) => ({
-      ...pane, loading: true, loadingPath: placePath(place), error: "", elevationPath: undefined,
+      ...pane, loading: true, loadingPath: placePath(place), archivePreparation: undefined, error: "", elevationPath: undefined,
       kswitcherAvailabilityError: undefined,
       deniedSshListing: elevated ? pane.deniedSshListing : undefined,
     }));
@@ -1198,7 +1197,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       quickView: quickViewSource ? { source: quickViewSource, text: quickViewSourceText } : null,
       gitView: gitView ? { source: gitView.source, side: gitView.side, path: gitView.path, file: gitView.file } : null,
       gitChanges, analysis, disks, recent: recentPanes, environment: environmentPanels };
-    saveWorkspace({ panes, active, split, terminalHeight, documents, activeDocument, failedFtp: failedFtp.current,
+    saveWorkspace({ panes, active, split, terminalHeight, documents: tabsByMode, activeDocument, failedFtp: failedFtp.current,
       failedRemote: failedRemote.current, views, documentLayout: documentTabs.layout });
   }
 
@@ -1510,9 +1509,54 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     });
   }
 
+  const openShellLocation = useEffectEvent(async () => {
+    if (!ready || modal || helpTopic) return;
+    try {
+      const target = await api.takeShellLocation();
+      if (!target) return;
+      const side = active;
+      setActiveDocument(null);
+      setPanelsHidden(false);
+      setSourceMenu(null);
+      revealWorkspaceSide(side);
+      if (processPanels[side]) setProcessPanels((panels) => ({ ...panels, [side]: null }));
+      if (await load(side, filesystemPlace(target.directory), "push", target.selected ?? undefined)) focusRevealedSide(side);
+    } catch (error) {
+      setStatus({ text: describeError(error), error: true });
+    }
+  });
+
+  useEffect(() => {
+    if (!isTauri() || !ready || modal || helpTopic) return;
+    let stopped = false;
+    const listening = listen("dirlume:shell-location", () => { if (!stopped) void openShellLocation(); });
+    void listening.catch(() => {}).then(() => { if (!stopped) void openShellLocation(); });
+    return () => {
+      stopped = true;
+      void listening.then((unlisten) => unlisten()).catch(() => {});
+    };
+  }, [ready, modal, helpTopic]);
+
+  function otherPaneFolder(side: Side) {
+    const other = opposite(side);
+    const place = panes[other].place;
+    return place && place.kind !== "connections" && place.kind !== "kswitcher" &&
+      !paneCovered(other) && !processPanels[other] ? place : null;
+  }
+
   function openPaneSource(side: Side, source: PaneSource) {
+    const otherFolder = source === "otherPane" ? otherPaneFolder(side) : null;
     closeSourceMenu(false);
     revealWorkspaceSide(side);
+    if (source === "otherPane") {
+      if (!otherFolder) return;
+      showProcesses(side, false);
+      void load(side, otherFolder, "push", undefined, undefined, undefined, (opened) => {
+        if (opened.kind === "server" || isFileServer(opened)) connected.current[side] = opened;
+      });
+      focusRevealedSide(side);
+      return;
+    }
     if (source === "recent" || source === "collections") {
       showProcesses(side, false);
       cancelFolderOperation(side);
@@ -1605,8 +1649,12 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   }
 
   function paneSources(side: Side, overlay = false) {
+    const place = otherPaneFolder(side);
+    const otherPaneLocation = place && (isFileServer(place) || place.kind === "server"
+      ? `${place.address} › ${placePath(place)}` : placePath(place));
     return <PaneSources side={side} overlay={overlay} open={sourceMenu?.side === side && (overlay || !paneCovered(side))}
       locations={locations} userFolders={preferences.showUserFolders ? userFolders : undefined}
+      otherPaneLocation={otherPaneLocation ?? undefined}
       shortcuts={shortcuts} initialRemote={sourceMenu?.side === side && sourceMenu.remote}
       onToggle={() => toggleSourceMenu(side)} onClose={closeSourceMenu}
       onPick={(source) => openPaneSource(side, source)} />;
@@ -1665,6 +1713,14 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     const path = collectionPanes[opposite(side)];
     if (!references.length || !path) return;
     setModal({ kind: "collect", side, path, references });
+  }
+
+  function collectFileItems(side: Side, items: ReturnType<typeof transferItems>) {
+    try {
+      collectReferences(side, items.map(({ place, entry }) => collectionReference(place, entry)));
+    } catch (error) {
+      setStatus({ text: describeError(error), error: true });
+    }
   }
 
   async function openCollectionOriginal(side: Side, reference: CollectionReference, action: "open" | "reveal" | "view" | "edit") {
@@ -1804,7 +1860,6 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (event.target instanceof Element && event.target.closest("dialog[open]")) return;
     const shortcut = eventShortcut(event);
     if (event.getModifierState("AltGraph") && /^Digit[0-9]$/.test(event.code)) return;
-    if (event.target === commandInput.current && bindingMatches(shortcuts.returnToFilePane, shortcut)) return;
     const settingsMatch = bindingMatches(shortcuts.settings, shortcut) ||
       (shortcuts.settings.includes(commands.settings.key) && event.code === "KeyS" &&
         !event.getModifierState("AltGraph") && eventShortcut(event, "S") === commands.settings.key);
@@ -1816,6 +1871,12 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     }
     const element = event.target instanceof HTMLElement ? event.target : null;
     if (element?.closest("[role=menu], .inline-rename")) return;
+    if (bindingMatches(shortcuts.reopenClosedDocument, shortcut)) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!event.repeat) reopenClosedDocument();
+      return;
+    }
     if (activeDocument === null && shortcut) {
       const command = commandNames.find((name) => name !== "settings" && commandScope(name) === "main" && bindingMatches(shortcuts[name], shortcut));
       const sourceSide = command === "leftLocations" ? "left" : command === "rightLocations" ? "right" : null;
@@ -1837,7 +1898,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       }
       if (inSources) return;
     }
-    if (element !== commandInput.current && !gitView && !environmentActive && bindingMatches(shortcuts.cancelMeasure, shortcut) && activeDocument === null &&
+    if (!gitView && !environmentActive && bindingMatches(shortcuts.cancelMeasure, shortcut) && activeDocument === null &&
         !panelsHidden && cancelFolderOperation(active)) {
       event.preventDefault();
       event.stopPropagation();
@@ -1901,7 +1962,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         ? { ...tab, position: bookmarkJump ? undefined : position ?? tab.position,
           bookmarkJump: position || bookmarkJump || image ? bookmarkJump : tab.bookmarkJump, codeJump, returnTo,
           imageOrigin: imageOrigin ?? tab.imageOrigin, imageIndex: imageIndex ?? tab.imageIndex,
-          editing: canEdit, imageEditorOpened: image && (tab.imageEditorOpened || tab.editing) }
+          editing: canEdit, viewingDraft: false, imageEditorOpened: image && (tab.imageEditorOpened || tab.editing) }
         : tab));
       selectDocument(id);
     }
@@ -1930,11 +1991,33 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
 
   function updateFileBookmark(bookmark: FileBookmark, change: (current: FileBookmark) => FileBookmark | null) {
     const key = fileBookmarkKey(bookmark);
+    if ("line" in bookmark && activeDocument !== null && activeBookmarkDraft &&
+      bookmarkKey(bookmark.path) === bookmarkKey(activeBookmarkDraft.path)) {
+      updateBookmarkDraft(activeDocument, activeBookmarkDraft.path, (lines) => lines.flatMap((item) => {
+        if (fileBookmarkKey(item) !== key) return [item];
+        const next = change(item);
+        return next && "line" in next ? [next] : [];
+      }));
+      return;
+    }
     setFileBookmarks((items) => items.flatMap((item) => {
       if (fileBookmarkKey(item) !== key) return [item];
       const next = change(item);
       return next ? [next] : [];
     }));
+  }
+
+  function updateBookmarkDraft(id: number, path: string, change: (lines: readonly LineFileBookmark[]) => LineFileBookmark[]) {
+    setBookmarkDrafts((drafts) => ({ ...drafts, [id]: { path, lines: change(drafts[id]?.lines ?? bookmarksForFile(fileBookmarks, path)) } }));
+  }
+
+  function clearBookmarkDraft(id: number) {
+    setBookmarkDrafts((drafts) => {
+      if (!drafts[id]) return drafts;
+      const remaining = { ...drafts };
+      delete remaining[id];
+      return remaining;
+    });
   }
 
   function addFileBookmark(bookmark: FileBookmark) {
@@ -1956,6 +2039,11 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     const request = ++bookmarkRequest.current;
     const bookmarkJump = "anchor" in bookmark ? { anchor: bookmark.anchor, request }
       : { line: bookmark.line, fingerprint: bookmark.fingerprint, request };
+    const editor = documents.find((tab) => tab.id === activeDocument && tab.editing && !tab.viewingDraft && sameDocumentFile(tab.file, file));
+    if (editor && "line" in bookmark) {
+      setDocuments((tabs) => tabs.map((tab) => tab.id === editor.id ? { ...tab, bookmarkJump } : tab));
+      return;
+    }
     if (file.place.kind === "extension" && file.extension) {
       try {
         const place = await connectExtension(file.place);
@@ -1997,15 +2085,25 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     const index = documents.findIndex((document) => document.id === id);
     if (index < 0) return;
     const remaining = documents.filter((document) => document.id !== id);
+    const { file, editing, viewingDraft, diagnosticLog, returnTo } = documents[index];
+    closedDocuments.current.push({ file, editing: editing && !viewingDraft, diagnosticLog });
     const neighbor = documentTabs.remove(id);
     setDocuments(remaining);
+    clearBookmarkDraft(id);
     dirtyDocuments.current.delete(id);
     if (activeDocument === id) {
-      const origin = documents[index].returnTo;
-      if (origin?.kind === "document" && remaining.some((tab) => tab.id === origin.id)) selectDocument(origin.id);
+      if (returnTo?.kind === "document" && remaining.some((tab) => tab.id === returnTo.id)) selectDocument(returnTo.id);
       else if (neighbor !== undefined) selectDocument(neighbor);
-      else selectDocument(null, origin?.kind !== "document" ? origin : undefined);
+      else selectDocument(null, returnTo?.kind !== "document" ? returnTo : undefined);
     }
+  }
+
+  function reopenClosedDocument() {
+    const closed = closedDocuments.current.pop();
+    if (!closed) return;
+    const { file, editing, diagnosticLog } = closed;
+    const editable = imageType(file.name) ? canEditImage(file) : writableTextPlace(file.place, file.extension);
+    openDocument(file, editing && editable, { diagnosticLog });
   }
 
   async function openErrorLog() {
@@ -2029,7 +2127,6 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if ((event.target as HTMLElement).closest("dialog[open]")) return;
     const shortcut = eventShortcut(event);
     if (!shortcut) return;
-    if (event.target === commandInput.current && bindingMatches(shortcuts.returnToFilePane, shortcut)) return;
     const resize = bindingMatches(shortcuts.expandTerminal, shortcut) ? 1 : bindingMatches(shortcuts.collapseTerminal, shortcut) ? -1 : 0;
     if (resize && activeDocument === null) {
       event.preventDefault();
@@ -2040,6 +2137,12 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (isTerminalInput(event.target)) {
       // Only terminal layout shortcuts need to intercept keys before xterm processes them.
       const toggle = bindingMatches(shortcuts.toggleTerminal, shortcut);
+      if (bindingMatches(shortcuts.commandHistory, shortcut)) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!event.repeat) setModal({ kind: "commandHistory" });
+        return;
+      }
       if (toggle || bindingMatches(shortcuts.terminal, shortcut)) {
         event.preventDefault();
         event.stopPropagation();
@@ -2096,15 +2199,12 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   }, []);
 
   function diskTarget(side: Side) {
-    const place = analysisPanes[side]?.location.place ?? treeFolder(side) ?? panes[side].place;
-    return place?.kind === "local" || place?.kind === "googleDrive" ? place : null;
+    return analysisPanes[side]?.location.place ?? treeFolder(side) ?? panes[side].place;
   }
 
   function currentDiskTarget(side: Side) {
     const open = diskPanes[side];
-    if (open?.kind !== "local") return open;
-    const source = diskTarget(opposite(side));
-    return source?.kind === "local" ? source : open;
+    return open ? diskTarget(opposite(side)) ?? open : null;
   }
 
   function toggleDiskInformation(side: Side) {
@@ -2113,7 +2213,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       return;
     }
     const target = diskTarget(side);
-    if (!target || !canSelectPanelMode(side)) return;
+    if (!target || !canSelectPanelMode(side, true)) return;
     setDiskPanes((current) => ({ ...current, [opposite(side)]: target }));
   }
 
@@ -2307,6 +2407,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (file.directory) {
       if (entry.tree && !file.link) { toggleTreeBranch(side, entry); return; }
       void load(side, childPlace(place, file.name));
+    } else if (place.kind === "ssh" && !file.link && isArchiveName(file.name)) {
+      void openSshArchive(side, { folder: place, name: file.name });
     } else if ((isFileServer(place) || place.kind === "archive" ||
         place.kind === "kswitcher" && place.capabilities?.revisionRead) && !file.link) {
       openDocument({ place, name: file.name }, false, { fromPane: side });
@@ -2343,7 +2445,6 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     const session = openTerminal(true, directory);
     if (!session) return;
     setFileOpensVisible(false);
-    setUserMenuOutput(false);
     if (!terminalVisible) setTerminalShare(terminalHeight);
     queueTerminalCommand(session, shellScriptCommand(name), directory.path);
     focusTerminalInput();
@@ -2353,7 +2454,6 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     const session = openTerminal(true, place);
     if (!session) return;
     setFileOpensVisible(false);
-    setUserMenuOutput(false);
     if (!terminalVisible) setTerminalShare(terminalHeight);
     queueTerminalCommand(session, remoteShellScriptCommand(name,
       t("Cannot run {0}. Check that it exists and is executable on the SSH host.", name)), placePath(place));
@@ -2629,6 +2729,48 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       if (ticket === request.current[side]) {
         delete pendingListings.current[side];
         updatePane(side, (pane) => ({ ...pane, loading: false, loadingPath: undefined }));
+      }
+    }
+  }
+
+  async function openSshArchive(side: Side, source: RemoteArchiveSource, prepared?: number, password?: string) {
+    const path = documentPath({ place: source.folder, name: source.name });
+    const { ticket, signal } = beginListing(side);
+    const current = () => ticket === request.current[side] && !signal.aborted;
+    const output = new Channel<ArchivePreparation>((archivePreparation) => {
+      if (current()) updatePane(side, (pane) => ({ ...pane, archivePreparation }));
+    });
+    let keep = false;
+    updatePane(side, (pane) => ({ ...pane, loading: true, loadingPath: path,
+      archivePreparation: { bytes: 0, total: null }, error: "" }));
+    try {
+      prepared ??= await api.prepareSshArchive(source, output, signal);
+      if (!current()) return;
+      const { listing, id } = await api.openPreparedArchive(prepared, password);
+      if (!current()) return;
+      const place: ArchivePlace = { kind: "archive", id, path, parent: placePath(source.folder), segments: [],
+        address: "Read-only archive", writable: false, canAdd: false, remoteArchive: source };
+      keep = true;
+      updatePane(side, (pane) => applyListing(pane, place, listing, "push"));
+    } catch (error) {
+      if (!current()) return;
+      const text = describeError(error);
+      if (password !== undefined) {
+        keep = true;
+        throw error;
+      }
+      if (prepared !== undefined && text === passwordError) {
+        keep = true;
+        setModal({ kind: "archivePassword", side, path, prepared: { id: prepared, source } });
+      } else {
+        updatePane(side, (pane) => ({ ...pane, error: text }));
+      }
+    } finally {
+      output.onmessage = () => {};
+      if (!keep && prepared !== undefined) void api.closeArchive(prepared).catch(() => {});
+      if (ticket === request.current[side]) {
+        delete pendingListings.current[side];
+        updatePane(side, (pane) => ({ ...pane, loading: false, loadingPath: undefined, archivePreparation: undefined }));
       }
     }
   }
@@ -3113,35 +3255,41 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   }
 
   function openUserMenu() {
-    if (!canOpenUserMenu || !local) return;
+    if (!canOpenUserMenu) return;
     const otherSide = opposite(active);
-    const other = panes[otherSide];
-    const itemDetails = (item: typeof currentItem) => item?.place.kind === "local" && !smbHost(item.place)
+    const other = treeFolder(otherSide) ?? panes[otherSide].place;
+    const place = treeFolder(active) ?? pane.place;
+    const target = !pane.search && terminalPlace && (terminalPlace.kind === "ssh" || !smbHost(terminalPlace)) ? terminalPlace : null;
+    const compatible = (place: Place | null): place is NonNullable<typeof target> => target?.kind === "ssh" ? place?.kind === "ssh" && place.id === target.id :
+      place?.kind === "local" && !smbHost(place);
+    const itemDetails = (item: typeof currentItem) => item && compatible(item.place)
       ? { path: placePath(childPlace(item.place, item.entry.name)), name: item.entry.name, directory: item.entry.directory } : null;
     const marked = pane.marked.flatMap((name) => {
       const row = trees[active].enabled ? trees[active].lookup(pane, name) : pane.entries.find((entry) => entry.name === name);
       const item = itemDetails(paneItem(pane, row ?? undefined));
       return item ? [item.path] : [];
     });
-    setModal({ kind: "userMenu", side: active, context: { folder: local.path,
-      opposite: !other.search && !processPanels[otherSide] && other.place?.kind === "local" && !smbHost(other.place) ? other.place.path : null,
+    const contextPlace = target ?? place;
+    setModal({ kind: "userMenu", side: active, target, context: { folder: contextPlace ? placePath(contextPlace) || null : null,
+      localFolder: target?.kind !== "ssh" && local && !smbHost(local) && !pane.search ? local.path : null,
+      opposite: !panes[otherSide].search && !processPanels[otherSide] && compatible(other) ? placePath(other) : null,
       focused: itemDetails(currentItem), marked } });
   }
 
-  function runUserMenu(userMenu: MenuRun) {
-    if (userMenuInProgress.current !== null) return false;
-    const session: TerminalSession = { id: ++nextSession.current, kind: "local", path: userMenu.source.folder,
-      refreshEnvironment: preferences.refreshEnvironment, userMenu };
-    userMenuInProgress.current = session.id;
-    const previous = terminals.userMenu;
-    if (previous) clearTerminalState(previous.id);
-    terminalFocus.current = session.id;
-    setTerminals((current) => ({ ...current, userMenu: session }));
-    setUserMenuOutput(true);
+  async function runUserMenu(userMenu: MenuRun) {
+    const launcher = modal?.kind === "userMenu" ? modal : null;
+    const target = launcher?.target;
+    if (!target) throw new Error(t("Choose a local or SSH folder to run User Menu commands."));
+    const prepared = await api.prepareUserMenuCommand(userMenu, target.kind === "ssh" ? target.id : null);
+    if (workspaceState.current.modal !== launcher) return;
+    const command = interactiveMenuScript(prepared, windowsClient && target.kind === "local");
+    const session = openTerminal(true, target);
+    if (!session) return;
     setFileOpensVisible(false);
-    setTerminalShare(terminalHeight);
+    if (!terminalVisible) setTerminalShare(terminalHeight);
+    queueTerminalCommand(session, command, placePath(target), true);
     setModal(null);
-    return true;
+    focusTerminalInput();
   }
 
   function confirmDeletion(command: "recycle" | "delete", place: RenameLocation | SshPlace | ArchivePlace | KSwitcherPlace | WritableServerPlace,
@@ -3256,7 +3404,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       return;
     }
     if (kind === "copy" && collectionPanes[targetSide]) {
-      collectReferences(side, transferItems(side, selected, useMarks).map(({ place, entry }) => collectionReference(place, entry)));
+      collectFileItems(side, transferItems(side, selected, useMarks));
       return;
     }
     if (kind === "move" && (path || state.search && !localSearchRoot(state) || !fileSourceActions(source).remove)) return;
@@ -3534,7 +3682,6 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (!session) return;
     setGitView((current) => current && { ...current, terminal: { path, request: (current.terminal?.request ?? 0) + 1 } });
     setFileOpensVisible(false);
-    setUserMenuOutput(false);
     setTerminalShare(terminalHeight);
     focusTerminalInput();
   }
@@ -3598,8 +3745,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
 
   const followTerminal = useEffectEvent(() => { openTerminal(false); });
   useEffect(() => {
-    if (ready && terminalVisible && !fileOpensVisible && terminalKey && !terminal && activeDocument === null) followTerminal();
-  }, [ready, terminalVisible, fileOpensVisible, terminalKey, terminal, activeDocument]);
+    if (ready && terminalShown && !fileOpensVisible && terminalKey && !terminal && activeDocument === null) followTerminal();
+  }, [ready, terminalShown, fileOpensVisible, terminalKey, terminal, activeDocument]);
   useEffect(() => {
     const syncFocus = () => setTerminalInputFocused(document.hasFocus() && hasTerminalShortcutFocus(document.activeElement));
     window.addEventListener("focus", syncFocus);
@@ -3610,15 +3757,19 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     };
   }, []);
 
-  function showCommandLine(moveFocus = true) {
-    setTerminalInputFocused(false);
+  function collapseTerminal() {
     setFileOpensVisible(false);
     setTerminalShare(0);
     setPanelsHidden(false);
-    if (moveFocus) requestAnimationFrame(() => {
-      const field = commandInput.current;
-      if (field && !field.closest(".app.has-terminal")) field.focus();
-    });
+    if (!terminalKey) requestAnimationFrame(() => focus(terminalReturnSide.current));
+  }
+
+  function returnFromTerminal() {
+    const side = terminalReturnSide.current;
+    if (panelsHidden) {
+      setPanelsHidden(false);
+      requestAnimationFrame(() => focus(side));
+    } else focus(side);
   }
 
   async function checkSshTerminal(session: Extract<TerminalSession, { kind: "ssh" }>) {
@@ -3645,8 +3796,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   }
 
   function toggleTerminal() {
-    if (terminalVisible) showCommandLine();
-    else if (userMenuOutput && terminals.userMenu) setTerminalShare(terminalHeight);
+    if (terminalVisible) collapseTerminal();
     else if (!terminalPlace && fileOpens.history.length) {
       setTerminalShare(terminalHeight);
       setFileOpensVisible(true);
@@ -3702,7 +3852,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     const { height, available, row, minimum, maximum } = bounds;
     const next = Math.min(maximum, height + direction * row * preferences.terminalResizeRows);
     if (direction === -1 && next < minimum - .5) {
-      showCommandLine(!document.activeElement?.closest(".workspace"));
+      collapseTerminal();
     } else if (next > 0 && Math.abs(next - height) > .1) {
       storeTerminalHeight(next, available);
     }
@@ -3715,40 +3865,30 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     historyIndex.current = -1;
   }
 
-  function queueTerminalCommand(session: TerminalSession, command: string, directory: string) {
+  function queueTerminalCommand(session: TerminalSession, command: string, directory: string, menu = false) {
     setPendingCommands((commands) => ({
-      ...commands, [session.id]: [...(commands[session.id] ?? []), { command, directory }],
+      ...commands, [session.id]: [...(commands[session.id] ?? []), { command, directory, menu: menu || undefined }],
     }));
-    recordCommand(command, session.kind);
+    if (!menu) recordCommand(command, session.kind);
   }
 
-  function submitCommand(event: FormEvent) {
-    event.preventDefault();
-    if (!commandLine.trim()) {
-      if (panelsHidden && terminal) setPendingCommands((commands) => ({ ...commands, [terminal.id]: [...(commands[terminal.id] ?? []), null] }));
-      else if (!analysis && currentRow) open(active, currentRow);
-      return;
-    }
-    const session = openTerminal(!terminalVisible || userMenuOutput);
-    if (!session || !terminalPlace) return;
-    setUserMenuOutput(false);
-    if (!terminalVisible) setTerminalShare(terminalHeight);
-    queueTerminalCommand(session, commandLine, placePath(terminalPlace));
-    setCommandLine("");
+  function editTerminalDraft(text: string, replace = false) {
+    const session = openTerminal(false);
+    if (!session) return;
+    setFileOpensVisible(false);
+    const entry = { type: "draft", text, replace } as const;
+    const surface = document.querySelector(`.terminal-card:not([hidden]) [data-terminal-session="${session.id}"]`);
+    if (surface && !surface.dispatchEvent(new CustomEvent("dirlume-terminal-draft", { cancelable: true, detail: entry }))) return;
+    terminalFocus.current = session.id;
+    setPendingCommands((commands) => ({
+      ...commands, [session.id]: [...(commands[session.id] ?? []), entry],
+    }));
+    focusTerminalInput();
   }
 
   function insertCommand(value: string, windows = windowsClient) {
-    const input = commandInput.current;
-    if (!input) return;
-    const start = input.selectionStart ?? commandLine.length;
-    const end = input.selectionEnd ?? start;
     const quoted = /^[\p{Letter}\p{Number}_.:/\\-]+$/u.test(value) ? value : shellArgument(value, windows);
-    setCommandLine(commandLine.slice(0, start) + quoted + commandLine.slice(end));
-    showCommandLine(false);
-    requestAnimationFrame(() => {
-      input.focus();
-      input.setSelectionRange(start + quoted.length, start + quoted.length);
-    });
+    editTerminalDraft(quoted);
   }
 
   function copyPath(path: string) {
@@ -3917,7 +4057,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         await scanSpace(child, signal, (result) => {
           if (result.phase === "scanning") return;
           storeResult({ name: entry.name, bytes: result.root.logical,
-            incomplete: result.phase !== "complete" || result.root.missingLogical > 0 });
+            incomplete: result.phase !== "complete" || result.root.missingLogical > 0,
+            unavailable: result.phase === "error" });
         }, folderScanSudo.authorize);
       }
     }
@@ -3932,10 +4073,10 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     });
   }
 
-  function canSelectPanelMode(side: Side) {
+  function canSelectPanelMode(side: Side, includeCatalog = false) {
     const place = panes[side].place;
     return !gitView && !environmentPanels[side] && side !== previewSide && side !== gitChangesSide && !panelsHidden && activeDocument === null && !processPanels[side] &&
-      !!place && place.kind !== "connections";
+      !!place && (includeCatalog || place.kind !== "connections");
   }
 
   async function setPanelMode(side: Side, id: PanelModeId) {
@@ -4177,8 +4318,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     switch (command) {
       case "switchPane":
         if (panelsHidden || previewSide && !gitChanges) break;
-        if (document.activeElement === commandInput.current) setActive(opposite(active));
-        else focus(opposite(active));
+        focus(opposite(active));
         break;
       case "address": {
         document.getElementById(`${active}-path`)?.dispatchEvent(new Event("dirlume-edit-path"));
@@ -4210,7 +4350,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       case "terminal":
         if (panelsHidden) {
           if (terminalShare) setPanelsHidden(false);
-          else showCommandLine();
+          else collapseTerminal();
         } else if (openTerminal()) {
           setPanelsHidden(true);
           focusTerminalInput();
@@ -4235,8 +4375,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         const previous = commandTexts[historyIndex.current + 1];
         if (previous !== undefined) {
           historyIndex.current++;
-          setCommandLine(previous);
-          showCommandLine();
+          editTerminalDraft(previous, true);
         }
         break;
       }
@@ -4330,8 +4469,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         break;
       }
       case "cancelMeasure":
-        if (commandLine) { setCommandLine(""); historyIndex.current = -1; }
-        else if (pane.search && !panelsHidden) closeResults(active);
+        if (pane.search && !panelsHidden) closeResults(active);
         break;
       case "view":
       case "edit": {
@@ -4401,8 +4539,6 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (modal || helpTopic || event.defaultPrevented || native.isComposing || native.getModifierState("AltGraph")) return;
     const target = event.target as HTMLElement;
     if (target.closest("dialog[open]") || isTerminalInput(target)) return;
-    if (target === commandInput.current && event.ctrlKey && !event.altKey && !event.metaKey &&
-        (event.key === "ArrowLeft" || event.key === "ArrowRight")) return;
     const shortcut = eventShortcut(event);
     const fileKey = /^F\d{1,2}$/.test(event.key);
     // Use the physical letter for these defaults when the keyboard layout changes.
@@ -4414,6 +4550,11 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     const command = profileCommand ?? commandNames.find((command) => shortcut && command !== "settings" && commandScope(command) === "main" &&
       bindingMatches(shortcuts[command], shortcut)) ?? (["hidden", "attributes", "copyFullPath"] as const).find((command) =>
       commands[command].key === physical && shortcuts[command].includes(physical));
+    if (command === "commandSearch") {
+      event.preventDefault();
+      if (!event.repeat) mainMenu.current?.search();
+      return;
+    }
     if (activeDocument !== null) return;
     const inGitChanges = target.closest(".git-changes-pane, [data-git-changes-actions]");
     if (command === "gitChanges") {
@@ -4468,8 +4609,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       }
       return;
     }
-    const inCommandLine = target === commandInput.current;
-    if (command === "cancelMeasure" && (inCommandLine || event.repeat)) return;
+    if (command === "cancelMeasure" && event.repeat) return;
     const inField = target.closest("input, select, textarea, [contenteditable]");
     if (command === "userMenu" && (!canOpenUserMenu || !onFiles || inField || event.repeat)) return;
     if (command === "quickViewPrevious" || command === "quickViewNext") {
@@ -4488,20 +4628,16 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         (inField || target.closest("[role=menu]") || (commandPanelMode(command) && !canSelectPanelMode(active)))) return;
     if (!command || command === "quickSearch") {
       const unavailable = processPanels[active] ? target !== onFiles || !onFiles?.classList.contains("process-table") : !pane.place;
-      if (panelsHidden || unavailable || (inField && !inCommandLine)) return;
+      if (panelsHidden || unavailable || inField) return;
       const seed = quickSearchSeed(native, shortcuts.quickSearch);
       if (seed !== null) {
         event.preventDefault();
         document.getElementById(active + "-pane")?.dispatchEvent(new CustomEvent("dirlume-quick-search", { detail: seed }));
-      } else if (!command && commandLineVisible && !catalog && !processPanels[active] && target.id === active + "-files" &&
+      } else if (!command && terminalPlace && filesAvailable && !catalog && target.id === active + "-files" &&
           !native.ctrlKey && !native.altKey && !native.metaKey && Array.from(native.key).length === 1 && !/[\p{Cc}\p{Cf}]/u.test(native.key)) {
-        const field = commandInput.current;
-        if (!field) return;
         event.preventDefault();
-        field.focus({ preventScroll: true });
-        field.setSelectionRange(field.value.length, field.value.length);
         historyIndex.current = -1;
-        setCommandLine((draft) => draft + native.key);
+        editTerminalDraft(native.key);
       }
       return;
     }
@@ -4511,9 +4647,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (command === "attributes" && (!onFiles || inField || panelsHidden || processPanels[active])) return;
     if (isRangeCommand(command) && (!onFiles || processPanels[active])) return;
     const fileNavigation = command in rowCommands || command === "open" || isRangeCommand(command);
-    if (inField && !fileKey && command !== "terminal" && command !== "toggleTerminal" &&
-        (!inCommandLine || (fileNavigation && (commandLine || panelsHidden)))) return;
-    if ((fileNavigation || command === "switchPane" || command === "mark") && !onFiles && !inCommandLine) return;
+    if (inField && !fileKey && command !== "terminal" && command !== "toggleTerminal") return;
+    if ((fileNavigation || command === "switchPane" || command === "mark") && !onFiles) return;
     if (panelsHidden && (fileNavigation || (["mark", "copy", "move", "recycle", "recycleAlternate", "delete"].includes(command)))) return;
     event.preventDefault();
     if (command === "open" && onFiles?.id === active + "-files" && !inField && /Linux/i.test(navigator.userAgent) && currentRow &&
@@ -4540,15 +4675,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const currentFile = fileFor(active);
   const collectionFile = current?.collection?.kind === "reference" && !current.collection.directory;
   const currentDriveEditor = driveEditorLink(currentItem?.entry);
-  const fileActions = diskActive ? [] : analysis ? ([
-    { command: "copy", label: "Copy", Icon: Copy, disabled: analysis.root.kind !== "local" || busy },
-    { command: "move", label: "Move", Icon: ArrowLeftRight, disabled: analysis.root.kind !== "local" || busy },
-    { command: "recycle", label: "Trash", Icon: Trash2, disabled: analysis.root.kind !== "local" || busy },
-  ] as const) : catalog ? ([
-    { command: connectionCommands[catalog.source][0], label: "Add connection", Icon: FilePlus, disabled: pane.loading },
-    { command: connectionCommands[catalog.source][1], label: "Edit connection", Icon: Pencil, disabled: !current?.connection || pane.loading },
-    { command: "recycle", label: "Remove connection", Icon: Trash2, disabled: !current?.connection || pane.loading },
-  ] as const) : ([
+  const standardFileActions = [
     { command: "view", label: measureParent || measureEntries.length ? "Measure" : "View", Icon: measureParent || measureEntries.length ? Calculator : Eye,
       disabled: !collectionFile && !fileFor(active) && !measureEntries.length },
     { command: "edit", label: currentDriveEditor ? "Edit in browser" : "Edit", Icon: Pencil,
@@ -4568,10 +4695,31 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       disabled: !selectionActions.remove || !!pane.search && !localSearchRoot(pane) || !current || busy },
     { command: "compare", label: "Compare", Icon: FileDiff, disabled: comparison === null },
     { command: "mark", label: "Mark", Icon: CheckSquare, disabled: !current },
-  ] as const);
+  ] as const;
+  const fileActions = diskActive ? [] : analysis ? ([
+    { command: "copy", label: "Copy", Icon: Copy, disabled: analysis.root.kind !== "local" || busy },
+    { command: "move", label: "Move", Icon: ArrowLeftRight, disabled: analysis.root.kind !== "local" || busy },
+    { command: "recycle", label: "Trash", Icon: Trash2, disabled: analysis.root.kind !== "local" || busy },
+  ] as const) : catalog ? ([
+    { command: connectionCommands[catalog.source][0], label: "Add connection", Icon: FilePlus, disabled: pane.loading },
+    { command: connectionCommands[catalog.source][1], label: "Edit connection", Icon: Pencil, disabled: !current?.connection || pane.loading },
+    { command: "recycle", label: "Remove connection", Icon: Trash2, disabled: !current?.connection || pane.loading },
+  ] as const) : standardFileActions;
   const filesAvailable = panesAvailable && !analysis && !diskActive && !gitView && !gitChangesActive &&
     !environmentActive && !recentActive && !processPanels[active] && !pane.loading;
-  const canOpenUserMenu = filesAvailable && !modal && !panelsHidden && !!local && !smbHost(local) && !pane.search;
+  const startupFocusPending = useRef(true);
+  const canFocusInitialPane = ready && !administratorWorkspace && filesAvailable && !modal && !helpTopic;
+  const focusInitialPane = useEffectEvent(() => {
+    if (!canFocusInitialPane || !startupFocusPending.current) return;
+    startupFocusPending.current = false;
+    if (document.activeElement === document.body) focus(active);
+  });
+  useEffect(() => {
+    if (!canFocusInitialPane || !startupFocusPending.current) return;
+    const frame = requestAnimationFrame(() => focusInitialPane());
+    return () => cancelAnimationFrame(frame);
+  }, [canFocusInitialPane]);
+  const canOpenUserMenu = filesAvailable && !modal && !panelsHidden;
   const systemFolder = currentRow?.name === ".." ? pane.place :
     currentItem?.entry.directory && currentItem.place.kind === "local" ? childPlace(currentItem.place, currentItem.entry.name) : null;
   const systemFolderPath = systemFolder?.kind === "local" && !smbHost(systemFolder) ? systemFolder.path : null;
@@ -4635,7 +4783,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             if (analysisPanes[side]) focus(side);
             else if (canAnalyze(target.place)) openSpaceAnalyzer(side, target.place);
           } },
-        { ...menuCommand("diskInformation", !diskSide && (!canSelectPanelMode(side) || !diskTarget(side))),
+        { ...menuCommand("diskInformation", !diskSide && (!canSelectPanelMode(side, true) || !diskTarget(side))),
           checked: diskSide === opposite(side), run: () => toggleDiskInformation(side) },
         { ...menuCommand("sortMenu", !canSelectPanelMode(side)), separatorBefore: true, run: () => showSortMenu(side) },
         menuCommand(side === "left" ? "leftLocations" : "rightLocations", activeDocument !== null, "Sources"),
@@ -4649,6 +4797,10 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
 
   const commandWithIcon = (Icon: LucideIcon, command: Command, disabled = false, label?: string) =>
     ({ ...menuCommand(command, disabled, label), Icon });
+  const rowActions = standardFileActions.filter(({ command }) => command === "view" || command === "copy" || command === "edit")
+    .map(({ command, label, Icon, disabled }) => commandWithIcon(Icon, command, disabled, label));
+  const commandSearchItems = standardFileActions.filter(({ command }) => command !== "compare" && command !== "mark")
+    .map(({ Icon, command, disabled, label }) => ({ ...commandWithIcon(Icon, command, disabled || !filesAvailable || !!catalog, label), section: "File operations" }));
 
   const menuGroups: MenuGroup[] = [
     paneMenu("left"),
@@ -4663,29 +4815,35 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       ...(permanentDelete || archive ? [] : [menuCommand("delete", !filesAvailable || !local && !remoteTrash ||
         !!pane.search && !localSearchRoot(pane) || !current || busy)]),
     ] },
-    { label: "Commands", items: [
-      { ...commandWithIcon(ScanEye, "quickView", !canToggleQuickView), checked: quickViewSource !== null },
-      { ...commandWithIcon(GitBranch, "gitView", !canToggleGitView), checked: showingGit },
-      { ...commandWithIcon(FileDiff, "gitChanges", !gitChanges && !gitChangesPath(active)), checked: !!gitChanges },
-      { ...commandWithIcon(Braces, "environmentVariables", !environmentCommandAvailable), checked: environmentActive },
-      commandWithIcon(FolderTree, "analyzeSpace", !analysis && (!filesAvailable || showingEnvironment || !canAnalyze(pane.place))),
-      commandWithIcon(Bookmark, "fileBookmarks"),
-      commandWithIcon(Search, "search", !filesAvailable || !pane.place || pane.place.kind === "smbRoot"),
-      commandWithIcon(FileDiff, "compare", !filesAvailable || comparison === null),
-      commandWithIcon(ClipboardCopy, "copyFullPath", currentFullPath === null),
-      commandWithIcon(Copy, "copyItemNames", !canCopyItemNames),
-      commandWithIcon(ArrowLeftRight, "swap", !panesAvailable || !canSwapPanes),
-      commandWithIcon(History, "commandHistory", activeDocument !== null),
-      commandWithIcon(TerminalIcon, "userMenu", !canOpenUserMenu, "User Menu"),
-      commandWithIcon(History, "fileOperationHistory", !!modal || activeDocument !== null),
-      commandWithIcon(Undo2, "undoFileOperation", !!modal || activeDocument !== null),
-      commandWithIcon(Redo2, "redoFileOperation", !!modal || activeDocument !== null),
-      commandWithIcon(Bookmark, "folderShortcuts", !panesAvailable),
-      commandWithIcon(TerminalIcon, "toggleTerminal", activeDocument !== null),
-      ...(isTauri() ? [
-        { label: "MCP server", Icon: Plug, run: () => setModal({ kind: "mcp" }) },
-        { label: "Check for updates", Icon: RefreshCw, run: () => { void checkUpdates(true); } },
-      ] : []),
+    { label: "Commands", search: { shortcut: keyLabel("commandSearch") }, items: [
+      ...commandSearchItems,
+      ...[
+        commandWithIcon(ArrowLeftRight, "switchPane", !panesAvailable || panelsHidden || !!previewSide && !gitChanges),
+        commandWithIcon(ArrowLeftRight, "swap", !panesAvailable || !canSwapPanes),
+        commandWithIcon(Bookmark, "folderShortcuts", !panesAvailable),
+        commandWithIcon(Search, "search", !filesAvailable || !pane.place || pane.place.kind === "smbRoot"),
+      ].map((action) => ({ ...action, section: "Navigation" })),
+      ...[
+        { ...commandWithIcon(ScanEye, "quickView", !canToggleQuickView), checked: quickViewSource !== null },
+        { ...commandWithIcon(GitBranch, "gitView", !canToggleGitView), checked: showingGit },
+        { ...commandWithIcon(FileDiff, "gitChanges", !gitChanges && !gitChangesPath(active)), checked: !!gitChanges },
+        { ...commandWithIcon(Braces, "environmentVariables", !environmentCommandAvailable), checked: environmentActive },
+        commandWithIcon(FolderTree, "analyzeSpace", !analysis && (!filesAvailable || showingEnvironment || !canAnalyze(pane.place))),
+        commandWithIcon(Bookmark, "fileBookmarks"),
+        commandWithIcon(FileDiff, "compare", !filesAvailable || comparison === null),
+        commandWithIcon(ClipboardCopy, "copyFullPath", currentFullPath === null),
+        commandWithIcon(Copy, "copyItemNames", !canCopyItemNames),
+        commandWithIcon(History, "commandHistory", activeDocument !== null),
+        commandWithIcon(TerminalIcon, "userMenu", !canOpenUserMenu, "User Menu"),
+        commandWithIcon(History, "fileOperationHistory", !!modal || activeDocument !== null),
+        commandWithIcon(Undo2, "undoFileOperation", !!modal || activeDocument !== null),
+        commandWithIcon(Redo2, "redoFileOperation", !!modal || activeDocument !== null),
+        commandWithIcon(TerminalIcon, "toggleTerminal", activeDocument !== null),
+        ...(isTauri() ? [
+          { label: "MCP server", Icon: Plug, run: () => setModal({ kind: "mcp" }) },
+          { label: "Check for updates", Icon: RefreshCw, run: () => { void checkUpdates(true); } },
+        ] : []),
+      ].map((action) => ({ ...action, section: "Tools" })),
     ] },
     { label: "Options", items: [menuCommand("settings"), menuCommand("hidden")] },
     paneMenu("right"),
@@ -4697,22 +4855,25 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
 
   const showFileActions = !showingGit && !gitChangesActive && !environmentActive && !recentActive && activeDocument === null;
   const showGitChangeActions = panesAvailable && gitChangesActive && activeDocument === null;
-  const commandLineVisible = showFileActions && !panelsHidden;
   const resizeInDocuments = !preferences.showStatusBar && documents.length > 0;
   const resizeInFileActions = !preferences.showStatusBar && !resizeInDocuments && (showFileActions || showGitChangeActions);
-  const terminalPlaceholder = terminalVisible && !fileOpensVisible && activeDocument === null ?
-    <section className="terminal-card" data-font-zoom="terminal" data-help-topic="terminal" aria-label={t("Terminal")}>
+  const terminalPlaceholder = terminalShown && !fileOpensVisible && activeDocument === null ?
+    <section className="terminal-card" data-compact={compactTerminal || undefined} data-font-zoom="terminal" data-help-topic="terminal" aria-label={t("Terminal")}>
       <header><h2>{t("Terminal")}</h2><Button type="button" data-file-opens onClick={showFileOpens}>{t("File opens")}</Button></header>
       <div className={terminalKey ? "pane-empty" : "pane-empty terminal-empty"} role="status">{t(terminalKey ? "Opening terminal…" : "Choose a local or SSH folder to open a terminal.")}</div>
     </section> : null;
 
   return (
     <ElevationContext value={{ open: openAdministrator, administrator }}>
-    <div data-font-zoom="ui" className={`app${terminalVisible ? " has-terminal" : ""}${commandLineVisible ? " has-command-line" : ""}${panelsHidden ? " panels-hidden" : ""}${activeDocument !== null ? " document-active" : ""}`}
+    <div data-font-zoom="ui" className={`app${terminalVisible ? " has-terminal" : ""}${panelsHidden ? " panels-hidden" : ""}${activeDocument !== null ? " document-active" : ""}`}
       data-layout={preferences.layout} data-status-bar={preferences.showStatusBar ? undefined : "hidden"}
       style={{ "--terminal-height": `${terminalShare}fr`, "--panes-height": `${100 - terminalShare}fr` } as CSSProperties}
       onKeyDown={keyDown} onKeyDownCapture={documentKeys}
-      onFocusCapture={(event) => setTerminalInputFocused(hasTerminalShortcutFocus(event.target))}
+      onFocusCapture={(event) => {
+        const terminalFocused = hasTerminalShortcutFocus(event.target);
+        if (terminalFocused && !hasTerminalShortcutFocus(event.relatedTarget)) terminalReturnSide.current = active;
+        setTerminalInputFocused(terminalFocused);
+      }}
       onBlurCapture={(event) => {
         if (hasTerminalShortcutFocus(event.target) && !hasTerminalShortcutFocus(event.relatedTarget)) setTerminalInputFocused(false);
       }}
@@ -4844,6 +5005,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             onShowExecutable={(path) => revealProcessExecutable(side, path)}
             onProcessFeedback={(text, error) => setStatus({ text, error })}
             onContext={(x, y, entry, held) => contextActions(side, x, y, entry, held)}
+            rowActions={side === active && filesAvailable && !catalog && !rowRename ? rowActions : undefined}
             onRevealResult={(entry) => {
               const item = paneItem(panes[side], entry);
               if (item) revealResult(side, item.place, item.entry.name);
@@ -4888,7 +5050,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         </Suspense>}
         {(["left", "right"] as const).map((side) => {
           const target = currentDiskTarget(side);
-          return target && <DiskInformation key={side + (target.kind === "local" ? target.path : target.id)}
+          return target && <DiskInformation key={side + (target.kind === "connections" ? target.source : placeKey(target))}
             side={side} target={target} active={active === side} onFocus={() => setActive(side)}
             light={isLightTheme(theme)} markdownSize={preferences.viewFontSizes.markdown} mermaidScale={preferences.mermaidScale}
             onClose={() => closeDiskInformation(side)} onScan={(root) => openSpaceAnalyzer(side, root, true, root.kind === "googleDrive" ? "treemap" : "sunburst")}
@@ -4912,6 +5074,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
               shortcuts={shortcuts} fileRevision={fileRevision} operationsAvailable={!busy && !modal}
               rightClickSelection={preferences.rightClickSelection}
               onItemAction={(items, command) => spaceItemAction(side, items, command)}
+              authorize={folderScanSudo.authorize}
               resolvePlace={resolveSpacePlace} onClose={() => closeSpaceAnalyzer(side)} onFocus={() => setActive(side)}
               onNavigate={(place) => navigateAnalysis(side, place, true)}
               onLocation={(location) => selectAnalysisLocation(side, analyzer.id, location)}
@@ -4938,7 +5101,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           onInspect={(target) => target.action === "diff" ? openGitDiff(gitChangesSide, { ...target, action: "diff" }) :
             setModal({ kind: "gitPane", side: gitChangesSide, target })} />}
         {sourceMenu && paneCovered(sourceMenu.side) && paneSources(sourceMenu.side, true)}
-        {terminalVisible && !panelsHidden && <div className="terminal-divider" role="separator" data-help-topic="workspace"
+        {terminalShown && !panelsHidden && <div className="terminal-divider" role="separator" data-help-topic="workspace"
           aria-label={t("Resize terminal")} aria-orientation="horizontal" aria-valuenow={Math.round(terminalShare)} tabIndex={0}
           onPointerDown={(event) => {
             if (event.button !== 0 || !event.isPrimary) return;
@@ -4953,7 +5116,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             const start = terminalDrag.current;
             if (!start || !event.currentTarget.hasPointerCapture(event.pointerId)) return;
             const height = Math.min(start.maximum, Math.max(start.minimum, start.height + start.y - event.clientY));
-            storeTerminalHeight(height, start.available);
+            if (start.height + start.y - event.clientY <= start.minimum) collapseTerminal();
+            else storeTerminalHeight(height, start.available);
           }}
           onLostPointerCapture={() => { terminalDrag.current = null; }}
           onKeyDown={(event) => {
@@ -4965,7 +5129,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           }} />}
         <SplitDivider label={t("Pane divider")} className="pane-divider" value={split} onResize={setSplit} />
       </main>
-      {documentTabs.render(documents.map(({ id, file, editing, position, bookmarkJump, codeJump, back, forward, imageOrigin, imageIndex, imageEditorOpened, imageRevision = 0, diagnosticLog, returnTo }) => {
+      {documentTabs.render(documents.map(({ id, file, editing, viewingDraft, position, bookmarkJump, codeJump, back, forward, imageOrigin, imageIndex, imageEditorOpened, imageRevision = 0, diagnosticLog }) => {
           const documentKey = JSON.stringify([id, placePath(file.place), file.name]);
           const documentActive = documentTabs.isVisible(id);
           const mount = (contents: React.ReactNode) => <DocumentTabSurface key={documentKey}
@@ -4978,13 +5142,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             const index = candidates.findIndex((image) => sameDocumentFile(file, image));
             const current = index >= 0 ? index : Math.max(0, imageIndex ?? 0);
             const editable = file.place.kind === "local" && canEditImage(file);
-            const mode = (editing: boolean) => {
-              const existing = editing && documents.find((tab) => tab.id !== id &&
-                (tab.imageEditorOpened || tab.editing) && sameDocumentFile(tab.file, file));
-              const target = existing ? existing.id : id;
-              setDocuments((current) => current.map((tab) => tab.id === target ? { ...tab, editing, imageEditorOpened: true } : tab));
-              if (target !== id) selectDocument(target);
-            };
+            const mode = (editing: boolean) => setDocuments((current) => current.map((tab) => tab.id === id
+              ? { ...tab, editing, imageEditorOpened: true } : tab));
             function afterConfirmation(run: () => void) {
               const editor = imageEditors.current.get(id);
               if (!editor) run();
@@ -5016,14 +5175,15 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           }
           return mount(
           <TextWindow
-            file={file} editing={editing} active={documentActive} theme={theme}
+            file={file} editing={editing} viewingDraft={viewingDraft} active={documentActive} theme={theme}
             diagnosticLog={diagnosticLog}
             editorNavigation={editing ? { jump: codeJump, canBack: codeHistory.length > 0, back: navigateCodeBack,
               symbolsOpen: editorSymbolsOpen, setSymbolsOpen: setEditorSymbolsOpen,
               problemsOpen: editorProblemsOpen, setProblemsOpen: setEditorProblemsOpen,
               shellCheck: preferences.shellCheckEnabled, roslynChecks: preferences.roslynChecksEnabled,
               follow: (target, origin) => followCodeTarget(id, file, target, origin) } : undefined}
-            fileBookmarks={fileBookmarks} bookmarkJump={bookmarkJump} onBookmark={addFileBookmark}
+            fileBookmarks={fileBookmarks} draftLineBookmarks={bookmarkDrafts[id]?.lines} bookmarkJump={bookmarkJump} onBookmark={addFileBookmark}
+            onUpdateLineBookmarks={(path, change) => updateBookmarkDraft(id, path, change)} onResetLineBookmarks={() => clearBookmarkDraft(id)}
             onFileBookmarks={showFileBookmarks}
             viewerContentWidth={preferences.viewerContentWidth} viewerMarkdownContentWidth={preferences.viewerMarkdownContentWidth}
             mermaidScale={preferences.mermaidScale}
@@ -5032,15 +5192,15 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             fontSizes={preferences.viewFontSizes}
             textTabWidth={preferences.textTabWidth} showTextWhitespace={preferences.showTextWhitespace}
             onToggleTextWhitespace={() => setPreferences((previous) => ({ ...previous, showTextWhitespace: !previous.showTextWhitespace }))}
-            onOptions={(section) => openSettings(section ?? (editing ? "editor" : "viewer"))}
+            onOptions={(section) => openSettings(section ?? (editing && !viewingDraft ? "editor" : "viewer"))}
             onCopyPath={copyPath}
-            onSwitchMode={(withinTab) => {
-              if (!editing && withinTab) {
-                setDocuments((current) => current.map((tab) => tab.id === id
-                  ? { ...tab, editing: true, position: undefined, bookmarkJump: undefined, back: undefined, forward: undefined }
-                  : tab));
-              } else openDocument(file, !editing, { origin: returnTo });
-            }}
+            onSwitchMode={({ reopenAsViewer } = {}) => setDocuments((current) => current.map((tab) => {
+              if (tab.id !== id) return tab;
+              if (reopenAsViewer) return { ...tab, editing: false, viewingDraft: false };
+              // Keep the editor session mounted so previewing retains its draft and undo history.
+              if (tab.editing) return { ...tab, viewingDraft: !tab.viewingDraft };
+              return { ...tab, editing: true, position: undefined, bookmarkJump: undefined, back: undefined, forward: undefined };
+            }))}
             position={position} canGoBack={!!back?.length} canGoForward={!!forward?.length}
             onNavigate={(direction, scrollTop) => navigateMarkdown(id, direction, scrollTop)}
             onOpenDocument={(target, newTab, next, scrollTop) => {
@@ -5053,6 +5213,11 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
               else dirtyDocuments.current.delete(id);
             }}
             onSaved={() => {
+              const draft = bookmarkDrafts[id];
+              if (draft) {
+                setFileBookmarks((items) => replaceLineBookmarks(items, draft.path, draft.lines));
+                clearBookmarkDraft(id);
+              }
               if (isFileServer(file.place)) invalidateDirectories({ kind: file.place.kind, id: file.place.profileId });
               if (gitView) setGitRefresh((revision) => revision + 1);
               if (editing && file.place.kind !== "local") {
@@ -5069,8 +5234,9 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           <TerminalPanel key={session.id} session={session}
             directory={key === terminalKey && terminalPlace && !processPanels[active] ? placePath(terminalPlace) : null}
             directoryRequest={key === terminalKey ? gitView?.terminal?.request : undefined}
-            visible={key === terminalViewKey && terminalVisible && !fileOpensVisible && activeDocument === null} theme={theme} scheme={scheme}
-            fontSize={preferences.viewFontSizes.terminal}
+            visible={key === terminalKey && terminalShown && !fileOpensVisible && activeDocument === null}
+            compact={compactTerminal} theme={theme} scheme={scheme}
+            fontSize={preferences.viewFontSizes[compactTerminal ? "command" : "terminal"]}
             history={localTerminalHistory}
             rowHeight={terminalRowHeight} focusRequested={terminalFocus}
             focusHint={!preferences.showStatusBar && key === terminalKey ? terminalFocusHint : undefined}
@@ -5084,43 +5250,22 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
               [session.id]: (commands[session.id] ?? []).slice(count),
             }))}
             onCommandSubmitted={(text) => recordCommand(text, session.kind)} onDirectoryChange={(path) => followShellDirectory(session, path)}
-            onCompletionContext={(context) => setTerminalCompletion((current) => {
-              if (context) return { ...current, [session.id]: { id: session.id, ...context } };
-              const { [session.id]: _closed, ...remaining } = current;
-              return remaining;
-            })}
             onRestart={session.kind === "local" && !session.userMenu && terminalPlace?.kind === "local"
               ? () => openTerminal(true, terminalPlace, session.id) : undefined}
             onFileOpens={showFileOpens}
-            onRunFinished={key === "userMenu" ? () => {
-              if (userMenuInProgress.current === session.id) userMenuInProgress.current = null;
-              fileLocationsChanged();
-            } : undefined}
-            onClose={() => { dropTerminal(key); if (key === "userMenu") setUserMenuOutput(false); showCommandLine(); }} />
+            returnShortcut={shortcuts.returnToFilePane} onReturnToPane={returnFromTerminal}
+            onDraftSubmitted={compactTerminal ? () => setTerminalShare(terminalHeight) : undefined}
+            onRunFinished={fileLocationsChanged}
+            onClose={() => {
+              dropTerminal(key);
+              collapseTerminal();
+              requestAnimationFrame(() => focus(active));
+            }} />
         ))}
-        {!(terminalViewKey && terminals[terminalViewKey]) && terminalPlaceholder}
+        {!(terminalKey && terminals[terminalKey]) && terminalPlaceholder}
       </Suspense>
       {terminalVisible && fileOpensVisible && activeDocument === null &&
-        <FileOpensTerminal history={fileOpens.history} onBack={backFromFileOpens} onClose={() => showCommandLine()} />}
-      <form className="command-bar" data-font-zoom="command" data-help-topic="terminal" hidden={!commandLineVisible} onSubmit={submitCommand}>
-        <Button type="button" className="toolbar-button" aria-pressed={terminalVisible} onClick={toggleTerminal} shortcut={keyLabel("toggleTerminal")}>
-          <TerminalIcon /> {t("Terminal")}
-        </Button>
-        {terminalVisible && terminals.userMenu && <Button type="button" onClick={() => {
-          if (userMenuOutput && !openTerminal()) return;
-          setUserMenuOutput(!userMenuOutput);
-          setFileOpensVisible(false);
-        }}>{t(userMenuOutput ? "Interactive terminal" : "User Menu output")}</Button>}
-        <span data-tooltip={terminalLocation ? placePath(terminalLocation) : undefined}>{terminalLocation ? placePath(terminalLocation) : ""}</span>
-        <CommandField input={commandInput} draft={commandLine} directory={processPanels[active] || terminalPlace?.kind !== "local" ? null : terminalPlace.path}
-          remote={!processPanels[active] && terminalPlace?.kind === "ssh" ? terminalPlace : null}
-          terminal={terminal ? terminalCompletion[terminal.id] : undefined}
-          history={terminalPlace?.kind === "ssh" ? [] : commandLineHistory}
-          refreshEnvironment={terminals.local?.refreshEnvironment ?? preferences.refreshEnvironment}
-          returnShortcut={shortcuts.returnToFilePane} onFocus={() => { commandReturnSide.current = active; }}
-          onReturn={() => focus(commandReturnSide.current)}
-          onChange={(draft) => { historyIndex.current = -1; setCommandLine(draft); }} />
-      </form>
+        <FileOpensTerminal history={fileOpens.history} onBack={backFromFileOpens} onClose={collapseTerminal} />}
       <div className="actionbar-row" hidden={!showFileActions && !showGitChangeActions}>
         <nav ref={setActionbar} className="actionbar" data-help-topic={showGitChangeActions ? "gitView" : "operations"}
           data-git-changes-actions={showGitChangeActions || undefined} data-button-width={preferences.actionButtonWidth}
@@ -5257,7 +5402,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         <FileHistoryDialog initial={modal.direction} onClose={() => { setModal(null); requestAnimationFrame(() => focus(active)); }}
           onChanged={fileLocationsChanged} />
       )}
-      {modal?.kind === "userMenu" && <UserMenuDialog context={modal.context} onRun={runUserMenu}
+      {modal?.kind === "userMenu" && <UserMenuDialog context={modal.context} canRun={!!modal.target} onRun={runUserMenu}
         onClose={() => { setModal(null); requestAnimationFrame(() => focus(modal.side)); }} />}
       {modal?.kind === "search" && (
         <SearchDialog root={modal.place} showHidden={preferences.hidden} onClose={() => setModal(null)}
@@ -5292,7 +5437,11 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         shortcuts={{ previousShortcut: shortcuts.previousChange, nextShortcut: shortcuts.nextChange, swapShortcut: shortcuts.swap }}
         onClose={() => { setModal(null); requestAnimationFrame(() => focus(modal.side)); }} />)}
       {modal?.kind === "commandHistory" && <CommandHistory commands={historyItems} onClose={() => setModal(null)}
-        onChoose={(line) => { historyIndex.current = -1; setCommandLine(line); setModal(null); showCommandLine(); }} />}
+        onChoose={(line) => {
+          historyIndex.current = -1;
+          setModal(null);
+          requestAnimationFrame(() => editTerminalDraft(line, true));
+        }} />}
       {fileMenu && !modal && (() => {
         const { side, x, y, entry, git, paneGit } = fileMenu;
         const state = panes[side];
@@ -5423,7 +5572,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
               onClick={() => {
                 setFileMenu(null);
                 const items = transferItems(side, entry, useMarks);
-                if (toCollection) collectReferences(side, items.map(({ place, entry }) => collectionReference(place, entry)));
+                if (toCollection) collectFileItems(side, items);
                 else openTransfer("copy", item.place, items, target.search ? null : treeFolder(opposite(side)) ?? target.place, false, side);
               }}><Copy aria-hidden="true" />{actionLabel("Copy")}</ContextMenuAction>
             {canRemove && !toCollection && !(item.entry.link && (item.place.kind === "kswitcher" || item.place.kind === "archive")) &&
@@ -5520,7 +5669,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           void openFolderShortcut(modal.side, entry);
         }}
         onClose={() => closeFolderShortcuts(modal.side)} />}
-      {fileBookmarksOpen && <FileBookmarksDialog bookmarks={fileBookmarks} addKey={keyLabel("bookmarkLine")}
+      {fileBookmarksOpen && <FileBookmarksDialog bookmarks={activeBookmarkDraft ?
+        replaceLineBookmarks(fileBookmarks, activeBookmarkDraft.path, activeBookmarkDraft.lines) : fileBookmarks} addKey={keyLabel("bookmarkLine")}
         onOpen={openFileBookmark} onRename={(bookmark, name) => updateFileBookmark(bookmark, (item) => ({ ...item, name: name || undefined }))}
         onRemove={(bookmark) => updateFileBookmark(bookmark, () => null)} onClose={() => setFileBookmarksOpen(false)} />}
       {modal?.kind === "connectionEditor" && modal.source === "googleDrive" && <GoogleDriveConnectionDialog
@@ -5614,8 +5764,14 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         }} />}
       {modal?.kind === "createArchive" && <ArchiveDialog directory={modal.directory} names={modal.names}
         showHidden={preferences.hidden} onClose={() => setModal(null)} onCreated={() => { refresh("left"); refresh("right"); }} />}
-      {modal?.kind === "archivePassword" && <ArchivePasswordDialog onClose={() => setModal(null)}
-        onOpen={async (password) => { await openArchive(modal.side, modal.path, password, modal.segments); setModal(null); }} />}
+      {modal?.kind === "archivePassword" && <ArchivePasswordDialog onClose={() => {
+        if (modal.prepared) void api.closeArchive(modal.prepared.id).catch(() => {});
+        setModal(null);
+      }} onOpen={async (password) => {
+        if (modal.prepared) await openSshArchive(modal.side, modal.prepared.source, modal.prepared.id, password);
+        else await openArchive(modal.side, modal.path, password, modal.segments);
+        setModal(null);
+      }} />}
       {modal?.kind === "deletion" && <DeletionDialog deletion={modal.deletion} side={modal.sourceSide ?? modal.searchSide ?? active} onClose={() => setModal(null)}
         onItemRemoved={(segments) => {
           if (modal.sourceSide) completeOperationItem(modal.sourceSide, segments.join("/"), true);
@@ -5634,18 +5790,11 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       }} />}
       {(modal?.kind === "rename" || modal?.kind === "newFile" || modal?.kind === "recycle" || modal?.kind === "delete") && (
         <FileDialog modal={modal} onClose={() => setModal(null)}
-          hasNonemptyFolders={(modal.remote || modal.kswitcher || modal.shared) && modal.kind === "delete" ? async () => {
+          hasNonemptyFolders={(modal.remote?.kind === "ftp" || modal.kswitcher || modal.shared) && modal.kind === "delete" ? async () => {
             for (const name of modal.directories ?? []) {
               const segments = modal.relativePaths?.[modal.names.indexOf(name)] ?? [name];
               const remote = modal.remote;
-              const listing = remote ? await (remote.kind === "ssh"
-                ? api.listSsh(remote.id, [...remote.segments, ...segments], undefined, true).catch((error: unknown) => {
-                  if ((error instanceof Error ? error.message : String(error)) === "SSH permission denied.") {
-                    return { entries: [], omitted: 1 };
-                  }
-                  throw error;
-                })
-                : api.listFtp(remote.id, [...remote.segments, ...segments]))
+              const listing = remote?.kind === "ftp" ? await api.listFtp(remote.id, [...remote.segments, ...segments])
                 : modal.shared ? await api.listServer(modal.shared.id, [...modal.shared.segments, ...segments])
                 : await api.listKSwitcher(modal.kswitcher!.directory, modal.kswitcher!.peer, kswitcherPath(modal.path, segments.join("\\")));
               if (listing.entries.length || listing.omitted) return true;
@@ -5772,7 +5921,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             try {
               await batch(modal.names, async (name, index) => {
                 const segments = [...remote.segments, ...(modal.relativePaths?.[index] ?? [name])];
-                const directory = recursive && (modal.directories?.includes(name) ?? false);
+                const directory = modal.kind === "delete" && (remote.kind === "ssh" || recursive) &&
+                  (modal.directories?.includes(name) ?? false);
                 const recycle = modal.kind === "recycle";
                 if (remote.kind === "ssh") {
                   if (!progress?.ssh) throw new Error("The SSH deletion request has closed.");
@@ -5881,7 +6031,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           if (helpTopic === "terminalShortcuts") focusTerminalInput();
         }} />
       </Suspense>}
-      <McpRequests context={{
+      <McpRequests ready={ready} context={{
         active, panes, preferences, shortcuts: folderShortcuts, remote: routeLocation, refresh,
         canConfirm: !modal && !helpRequest,
         view: openMcpFileView,
@@ -5980,6 +6130,8 @@ function FileDialog({ modal, onClose, onSubmit, hasNonemptyFolders }: {
     remoteRecycle ? "Move to remote recycle bin" : titles[modal.kind]);
   const removing = "names" in modal;
   const permanent = modal.kind === "delete";
+  const permanentSsh = permanent && modal.remote?.kind === "ssh";
+  const sshDeleting = permanentSsh && waiting;
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -6046,17 +6198,19 @@ function FileDialog({ modal, onClose, onSubmit, hasNonemptyFolders }: {
 
   return (
     <>
-    <Dialog key={String(recursive)} title={recursive ? t(modal.kswitcher || modal.shared ? "Delete contents" :
-      modal.remote?.kind === "ssh" ? "Delete SSH folder contents" : "Delete FTP folder contents") : title} tone={permanent ? "warning" : undefined}
-      onClose={close}>
+    <Dialog key={sshDeleting ? "ssh-deleting" : String(recursive)} title={sshDeleting ? t("Deletion progress") : recursive ?
+      t(modal.remote?.kind === "ftp" ? "Delete FTP folder contents" : "Delete contents") : title}
+      tone={permanent && !sshDeleting ? "warning" : undefined} helpTopic={permanentSsh ? "operations" : undefined} onClose={close}>
       <form className="dialog-form" onSubmit={(event) => { void submit(event); }}>
-        <div className="dialog-body">
-          {removing
+        <div className={sshDeleting ? "dialog-body deletion-body" : "dialog-body"}>
+          {sshDeleting ? <div className="deletion-path">
+            <Trash2 aria-hidden="true" />
+            <span className="deletion-progress-path" dir="auto">{modal.path}</span>
+          </div> : removing
             ? <div className={permanent ? "permanent-delete-message" : "trash-confirmation"}>
               {permanent ? <Trash2 aria-hidden="true" /> : <CircleHelp aria-hidden="true" />}
               <div>
                 <p>{recursive ? t(modal.kswitcher || modal.shared ? "Permanently delete the selected folders and all their contents?" :
-                  modal.remote?.kind === "ssh" ? "Permanently delete the selected SSH folders and all their contents?" :
                   "Permanently delete the selected FTP folders and all their contents?") :
                   <Message text={modal.collection ? "Remove {0} from Collections?" :
                     permanent ? "Permanently delete {0}?" : remoteRecycle ? "Move {0} to the remote recycle bin?" : "Move {0} to Trash?"}>
@@ -6064,6 +6218,8 @@ function FileDialog({ modal, onClose, onSubmit, hasNonemptyFolders }: {
                   </Message>}</p>
                 {permanent && <p className="permanent-delete-note">{t(modal.collection ? "Original files and folders stay in place." :
                   modal.archive ? "These items will be permanently deleted from the archive." : "This action cannot be undone.")}</p>}
+                {permanentSsh && Boolean(modal.directories?.length) &&
+                  <p className="permanent-delete-note">{t("Selected folders and all their contents will be deleted.")}</p>}
                 {modal.showPaths && modal.names.length > 1 &&
                   <ul className="file-action-paths">{modal.names.map((path) => <li key={path}>{path}</li>)}</ul>}
                 {remoteRecycle && modal.remote?.environment?.recycleBin?.folder && <p dir="auto">{modal.remote.environment.recycleBin.folder}</p>}
@@ -6082,7 +6238,10 @@ function FileDialog({ modal, onClose, onSubmit, hasNonemptyFolders }: {
           {modal.kind === "newFile" && <p dir="auto">{remoteAddress ? remoteAddress + " · " + modal.path : modal.path}</p>}
           {error && <p className="dialog-error" role="alert">{errorText(error)}</p>}
           {updatesArchive && waiting && <progress aria-label={t("Archive update progress")} max={100} value={archiveChange.progress} />}
-          {canCancelRemote && removing && waiting && <>
+          {sshDeleting && removing ? <>
+            <DeletionMeter label="Overall progress" current={completed} total={modal.names.length} />
+            {cancelingRemote && <p role="status">{t("Cancelling deletion…")}</p>}
+          </> : canCancelRemote && removing && waiting && <>
             <progress aria-label={t(remoteRecycle ? "Moving to the remote recycle bin" : "Deleting…")} max={modal.names.length} value={completed} />
             <p role="status">{t("{0} of {1} completed", completed, modal.names.length)}</p>
           </>}
@@ -6095,12 +6254,12 @@ function FileDialog({ modal, onClose, onSubmit, hasNonemptyFolders }: {
         <footer className="dialog-footer">
           <Button type="button" data-initial-focus={removing ? true : undefined} onClick={close}
             disabled={waiting && (canCancelRemote ? cancelingRemote : !updatesArchive || archiveChange.canceling)}>
-            {t(archiveChange.canceling || cancelingRemote ? "Canceling…" : "Cancel")}
+            {t(sshDeleting ? "Cancel deletion" : archiveChange.canceling || cancelingRemote ? "Canceling…" : "Cancel")}
           </Button>
-          <Button type="submit" className={permanent ? "alert-confirm" : removing ? undefined : "primary"}
+          {!sshDeleting && <Button type="submit" className={permanent ? "alert-confirm" : removing ? undefined : "primary"}
             disabled={waiting || (!removing && (!name || name === modal.name && modal.kind === "rename"))}>
             {waiting ? t("Working…") : recursive ? t("Delete contents") : modal.kind === "newFile" ? t("Create") : title}
-          </Button>
+          </Button>}
         </footer>
       </form>
     </Dialog>

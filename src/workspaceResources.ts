@@ -21,6 +21,7 @@ export function workspaceResources(owners: WorkspaceOwners) {
     if (place?.kind === "connections") retain(place.from);
     else if (place?.kind === "archive" || place?.kind === "server" || place?.kind === "ftp" || place?.kind === "ssh") {
       resources.set(place.kind + ":" + place.id, place);
+      if (place.kind === "archive" && "remoteArchive" in place) retain(place.remoteArchive?.folder);
     }
   }
   for (const pane of Object.values(owners.panes)) { retain(pane.place); pane.history.forEach(retain); }

@@ -7,7 +7,14 @@ const nginx = LanguageDescription.of({
   filename: /nginx.*\.conf$/i,
   load: () => import("./nginxSyntax").then(({ nginxSyntax }) => nginxSyntax),
 });
-const catalog = languages.map((language) => language.name === nginx.name ? nginx : language);
+const windowsBatch = LanguageDescription.of({
+  name: "Windows Batch",
+  alias: ["batch", "batchfile"],
+  filename: /\.bat$/i,
+  extensions: ["bat"],
+  load: () => import("./windowsBatchSyntax").then(({ windowsBatchSyntax }) => windowsBatchSyntax),
+});
+const catalog = [...languages.map((language) => language.name === nginx.name ? nginx : language), windowsBatch];
 export const languageChoices = [...catalog].sort((left, right) => left.name.localeCompare(right.name));
 
 function directorySegments(place: TextPlace) {

@@ -67,6 +67,7 @@ async function fixture(userAgent, open) {
 const files = (page) => page.locator("#left-files");
 const row = (page, name) => files(page).locator(`[data-tooltip=${JSON.stringify(name)}]`);
 const waitForOpen = (page, count) => page.waitForFunction((count) => window.scriptFixture.systemOpens.length === count, count);
+const waitForLocalRun = (page) => page.waitForFunction(() => window.scriptFixture.shellWrites.some((write) => write.startsWith("cd -- ")));
 const snapshot = (page) => page.evaluate(() => {
   const { checks, shellWrites, shellOpens, systemOpens } = window.scriptFixture;
   return { checks, shellWrites, shellOpens, systemOpens };
@@ -79,6 +80,11 @@ try {
     await chmod(path, 0o755);
   }
   const page = await fixture(linux);
+  const terminal = page.getByRole("region", { name: "Terminal", exact: true });
+  const surface = terminal.locator("[data-terminal-session]");
+  await surface.waitFor();
+  const session = await surface.getAttribute("data-terminal-session");
+  assert.equal(await terminal.getAttribute("data-compact"), "true");
   await row(page, ordinary).click();
   await files(page).press("Enter");
   await waitForOpen(page, 1);
@@ -87,11 +93,11 @@ try {
   await files(page).press("Shift+Enter");
   await waitForOpen(page, 3);
   assert.deepEqual(await snapshot(page), {
-    checks: [{ directory, name: ordinary }], shellWrites: [], shellOpens: [], systemOpens: [ordinary, script, script],
+    checks: [{ directory, name: ordinary }], shellWrites: [], shellOpens: [directory], systemOpens: [ordinary, script, script],
   });
   await row(page, script).click();
   await files(page).press("Enter");
-  await page.waitForFunction(() => window.scriptFixture.shellWrites.some((write) => write.startsWith("cd -- ")));
+  await waitForLocalRun(page);
   const launched = await snapshot(page);
   assert.deepEqual(launched.shellOpens, [directory]);
   assert.deepEqual(launched.checks[1], { directory, name: script });
@@ -99,7 +105,8 @@ try {
   assert.equal(requests.length, 1);
   const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
   assert.equal(requests[0], `cd -- ${quote(directory)} && ${quote("./" + script)}\r`);
-  const terminal = page.getByRole("region", { name: "Terminal", exact: true });
+  assert.equal(await surface.getAttribute("data-terminal-session"), session);
+  assert.equal(await terminal.getAttribute("data-compact"), null);
   const input = terminal.locator(".xterm-helper-textarea");
   await input.waitFor({ state: "attached" });
   await page.waitForFunction(() => document.activeElement?.classList.contains("xterm-helper-textarea"));
@@ -117,7 +124,8 @@ try {
   await files(remapped).press("Enter");
   assert.deepEqual((await snapshot(remapped)).checks, []);
   await files(remapped).press("Control+Alt+l");
-  await remapped.waitForFunction(() => window.scriptFixture.shellOpens.length === 1);
+  await waitForLocalRun(remapped);
+  assert.deepEqual((await snapshot(remapped)).checks, [{ directory, name: script }]);
   await remapped.close();
 
   const disabled = await fixture(linux, []);

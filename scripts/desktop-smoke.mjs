@@ -30,6 +30,8 @@ import { testShortcutFields } from "./shortcut-field-smoke.mjs";
 import { testTerminalHistory } from "./terminal-history-smoke.mjs";
 import { testRetainedTerminalDirectory } from "./terminal-directory-smoke.mjs";
 import { testNativeTerminalLinks } from "./terminal-links-smoke.mjs";
+import { testNativeCompactTerminal } from "./compact-terminal-smoke.mjs";
+import { pasteTerminal } from "./terminal-smoke-helpers.mjs";
 import { testNativeTerminalMenu, testTerminalPaste } from "./terminal-paste-smoke.mjs";
 import { testAppearancePicker, testNativeAppearancePicker } from "./appearance-picker-smoke.mjs";
 import { testArchives } from "./archive-smoke.mjs";
@@ -276,6 +278,12 @@ async function testDirectComputerPairing(guest) {
 }
 
 async function exitDesktop(page, closeViaTitlebar = false) {
+  // A compact terminal remains alive after the panel closes. Release its fixture directory before exiting.
+  await page.evaluate(async () => {
+    const ids = Array.from(document.querySelectorAll("[data-terminal-session]"),
+      (terminal) => Number(terminal.dataset.terminalSession));
+    await Promise.all(ids.map((id) => window.__TAURI_INTERNALS__.invoke("close_terminal", { id })));
+  });
   const exit = new Promise((complete) => child.once("exit", complete));
   const closeKey = (closeViaTitlebar
     ? page.getByRole("button", { name: "Close window", exact: true }).click()
@@ -289,8 +297,10 @@ async function exitDesktop(page, closeViaTitlebar = false) {
   browser = undefined;
 }
 
+let smokeFailed = false;
 try {
   let page = await startDesktop();
+  await testNativeCompactTerminal(page);
   if (process.env.DIRLUME_INTERNAL_CDP === "1") {
     page = await testMainWindowPlacement({ page, startDesktop, exitDesktop, pid: () => child.pid, storage: temp });
   }
@@ -1079,7 +1089,7 @@ try {
   await page.getByRole("option", { name: /^notes.txt/ }).click();
   await page.keyboard.press("Insert");
   await left.getByRole("option", { name: /^second.txt/ }).click({ modifiers: ["Control"] });
-  await page.getByRole("combobox", { name: "Command line" }).press("F5");
+  await page.locator("#left-files").press("F5");
   await finishTransfer("Copy");
   await page.getByRole("listbox", { name: "right files", exact: true }).getByRole("option", { name: /^notes.txt/ }).waitFor();
   assert.equal(await readFile(join(dst, "notes.txt"), "utf8"), "Dirlume\n");
@@ -1652,21 +1662,23 @@ try {
   await page.keyboard.press("Escape");
   if (process.env.DIRLUME_SMOKE_SCREENSHOT) await page.screenshot({ path: process.env.DIRLUME_SMOKE_SCREENSHOT, scale: "css" });
 
-  const commandLine = page.getByRole("combobox", { name: "Command line" });
   const terminal = page.getByRole("region", { name: "Terminal", exact: true });
   const toggleTerminal = page.getByRole("button", { name: "Toggle terminal", exact: true });
-  const terminalInput = page.locator(".xterm-helper-textarea");
+  const terminalInput = terminal.locator(".xterm-helper-textarea");
+  const compactTerminal = page.locator(".terminal-card[data-compact]:not([hidden])");
+  const waitForDraft = (text) => page.waitForFunction((text) =>
+    document.querySelector(".terminal-card:not([hidden]) .xterm-rows")?.textContent.includes(text), text);
   const terminalFocusHint = page.locator(".statusbar").getByRole("status").filter({ hasText: "File shortcuts paused. Click a file pane to use them." });
   const paneHeight = () => left.evaluate((pane) => pane.getBoundingClientRect().height);
   const compactHeight = await paneHeight();
   await page.locator("#left-files").press("Control+ArrowRight");
   assert.equal(await page.getByRole("separator", { name: "Pane divider" }).getAttribute("aria-valuenow"), "51");
-  await commandLine.fill("preserved draft");
-  await page.locator(".command-bar").getByRole("button", { name: "Terminal", exact: true }).click();
+  await pasteTerminal(terminalInput, "preserved draft");
+  await toggleTerminal.click();
   await terminal.waitFor();
   await terminalFocusHint.waitFor();
-  await commandLine.waitFor();
-  assert.equal(await commandLine.inputValue(), "preserved draft");
+  await waitForDraft("preserved draft");
+  await terminalInput.press("Control+c");
   const firstHeight = await paneHeight();
   assert.ok(firstHeight < compactHeight, "Opening the terminal should shrink both file panes.");
   const terminalSplit = await paneSplit();
@@ -1681,8 +1693,8 @@ try {
   const expandedHeight = await paneHeight();
   assert.ok(expandedHeight < firstHeight, "Ctrl+Up should make more room for the terminal.");
   await terminalInput.press("F12");
-  await terminal.waitFor({ state: "hidden" });
-  await terminalFocusHint.waitFor({ state: "hidden" });
+  await compactTerminal.waitFor();
+  await terminalFocusHint.waitFor();
   await page.getByRole("navigation", { name: "File actions" }).getByRole("button", { name: "Terminal", exact: true }).click();
   await terminal.waitFor();
   assert.equal(await paneHeight(), expandedHeight);
@@ -1700,45 +1712,55 @@ try {
   await page.mouse.up();
   const draggedHeight = await paneHeight();
   assert.ok(draggedHeight < firstHeight - 20, "Dragging up should grow the terminal.");
+  await pasteTerminal(terminalInput, "preserved across resize");
   await toggleTerminal.click();
-  await terminal.waitFor({ state: "hidden" });
-  assert.equal(await commandLine.inputValue(), "preserved draft");
+  await compactTerminal.waitFor();
   assert.equal(await paneHeight(), compactHeight);
   await toggleTerminal.click();
   await terminal.waitFor();
   assert.equal(await paneHeight(), draggedHeight);
+  await waitForDraft("preserved across resize");
+  await terminalInput.press("Control+c");
   await toggleTerminal.click();
-  await commandLine.waitFor();
+  await compactTerminal.waitFor();
   assert.equal(await paneHeight(), compactHeight);
-  await commandLine.press("Control+ArrowUp");
+  await terminalInput.press("Control+ArrowUp");
   await terminal.waitFor();
   assert.equal(await paneHeight(), draggedHeight);
   await toggleTerminal.click();
-  await commandLine.waitFor();
-  await commandLine.press("Control+o");
+  await compactTerminal.waitFor();
+  await terminalInput.press("Control+o");
   await left.waitFor({ state: "hidden" });
   assert.ok(await page.getByRole("button", { name: "Swap panes", exact: true }).isDisabled());
   await toggleTerminal.click();
-  await commandLine.waitFor();
+  await compactTerminal.waitFor();
   await left.waitFor();
   await toggleTerminal.click();
   await terminal.getByRole("button", { name: "Close terminal", exact: true }).click();
-  await commandLine.waitFor();
-  await commandLine.fill("Write-Output ('dirlume-' + 'command-bar-ok')");
-  await commandLine.press("Enter");
+  await compactTerminal.waitFor();
+  const compactCommand = "Write-Output ('dirlume-' + 'command-bar-ok')";
+  async function submitRecalledCompactCommand() {
+    await page.waitForFunction(() => document.activeElement?.matches(".terminal-card[data-compact] .xterm-helper-textarea"));
+    const before = await page.evaluate((text) => JSON.parse(localStorage.getItem("dirlume.command-history") ?? "[]")
+      .filter((command) => command.text === text).length, compactCommand);
+    await terminalInput.press("Enter");
+    await compactTerminal.waitFor({ state: "hidden" });
+    await page.waitForFunction(({ text, before }) => JSON.parse(localStorage.getItem("dirlume.command-history") ?? "[]")
+      .filter((command) => command.text === text).length === before + 1, { text: compactCommand, before });
+  }
+  await pasteTerminal(terminalInput, compactCommand);
+  await terminalInput.press("Enter");
   try {
     await page.waitForFunction(() => document.querySelector(".xterm-accessibility-tree")?.textContent?.includes("dirlume-command-bar-ok"));
   } catch (error) {
-    throw new Error(`The terminal did not run the command bar input. ${await terminal.innerText()}`, { cause: error });
+    throw new Error(`The compact terminal did not run the command. ${await terminal.innerText()}`, { cause: error });
   }
   await terminalInput.press("ArrowUp");
   await terminalInput.press("Enter");
   await page.waitForFunction(() => (document.querySelector(".xterm-accessibility-tree")?.textContent?.match(/dirlume-command-bar-ok/g)?.length ?? 0) >= 2);
   await toggleTerminal.click();
-  await commandLine.press("Control+e");
-  assert.match(await commandLine.inputValue(), /command-bar-ok/);
-  await commandLine.fill("");
-  await toggleTerminal.click();
+  await page.locator("#left-files").press("Control+e");
+  await submitRecalledCompactCommand();
 
   const input = terminalInput;
   await left.getByRole("option", { name: /^notes\.txt/ }).click();
@@ -1779,7 +1801,7 @@ try {
   await input.pressSequentially("$dirlumeTestSession = 42");
   await input.press("Enter");
   await toggleTerminal.click();
-  await commandLine.waitFor();
+  await compactTerminal.waitFor();
   await toggleTerminal.click();
   await input.pressSequentially("Write-Output ('dirlume-' + 'busy'); Start-Sleep -Seconds 2; Write-Output ('from:' + (Get-Location).Path)");
   await input.press("Enter");
@@ -1797,12 +1819,10 @@ try {
   await waitForTerminalText("dirlume-draft");
   await waitForDirectory(subfolder);
   await toggleTerminal.click();
-  await commandLine.press("Alt+F8");
+  await terminalInput.press("Alt+F8");
   const commandHistory = page.getByRole("dialog", { name: "Command history", exact: true });
   await commandHistory.getByRole("button", { name: /command-bar-ok/ }).click();
-  assert.match(await commandLine.inputValue(), /command-bar-ok/);
-  await commandLine.fill("");
-  await toggleTerminal.click();
+  await submitRecalledCompactCommand();
   await navigate("left", src);
   await waitForDirectory(src);
   await input.pressSequentially('[Console]::WriteLine(("$([char]27)[93m" + "dirlume-" + "yellow-probe" + "$([char]27)[0m"))');
@@ -1895,8 +1915,9 @@ try {
     await remote.getByRole("option", { name: /^remote.md/ }).click();
     await page.keyboard.press("F3");
     await page.getByRole("heading", { name: "Remote Markdown" }).waitFor();
-    assert.equal(await page.locator(".text-window:not([hidden]) .document-heading h2").textContent(),
-      new URL(config.address).origin + "/folder/remote.md");
+    const remoteTitle = page.locator(".text-window:not([hidden]) .document-heading h2");
+    assert.equal(await remoteTitle.textContent(), "remote.md");
+    assert.equal(await remoteTitle.getAttribute("data-tooltip"), new URL(config.address).origin + "/folder/remote.md");
     await page.keyboard.press("F4");
     await raw.waitFor();
     assert.match(await raw.innerText(), /23 20 52 65 6D 6F 74 65/);
@@ -2036,7 +2057,7 @@ try {
   const ukrainianTopics = ukrainianHelp.getByRole("navigation", { name: "Зміст" }).getByRole("link");
   const topicLinks = await ukrainianTopics.evaluateAll((links) => links.map((link) => link.getAttribute("href")));
   await ukrainianHelp.getByRole("link", { name: "Термінал", exact: true }).click();
-  assert.match(await ukrainianHelp.locator("#help-terminal").innerText(), /інтерактивну оболонку/);
+  assert.match(await ukrainianHelp.locator("#help-terminal").innerText(), /термінал спочатку займає один рядок/);
   await optionsPage.keyboard.press("Escape");
   assert.equal(await ukrainianSearch.inputValue(), "Шрифти");
   assert.equal(await ukrainianSearch.evaluate((field) => field === document.activeElement), true);
@@ -2115,18 +2136,13 @@ try {
   assert.equal(await actionBarDisplay(), "flex");
   await actionButtonWidth.selectOption("full");
   const leftDrives = page.getByRole("navigation", { name: "Drives and places for left pane", exact: true });
-  for (const layout of ["twin", "classic"]) {
+  for (const layout of ["twin", "classic", "standard"]) {
     await layoutSelect.selectOption(layout);
     await featureDialog.getByRole("button", { name: "Apply", exact: true }).click();
     await page.locator(`.app[data-layout="${layout}"]`).waitFor();
     assert.ok(await leftDrives.getByRole("button").count() > 0);
     assert.equal(await actionBarDisplay(), "grid");
   }
-  await layoutSelect.selectOption("standard");
-  await featureDialog.getByRole("button", { name: "Apply", exact: true }).click();
-  await page.locator('.app[data-layout="standard"]').waitFor();
-  assert.equal(await leftDrives.count(), 0);
-  assert.equal(await actionBarDisplay(), "grid");
   await featureDialog.getByLabel("Panel background hex", { exact: true }).waitFor();
   await featureDialog.getByRole("spinbutton", { name: "Left file pane font size" }).waitFor();
   async function checkFeatureFontLayout() {
@@ -2194,7 +2210,7 @@ try {
     }
     await filesPane.waitFor();
   }
-  assert.equal(await page.getByRole("combobox", { name: "Command line" }).evaluate((input) => getComputedStyle(input).fontSize), "17px");
+  assert.equal(await page.locator(".terminal-card[data-compact]:not([hidden]) .xterm-rows").evaluate((rows) => getComputedStyle(rows).fontSize), "17px");
   console.log("Verified feature settings search, independent font overrides, and persistence after restart.");
   const help = page.getByRole("dialog", { name: "Help", exact: true });
   await page.context().setOffline(true);
@@ -2235,7 +2251,7 @@ try {
   await help.waitFor({ state: "hidden" });
   await page.waitForFunction(() => document.activeElement?.matches(".xterm-helper-textarea"));
   await terminalButton.click();
-  await page.getByRole("combobox", { name: "Command line", exact: true }).press("F1");
+  await page.locator(".terminal-card:not([hidden]) .xterm-helper-textarea").press("F1");
   await help.getByRole("heading", { name: "Terminal", exact: true }).waitFor();
   await page.keyboard.press("Escape");
 
@@ -2584,19 +2600,43 @@ try {
   await exitDesktop(page);
   console.log("Verified the main menu, keyboard navigation, focus restoration, Help, About, and update action.");
   console.log("Verified copy progress, multiple selection, move, file creation, editing, deletion, appearance persistence, keyboard shortcuts, the command line, and remote transfers.");
+} catch (error) {
+  smokeFailed = true;
+  throw error;
 } finally {
-  if (lockedBy) await close(lockedBy);
-  await browser?.close().catch(() => {});
-  if (child) await close(child);
-  if (otherVolume) await rm(otherVolume, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
-  for (let attempt = 0; ; attempt++) {
-    try {
-      await rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
-      break;
-    } catch (error) {
-      if (attempt === 4) throw error;
-      await setTimeout(400);
+  try {
+    if (lockedBy) await close(lockedBy);
+    await browser?.close().catch(() => {});
+    if (child?.pid && child.exitCode === null && child.signalCode === null) {
+      const exited = new Promise((resolve) => child.once("exit", resolve));
+      try {
+        // A PowerShell child can keep its working folder locked after the fixture app is killed.
+        execFileSync("taskkill.exe", ["/pid", String(child.pid), "/t", "/f"], { stdio: "ignore", windowsHide: true, timeout: 5000 });
+        await exited;
+      } catch {
+        await close(child);
+      }
     }
+    if (otherVolume) await rm(otherVolume, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
+        break;
+      } catch (error) {
+        if (attempt === 4) {
+          const disposableRunner = process.env.GITHUB_ACTIONS === "true" && process.env.RUNNER_ENVIRONMENT === "github-hosted";
+          const lockedHistoryFolder = error.code === "EBUSY" && error.syscall === "rmdir" &&
+            resolve(error.path ?? "") === join(temp, "history-right");
+          if (smokeFailed || !disposableRunner || !lockedHistoryFolder) throw error;
+          console.warn("Windows smoke tests passed. The hosted runner will discard the locked temporary history folder.", error);
+          break;
+        }
+        await setTimeout(400);
+      }
+    }
+  } catch (error) {
+    if (!smokeFailed) throw error;
+    console.error("Windows desktop fixture cleanup also failed:", error);
   }
 }
 

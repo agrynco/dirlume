@@ -30,19 +30,22 @@ try {
           { text: long, date, source: "local" },
           unknown,
         ]));
+        window.historyTerminalWrites = [];
         window.__TAURI_INTERNALS__ = {
           transformCallback: () => 1,
           invoke: async (name, args) => {
             if (name === "locations") return [{ label: "Home", path: folder }];
             if (name === "list_directory") return { path: args.path, parent: null, omitted: 0, entries: [] };
             if (name === "file_icons" || name === "installed_fonts") return [];
+            if (name === "open_terminal") return false;
+            if (name === "write_terminal") window.historyTerminalWrites.push(args.data);
             return null;
           },
         };
       }, { windows, theme, bash, powershell, unknown, long });
       await page.goto("http://dirlume.test/");
       await page.locator(`html[data-theme="${theme}"]`).waitFor();
-      const field = page.getByRole("combobox", { name: "Command line", exact: true });
+      const field = page.locator(".terminal-card:not([hidden]) .xterm-helper-textarea");
       await field.press("Alt+F8");
       const history = page.getByRole("dialog", { name: "Command history", exact: true });
       const search = history.getByRole("searchbox", { name: "Search commands" });
@@ -72,9 +75,11 @@ try {
       await search.fill("nginx access.log");
       assert.equal(await history.locator(".command-history-group button").count(), 1);
       await bashRow.press("Enter");
-      assert.equal(await field.inputValue(), bash);
+      const payload = Buffer.from(bash).toString("base64");
+      await page.waitForFunction((payload) => window.historyTerminalWrites.some((data) => data.includes(payload)), payload);
+      assert.equal((await page.evaluate(() => window.historyTerminalWrites)).some((data) => data.endsWith("\r")), false);
       assert.equal(await field.evaluate((element) => element === document.activeElement), true);
-      console.log(`Verified ${platform} command history sizing, ${theme} syntax colors, and exact multiline recall.`);
+      console.log(`Verified ${platform} command history sizing, ${theme} syntax colors, and multiline recall without submission.`);
     } finally {
       await page.close();
     }

@@ -3,8 +3,9 @@ import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } f
 import { cursorDocEnd, cursorDocStart, cursorMatchingBracket, defaultKeymap, history, historyKeymap, redo,
   redoDepth, selectAll, selectParentSyntax, undo, undoDepth } from "@codemirror/commands";
 import { bracketMatching, forceParsing, HighlightStyle, syntaxHighlighting, unfoldAll } from "@codemirror/language";
-import { Annotation, Compartment, EditorState, Prec, StateEffect, StateField, Transaction, type ChangeSet } from "@codemirror/state";
-import { Decoration, drawSelection, EditorView, gutter, GutterMarker, highlightActiveLine, highlightWhitespace, keymap, lineNumbers, type Command } from "@codemirror/view";
+import { Annotation, Compartment, EditorState, Prec, StateEffect, StateField, Transaction, type ChangeSet, type Text } from "@codemirror/state";
+import { Decoration, drawSelection, EditorView, gutter, GutterMarker, highlightActiveLine, highlightWhitespace, keymap, lineNumbers,
+  MatchDecorator, ViewPlugin, type Command, type ViewUpdate } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import type { NamedFile } from "./api";
 import { detectLanguage, languageChoices } from "./syntaxCatalog";
@@ -54,6 +55,23 @@ export type SourceActions = {
 };
 const managedCommands: Command[] = [selectAll, cursorDocStart, cursorDocEnd];
 const structureCommands = { documentMatchDelimiter: cursorMatchingBracket, documentExpandSelection: selectParentSyntax };
+
+function literalSearch(query: string) {
+  return new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
+}
+
+function searchHighlights(query: string) {
+  const matcher = new MatchDecorator({
+    regexp: literalSearch(query),
+    decoration: Decoration.mark({ class: "source-search-match" }),
+    maxLength: query.length,
+  });
+  return ViewPlugin.fromClass(class {
+    decorations;
+    constructor(view: EditorView) { this.decorations = matcher.createDeco(view); }
+    update(update: ViewUpdate) { this.decorations = matcher.updateDeco(update, this.decorations); }
+  }, { decorations: (plugin) => plugin.decorations });
+}
 
 export function runStructureCommand(view: EditorView | null, command: StructureCommand) {
   if (!view || !forceParsing(view, view.state.selection.main.to, 30)) return;
@@ -106,13 +124,14 @@ function visibleBookmarkLine(view: EditorView) {
   return first;
 }
 
-export default function CodeSurface({ file, editing, locked, active, fontSize, readingWidth, value, onChange, indentationShortcuts,
+export default function CodeSurface({ file, editing, viewingDraft = false, locked, active, fontSize, readingWidth, value, onChange, indentationShortcuts,
   textTabWidth = defaultTextTabWidth, showTextWhitespace = false,
   ref, syntaxOverride = "auto", onSyntaxInfo, onSourceStatus, bookmarkLines, onBookmarkLine, bookmarkJump, onBookmarkResult,
-  firstLine = 1, showLineNumbers = true, onEditorView, showSearchSelection = false, allowFolding = false, pageStart, partialEnd = false,
+  firstLine = 1, showLineNumbers = true, onEditorView, showSearchSelection = false, searchQuery = "", allowFolding = false, pageStart, partialEnd = false,
   codeJump, onFollowReference, diagnostics }: {
   file: NamedFile;
   editing: boolean;
+  viewingDraft?: boolean;
   locked: boolean;
   active: boolean;
   fontSize?: number;
@@ -120,7 +139,7 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
   textTabWidth?: number;
   showTextWhitespace?: boolean;
   value: string;
-  onChange: (text: string, changes: ChangeSet) => void;
+  onChange: (text: string, changes: ChangeSet, previous: Text) => void;
   indentationShortcuts?: IndentationShortcuts;
   ref?: Ref<SourceActions>;
   syntaxOverride?: string;
@@ -134,6 +153,7 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
   showLineNumbers?: boolean;
   onEditorView?: (view: EditorView | null) => void;
   showSearchSelection?: boolean;
+  searchQuery?: string;
   allowFolding?: boolean;
   pageStart?: number;
   partialEnd?: boolean;
@@ -156,7 +176,8 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
   const codeJumped = useRef<number | undefined>(undefined);
   const previousPageStart = useRef(pageStart);
   const fileName = file.name;
-  const label = t(editing ? "Edit {0}" : "View {0}", fileName);
+  const editSurface = editing && !viewingDraft;
+  const label = t(editSurface ? "Edit {0}" : "View {0}", fileName);
   const [unavailable, setUnavailable] = useState(false);
   const detected = useMemo(() => detectLanguage(file), [file]);
   const language = syntaxOverride === "auto" ? detected : languageChoices.find(({ name }) => name === syntaxOverride);
@@ -185,8 +206,7 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
       const view = editor.current;
       if (!view || !query) return false;
       const text = view.state.doc.toString();
-      const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const expression = new RegExp(escaped, "igu");
+      const expression = literalSearch(query);
       expression.lastIndex = view.state.selection.main.to;
       const match = expression.exec(text) ?? expression.exec(text);
       if (!match) return false;
@@ -243,7 +263,7 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
           EditorView.updateListener.of((update) => {
             if (editing && update.docChanged && update.transactions.some((transaction) =>
               transaction.docChanged && !transaction.annotation(externalEdit))) {
-              latest.current.onChange(update.state.doc.toString(), update.changes);
+              latest.current.onChange(update.state.doc.toString(), update.changes, update.startState.doc);
             }
             if (update.selectionSet || update.docChanged) {
               const { doc, selection } = update.state;
@@ -257,7 +277,6 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
         ],
       }),
     });
-    if (!editing) view.scrollDOM.tabIndex = 0;
     jumped.current = undefined;
     codeJumped.current = undefined;
     editor.current = view;
@@ -278,8 +297,10 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
   }, [firstLine, lineNumberSlot, showLineNumbers]);
 
   useEffect(() => {
-    editor.current?.dispatch({ effects: searchSelectionSlot.reconfigure(showSearchSelection ? drawSelection() : []) });
-  }, [editing, fileName, managed, searchSelectionSlot, showSearchSelection]);
+    editor.current?.dispatch({ effects: searchSelectionSlot.reconfigure(showSearchSelection ? [
+      drawSelection(), ...(searchQuery ? [searchHighlights(searchQuery)] : []),
+    ] : []) });
+  }, [editing, fileName, managed, configurableStructure, searchSelectionSlot, showSearchSelection, searchQuery]);
 
   useEffect(() => {
     const view = editor.current;
@@ -356,11 +377,13 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
   }, [label, labelSlot]);
 
   useEffect(() => {
-    const readOnly = !editing || locked;
-    editor.current?.dispatch({ effects: editSlot.reconfigure([
-      EditorState.readOnly.of(readOnly), EditorView.editable.of(editing),
+    const view = editor.current;
+    if (!view) return;
+    view.scrollDOM.tabIndex = editSurface ? -1 : 0;
+    view.dispatch({ effects: editSlot.reconfigure([
+      EditorState.readOnly.of(!editSurface || locked), EditorView.editable.of(editSurface),
     ]) });
-  }, [editing, locked, editSlot]);
+  }, [editing, editSurface, fileName, locked, editSlot]);
 
   useEffect(() => {
     if (active) editor.current?.requestMeasure();
@@ -369,9 +392,9 @@ export default function CodeSurface({ file, editing, locked, active, fontSize, r
   useEffect(() => {
     const view = editor.current;
     if (!active || !view) return;
-    if (editing) view.focus();
-    else if (view.dom.ownerDocument.activeElement === view.dom.closest(".text-window")) view.scrollDOM.focus({ preventScroll: true });
-  }, [active, editing]);
+    if (editSurface) view.focus();
+    else if (viewingDraft || view.dom.ownerDocument.activeElement === view.dom.closest(".text-window")) view.scrollDOM.focus({ preventScroll: true });
+  }, [active, editSurface, viewingDraft]);
 
   useEffect(() => {
     const view = editor.current;

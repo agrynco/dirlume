@@ -14,11 +14,12 @@ try {
   });
   await page.addInitScript(() => {
     const root = /Windows/i.test(navigator.userAgent) ? "C:\\fixture" : "/fixture";
-    const entries = ["service.log", "reader.md"].map((name) => ({ name, directory: false, link: false, hidden: false,
+    const entries = ["service.log", "reader.md", "edit-bookmarks.txt"].map((name) => ({ name, directory: false, link: false, hidden: false,
       size: 45, modified: null, readOnly: true }));
     entries.push({ name: "other", directory: true, link: false, hidden: false, size: null, modified: null, readOnly: true });
     window.bookmarkFixture = {
       "service.log": Array.from({ length: 160 }, (_, i) => "Noise " + (i + 1)).join("\n"),
+      "edit-bookmarks.txt": "First\nKeep me\nDelete me\nLast",
       "reader.md": "# Heading\n\nBookmarks work in Source.\n\n" +
         "First copy before [linked text](https://example.invalid) and `formatted code` first copy after.\n\n" +
         Array.from({ length: 55 }, (_, i) => `Filler paragraph ${i}.\n\n`).join("") +
@@ -37,7 +38,10 @@ try {
           if (!Object.hasOwn(window.bookmarkFixture, args.name)) throw new Error("The fixture file was moved.");
           return { text: window.bookmarkFixture[args.name], encoding: "utf8" };
         }
-        if (command === "save_text") window.bookmarkWrites++;
+        if (command === "save_text") {
+          window.bookmarkWrites++;
+          window.bookmarkFixture[args.name] = args.text;
+        }
         return null;
       },
     };
@@ -239,7 +243,7 @@ try {
   await openSelected();
   await awaitLine("Bookmarks work in Source.");
   await closeViewer();
-  await page.getByRole("navigation", { name: "Open documents" }).getByRole("button", { name: "Edit reader.md", exact: true }).click();
+  await page.getByRole("navigation", { name: "Open documents" }).getByRole("button", { name: "View reader.md", exact: true }).click();
   await viewer.press("F6");
   assert.match(await editor.locator(".cm-content").textContent(), /# Draft heading/);
   await editor.press(defaultModifier + "+Shift+b");
@@ -328,7 +332,85 @@ try {
   await commands();
   assert.equal(await bookmark(visible).count(), 0);
   await bookmark(2).getByText("First timeout").waitFor();
-  console.log("Verified bookmarks, viewport fallback, persistence, editor draft isolation, Markdown source, changed and missing lines, and file errors.");
+  await button(list, "Close").click();
+  const edited = "edit-bookmarks.txt";
+  await button(page.locator("#left-pane"), "Home").click();
+  const getGeometry = (document) => document.locator(".cm-gutters").evaluate((gutters) => {
+    const origin = gutters.closest(".text-window").getBoundingClientRect();
+    const menu = gutters.closest(".text-window").querySelector(".document-menu").getBoundingClientRect();
+    return [menu.left - origin.left, gutters.getBoundingClientRect().left - origin.left,
+      ...[".cm-file-bookmarks", ".cm-lineNumbers"].map((column) => {
+        const node = gutters.querySelector(column);
+        return [node.getBoundingClientRect().width, getComputedStyle(node).color];
+      })];
+  });
+  const setWidth = (width) => page.setViewportSize({ width, height: 710 });
+  await setWidth(1100);
+  await show(edited);
+  await viewer.locator(".cm-file-bookmarks .cm-gutterElement").nth(1).click();
+  const wideViewer = await getGeometry(viewer);
+  await setWidth(650);
+  const narrowViewer = await getGeometry(viewer);
+  await closeViewer();
+  await show(edited, "F4");
+  const source = editor.locator(".cm-content");
+  await editor.locator(".cm-file-bookmarks .cm-line-bookmarked").waitFor();
+  assert.deepEqual(await getGeometry(editor), narrowViewer);
+  await setWidth(1100);
+  assert.deepEqual(await getGeometry(editor), wideViewer);
+  assert.equal(await button(editor, "Search").count(), 0);
+  const editorMenu = editor.getByRole("menubar", { name: "Document menu" });
+  await editorMenu.getByRole("menuitem", { name: "Navigate", exact: true }).click();
+  await editorMenu.getByRole("menuitem", { name: "Search", exact: true }).click();
+  const findField = editor.getByRole("searchbox", { name: "Search text", exact: true });
+  await findField.waitFor();
+  await findField.press("Escape");
+  await source.press(defaultModifier + "+f");
+  await findField.waitFor();
+  await findField.press("Escape");
+
+  const currentLines = () => options.getByRole("group", { name: new RegExp(edited) }).getByRole("option")
+    .locator("span").allTextContents();
+  const checkLines = async (expected) => {
+    await button(editor, "File bookmarks").click();
+    await options.getByRole("group", { name: new RegExp(edited) }).waitFor();
+    assert.deepEqual(await currentLines(), expected.map((line) => `Line ${line}`));
+    await button(list, "Close").click();
+  };
+  await checkLines([2]);
+  const start = () => source.press(defaultModifier === "Meta" ? "Meta+ArrowUp" : "Control+Home");
+  await start();
+  await page.keyboard.insertText("Inserted\n");
+  await checkLines([3]);
+  await start();
+  await source.press(defaultModifier + "+Shift+k");
+  await checkLines([2]);
+  await start();
+  await source.press("ArrowDown");
+  await source.press("ArrowDown");
+  await source.press(addKey);
+  await checkLines([2, 3]);
+  await start();
+  await source.press("ArrowDown");
+  await source.press("Alt+ArrowDown");
+  assert.deepEqual(await source.locator(".cm-line").allTextContents(), ["First", "Delete me", "Keep me", "Last"]);
+  await checkLines([2, 3]);
+  await start();
+  await source.press("ArrowDown");
+  await source.press(defaultModifier + "+Shift+k");
+  await checkLines([2]);
+  assert.equal(await editor.locator(".cm-file-bookmarks .cm-line-bookmarked").count(), 1);
+  await source.press("Control+s");
+  await page.waitForFunction((name) => window.bookmarkFixture[name] === "First\nKeep me\nLast", edited);
+  await button(editor, "Close document").click();
+  await commands();
+  const savedBookmark = options.getByRole("group", { name: new RegExp(edited) }).getByRole("option");
+  await savedBookmark.click();
+  await openSelected();
+  await awaitLine("Keep me");
+  assert.equal((await store()).filter((item) => item.path.endsWith(edited)).length, 1);
+  assert.equal((await store()).find((item) => item.path.endsWith(edited)).line, 2);
+  console.log("Verified shared document gutters, Editor menu search, bookmark tracking and save, draft isolation, Markdown passages, and missing-file handling.");
 } finally {
   await browser.close();
 }

@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { strToU8, zipSync } from "fflate";
 import iconv from "iconv-lite";
 import { editPaneAddress } from "./pane-address-smoke.mjs";
+
+const searchFile = "nginx-search.conf";
+const searchText = "proxy_pass http://$backend;\nproxy_redirect http://$BACKEND;\nproxy_pass http://${backend};\n";
 
 export function workbookFixture() {
   const relationships = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
@@ -65,12 +69,104 @@ export async function verifyBinary(page, side, name) {
   await view.getByRole("button", { name: "Close document", exact: true }).click();
 }
 
+async function verifyEncodingDialog(page, view) {
+  const toolbar = view.getByRole("button", { name: /^Encoding/ });
+  const dialog = page.getByRole("dialog", { name: "Encoding", exact: true });
+  const input = dialog.getByRole("combobox", { name: "Text encoding" });
+  const choices = dialog.getByRole("listbox", { name: "Encoding" });
+  const option = (name, selected) => choices.getByRole("option", { name, exact: true, selected });
+  const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
+  const apply = dialog.getByRole("button", { name: "Apply", exact: true });
+  const decoded = view.getByText("Привет", { exact: true }).filter({ visible: true }).first();
+
+  await toolbar.click();
+  await option("Automatic", true).waitFor();
+  const actual = await dialog.evaluate((element) => {
+    const list = element.querySelector('[role="listbox"]');
+    const footer = element.querySelector(".dialog-footer");
+    list.scrollTop = list.scrollHeight;
+    return list.scrollTop > 0 && list.getBoundingClientRect().bottom <= footer.getBoundingClientRect().top &&
+      footer.getBoundingClientRect().bottom <= innerHeight;
+  });
+  assert.ok(actual, "The list scrolls without covering the footer.");
+  await input.fill("866");
+  assert.deepEqual(await choices.getByRole("option").allTextContents(), ["CP866"]);
+  await input.press("ArrowDown");
+  await input.press("Enter");
+  await option("CP866", true).waitFor();
+  await apply.click();
+  await decoded.waitFor();
+
+  await toolbar.click();
+  await option("CP866", true).waitFor();
+  assert.equal(await input.inputValue(), "CP866");
+  await input.fill("unknown-encoding-999");
+  await apply.click();
+  await dialog.getByRole("alert").getByText("Unknown text encoding.", { exact: true }).waitFor();
+  await cancel.click();
+  await toolbar.click();
+  await option("CP866", true).waitFor();
+  await option("Automatic").click();
+  await option("Automatic", true).waitFor();
+  await input.press("Escape");
+  await dialog.waitFor({ state: "hidden" });
+  await view.getByRole("button", { name: "Encoding · CP866", exact: true }).waitFor();
+
+  await toolbar.click();
+  await input.fill("ibm866");
+  await apply.click();
+  await view.getByRole("button", { name: "Encoding · ibm866", exact: true }).waitFor();
+  await decoded.waitFor();
+  await toolbar.click();
+  await option("ibm866", true).waitFor();
+  await option("Automatic").click();
+  await apply.click();
+  await view.getByRole("button", { name: "Encoding", exact: true }).waitFor();
+}
+
+async function verifyLiveSearch(page) {
+  const viewer = await openViewer(page, "left", searchFile);
+  const mac = await page.evaluate(() => navigator.userAgent.includes("Macintosh"));
+  await viewer.locator(".cm-scroller").press(mac ? "Meta+f" : "Control+f");
+  const search = viewer.getByRole("searchbox", { name: "Search text", exact: true });
+  const highlights = viewer.locator(".source-search-match");
+  await search.fill("$backend");
+  await highlights.nth(1).waitFor();
+  assert.deepEqual(await highlights.allTextContents(), ["$backend", "$BACKEND"]);
+  assert.notEqual(await highlights.first().evaluate((match) => getComputedStyle(match).backgroundColor), "rgba(0, 0, 0, 0)");
+  const selectedMatch = async (index) => {
+    await page.waitForFunction((index) => {
+      const editor = document.querySelector(".text-window:not([hidden]) .cm-editor");
+      const highlight = editor?.querySelectorAll(".source-search-match")[index]?.getBoundingClientRect();
+      return highlight && [...editor.querySelectorAll(".cm-selectionBackground")].some((selection) => {
+        const rect = selection.getBoundingClientRect();
+        return rect.left < highlight.right && rect.right > highlight.left && rect.top < highlight.bottom && rect.bottom > highlight.top;
+      });
+    }, index);
+  };
+  for (const index of [0, 1, 0]) {
+    await viewer.getByRole("button", { name: "Find next", exact: true }).click();
+    await selectedMatch(index);
+  }
+  await search.fill("${backend}");
+  await highlights.filter({ hasText: "${backend}" }).waitFor();
+  assert.deepEqual(await highlights.allTextContents(), ["${backend}"]);
+  await search.fill("");
+  await highlights.first().waitFor({ state: "detached" });
+  await search.fill("$backend");
+  await highlights.nth(1).waitFor();
+  await viewer.getByRole("button", { name: "Close search", exact: true }).click();
+  await highlights.first().waitFor({ state: "detached" });
+  await viewer.getByRole("button", { name: "Close document", exact: true }).click();
+}
+
 export async function testNativeFileViewer(page, root) {
   const directory = join(root, "file-viewer");
   await mkdir(directory);
   await writeFile(join(directory, "Workbook.xlsx"), workbookFixture());
   await writeFile(join(directory, "Unknown"), binaryFixture());
   await writeFile(join(directory, "Broken.xlsx"), binaryFixture());
+  await writeFile(join(directory, searchFile), searchText);
   const odt = zipSync({ mimetype: strToU8("application/vnd.oasis.opendocument.text"),
     "content.xml": strToU8('<?xml version="1.0"?><office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"/>') },
   { level: 0 });
@@ -86,6 +182,7 @@ export async function testNativeFileViewer(page, root) {
   const previous = await address.inputValue();
   await address.fill(directory);
   await address.press("Enter");
+  await verifyLiveSearch(page);
   await verifyWorkbook(page, "left", "Workbook.xlsx");
   await verifyBinary(page, "left", "Unknown");
   await verifyBinary(page, "left", "Broken.xlsx");
@@ -95,6 +192,7 @@ export async function testNativeFileViewer(page, root) {
   await odtView.getByRole("button", { name: "Close document", exact: true }).click();
   for (const [encoding, value] of encodings) {
     const view = await openViewer(page, "left", `${encoding}.txt`);
+    if (encoding === "CP866") await verifyEncodingDialog(page, view);
     await view.getByRole("button", { name: "Encoding", exact: true }).click();
     const dialog = page.getByRole("dialog", { name: "Encoding", exact: true });
     await dialog.getByLabel("Text encoding", { exact: true }).fill(encoding);
@@ -108,4 +206,50 @@ export async function testNativeFileViewer(page, root) {
   const back = await editPaneAddress(page, "left");
   await back.fill(previous);
   await back.press("Enter");
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const { chromium } = await import("playwright-core");
+  const browser = await chromium.launch({ channel: "chrome" });
+  try {
+    const page = await browser.newPage({ viewport: { width: 540, height: 380 }, locale: "en-US" });
+    page.setDefaultTimeout(8000);
+    await page.route("http://dirlume.test/**", (route) => {
+      const path = new URL(route.request().url()).pathname;
+      return route.fulfill({ path: join("dist", path === "/" ? "index.html" : path) });
+    });
+    await page.addInitScript(({ bytes, searchFile, searchText }) => {
+      const name = "notes.md";
+      const path = /Windows/.test(navigator.userAgent) ? "C:\\fixture" : "/fixture";
+      window.__TAURI_INTERNALS__ = {
+        transformCallback: () => 1,
+        invoke: async (command, args) => {
+          if (command === "locations") return [{ label: "Home", path }];
+          if (command === "list_directory") return { path, parent: null, omitted: 0,
+            entries: [{ name, size: bytes.length }, { name: searchFile, size: searchText.length }].map((entry) =>
+              ({ ...entry, directory: false, hidden: false, link: false, modified: null })) };
+          if (command === "file_icons") return args.items.map(() => null);
+          if (command === "read_bytes") return { data: bytes.slice(args.offset), length: bytes.length };
+          if (command === "read_preview_image") return new Uint8Array(bytes).buffer;
+          if (command === "read_text") {
+            if (args.name === searchFile) return { text: searchText, encoding: "utf8" };
+            throw new Error("The file contains binary data.");
+          }
+          return null;
+        },
+      };
+    }, { bytes: [...iconv.encode("Привет", "CP866")], searchFile, searchText });
+    await page.goto("http://dirlume.test/");
+    const encoding = await openViewer(page, "left", "notes.md");
+    await verifyEncodingDialog(page, encoding);
+    await encoding.getByRole("button", { name: "Close document", exact: true }).click();
+    for (const colorScheme of ["light", "dark"]) {
+      await page.emulateMedia({ colorScheme });
+      await verifyLiveSearch(page);
+    }
+    console.log("Verified live literal highlights, current result, wraparound, and clearing Viewer search in both themes.");
+    console.log("Verified keyboard and pointer encoding choices, aliases, invalid input, and a fixed footer in a narrow Viewer.");
+  } finally {
+    await browser.close();
+  }
 }
