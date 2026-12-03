@@ -753,6 +753,10 @@ impl Connection {
                 message(error)
             }
         })?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND && action == "v1/storage" {
+            // Servers released before the storage endpoint did not advertise capacity.
+            return Ok(response);
+        }
         if response.status() == reqwest::StatusCode::NOT_FOUND
             && matches!(action, "v1/list" | "v1/download" | "v1/bytes")
         {
@@ -3870,6 +3874,27 @@ async fn list_server(
 }
 
 #[tauri::command]
+async fn server_volume_space(
+    id: u32,
+    segments: Vec<String>,
+    state: State<'_, Connections>,
+) -> Result<Option<crate::disk_space::VolumeSpace>> {
+    let connection = state.get(id)?;
+    let response = connection
+        .request(
+            "v1/storage",
+            RemotePath { segments },
+            Duration::from_secs(12),
+        )
+        .await?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    let bytes = collect_response(response, 4096).await?;
+    serde_json::from_slice(&bytes).map_err(message)
+}
+
+#[tauri::command]
 async fn disconnect_server(id: u32, state: State<'_, Connections>) -> Result<()> {
     state.connections.lock().map_err(message)?.remove(&id);
     Ok(())
@@ -5449,6 +5474,8 @@ pub fn run() {
         server_profile_fingerprints,
         remove_server_invitation,
         list_server,
+        server_volume_space,
+        crate::ssh::ssh_volume_space,
         disconnect_server,
         crate::google_drive::google_drive_profiles,
         crate::google_drive::sign_in_google_drive,

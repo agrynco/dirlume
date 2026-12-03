@@ -461,6 +461,8 @@ export interface DiskSpace {
   total: number;
 }
 
+export type VolumeCapacity = DiskSpace & { used?: number | null };
+
 export interface GoogleDriveQuota {
   limit: number | null;
   usage: number | null;
@@ -481,7 +483,7 @@ export interface VolumeInformation {
   filesystem: string | null;
   driveType: "removable" | "fixed" | "network" | "optical" | "memory" | null;
   identifier: string | null;
-  capacity: (DiskSpace & { used?: number | null }) | null;
+  capacity: VolumeCapacity | null;
 }
 
 export interface DiskSystemInformation {
@@ -813,6 +815,7 @@ export interface SizeResult {
   name: string;
   bytes: number;
   incomplete: boolean;
+  unavailable?: boolean;
 }
 
 export type Operation =
@@ -987,7 +990,9 @@ export const api = {
   locations: () => invoke<QuickLocation[]>("locations"),
   userFolders: () => invoke<QuickLocation[]>("user_folders"),
   spaceMount: (path: string) => invoke<{ path: string; share: boolean }>("space_mount", { path }),
-  volumeInformation: (path: string) => invoke<VolumeInformation>("volume_information", { path }),
+  volumeInformation: (path: string, smbUri?: string) => invoke<VolumeInformation>("volume_information", { path, smbUri }),
+  sshVolumeSpace: (id: number, segments: string[]) => invoke<VolumeCapacity | null>("ssh_volume_space", { id, segments }),
+  serverVolumeSpace: (id: number, segments: string[]) => invoke<VolumeCapacity | null>("server_volume_space", { id, segments }),
   diskSystemInformation: () => invoke<DiskSystemInformation>("disk_system_information"),
   diskFolderReadme: (path: string) => invoke<DiskFolderReadme>("disk_folder_readme", { path }),
   scanLocalSpace: (root: string, id: string, output: Channel<SpaceScanEvent>) =>

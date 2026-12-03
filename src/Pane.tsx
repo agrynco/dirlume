@@ -406,6 +406,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
       case "bytes": {
         const background = pane.backgroundSizes?.get(entry.name);
         if (background?.unavailable) return missing;
+        if (!background && entry.directory && pane.sizes.get(entry.name)?.unavailable) return t("Unavailable");
         if (background?.pending && background.bytes === 0) return "…";
         const size = background ?? folderMeasurement(pane, entry);
         const count = size?.bytes ?? (entry.directory ? null : entry.size);
