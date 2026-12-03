@@ -1,6 +1,7 @@
 use std::{
     collections::HashMap,
-    fs,
+    fs::{self, File, OpenOptions, TryLockError},
+    io,
     net::{IpAddr, Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
@@ -23,7 +24,7 @@ use subtle::ConstantTimeEq;
 use tauri::{Emitter, Manager, State, WebviewWindow};
 use tokio::{
     net::TcpListener,
-    sync::{oneshot, Semaphore},
+    sync::{oneshot, Mutex as AsyncMutex, Semaphore},
     time::timeout,
 };
 use tokio_util::sync::CancellationToken;
@@ -46,15 +47,92 @@ fn tool_definitions() -> &'static [Value] {
 struct Session {
     app: tauri::AppHandle,
     port: u16,
-    token: String,
+    token: Arc<Mutex<zeroize::Zeroizing<String>>>,
     stopped: CancellationToken,
     calls: Arc<Semaphore>,
 }
 
 #[derive(Default)]
 pub struct McpService {
-    session: Mutex<Option<Session>>,
+    runtime: AsyncMutex<McpRuntime>,
     calls: Mutex<HashMap<String, Pending>>,
+}
+
+#[derive(Default)]
+struct McpRuntime {
+    active: Option<RunningMcp>,
+    last_error: Option<String>,
+}
+
+struct RunningMcp {
+    session: Session,
+    task: tauri::async_runtime::JoinHandle<()>,
+    profile: Option<McpProfile>,
+    _lease: Option<File>,
+}
+
+#[derive(Clone)]
+struct McpProfile {
+    account: String,
+    directory: PathBuf,
+}
+
+#[derive(Deserialize, Serialize)]
+struct SavedConnection {
+    port: u16,
+    token: zeroize::Zeroizing<String>,
+}
+
+const MCP_IN_USE: &str = "Another Dirlume instance is serving MCP.";
+const MCP_PORT_BUSY: &str = "The saved MCP port is in use by another application.";
+const MCP_KEYRING: &str = "Could not access the MCP connection in the system credential store.";
+
+impl McpProfile {
+    fn for_app(app: &tauri::AppHandle) -> Result<Self> {
+        let directory = app.path().app_local_data_dir().map_err(message)?;
+        #[cfg(windows)]
+        let directory = crate::portable::root().map_or(directory, Path::to_path_buf);
+        let directory = if cfg!(debug_assertions) { directory.join("mcp-debug") } else { directory.join("mcp") };
+        let account = URL_SAFE_NO_PAD.encode(ring::digest::digest(
+            &ring::digest::SHA256, directory.as_os_str().as_encoded_bytes(),
+        ));
+        Ok(Self { account, directory })
+    }
+
+    fn lock(&self) -> Result<File> {
+        fs::create_dir_all(&self.directory).map_err(message)?;
+        let file = OpenOptions::new().create(true).read(true).write(true).truncate(false)
+            .open(self.directory.join("endpoint.lock")).map_err(message)?;
+        match file.try_lock() {
+            Ok(()) => Ok(file),
+            Err(TryLockError::WouldBlock) => Err(MCP_IN_USE.to_owned()),
+            Err(TryLockError::Error(error)) => Err(message(error)),
+        }
+    }
+
+    fn entry(&self) -> Result<keyring::Entry> {
+        keyring::Entry::new("Dirlume MCP", &self.account).map_err(|_| MCP_KEYRING.to_owned())
+    }
+
+    fn read(&self) -> Result<Option<SavedConnection>> {
+        match self.entry()?.get_password() {
+            Ok(value) => {
+                let value = zeroize::Zeroizing::new(value);
+                let connection: SavedConnection = serde_json::from_str(&value).map_err(|_| MCP_KEYRING.to_owned())?;
+                if connection.port == 0 || !URL_SAFE_NO_PAD.decode(&*connection.token).is_ok_and(|value| value.len() == 32) {
+                    return Err(MCP_KEYRING.to_owned());
+                }
+                Ok(Some(connection))
+            }
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(_) => Err(MCP_KEYRING.to_owned()),
+        }
+    }
+
+    fn write(&self, connection: &SavedConnection) -> Result<()> {
+        let value = zeroize::Zeroizing::new(serde_json::to_string(connection).map_err(|_| MCP_KEYRING.to_owned())?);
+        self.entry()?.set_password(&value).map_err(|_| MCP_KEYRING.to_owned())
+    }
 }
 
 enum Pending {
@@ -74,12 +152,52 @@ pub struct McpConnection {
     token: String,
 }
 
+#[derive(Serialize)]
+pub struct McpStatus {
+    connection: Option<McpConnection>,
+    error: Option<String>,
+}
+
+fn elevated() -> bool {
+    #[cfg(windows)]
+    { crate::windows_elevation::is_elevated() }
+    #[cfg(not(windows))]
+    { false }
+}
+
+fn new_token() -> Result<zeroize::Zeroizing<String>> {
+    let mut secret = zeroize::Zeroizing::new([0u8; 32]);
+    SystemRandom::new().fill(&mut *secret).map_err(|_| "Unable to create an MCP access token.")?;
+    Ok(zeroize::Zeroizing::new(URL_SAFE_NO_PAD.encode(&*secret)))
+}
+
+fn loopback(port: u16) -> SocketAddr {
+    SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), port)
+}
+
+type BoundMcp = (std::net::TcpListener, File, zeroize::Zeroizing<String>);
+
+fn bind_profile(profile: &McpProfile) -> Result<BoundMcp> {
+    let lease = profile.lock()?;
+    if let Some(saved) = profile.read()? {
+        let listener = std::net::TcpListener::bind(loopback(saved.port)).map_err(|error| {
+            if error.kind() == io::ErrorKind::AddrInUse { MCP_PORT_BUSY.to_owned() } else { message(error) }
+        })?;
+        return Ok((listener, lease, saved.token));
+    }
+    let listener = std::net::TcpListener::bind(loopback(0)).map_err(message)?;
+    let port = listener.local_addr().map_err(message)?.port();
+    let saved = SavedConnection { port, token: new_token()? };
+    profile.write(&saved)?;
+    Ok((listener, lease, saved.token))
+}
+
 impl Session {
-    fn connection(&self) -> McpConnection {
-        McpConnection {
+    fn connection(&self) -> Result<McpConnection> {
+        Ok(McpConnection {
             endpoint: format!("http://127.0.0.1:{}/mcp", self.port),
-            token: self.token.clone(),
-        }
+            token: self.token.lock().map_err(message)?.as_str().to_owned(),
+        })
     }
 }
 
@@ -87,57 +205,104 @@ impl Session {
 pub async fn start_mcp(
     app: tauri::AppHandle,
     service: State<'_, McpService>,
+    automatic: Option<bool>,
 ) -> Result<McpConnection> {
-    let listener = TcpListener::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0))
-        .await
-        .map_err(message)?;
-    let port = listener.local_addr().map_err(message)?.port();
-    let mut secret = [0u8; 32];
-    SystemRandom::new()
-        .fill(&mut secret)
-        .map_err(|_| "Unable to create an MCP access token.")?;
-    let mut current = service.session.lock().map_err(message)?;
-    if let Some(session) = current.as_ref() {
-        return Ok(session.connection());
+    let mut current = service.runtime.lock().await;
+    if let Some(running) = &current.active {
+        return running.session.connection();
     }
+    if automatic == Some(true) && elevated() {
+        return Err("Start MCP manually in an administrator window.".into());
+    }
+    let outcome = start_runtime(app.clone()).await;
+    let result = match outcome {
+        Ok(running) => {
+            let connection = running.session.connection();
+            current.active = Some(running);
+            current.last_error = None;
+            connection
+        }
+        Err(error) => {
+            current.last_error = Some(error.clone());
+            Err(error)
+        }
+    };
+    let _ = app.emit("dirlume:mcp-status", ());
+    result
+}
+
+async fn start_runtime(app: tauri::AppHandle) -> Result<RunningMcp> {
+    let (listener, profile, lease, token) = if elevated() {
+        let listener = TcpListener::bind(loopback(0)).await.map_err(message)?;
+        (listener, None, None, new_token()?)
+    } else {
+        let profile = McpProfile::for_app(&app)?;
+        let storage = profile.clone();
+        let (listener, lease, token) = blocking(move || bind_profile(&storage)).await?;
+        listener.set_nonblocking(true).map_err(message)?;
+        (TcpListener::from_std(listener).map_err(message)?, Some(profile), Some(lease), token)
+    };
     let session = Session {
         app,
-        port,
-        token: URL_SAFE_NO_PAD.encode(secret),
+        port: listener.local_addr().map_err(message)?.port(),
+        token: Arc::new(Mutex::new(token)),
         stopped: CancellationToken::new(),
         calls: Arc::new(Semaphore::new(1)),
     };
-    let connection = session.connection();
     let stop = session.stopped.clone();
     let router = Router::new()
         .route("/mcp", post(rpc))
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
         .with_state(session.clone());
-    *current = Some(session);
-    tauri::async_runtime::spawn(async move {
+    let task = tauri::async_runtime::spawn(async move {
         let _ = axum::serve(listener, router)
             .with_graceful_shutdown(stop.cancelled_owned())
             .await;
     });
-    Ok(connection)
+    Ok(RunningMcp { session, task, profile, _lease: lease })
 }
 
 #[tauri::command]
-pub fn stop_mcp(service: State<'_, McpService>) -> Result<()> {
-    if let Some(session) = service.session.lock().map_err(message)?.take() {
-        session.stopped.cancel();
+pub async fn stop_mcp(service: State<'_, McpService>) -> Result<()> {
+    let mut current = service.runtime.lock().await;
+    if let Some(mut running) = current.active.take() {
+        running.session.stopped.cancel();
+        if timeout(Duration::from_secs(2), &mut running.task).await.is_err() {
+            running.task.abort();
+            let _ = running.task.await;
+        }
     }
+    current.last_error = None;
     Ok(())
 }
 
 #[tauri::command]
-pub fn mcp_connection(service: State<'_, McpService>) -> Result<Option<McpConnection>> {
-    Ok(service
-        .session
-        .lock()
-        .map_err(message)?
-        .as_ref()
-        .map(Session::connection))
+pub async fn mcp_connection(app: tauri::AppHandle, service: State<'_, McpService>) -> Result<McpStatus> {
+    let current = service.runtime.lock().await;
+    if let Some(running) = &current.active {
+        return Ok(McpStatus { connection: Some(running.session.connection()?), error: None });
+    }
+    let mut error = current.last_error.clone();
+    if !elevated() {
+        let profile = McpProfile::for_app(&app)?;
+        let owned_elsewhere = blocking(move || Ok(profile.lock().err().as_deref() == Some(MCP_IN_USE))).await?;
+        if owned_elsewhere { error = Some(MCP_IN_USE.into()); }
+        else if error.as_deref() == Some(MCP_IN_USE) { error = None; }
+    }
+    Ok(McpStatus { connection: None, error })
+}
+
+#[tauri::command]
+pub async fn reset_mcp_token(service: State<'_, McpService>) -> Result<McpConnection> {
+    let current = service.runtime.lock().await;
+    let running = current.active.as_ref().ok_or("Start the MCP server before resetting its token.")?;
+    let token = new_token()?;
+    if let Some(profile) = running.profile.clone() {
+        let saved = SavedConnection { port: running.session.port, token: token.clone() };
+        blocking(move || profile.write(&saved)).await?;
+    }
+    *running.session.token.lock().map_err(message)? = token;
+    running.session.connection()
 }
 
 fn check_window(window: &WebviewWindow) -> Result<()> {
@@ -212,7 +377,7 @@ async fn rpc(HttpState(session): HttpState<Session>, headers: HeaderMap, bytes: 
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
         .unwrap_or_default();
-    if !bool::from(bearer.as_bytes().ct_eq(session.token.as_bytes()))
+    if !session.token.lock().is_ok_and(|token| bool::from(bearer.as_bytes().ct_eq(token.as_bytes())))
         || session.stopped.is_cancelled()
     {
         return StatusCode::UNAUTHORIZED.into_response();

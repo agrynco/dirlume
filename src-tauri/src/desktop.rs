@@ -5332,6 +5332,7 @@ pub fn run() {
         crate::mcp::start_mcp,
         crate::mcp::stop_mcp,
         crate::mcp::mcp_connection,
+        crate::mcp::reset_mcp_token,
         crate::mcp::mcp_decision,
         crate::mcp::mcp_result,
         crate::file_clipboard::copy_file_references,
