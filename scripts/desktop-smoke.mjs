@@ -1915,8 +1915,9 @@ try {
     await remote.getByRole("option", { name: /^remote.md/ }).click();
     await page.keyboard.press("F3");
     await page.getByRole("heading", { name: "Remote Markdown" }).waitFor();
-    assert.equal(await page.locator(".text-window:not([hidden]) .document-heading h2").textContent(),
-      new URL(config.address).origin + "/folder/remote.md");
+    const remoteTitle = page.locator(".text-window:not([hidden]) .document-heading h2");
+    assert.equal(await remoteTitle.textContent(), "remote.md");
+    assert.equal(await remoteTitle.getAttribute("data-tooltip"), new URL(config.address).origin + "/folder/remote.md");
     await page.keyboard.press("F4");
     await raw.waitFor();
     assert.match(await raw.innerText(), /23 20 52 65 6D 6F 74 65/);
