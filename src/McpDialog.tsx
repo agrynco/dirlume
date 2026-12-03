@@ -3,19 +3,21 @@ import { listen } from "@tauri-apps/api/event";
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import { api, describeError, type McpConnection } from "./api";
+import { reportFrontendError } from "./diagnostics";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import { DialogIconButton } from "./DialogActions";
 import { errorText, t } from "./i18n";
 import { executeMcp, prepareMcpFileChange, type McpAction, type McpApproval, type McpContext, type McpFileChange, type McpRevisions } from "./mcp";
 
-export function McpRequests({ context }: { context: McpContext }) {
+export function McpRequests({ context, ready }: { context: McpContext; ready: boolean }) {
   const current = useRef(context);
   current.current = context;
   const [approval, setApproval] = useState<McpApproval | null>(null);
   const activeRequest = useRef("");
   const plan = useRef<{ id: string; tool: string; change: McpFileChange } | null>(null);
   const revisions = useRef<McpRevisions>(new Map());
+  const listeners = useRef<Promise<unknown> | null>(null);
   useEffect(() => {
     if (!isTauri()) return;
     const subscriptions = [
@@ -52,8 +54,16 @@ export function McpRequests({ context }: { context: McpContext }) {
         else void api.mcpDecision(payload.id, false).catch(() => {});
       }),
     ];
+    listeners.current = Promise.all(subscriptions);
+    void listeners.current.catch(() => {});
     return () => { for (const subscription of subscriptions) void subscription.then((close) => close()).catch(() => {}); };
   }, []);
+  useEffect(() => {
+    if (!ready || !listeners.current) return;
+    void listeners.current.then(() => api.mcpCliReady()).catch((error: unknown) => {
+      reportFrontendError("mcp_cli_ready", error, "native_error");
+    });
+  }, [ready]);
   useEffect(() => {
     if (!approval) return;
     const timer = window.setTimeout(() => setApproval((current) => current?.id === approval.id ? null : current), 60_000);
