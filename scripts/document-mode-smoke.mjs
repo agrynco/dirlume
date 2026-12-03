@@ -66,7 +66,7 @@ export async function testDocumentReturn(page, root) {
   await show("right", "target.md");
   await switchMode(target, "Open in Editor");
   await switchMode(editor, "Open in Viewer");
-  assert.equal(await tabs.getByRole("button", { name: "Edit target.md", exact: true }).count(), 1);
+  assert.equal(await tabs.getByRole("button", { name: "View target.md", exact: true }).count(), 1);
   const menu = target.getByRole("menubar", { name: "Document menu", exact: true });
   await menu.getByRole("menuitem", { name: "File", exact: true }).click();
   await menu.getByRole("menuitem", { name: "Close", exact: true }).click();
@@ -101,7 +101,7 @@ export async function testDocumentReturn(page, root) {
 export async function testDocumentMode(page, root) {
   const directory = join(root, "document-mode");
   await mkdir(directory);
-  const name = "review.txt";
+  const name = "review.sql";
   const file = join(directory, name);
   await writeFile(file, "Saved text");
   const address = await editPaneAddress(page);
@@ -132,19 +132,25 @@ export async function testDocumentMode(page, root) {
       await window.__TAURI_INTERNALS__.invoke("clipboard_text") === expected, file);
   };
   await viewer.getByText("Saved text", { exact: true }).waitFor();
+  const id = (surface) => surface.evaluate((element) => element.closest("[data-document-id]").dataset.documentId);
+  const documentId = await id(viewer);
   await verifyCopyPath(viewer, "keyboard");
   await viewer.press("F6");
   await source.fill("Still a draft");
+  assert.equal(await id(editor), documentId);
   await verifyCopyPath(editor, "mouse");
   await editor.getByText("Modified", { exact: true }).waitFor();
   await source.press("F6");
-  await viewer.getByText("Saved text", { exact: true }).waitFor();
+  await viewer.getByText("Still a draft", { exact: true }).waitFor();
+  assert.equal(await id(viewer), documentId);
+  assert.equal(await viewer.locator(".cm-content").getAttribute("contenteditable"), "false");
+  await viewer.press("Control+s");
   assert.equal(await readFile(file, "utf8"), "Saved text");
   await viewer.press("F6");
   await editor.getByText("Still a draft", { exact: true }).waitFor();
   await editor.getByText("Modified", { exact: true }).waitFor();
   assert.equal(await editor.count(), 1);
-  assert.equal(await viewer.count(), 1);
+  assert.equal(await viewer.count(), 0);
   await source.press("Control+s");
   await editor.locator(".document-modified").waitFor({ state: "hidden" });
   await source.press("F6");
@@ -182,8 +188,7 @@ export async function testDocumentMode(page, root) {
   await editBinding((options) => options.getByRole("button", { name: `Remove Ctrl+Shift+F6 from ${label}`, exact: true }).click());
   await editor.press("Control+Shift+F6");
   assert.equal(await editor.isVisible(), true);
-  await editor.getByRole("button", { name: "Close document", exact: true }).click();
-  await page.getByRole("navigation", { name: "Open documents", exact: true }).getByRole("button", { name: `View ${name}`, exact: true }).click();
+  await editor.getByRole("button", { name: /Open in Viewer/ }).click();
   await verifyViewerShortcutHint("");
   await viewer.press("Control+Shift+F6");
   assert.equal(await viewer.isVisible(), true);

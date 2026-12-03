@@ -158,6 +158,7 @@ type PaneDocumentOrigin = { kind: "pane"; side: Side; file: NamedFile };
 type GitChangeDocumentOrigin = { kind: "gitChange"; side: Side; row: string };
 type DocumentOrigin = PaneDocumentOrigin | GitChangeDocumentOrigin | { kind: "document"; id: number };
 type DocumentTab = DocumentWindow & {
+  viewingDraft?: boolean;
   returnTo?: DocumentOrigin;
   position?: MarkdownPosition;
   bookmarkJump?: BookmarkJump;
@@ -669,11 +670,12 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const selectionActions = fileSourceActions(collectionActive ? pane.place : currentItem?.place ?? null);
   const canTransfer = selectionActions.copy && (currentItem?.place.kind !== "kswitcher" || !currentItem.entry.link);
   const shortcuts = shortcutBindings(preferences);
-  const documentTabs = useDocumentTabs(documents, activeDocument, setActiveDocument, shortcuts, () => {
+  const tabsByMode = useMemo(() => documents.map((tab) => tab.viewingDraft ? { ...tab, editing: false } : tab), [documents]);
+  const documentTabs = useDocumentTabs(tabsByMode, activeDocument, setActiveDocument, shortcuts, () => {
     setStatus({ text: "Could not open the document window.", error: true });
   }, startup?.documentLayout);
   const detachedDocuments = useMemo(() => Object.values(documentTabs.detached).map(({ content }) => content.ownerDocument), [documentTabs.detached]);
-  const editingDocument = documents.find(({ id }) => id === activeDocument)?.editing;
+  const editingDocument = tabsByMode.find(({ id }) => id === activeDocument)?.editing;
   const usedExtensionSessions = JSON.stringify([...new Set([
     panes.left.place, panes.right.place, ...documents.map(({ file }) => file.place),
     ...(modal?.kind === "transfer" ? modal.transfer.items.map(({ place }) => place) : []),
@@ -1190,7 +1192,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       quickView: quickViewSource ? { source: quickViewSource, text: quickViewSourceText } : null,
       gitView: gitView ? { source: gitView.source, side: gitView.side, path: gitView.path, file: gitView.file } : null,
       gitChanges, analysis, disks, recent: recentPanes, environment: environmentPanels };
-    saveWorkspace({ panes, active, split, terminalHeight, documents, activeDocument, failedFtp: failedFtp.current,
+    saveWorkspace({ panes, active, split, terminalHeight, documents: tabsByMode, activeDocument, failedFtp: failedFtp.current,
       failedRemote: failedRemote.current, views, documentLayout: documentTabs.layout });
   }
 
@@ -1921,7 +1923,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         ? { ...tab, position: bookmarkJump ? undefined : position ?? tab.position,
           bookmarkJump: position || bookmarkJump || image ? bookmarkJump : tab.bookmarkJump, codeJump, returnTo,
           imageOrigin: imageOrigin ?? tab.imageOrigin, imageIndex: imageIndex ?? tab.imageIndex,
-          editing: canEdit, imageEditorOpened: image && (tab.imageEditorOpened || tab.editing) }
+          editing: canEdit, viewingDraft: false, imageEditorOpened: image && (tab.imageEditorOpened || tab.editing) }
         : tab));
       selectDocument(id);
     }
@@ -5051,7 +5053,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           }} />}
         <SplitDivider label={t("Pane divider")} className="pane-divider" value={split} onResize={setSplit} />
       </main>
-      {documentTabs.render(documents.map(({ id, file, editing, position, bookmarkJump, codeJump, back, forward, imageOrigin, imageIndex, imageEditorOpened, imageRevision = 0, diagnosticLog, returnTo }) => {
+      {documentTabs.render(documents.map(({ id, file, editing, viewingDraft, position, bookmarkJump, codeJump, back, forward, imageOrigin, imageIndex, imageEditorOpened, imageRevision = 0, diagnosticLog }) => {
           const documentKey = JSON.stringify([id, placePath(file.place), file.name]);
           const documentActive = documentTabs.isVisible(id);
           const mount = (contents: React.ReactNode) => <DocumentTabSurface key={documentKey}
@@ -5064,13 +5066,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             const index = candidates.findIndex((image) => sameDocumentFile(file, image));
             const current = index >= 0 ? index : Math.max(0, imageIndex ?? 0);
             const editable = file.place.kind === "local" && canEditImage(file);
-            const mode = (editing: boolean) => {
-              const existing = editing && documents.find((tab) => tab.id !== id &&
-                (tab.imageEditorOpened || tab.editing) && sameDocumentFile(tab.file, file));
-              const target = existing ? existing.id : id;
-              setDocuments((current) => current.map((tab) => tab.id === target ? { ...tab, editing, imageEditorOpened: true } : tab));
-              if (target !== id) selectDocument(target);
-            };
+            const mode = (editing: boolean) => setDocuments((current) => current.map((tab) => tab.id === id
+              ? { ...tab, editing, imageEditorOpened: true } : tab));
             function afterConfirmation(run: () => void) {
               const editor = imageEditors.current.get(id);
               if (!editor) run();
@@ -5102,7 +5099,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           }
           return mount(
           <TextWindow
-            file={file} editing={editing} active={documentActive} theme={theme}
+            file={file} editing={editing} viewingDraft={viewingDraft} active={documentActive} theme={theme}
             diagnosticLog={diagnosticLog}
             editorNavigation={editing ? { jump: codeJump, canBack: codeHistory.length > 0, back: navigateCodeBack,
               symbolsOpen: editorSymbolsOpen, setSymbolsOpen: setEditorSymbolsOpen,
@@ -5118,15 +5115,15 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             fontSizes={preferences.viewFontSizes}
             textTabWidth={preferences.textTabWidth} showTextWhitespace={preferences.showTextWhitespace}
             onToggleTextWhitespace={() => setPreferences((previous) => ({ ...previous, showTextWhitespace: !previous.showTextWhitespace }))}
-            onOptions={(section) => openSettings(section ?? (editing ? "editor" : "viewer"))}
+            onOptions={(section) => openSettings(section ?? (editing && !viewingDraft ? "editor" : "viewer"))}
             onCopyPath={copyPath}
-            onSwitchMode={(withinTab) => {
-              if (!editing && withinTab) {
-                setDocuments((current) => current.map((tab) => tab.id === id
-                  ? { ...tab, editing: true, position: undefined, bookmarkJump: undefined, back: undefined, forward: undefined }
-                  : tab));
-              } else openDocument(file, !editing, { origin: returnTo });
-            }}
+            onSwitchMode={({ reopenAsViewer } = {}) => setDocuments((current) => current.map((tab) => {
+              if (tab.id !== id) return tab;
+              if (reopenAsViewer) return { ...tab, editing: false, viewingDraft: false };
+              // Keep the editor session mounted so previewing retains its draft and undo history.
+              if (tab.editing) return { ...tab, viewingDraft: !tab.viewingDraft };
+              return { ...tab, editing: true, position: undefined, bookmarkJump: undefined, back: undefined, forward: undefined };
+            }))}
             position={position} canGoBack={!!back?.length} canGoForward={!!forward?.length}
             onNavigate={(direction, scrollTop) => navigateMarkdown(id, direction, scrollTop)}
             onOpenDocument={(target, newTab, next, scrollTop) => {
