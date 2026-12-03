@@ -342,16 +342,16 @@ Use the client's tool list for argument schemas. The server works with the locat
 
 | Area | Available tools |
 | --- | --- |
-| Panes | Inspect the workspace, open a path in the current source, mark items, and list directories. |
-| Files | Search, read properties and text, save text using a revision, create local items, and rename local or FTP items. |
-| Transfers | Copy from supported sources into a local pane, copy from local to FTP, or move between local panes. Existing targets are skipped. |
+| Panes | Inspect the workspace, navigate supported sources, mark items, and list directories. |
+| Files | Open a named file in Viewer or Quick View. Search, read properties and text, save text using a revision, and create local items. |
+| Transfers | Copy from supported sources into a local pane, or copy from local to FTP. Existing targets are skipped. |
 | Collections | Create a named collection of references to existing local files and folders with `create_collection`. |
 | Connections | Connect a saved FTP profile or a Dirlume Server invitation. An open paired Dirlume pane supports browsing and downloads. |
 | Settings | Search the Options catalog. List and add folder shortcuts. List, create, and tune named color schemes with validated overrides. |
 | Processes | List processes and inspect Windows locking processes. |
-| Confirmed actions | Trash or permanently delete local regular files and folders, and forcibly end specific processes. |
+| Confirmed actions | Move between local panes, rename local or FTP items, Trash or permanently delete local files and folders, and forcibly end specific processes. |
 
-For a confirmed action, Dirlume presents the exact paths or process IDs in its window. A dismissed, expired, or unavailable dialog leaves the targets untouched. Remote deletions, link deletions, and terminal execution are unavailable through the MCP tool set. Custom schemes appear in **Options → Appearance → Color scheme** and persist across restarts.
+For a confirmed action, Dirlume presents the exact paths or process IDs in its window. Move and rename requests also show each destination. A dismissed, expired, or unavailable dialog leaves the targets untouched. If the reviewed files or destinations change, send a new request. Custom schemes appear in **Options → Appearance → Color scheme** and persist across restarts. See the [desktop command coverage inventory](docs/mcp-coverage.md) for tool equivalents and source limits.
 
 Call `create_collection` with a unique `name` and one to 100 absolute local `paths`. Repeated paths produce one reference. If a path is invalid or the name already exists, the request leaves Collections unchanged. On success the tool returns the collection ID, location under **Collections**, and reference count. Open it from either pane. For a folder reference in a Git worktree, press **Ctrl+K** or choose **Git → Git Changes** to review the repository in the opposite pane.
 

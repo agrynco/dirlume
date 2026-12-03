@@ -3,6 +3,7 @@ import { mkdir, open, readFile, utimes, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { editPaneAddress } from "./pane-address-smoke.mjs";
+import { pickSource, sourcePicker } from "./pane-source-smoke-helpers.mjs";
 
 const front = {
   "01-alpha.txt": "Text from the left pane.",
@@ -19,6 +20,9 @@ const front = {
   "13-last.png": null,
   "14-first.png": null,
   "15-corrupt.png": null,
+  "docker-compose.yml": 'services:\n  app:\n    image: "fixture:latest" # preview comment\n',
+  "example.ts": "const port = 8080;\n",
+  "plain.unknown-preview-type": "Unrecognized source content.\n",
 };
 const binaryHeader = [0x4d, 0x5a, 0, 1, 9, 13, 10, 0xb3, 46, 116, 101, 120, 116];
 const largeBytes = 9 * 1024 * 1024 + 3;
@@ -144,14 +148,25 @@ async function checkViews(page) {
   await row(page, "right", "01-another.txt").click();
   await preview(page, "left").getByText(back["01-another.txt"], { exact: true }).waitFor();
   await toggle(page).click();
+  await list(page, "left").waitFor();
   assert.equal(await row(page, "left", "02-beta.txt").getAttribute("data-current"), "true");
 
-  await row(page, "left", "03-guide.md").click();
-  await page.keyboard.press("Control+q");
-  await heading("Markdown heading").waitFor();
+  const leftFiles = list(page, "left");
+  const currentRow = leftFiles.locator('[data-current="true"]');
+  const markdown = row(page, "left", "03-guide.md");
+  // The native sort smoke leaves a group that sorts Markdown after the other files.
+  const index = (row) => row.evaluate((element) => Number(element.dataset.entryIndex));
+  const distance = await index(markdown) - await index(currentRow);
+  const direction = distance < 0 ? "ArrowUp" : "ArrowDown";
+  for (let step = 0; step < Math.abs(distance); step++) await leftFiles.press(direction);
+  await markdown.and(currentRow).waitFor();
+  await leftFiles.press("Control+q");
+  await heading("Markdown heading").waitFor().catch(async (error) => {
+    throw new Error(await page.locator("body").innerText(), { cause: error });
+  });
   assert.equal(await preview(page, "right").getByRole("checkbox").isDisabled(), true);
   await sourceButton.click();
-  await preview(page, "right").locator("pre").getByText("# Markdown heading", { exact: false }).waitFor();
+  await preview(page, "right").locator(".code-surface .syntax-type").filter({ hasText: "Markdown heading" }).waitFor();
   assert.equal(await sourceButton.getAttribute("aria-pressed"), "true");
   await renderButton.click();
   await heading("Markdown heading").waitFor();
@@ -166,7 +181,7 @@ async function checkViews(page) {
   await htmlHeading.click();
   await page.waitForFunction(() => document.activeElement?.id === "left-files");
   await sourceButton.click();
-  await preview(page, "right").locator("pre").getByText("<script>", { exact: false }).waitFor();
+  await preview(page, "right").locator(".code-surface .syntax-type").filter({ hasText: /^script$/ }).first().waitFor();
   await renderButton.click();
   await htmlHeading.waitFor();
 
@@ -571,6 +586,70 @@ export async function testNativeQuickView(page, root, diagnosticsFile) {
   console.log("Verified native Windows Quick View for text, Markdown, sandboxed HTML and image files in both panes.");
 }
 
+async function checkSourceSyntax(page) {
+  const name = "docker-compose.yml";
+  const view = preview(page, "right");
+  const viewer = page.locator('.text-window[aria-label="docker-compose.yml"]:not([hidden])');
+  const dark = control(toolbar(page), "Switch to favorite dark scheme");
+  const light = control(toolbar(page), "Switch to favorite light scheme");
+  const select = (name) => row(page, "left", name).click();
+  async function yamlColors(surface) {
+    const tokens = [
+      surface.locator(".syntax-property").filter({ hasText: /^services$/ }),
+      surface.locator(".syntax-string").filter({ hasText: /fixture:latest/ }),
+      surface.locator(".syntax-comment").filter({ hasText: "preview comment" }),
+    ];
+    await Promise.all(tokens.map((token) => token.waitFor()));
+    return Promise.all(tokens.map((token) => token.evaluate((node) => getComputedStyle(node).color)));
+  }
+  async function compareWithViewer() {
+    const previewColors = await yamlColors(view);
+    assert.ok(new Set(previewColors).size >= 2);
+    await list(page, "left").press("F3");
+    await control(viewer, "Syntax").filter({ hasText: /^Automatic \(YAML\)$/ }).waitFor();
+    assert.deepEqual(await yamlColors(viewer), previewColors);
+    await control(viewer, "Close document").click();
+    await viewer.waitFor({ state: "hidden" });
+    return previewColors;
+  }
+
+  if (await light.isVisible()) await light.click();
+  await select(name);
+  await toggle(page).click();
+  const lightColors = await compareWithViewer();
+  await dark.click();
+  await light.waitFor();
+  const darkColors = await compareWithViewer();
+  assert.notDeepEqual(darkColors, lightColors);
+  await select("example.ts");
+  await view.locator(".syntax-keyword").filter({ hasText: /^const$/ }).waitFor();
+  await view.locator(".syntax-number").filter({ hasText: /^8080$/ }).waitFor();
+  await select("plain.unknown-preview-type");
+  const plain = view.locator(".text-view").filter({ hasText: "Unrecognized source content." });
+  await plain.waitFor();
+  assert.equal(await plain.textContent(), front["plain.unknown-preview-type"]);
+  assert.equal(await view.locator('span[class*="syntax-"]').count(), 0);
+  await toggle(page).click();
+
+  const pane = page.locator("#left-pane");
+  const sources = sourcePicker(page, "left");
+  const openSources = () => control(pane, "Locations for left pane").click();
+  await openSources();
+  await pickSource(sources, "NetBox");
+  await list(page, "left").getByRole("option", { name: /Syntax fixture/ }).dblclick();
+  await select(name);
+  await toggle(page).click();
+  assert.deepEqual(await compareWithViewer(), darkColors);
+  assert.ok(await page.evaluate((name) => window.quickSshReads.some((segments) => segments.at(-1) === name), name));
+  await light.click();
+  await dark.waitFor();
+  assert.deepEqual(await compareWithViewer(), lightColors);
+  await toggle(page).click();
+  await openSources();
+  await pickSource(sources, "Home");
+  await row(page, "left", "01-alpha.txt").waitFor();
+}
+
 export async function testBrowserQuickView(userAgent) {
   const browser = await chromium.launch({ channel: "chrome" });
   try {
@@ -589,15 +668,36 @@ export async function testBrowserQuickView(userAgent) {
     await page.addInitScript(({ front, back, png, largePng, editPng, imageTimes, binaryHeader, largeBytes, middleByte, middleMarker, endMarker }) => {
       if (location.hostname !== "dirlume.test") return;
       const path = /Windows/i.test(navigator.userAgent) ? "C:\\fixture\\" : "/fixture/";
-      const panel = (name) => ({ place: { kind: "local", path: path + name, parent: null } });
+      const panel = (name) => ({ place: { kind: "local", path: path + name, parent: null }, sort: {
+        column: "name", asc: true, directoriesFirst: false, markedFirst: true, groups: name === "left",
+      } });
+      localStorage.setItem("dirlume.preferences.v1", JSON.stringify({
+        sortSettings: { groups: [{ mask: "*.zz", position: "before" }, { mask: "*.md", position: "after" }] },
+      }));
       localStorage.setItem("dirlume.workspace.v1", JSON.stringify({
         panels: { left: panel("left"), right: panel("right") }, active: "left", split: 50, documents: [],
       }));
       const file = (name) => ({ name, directory: name === "folder", link: false, size: 12, modified: imageTimes[name] ?? null });
+      window.quickSshReads = [];
+      const sshListing = { entries: [file("docker-compose.yml")], omitted: 0, elevated: false };
+      function textBytes(text, offset = 0) {
+        const bytes = new TextEncoder().encode(text);
+        return { length: bytes.length, data: [...bytes.slice(offset, offset + 1024)] };
+      }
       window.__TAURI_INTERNALS__ = {
         transformCallback: () => 1,
         invoke: async (command, args) => {
-          if (command === "locations") return [{ label: "Home", path: path + "left" }];
+          if (command === "locations" || command === "user_folders") return [{ label: "Home", userFolder: true, path: path + "left" }];
+          if (command === "ssh_profiles") return [{ id: "quick-ssh", label: "Syntax fixture", host: "fixture", port: 22 }];
+          if (command === "ftp_profiles") return [];
+          if (command === "connect_ssh") return { kind: "connected", id: 41, address: "Syntax fixture",
+            origin: "sftp://fixture", segments: ["remote"], listing: sshListing };
+          if (command === "list_ssh") return sshListing;
+          if (command === "read_ssh_text") {
+            window.quickSshReads.push(args.segments);
+            return { text: front[args.segments.at(-1)], encoding: "utf8" };
+          }
+          if (command === "read_ssh_bytes") return textBytes(front[args.segments.at(-1)], args.offset);
           if (command === "list_directory") return {
             path: args.path, parent: null, omitted: 0,
             entries: Object.keys(args.path.endsWith("left") ? { ...front, folder: null, "07-slow.txt": "", "08-unreadable.txt": "",
@@ -622,6 +722,8 @@ export async function testBrowserQuickView(userAgent) {
           if (command === "read_bytes") {
             if (args.name === "06-binary.bin") return { length: binaryHeader.length, data: binaryHeader };
             if (args.name === "11-large-text.txt") return { length: largeBytes, data: Array(1024).fill(65) };
+            const text = (args.directory.endsWith("left") ? front : back)[args.name];
+            if (typeof text === "string") return textBytes(text, args.offset);
             const blocks = [[0, binaryHeader], [middleByte, [...middleMarker].map((char) => char.charCodeAt(0))],
               [largeBytes - endMarker.length, [...endMarker].map((char) => char.charCodeAt(0))]];
             return { length: largeBytes, data: Array.from({ length: Math.min(1024, largeBytes - args.offset) }, (_, index) => {
@@ -645,6 +747,7 @@ export async function testBrowserQuickView(userAgent) {
     await page.goto("http://dirlume.test/");
     await checkViews(page);
     assert.equal(externalRequests, 0);
+    await checkSourceSyntax(page);
 
     await row(page, "left", "07-slow.txt").click();
     await toggle(page).click();

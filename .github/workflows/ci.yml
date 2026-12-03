@@ -112,7 +112,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get -o Acquire::Retries=3 install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libfuse2 patchelf zip
+          sudo apt-get -o Acquire::Retries=3 install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libfuse2 patchelf zip zsh
       - name: Install pinned Rust toolchain
         run: rustup show active-toolchain
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
@@ -269,6 +269,9 @@ jobs:
       - name: Verify workspace restoration
         if: github.event.action != 'closed'
         run: node scripts/workspace-restore-smoke.mjs
+      - name: Verify MCP desktop pane actions and confirmation
+        if: github.event.action != 'closed'
+        run: node scripts/mcp-pane-smoke.mjs
       - name: Verify file and folder sizes in Collections
         if: github.event.action != 'closed'
         run: node scripts/collection-sizes-smoke.mjs

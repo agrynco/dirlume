@@ -23,6 +23,7 @@ const controlHelpTopics = {
   spaceMetric: { title: "Size metric", keys: [] },
   spaceActions: { title: "Scan controls and results", keys: [] },
   quickView: { title: "Quick View", keys: ["quickView"] },
+  mcp: { title: "MCP server", keys: ["view", "quickView", "move", "rename", "recycle", "delete"] },
   gitView: { title: "Git View", keys: ["gitView", "gitChanges", "gitChangesDiff", "gitCloseDiff"] },
   environment: { title: "Environment variables", keys: [] },
   actionDialogs: { title: "File operation dialogs", keys: [] },
@@ -67,7 +68,7 @@ export const helpTopics = {
 export type HelpTopic = keyof typeof helpTopics;
 
 export const helpGroups: readonly { title?: string; topics: readonly HelpTopic[] }[] = [
-  { topics: ["workspace", "files", "operations", "archives", "search", "quickView", "viewer", "fileBookmarks", "editor", "terminal", "terminalShortcuts", "compare", "remote", "googleDrive", "extensions", "processes", "gitView", "environment"] },
+  { topics: ["workspace", "files", "operations", "archives", "search", "quickView", "viewer", "fileBookmarks", "editor", "terminal", "terminalShortcuts", "compare", "remote", "googleDrive", "extensions", "processes", "gitView", "environment", "mcp"] },
   { title: "File pane controls", topics: ["paneNavigation", "paneAddress", "paneSources", "paneFilter", "paneViews", "paneColumns", "paneSelection", "paneStatus", "actionDialogs"] },
   { title: "Space Analyzer controls", topics: ["diskInformation", "spaceAnalyzer", "spaceScope", "spacePath", "spaceTree", "spaceTreemap", "spaceSunburst", "spaceMetric", "spaceActions"] },
   { title: "Options", topics: ["general", "profiles", "appearance", "window", "panels", "fileTypes", "dialogs", "textTools", "fonts", "viewFonts", "shortcuts"] },
@@ -75,7 +76,7 @@ export const helpGroups: readonly { title?: string; topics: readonly HelpTopic[]
 
 export const overviewTopics: Partial<Record<HelpTopic, readonly HelpTopic[]>> = {
   files: ["paneNavigation", "paneAddress", "paneSources", "paneFilter", "paneViews", "paneColumns", "paneSelection", "paneStatus", "spaceAnalyzer"],
-  operations: ["paneSelection", "actionDialogs"],
+  operations: ["paneSelection", "actionDialogs", "mcp"],
   general: ["profiles", "appearance", "shortcuts"],
   terminal: ["terminalShortcuts", "environment"],
 };

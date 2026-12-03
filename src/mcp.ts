@@ -1,11 +1,11 @@
 import { Channel } from "@tauri-apps/api/core";
 import {
-  api, connectFtpLocation, isFileServer, placePath, readPlaceText, savePlaceText, textEncodingLabels, windowsClient,
+  api, connectFtpLocation, documentPath, isFileServer, placePath, readPlaceText, savePlaceText, textEncodingLabels, windowsClient,
   type Entry, type FileLocation, type Listing, type NamedFile, type Place, type RemotePlace, type TextDocument, type TextEncoding, type TransferEvent,
 } from "./api";
 import { baseThemes, builtInThemes, colorLabels, isHexColor, maxSchemeNameLength, type Color, type Palette } from "./appearance";
 import { sameFolderShortcut, shortcutFromPlace, type FolderShortcuts } from "./folderShortcuts";
-import { filesystemPlace, readPlace, type PaneState, type Side } from "./panes";
+import { childPlace, filesystemPlace, readPlace, type PaneState, type Side } from "./panes";
 import type { Preferences } from "./preferences";
 import { findFiles } from "./SearchDialog";
 import { itemSource, nextTransferId } from "./TransferDialog";
@@ -13,16 +13,22 @@ import { invalidateDirectories, rememberedDirectory } from "./netboxDirectories"
 import { searchSettings } from "./settingsSearch";
 import { changeVisualSettings, listVisualSettings } from "./visualSettings";
 
-export type McpAction = { id: string; tool: string; arguments: Record<string, unknown> };
-export type McpApproval = { id: string; action: "permanent" | "trash" | "terminate"; targets: string[] };
+export type McpAction = { id: string; tool: string; arguments: Record<string, unknown>; phase: "prepare" | "commit" | "run"; plan: string | null };
+export type McpApproval = { id: string; action: "permanent" | "trash" | "terminate" | "move" | "rename"; targets: string[]; destinations: string[] };
 export type McpCollectionReference = Pick<Entry, "name" | "directory"> & { directoryPath: string };
+export type McpFileView = "viewer" | "quickView";
+
+type ChangePaths = { source: string; destination: string };
+export type McpFileChange = { local: boolean; files: ChangePaths[]; apply: (context: McpContext) => Promise<unknown> };
 
 export interface McpContext {
   active: Side;
   panes: Record<Side, PaneState>;
   preferences: Preferences;
   shortcuts: FolderShortcuts;
-  load: (side: Side, place: Place) => Promise<boolean>;
+  load: (side: Side, place: Place) => Promise<Place | null>;
+  view: (side: Side, name: string, mode: McpFileView) => string;
+  canConfirm: boolean;
   remote: (side: Side, place: RemotePlace, listing: Listing) => void;
   selection: (side: Side, names: string[]) => void;
   refresh: (side: Side) => void;
@@ -98,6 +104,87 @@ async function transfer(place: FileLocation, items: Entry[], destination: Place,
   return results;
 }
 
+async function entries(place: Place) {
+  return (await readPlace(place)).listing.entries;
+}
+
+function lookup(items: Entry[], name: string) {
+  const entry = items.find((entry) => entry.name === name && name !== "..");
+  if (!entry) throw new Error("The named item is not in the selected folder.");
+  return entry;
+}
+
+function pathFor(place: Extract<FileLocation, { kind: "local" | "ftp" }>, name: string) {
+  return place.kind === "local" ? placePath(childPlace(place, name)) : documentPath({ place, name });
+}
+
+function unchangedLocation(current: Place | null, expected: FileLocation) {
+  if (!current || current.kind !== expected.kind || placePath(current) !== placePath(expected) ||
+      expected.kind === "ftp" && (current.kind !== "ftp" || current.id !== expected.id || current.origin !== expected.origin)) {
+    throw new Error("A file operation target changed. Submit a new MCP request.");
+  }
+}
+
+export async function prepareMcpFileChange({ tool, arguments: args }: McpAction, context: McpContext): Promise<McpFileChange> {
+  const side = args.side === "right" ? "right" : "left";
+  const source = context.panes[side].place;
+  if (tool === "rename_item") {
+    if (source?.kind !== "local" && source?.kind !== "ftp") throw new Error("This source does not support rename.");
+    const name = String(args.name);
+    const newName = String(args.newName);
+    if (!newName || newName === "." || newName === ".." || /[\/\0]/.test(newName) ||
+        (windowsClient && source.kind === "local" && newName.includes("\\"))) throw new Error("Enter a valid file or folder name.");
+    const available = await entries(source);
+    const entry = lookup(available, name);
+    if (source.kind === "ftp" && newName !== name && available.some((item) => item.name === newName)) {
+      throw new Error("A file or folder with that name already exists.");
+    }
+    return {
+      local: source.kind === "local",
+      files: [{ source: pathFor(source, name), destination: pathFor(source, newName) }],
+      apply: async (current) => {
+        unchangedLocation(current.panes[side].place, source);
+        if (source.kind === "local") await api.operate(source.path, { kind: "rename", name, new_name: newName });
+        else {
+          const available = await entries(source);
+          const live = available.find((item) => item.name === name);
+          if (!live || live.directory !== entry.directory || live.link !== entry.link ||
+              live.modified !== entry.modified || live.size !== entry.size ||
+              newName !== name && available.some((item) => item.name === newName)) {
+            throw new Error("A file operation target changed. Submit a new MCP request.");
+          }
+          await api.renameFtp(source.id, [...source.segments, name], newName);
+          invalidateDirectories({ kind: source.kind, id: source.profileId });
+        }
+        current.refresh("left");
+        current.refresh("right");
+        return { ok: true };
+      },
+    };
+  }
+  const destinationSide = args.destination === "right" ? "right" : "left";
+  const destination = context.panes[destinationSide].place;
+  if (source?.kind !== "local" || destination?.kind !== "local") {
+    throw new Error("This transfer is unavailable for the selected sources.");
+  }
+  const available = await entries(source);
+  const items = [...new Set(args.names as string[])].map((name) => lookup(available, name));
+  if (!items.length) throw new Error("Choose file or folder paths.");
+  return {
+    local: true,
+    files: items.map(({ name }) => ({ source: pathFor(source, name), destination: pathFor(destination, name) })),
+    apply: async (current) => {
+      unchangedLocation(current.panes[side].place, source);
+      unchangedLocation(current.panes[destinationSide].place, destination);
+      try { return await transfer(source, items, destination, true); }
+      finally {
+        current.refresh("left");
+        current.refresh("right");
+      }
+    },
+  };
+}
+
 export async function executeMcp({ tool, arguments: args }: McpAction, context: McpContext, revisions: McpRevisions) {
   const side = args.side === "right" ? "right" : "left";
   const pane = context.panes[side];
@@ -112,12 +199,6 @@ export async function executeMcp({ tool, arguments: args }: McpAction, context: 
     if (!pane.place || pane.place.kind === "connections") throw new Error("Open a source in the selected pane.");
     if (pane.place.kind === "collection") throw new Error("Open a filesystem source in the selected pane.");
     return pane.place;
-  };
-  const entries = async (place: Place) => (await readPlace(place)).listing.entries;
-  const lookup = (items: Entry[], name: string) => {
-    const entry = items.find((entry) => entry.name === name && name !== "..");
-    if (!entry) throw new Error("The named item is not in the selected folder.");
-    return entry;
   };
   const directoryChanged = () => {
     context.refresh("left");
@@ -135,11 +216,16 @@ export async function executeMcp({ tool, arguments: args }: McpAction, context: 
       const current = pane.place;
       const path = string("path");
       const place = !current || current.kind === "local" || current.kind === "smbRoot" || current.kind === "connections" ? filesystemPlace(path) :
-        current.kind === "kswitcher" ? { ...current, path } :
-          path.startsWith("/") ? { ...current, segments: path.split("/").filter(Boolean) } : null;
-      if (!place || !await context.load(side, place)) throw new Error("The pane could not open the path.");
-      return { path: placePath(place) };
+        (current.kind === "server" || isFileServer(current) || current.kind === "archive") && path.startsWith("/")
+          ? { ...current, segments: path.split("/").filter(Boolean) } : null;
+      if (!place) throw new Error("This source cannot open the specified path.");
+      const opened = await context.load(side, place);
+      if (!opened) throw new Error("The pane could not open the path.");
+      return { path: placePath(opened) };
     }
+    case "open_viewer":
+    case "open_quick_view":
+      return { path: context.view(side, name, tool === "open_viewer" ? "viewer" : "quickView") };
     case "select_items": {
       const visible = await entries(requirePlace());
       names.forEach((name) => lookup(visible, name));
@@ -200,24 +286,14 @@ export async function executeMcp({ tool, arguments: args }: McpAction, context: 
         { kind: "create_file", name, encoding: encoding as TextEncoding });
       return directoryChanged();
     }
-    case "rename_item": {
-      const place = requirePlace();
-      const replacement = string("newName");
-      if (place.kind === "local") await api.operate(place.path, { kind: "rename", name, new_name: replacement });
-      else if (place.kind === "ftp") {
-        await api.renameFtp(place.id, [...place.segments, name], replacement);
-        invalidateDirectories({ kind: place.kind, id: place.profileId });
-      }
-      else throw new Error("This source does not support rename.");
-      return directoryChanged();
-    }
     case "transfer_items": {
+      if (args.operation !== "copy") throw new Error("Approve the file operation in Dirlume.");
       const source = requirePlace();
       const destination = context.panes[args.destination === "right" ? "right" : "left"].place;
       if (!destination) throw new Error("Open the destination pane.");
       if (destination.kind === "collection") throw new Error("Open a filesystem source in the destination pane.");
       const available = await entries(source);
-      try { return await transfer(source, [...new Set(names)].map((name) => lookup(available, name)), destination, args.operation === "move"); }
+      try { return await transfer(source, [...new Set(names)].map((name) => lookup(available, name)), destination, false); }
       finally {
         if (isFileServer(destination)) invalidateDirectories({ kind: destination.kind, id: destination.profileId });
         directoryChanged();

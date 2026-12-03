@@ -485,7 +485,8 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .quick-view-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--panel-muted); }
 .quick-view-navigation { display: flex; flex: none; gap: 4px; margin-inline-start: auto; }
 .quick-view .pane-empty { margin: 0; overflow-wrap: anywhere; }
-.quick-view :is(.text-view, .markdown) { margin: 0; border: 0; border-radius: 0; }
+.quick-view :is(.text-view, .code-surface, .markdown) { margin: 0; border: 0; border-radius: 0; }
+.quick-view-source { display: flex; flex: 1; min-height: 0; min-width: 0; }
 .quick-view-html { flex: 1; width: 100%; min-height: 0; border: 0; background: var(--text-bg); }
 .binary-preview {
   position: relative; flex: 1; min-height: 0; overflow: auto; overflow-x: hidden;
@@ -1088,8 +1089,8 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .disk-content { display: grid; align-content: start; gap: 14px; overflow: auto; padding: 14px; }
 .disk-section { display: grid; min-width: 0; gap: 8px; }
 .disk-section + .disk-section { padding-block-start: 12px; border-block-start: 1px solid var(--line); }
-.disk-section :is(h3, p) { margin: 0; }
-.disk-section h3 { font: 650 1em/1.35 var(--ui-font); }
+.disk-section > p { margin: 0; }
+.disk-section > h3, .disk-section-heading > h3, .disk-section-heading .disk-identity > h3 { font: 650 1em/1.35 var(--ui-font); margin: 0; }
 .disk-identity { display: grid; min-width: 0; gap: 4px; }
 .disk-identity > :is(strong, span) { overflow-wrap: anywhere; }
 .disk-identity small { color: var(--panel-muted); }
@@ -1104,8 +1105,50 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .disk-scan-action { display: flex; justify-content: flex-end; }
 .disk-readme-path { color: var(--panel-muted); overflow-wrap: anywhere; }
 .disk-readme-actions { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
-.disk-readme-preview { max-block-size: 14rem; margin: 0; padding: 8px 10px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere;
-  border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised); font: inherit; }
+.disk-readme-section { display: flex; flex: 1 0 0; flex-direction: column; }
+.disk-readme-section > * { flex-shrink: 0; }
+.disk-readme-section > :is(.disk-readme-preview, .markdown) {
+  flex: 1 1 0; min-block-size: 6em; min-inline-size: 0; margin: 0; overflow: auto;
+  border: 1px solid var(--line); border-radius: var(--radius);
+}
+.disk-readme-preview { padding: 8px 10px; background: var(--raised); }
+.disk-readme-text { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.disk-readme-section > .markdown { font-size: var(--view-font-size, var(--markdown-size)); }
+.disk-local-content { display: flex; flex: 1; flex-direction: column; min-block-size: 0; container-type: inline-size; gap: 12px; padding: 12px; }
+.disk-local-content > .disk-section:not(.disk-readme-section) { flex: none; }
+.disk-section-heading { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; min-width: 0; }
+.disk-section-heading > .disk-identity { flex: 1 1 11rem; }
+.disk-section-heading > button { max-width: 100%; text-align: start; white-space: normal; }
+.disk-section .disk-root { font: 650 1.4em/1.3 var(--panel-font); }
+.disk-location { font-family: var(--panel-font); overflow-wrap: anywhere; }
+.disk-summary { display: grid; gap: 6px; padding: 8px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised); }
+.disk-summary meter { height: 7px; }
+.disk-summary meter::-webkit-meter-bar { background: var(--line); }
+.disk-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr)); gap: 5px 10px; margin: 0; }
+.disk-figures dt, .disk-facts dt { color: var(--panel-muted); font: .9em/1.35 var(--ui-font); }
+.disk-figures :is(dt, dd), .disk-facts :is(dt, dd) { overflow-wrap: anywhere; }
+.disk-figures dd { margin: 2px 0 0; font: 650 1.05em/1.35 var(--panel-font); font-variant-numeric: tabular-nums; }
+.disk-figures dd small { margin-inline-start: .5em; color: var(--panel-muted); font-weight: normal; }
+.disk-metadata { padding-inline: 8px; }
+.disk-metadata dd { font-size: .95em; font-weight: normal; }
+.disk-system { display: grid; align-items: start; grid-template-columns: minmax(0, 1fr); gap: 8px 12px; }
+@container (min-width: 30rem) {
+  .disk-system { grid-template-columns: minmax(0, 1fr) minmax(0, 1.8fr); }
+}
+.disk-facts { margin: 0; }
+.disk-facts > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; padding-block: 5px; border-block-end: 1px solid var(--line); }
+.disk-facts dd { margin: 0; text-align: end; font-family: var(--panel-font); }
+.disk-table { width: 100%; table-layout: fixed; border: 1px solid var(--line); border-radius: var(--radius); border-spacing: 0; }
+.disk-table :is(th, td) { padding: 4px 6px; text-align: start; overflow-wrap: anywhere; }
+.disk-table thead { background: var(--raised); color: var(--panel-muted); font-family: var(--ui-font); }
+.disk-table thead th { font-weight: 500; }
+.disk-table tbody :is(th, td) { border-block-start: 1px solid var(--line); }
+.disk-table tbody th { font-weight: 500; }
+.disk-table tbody td { font-variant-numeric: tabular-nums; }
+.disk-memory-table :is(th, td):not(:first-child), .disk-lock-table :is(th, td):nth-child(2) { text-align: end; }
+.disk-lock-table th:nth-child(1) { width: 30%; }
+.disk-lock-table th:nth-child(2) { width: 16%; }
+.disk-memory-table th:nth-child(1) { width: 31%; }
 .space-chart-selection { display: flex; justify-content: space-between; gap: 8px; padding: 4px 8px; color: var(--panel-muted); border-bottom: 1px solid var(--line); }
 .space-chart-selection > span:first-child { overflow-wrap: anywhere; }
 .space-chart-selection > span:last-child { flex: none; }
@@ -2161,6 +2204,10 @@ button.donation-button:hover:not(:disabled) { background: color-mix(in srgb, var
 .mcp-configuration { display: flex; align-items: flex-start; gap: 6px; }
 .mcp-configuration > .field { flex: 1; min-width: 0; }
 .mcp-copy-status { color: var(--dialog-muted); }
+.mcp-approval-paths { overflow-wrap: anywhere; }
+.mcp-approval-paths li + li { margin-block-start: 8px; }
+.mcp-approval-destination { display: block; }
+.mcp-approval-label { color: var(--dialog-muted); }
 @media (max-width: 360px) { .about-actions { grid-template-columns: minmax(0, 1fr); } }
 .dialog-tabs { display: flex; gap: 4px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
 .settings-layout {

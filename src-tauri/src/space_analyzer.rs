@@ -429,7 +429,7 @@ pub struct VolumeInformation {
     filesystem: Option<String>,
     drive_type: Option<&'static str>,
     identifier: Option<String>,
-    capacity: Option<crate::disk_space::DiskSpace>,
+    capacity: Option<crate::disk_space::VolumeSpace>,
 }
 
 #[derive(Default)]
@@ -457,7 +457,7 @@ pub async fn volume_information(path: String) -> Result<VolumeInformation, Strin
                 details.drive_type
             },
             identifier: details.identifier,
-            capacity: crate::disk_space::query(path).ok(),
+            capacity: crate::disk_space::volume(path, &root).ok(),
         })
     })
     .await

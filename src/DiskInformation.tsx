@@ -1,18 +1,92 @@
-import { useEffect, useState } from "react";
-import { Eye, FolderTree, HardDrive } from "lucide-react";
-import { api, describeError, type DiskFolderReadme, type DiskSystemInformation, type GoogleDrivePlace, type GoogleDriveQuota, type VolumeInformation } from "./api";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { Eye, FolderTree, HardDrive, RefreshCw, Search } from "lucide-react";
+import { api, describeError, windowsClient, type DiskFolderReadme, type DiskSystemInformation, type GoogleDrivePlace, type GoogleDriveQuota, type ProcessInfo, type VolumeInformation } from "./api";
 import { Button } from "./Button";
 import { errorText, locale, t } from "./i18n";
+import { isMarkdownFile } from "./markdown";
 import { formatSize, localPath, type Side } from "./panes";
 import type { SpacePlace } from "./spaceScan";
+
+const ReadOnlyMarkdown = lazy(() => import("./MarkdownPreview").then(({ ReadOnlyMarkdown }) => ({ default: ReadOnlyMarkdown })));
 
 export type DiskInformationTarget = GoogleDrivePlace | { kind: "local"; path: string };
 const driveLabels = { removable: "Removable drive", fixed: "Fixed drive", network: "Network share", optical: "Optical drive", memory: "Memory-backed volume" } as const;
 
-export function DiskInformation({ side, target, active, onClose, onFocus, onScan, onViewReadme }: {
+type FolderLockCheck = { kind: "idle" | "checking" } | { kind: "failed"; error: string } |
+  { kind: "done"; processes: ProcessInfo[]; incomplete: boolean };
+
+function FolderLocks({ folder }: { folder: string }) {
+  const [result, setResult] = useState<FolderLockCheck>({ kind: "idle" });
+  const checking = result.kind === "checking";
+  const checked = result.kind === "done" || result.kind === "failed";
+
+  async function check() {
+    setResult({ kind: "checking" });
+    try {
+      const report = await api.lockingProcesses([folder]);
+      setResult({ kind: "done", ...report });
+    } catch (failure) {
+      setResult({ kind: "failed", error: describeError(failure) });
+    }
+  }
+
+  return <section className="disk-section" aria-label={t("Folder locks")}>
+    <header className="disk-section-heading">
+      <div className="disk-identity">
+        <h3>{t("Folder locks")}</h3>
+        <span className="disk-location" data-tooltip={folder}>{folder}</span>
+      </div>
+      <Button disabled={checking} onClick={() => void check()}>
+        {checked ? <RefreshCw aria-hidden="true" /> : <Search aria-hidden="true" />}
+        {t(checking ? "Checking for locks…" : checked ? "Check again" : "Check for locks")}
+      </Button>
+    </header>
+    {checking && <p role="status">{t("Checking this folder and its files…")}</p>}
+    {result.kind === "failed" && <p className="space-error" role="alert">{t("Could not check for folder locks.")} {errorText(result.error)}</p>}
+    {result.kind === "done" && <>
+      {result.incomplete && <p role="status">{t("Only some files could be checked.")}</p>}
+      {!result.incomplete && !result.processes.length && <p role="status">{t("Windows found no processes using these files.")}</p>}
+      {result.processes.length > 0 && <table className="disk-table disk-lock-table" aria-label={t("Locking processes")}>
+        <thead><tr><th scope="col">{t("Process")}</th><th scope="col">PID</th><th scope="col">{t("Executable path")}</th></tr></thead>
+        <tbody>{result.processes.map((process) => <tr key={`${process.pid}-${process.started}`}>
+          <th scope="row">{process.name}</th><td>{process.pid}</td><td className="disk-location">{process.executable ?? "—"}</td>
+        </tr>)}</tbody>
+      </table>}
+    </>}
+  </section>;
+}
+
+function ComputerDetails({ value }: { value: DiskSystemInformation }) {
+  const { memoryTotal, memoryAvailable, memoryInstalled, commitUsed, commitLimit } = value;
+  const commitAvailable = commitLimit != null && commitUsed != null ? Math.max(0, commitLimit - commitUsed) : null;
+  const memoryRows = [
+    { label: "Physical memory", total: memoryTotal, available: memoryAvailable, installed: memoryInstalled },
+    ...(commitLimit != null || commitUsed != null ? [{ label: "Committed memory", total: commitLimit, available: commitAvailable, installed: null }] : []),
+  ];
+  return <div className="disk-system">
+    <dl className="disk-facts">
+      <div><dt>{t("Computer name")}</dt><dd>{value.computer ?? t("Unavailable")}</dd></div>
+      <div><dt>{t("Current user")}</dt><dd>{value.user ?? t("Unavailable")}</dd></div>
+      <div><dt>{t("Effective access")}</dt><dd>{t(value.elevated ? "Administrator access" : "Standard access")}</dd></div>
+    </dl>
+    <table className="disk-table disk-memory-table" aria-label={t("Memory")}>
+      <thead><tr><th scope="col">{t("Memory")}</th><th scope="col">{t("Total")}</th>
+        <th scope="col">{t("Available")}</th><th scope="col">{t("Installed")}</th></tr></thead>
+      <tbody>{memoryRows.map(({ label, total, available, installed }) => <tr key={label}>
+        <th scope="row">{t(label)}</th>
+        {[total, available, installed].map((amount, index) => <td key={index}>{amount == null ? "—" : formatSize(amount)}</td>)}
+      </tr>)}</tbody>
+    </table>
+  </div>;
+}
+
+export function DiskInformation({ side, target, active, light, markdownSize, mermaidScale, onClose, onFocus, onScan, onViewReadme }: {
   side: Side;
   target: DiskInformationTarget;
   active: boolean;
+  light: boolean;
+  markdownSize?: number;
+  mermaidScale?: number;
   onClose: () => void;
   onFocus: () => void;
   onScan: (root: SpacePlace) => void;
@@ -91,53 +165,51 @@ export function DiskInformation({ side, target, active, onClose, onFocus, onScan
           <FolderTree aria-hidden="true" />{t("Scan My Drive")}
         </Button>
       </div>
-    </div> : <div className="disk-content">
+    </div> : <div className="disk-content disk-local-content">
       <section className="disk-section" aria-label={t("Volume details")}>
         {information ? <>
-          <div className="disk-identity">
-            <strong>{information.label || information.path}</strong>
-            {information.label && <span>{information.path}</span>}
-            {information.filesystem && <small>{information.filesystem}</small>}
-          </div>
-          <dl className="disk-capacity">
-            {information.driveType && <div><dt>{t("Drive type")}</dt><dd>{t(driveLabels[information.driveType])}</dd></div>}
-            {information.identifier && <div><dt>{t("Volume identifier")}</dt><dd>{information.identifier}</dd></div>}
-            <div><dt>{t("Total capacity")}</dt><dd>{capacity ? formatSize(capacity.total) : t("Unavailable")}</dd></div>
-            <div><dt>{t("Available to you")}</dt><dd>{capacity ? formatSize(capacity.available) : t("Unavailable")}{free && <small>{free}</small>}</dd></div>
-          </dl>
-          {available !== null && <meter min={0} max={1} value={available} aria-label={t("Available to you")} />}
-          <div className="disk-scan-action">
+          <header className="disk-section-heading">
+            <h3 className="disk-root disk-location">{information.path}</h3>
             <Button className="primary" onClick={() => onScan(localPath(information.path))}>
               <FolderTree aria-hidden="true" />{t(information.share ? "Scan share" : "Scan volume")}
             </Button>
+          </header>
+          <div className="disk-summary">
+            <dl className="disk-figures">
+              <div><dt>{t("Total capacity")}</dt><dd>{capacity ? formatSize(capacity.total) : t("Unavailable")}</dd></div>
+              {capacity?.used != null && <div><dt>{t("Used space")}</dt><dd>{formatSize(capacity.used)}</dd></div>}
+              <div><dt>{t("Available to you")}</dt><dd>{capacity ? formatSize(capacity.available) : t("Unavailable")}{free && <small>{free}</small>}</dd></div>
+            </dl>
+            {available !== null && <meter min={0} max={1} value={available} aria-label={t("Available to you")} />}
           </div>
+          <dl className="disk-figures disk-metadata">
+            {information.label && <div><dt>{t("Volume label")}</dt><dd>{information.label}</dd></div>}
+            {information.filesystem && <div><dt>{t("File system")}</dt><dd>{information.filesystem}</dd></div>}
+            {information.driveType && <div><dt>{t("Drive type")}</dt><dd>{t(driveLabels[information.driveType])}</dd></div>}
+            {information.identifier && <div><dt>{t("Volume identifier")}</dt><dd>{information.identifier}</dd></div>}
+          </dl>
         </> : error ? <p className="space-error" role="alert">{t("Could not read disk information.")} {errorText(error)}</p> :
           <p role="status">{t("Reading disk information…")}</p>}
       </section>
+      {windowsClient && folder !== null && <FolderLocks key={folder} folder={folder} />}
       <section className="disk-section" aria-label={t("This computer")}>
         <h3>{t("This computer")}</h3>
-        {computer ? <dl className="disk-capacity">
-          <div><dt>{t("Computer name")}</dt><dd>{computer.computer ?? t("Unavailable")}</dd></div>
-          <div><dt>{t("Current user")}</dt><dd>{computer.user ?? t("Unavailable")}</dd></div>
-          <div><dt>{t("Effective access")}</dt><dd>{t(computer.elevated ? "Administrator access" : "Standard access")}</dd></div>
-          {([
-            ["Total physical memory", computer.memoryTotal],
-            ["Available physical memory", computer.memoryAvailable],
-            ["Installed physical memory", computer.memoryInstalled],
-            ["Committed memory", computer.commitUsed],
-            ["Commit limit", computer.commitLimit],
-          ] as const).filter(([label, value]) => value != null || label === "Total physical memory" || label === "Available physical memory")
-            .map(([label, value]) => <div key={label}><dt>{t(label)}</dt><dd>{value == null ? t("Unavailable") : formatSize(value)}</dd></div>)}
-        </dl> : <p role="status">{t(computer === null ? "Reading system information…" : "System information is unavailable.")}</p>}
+        {computer ? <ComputerDetails value={computer} /> :
+          <p role="status">{t(computer === null ? "Reading system information…" : "System information is unavailable.")}</p>}
       </section>
-      <section className="disk-section" aria-label={t("Folder README")}>
+      <section className={`disk-section${readme && readme.kind === "preview" ? " disk-readme-section" : ""}`} aria-label={t("Folder README")}>
         <h3>{t("Folder README")}</h3>
         <span className="disk-readme-path" data-tooltip={folder ?? undefined}>{folder}</span>
         {readme && readme.kind === "preview" ? <>
           <header className="disk-readme-actions"><strong>{readme.name}</strong>
             <Button onClick={() => onViewReadme(readme.name)}><Eye aria-hidden="true" />{t("Open README in Viewer")}</Button>
           </header>
-          <pre className="disk-readme-preview" tabIndex={0} aria-label={t("README preview")}>{readme.text || t("This file is empty.")}</pre>
+          {readme.text && isMarkdownFile(readme.name) ?
+            <Suspense fallback={<div className="disk-readme-preview" role="status">{t("Loading preview…")}</div>}>
+              <ReadOnlyMarkdown source={readme.text} light={light} fontSize={markdownSize} mermaidScale={mermaidScale}
+                label={t("README preview")} />
+            </Suspense> :
+            <pre className="disk-readme-preview disk-readme-text" tabIndex={0} aria-label={t("README preview")}>{readme.text || t("This file is empty.")}</pre>}
           {readme.truncated && <p>{t("Only the beginning of this README is shown.")}</p>}
         </> : <p role="status">{readme === null ? t("Reading folder README…") : readme && readme.kind === "missing"
           ? t("No README.md or README.txt in this folder.") : t("Could not read the folder README.")}</p>}

@@ -136,6 +136,43 @@ function global:prompt {
 }
 "#;
 
+fn quiet_ssh_directory(shell: &str) -> String {
+    let binding = match shell {
+        "bash" => {
+            // Readline in Bash 3.2 can dispatch a shell command through one prefix map.
+            // Keep the same terminal sequence by mapping it to a shorter binding there.
+            r#"__dirlume_bind_directory() {
+                local map;
+                for map in emacs-standard vi-insert vi-command; do
+                    if (( BASH_VERSINFO[0] < 4 )); then
+                        builtin bind -m "$map" -x '"\C-x\C-^":__dirlume_directory' &&
+                            builtin bind -m "$map" '"\e[999~":"\C-x\C-^"' || return 1;
+                    else
+                        builtin bind -m "$map" -x '"\e[999~":__dirlume_directory' || return 1;
+                    fi;
+                done;
+            }; if [[ -o emacs || -o vi ]] && __dirlume_bind_directory; then"#
+        }
+        "zsh" => {
+            r#"if [[ -o zle ]] && zle -N __dirlume_directory && bindkey -M main '\e[999~' __dirlume_directory && bindkey -M emacs '\e[999~' __dirlume_directory && bindkey -M viins '\e[999~' __dirlume_directory && bindkey -M vicmd '\e[999~' __dirlume_directory; then"#
+        }
+        _ => return String::new(),
+    };
+    // Readline and ZLE invoke this widget outside command submission. The path
+    // crosses the PTY as a silent, colon-terminated Base64 frame, never as input text.
+    format!(
+        r#"; __dirlume_directory() {{
+            local encoded target;
+            printf '\033]2;%s:directory-input\007' "$DIRLUME_PROMPT_TOKEN";
+            if IFS= builtin read -r -s -d : -t 5 encoded </dev/tty &&
+                target=$(printf '%s' "$encoded" | /usr/bin/base64 -d && printf .); then
+                CDPATH= builtin cd -- "${{target%.}}";
+            fi;
+            printf '\033]2;%s:directory-done\007' "$DIRLUME_PROMPT_TOKEN";
+        }}; {binding} printf '\033]2;%s:quiet-directory\007' "$DIRLUME_PROMPT_TOKEN"; fi"#
+    )
+}
+
 pub(crate) fn unix_prompt(shell: &str, remote: bool) -> String {
     let editor = if matches!(shell, "bash" | "zsh") {
         shell
@@ -156,13 +193,14 @@ pub(crate) fn unix_prompt(shell: &str, remote: bool) -> String {
         r#"printf '\033]2;%s:0:%s:::{editor}{}:%s\007' "$DIRLUME_PROMPT_TOKEN" "$(printf '%s' "$PWD" | base64 | tr -d '\n')"{search_path} "$(/bin/sh -c {environment} | /usr/bin/base64 | /usr/bin/tr -d '\n')""#,
         if remote { ":%s" } else { ":" }
     );
-    match shell {
+    let mut prompt = match shell {
         "bash" => [
             r#"__dirlume_history() { local command id pattern='^[[:blank:]]*([0-9]+)[ *] (.*)$';"#,
             r#"command=$(HISTTIMEFORMAT= builtin history 1; printf .); command=${command%.}; command=${command%$'\n'};"#,
             r#"if [[ ! $command =~ $pattern || -z ${BASH_REMATCH[2]} ]]; then return; fi;"#,
             r#"id=${BASH_REMATCH[1]}; command=${BASH_REMATCH[2]};"#,
-            r#"local previous=${__dirlume_history_id-}; __dirlume_history_id=$id; [[ $1 != baseline && ${__dirlume_history_ready-} && $previous != "$id" && -o history ]] || return;"#,
+            // Bash 3 can temporarily disable history while evaluating PROMPT_COMMAND.
+            r#"local previous=${__dirlume_history_id-}; __dirlume_history_id=$id; [[ $1 != baseline && ${__dirlume_history_ready-} && $previous != "$id" ]] && { [[ -o history ]] || (( BASH_VERSINFO[0] < 4 )); } || return;"#,
             r#"printf '\033]2;%s:command:%s\007' "$DIRLUME_PROMPT_TOKEN" "$(printf '%s' "$command" | base64 | tr -d '\n')"; };"#,
             r#"__dirlume_prompt() { local status=$?; __dirlume_history "$__dirlume_prompt_mode"; __dirlume_history_ready=1;"#,
             &marker,
@@ -172,7 +210,11 @@ pub(crate) fn unix_prompt(shell: &str, remote: bool) -> String {
         ].join(" "),
         "zsh" => format!(r#"__dirlume_prompt() {{ {marker}; }}; __dirlume_history() {{ printf '\033]2;%s:command:%s\007' "$DIRLUME_PROMPT_TOKEN" "$(printf '%s' "$1" | base64 | tr -d '\n')"; }}; precmd_functions+=(__dirlume_prompt); preexec_functions+=(__dirlume_history)"#),
         _ => format!("PS1='$(__dirlume_prompt)'\"$PS1\"; __dirlume_prompt() {{ {marker}; }}"),
+    };
+    if remote {
+        prompt.push_str(&quiet_ssh_directory(shell));
     }
+    prompt
 }
 
 #[cfg(any(not(windows), test))]
@@ -669,6 +711,8 @@ fn zsh_initializes_from_files_before_the_first_pty_prompt() {
     fs::create_dir(&dotdir).unwrap();
     fs::write(dotdir.join(".zshenv"), "export STARTUP_FROM_USER=present\n").unwrap();
     fs::write(dotdir.join(".zshrc"), "cd /\n").unwrap();
+    // Keep distro first-run helpers away from the build user's actual home.
+    fs::write(fixture.path().join(".zshenv"), "# Test home\n").unwrap();
     let token = "Dirlume-zsh-startup-test";
     for pane in ["left", "right"] {
         let root = fixture.path().join(pane);
@@ -678,10 +722,13 @@ fn zsh_initializes_from_files_before_the_first_pty_prompt() {
         let next = next.canonicalize().unwrap();
         let pair = native_pty_system().openpty(size(24, 80)).unwrap();
         let mut command = CommandBuilder::new(shell);
+        command.arg("-d");
         command.cwd(&root);
+        command.env("HOME", fixture.path());
         command.env("ZDOTDIR", &dotdir);
         command.env("DIRLUME_PROMPT_TOKEN", token);
         command.env("TERM", "xterm-256color");
+        command.env("PS1", "dirlume-startup-test> ");
         command.env("HISTFILE", "/dev/null");
         let _startup = configure_zsh(&mut command, &root).unwrap();
         let mut reader = pair.master.try_clone_reader().unwrap();
@@ -689,11 +736,30 @@ fn zsh_initializes_from_files_before_the_first_pty_prompt() {
         let mut child = pair.slave.spawn_command(command).unwrap();
         drop(pair.slave);
         let (send, receive) = mpsc::channel();
+        let (ready, prompt_ready) = mpsc::channel();
         std::thread::spawn(move || {
             let mut transcript = Vec::new();
+            let mut chunk = [0; 4096];
+            let first_prompt = b"dirlume-startup-test> ";
+            while let Ok(count @ 1..) = reader.read(&mut chunk) {
+                transcript.extend(&chunk[..count]);
+                if transcript
+                    .windows(first_prompt.len())
+                    .any(|part| part == first_prompt)
+                {
+                    let _ = ready.send(());
+                    break;
+                }
+            }
             let _ = reader.read_to_end(&mut transcript);
             let _ = send.send(String::from_utf8_lossy(&transcript).into_owned());
         });
+        if let Err(error) = prompt_ready.recv_timeout(Duration::from_secs(15)) {
+            let _ = child.kill();
+            let _ = child.wait();
+            let transcript = receive.recv_timeout(Duration::from_secs(2)).ok();
+            panic!("Zsh did not reach its first prompt: {error}; output was {transcript:?}");
+        }
         writer.write_all(b"printf 'profile:%s\\n' \"$STARTUP_FROM_USER\"\ncd -- 'test directory'\npwd\nexit\n").unwrap();
         writer.flush().unwrap();
         let transcript = receive
@@ -703,7 +769,7 @@ fn zsh_initializes_from_files_before_the_first_pty_prompt() {
                 panic!("Zsh did not finish: {error}");
             });
         assert!(child.wait().unwrap().success(), "{transcript:?}");
-        assert!(transcript.contains("profile:present"));
+        assert!(transcript.contains("profile:present"), "{transcript:?}");
         assert!(!transcript.contains("__dirlume_prompt"), "{transcript:?}");
         let marker = format!("\x1b]2;{token}:0:");
         let directories: Vec<_> = transcript
@@ -722,6 +788,172 @@ fn zsh_initializes_from_files_before_the_first_pty_prompt() {
                 .any(|path| path.as_slice() == next.as_os_str().as_encoded_bytes()),
             "{transcript:?}"
         );
+    }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn ssh_directory_widget_preserves_bash_history() {
+    let shell = std::env::var("DIRLUME_TEST_BASH").unwrap_or_else(|_| "/bin/bash".to_owned());
+    check_ssh_directory_widget(&shell, &["--noprofile", "--norc", "-i"]);
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn ssh_directory_widget_preserves_zsh_history() {
+    if let Some(shell) = ["/bin/zsh", "/usr/bin/zsh"]
+        .into_iter()
+        .find(|shell| std::path::Path::new(shell).is_file())
+    {
+        check_ssh_directory_widget(shell, &["-f", "-i"]);
+    }
+}
+
+#[cfg(all(test, unix))]
+fn check_ssh_directory_widget(shell: &str, args: &[&str]) {
+    use std::{fs, path::Path, sync::mpsc, time::Duration};
+
+    let fixture = tempfile::tempdir().unwrap();
+    let root = fixture.path().canonicalize().unwrap();
+    let first = root.join("first folder");
+    let destination = root.join("Привіт 'folder'\n");
+    fs::create_dir(&first).unwrap();
+    fs::create_dir(&destination).unwrap();
+    let history = root.join("shell-history");
+    let token = "Dirlume-SSH-directory-fixture";
+    let title = |suffix: &str| format!("\x1b]2;{token}:{suffix}\x07");
+    let path_marker = |path: &Path| {
+        format!(
+            "\x1b]2;{token}:0:{}:",
+            STANDARD.encode(path.as_os_str().as_encoded_bytes())
+        )
+    };
+    let shell_name = Path::new(shell).file_name().unwrap().to_str().unwrap();
+    let mut command = CommandBuilder::new(shell);
+    command.args(args);
+    command.cwd(&root);
+    command.env("TERM", "xterm-256color");
+    command.env("HOME", &root);
+    command.env("ZDOTDIR", &root);
+    command.env("HISTFILE", &history);
+    command.env("PS1", "quiet-fixture> ");
+    command.env("DIRLUME_PROMPT_TOKEN", token);
+    command.env("DIRLUME_SHELL_INIT", unix_prompt(shell_name, true));
+    let pair = native_pty_system().openpty(size(24, 120)).unwrap();
+    let mut reader = pair.master.try_clone_reader().unwrap();
+    let mut writer = pair.master.take_writer().unwrap();
+    let mut child = pair.slave.spawn_command(command).unwrap();
+    drop(pair.slave);
+    let (send, receive) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = [0; 4096];
+        while let Ok(count @ 1..) = reader.read(&mut bytes) {
+            if send.send(bytes[..count].to_vec()).is_err() {
+                break;
+            }
+        }
+    });
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut pending = Vec::new();
+        let mut wait = |marker: &str| loop {
+            if let Some(index) = pending
+                .windows(marker.len())
+                .position(|bytes| bytes == marker.as_bytes())
+            {
+                return String::from_utf8_lossy(
+                    &pending.drain(..index + marker.len()).collect::<Vec<_>>(),
+                )
+                .into_owned();
+            }
+            let bytes = receive
+                .recv_timeout(Duration::from_secs(8))
+                .unwrap_or_else(|error| {
+                    panic!(
+                        "{shell}: missing {marker:?}: {error}; output was {:?}",
+                        String::from_utf8_lossy(&pending)
+                    );
+                });
+            pending.extend(bytes);
+        };
+        let mut send = |bytes: &[u8]| {
+            writer.write_all(bytes).unwrap();
+            writer.flush().unwrap();
+        };
+        wait("quiet-fixture> ");
+        // Zsh -f bypasses first-run/profile scripts. Re-enable history persistence once it is running.
+        let history_setting = if shell_name == "zsh" {
+            "setopt rcs; "
+        } else {
+            ""
+        };
+        send(
+            format!(": '{token}'; {history_setting}HISTSIZE=100; SAVEHIST=100; eval \"$DIRLUME_SHELL_INIT\"\r").as_bytes(),
+        );
+        wait(&title("quiet-directory"));
+        wait(&path_marker(&root));
+        wait("quiet-fixture> ");
+        let manual = "printf 'manual command\\n'";
+        send(format!("{manual}\r").as_bytes());
+        wait(&title(&format!("command:{}", STANDARD.encode(manual))));
+        wait(&path_marker(&root));
+        wait("quiet-fixture> ");
+        for (request, expected) in [
+            (&first, &first),
+            (&destination, &destination),
+            (&root.join("missing directory"), &destination),
+        ] {
+            let encoded = STANDARD.encode(request.as_os_str().as_encoded_bytes());
+            send(b"\x1b[999~");
+            let mut output = wait(&title("directory-input"));
+            send(format!("{encoded}:").as_bytes());
+            output.push_str(&wait(&title("directory-done")));
+            send(b"\r");
+            let prompt = path_marker(expected);
+            let before_prompt = wait(&prompt);
+            output.push_str(before_prompt.strip_suffix(&prompt).unwrap());
+            output.push_str(&wait("quiet-fixture> "));
+            assert!(!output.contains(&format!("{encoded}:")), "{output:?}");
+            assert!(!output.contains(&format!(": '{token}';")), "{output:?}");
+            assert!(
+                !output.contains(&format!("\x1b]2;{token}:command:")),
+                "{output:?}"
+            );
+            if request != expected {
+                assert!(output.contains("missing directory"), "{output:?}");
+            }
+        }
+        // Up Arrow still recalls the user's most recent command after both synchronizations.
+        send(b"\x1bOA\r");
+        wait("manual command\r\n");
+        wait(&path_marker(&destination));
+        wait("quiet-fixture> ");
+        send(b"pwd\r");
+        wait(&format!(
+            "{}\r\n",
+            destination.display().to_string().replace('\n', "\r\n")
+        ));
+        wait(&path_marker(&destination));
+        wait("quiet-fixture> ");
+        send(b"cd ..\r");
+        wait(&title(&format!("command:{}", STANDARD.encode("cd .."))));
+        wait(&path_marker(&root));
+        wait("quiet-fixture> ");
+        send(b"exit\r");
+        assert!(child.wait().unwrap().success());
+        let history = fs::read_to_string(history).unwrap();
+        assert!(history.contains(manual), "{history:?}");
+        assert!(history.contains("cd .."), "{history:?}");
+        assert!(!history.contains("cd --"), "{history:?}");
+        assert!(!history.contains("missing directory"), "{history:?}");
+        assert!(
+            !history.contains(&STANDARD.encode(destination.as_os_str().as_encoded_bytes())),
+            "{history:?}"
+        );
+    }));
+    if let Err(error) = result {
+        let _ = child.kill();
+        let _ = child.wait();
+        std::panic::resume_unwind(error);
     }
 }
 

@@ -154,5 +154,23 @@ export async function testFolderLockInspector(page, root) {
   } finally {
     await close(directoryHolder);
   }
+
+  await list.locator('[role="option"][data-tooltip="Nested files"]').dblclick();
+  await list.locator('[role="option"][data-tooltip="child"]').waitFor();
+  await list.press("Control+l");
+  const disk = page.getByRole("region", { name: "Disk information", exact: true });
+  const locks = disk.getByRole("region", { name: "Folder locks", exact: true });
+  const holder = await startHolder(parent, file);
+  try {
+    await button(locks, "Check for locks").click();
+    const process = locks.getByRole("row").filter({ has: page.getByRole("cell", { name: String(holder.pid), exact: true }) });
+    await process.getByRole("rowheader", { name: /^powershell\.exe$/i }).waitFor();
+  } finally {
+    await close(holder);
+  }
+  await button(locks, "Check again").click();
+  await locks.getByText("Windows found no processes using these files.", { exact: true }).waitFor();
+  await button(disk, "Close").click();
   console.log("Verified the stopped-transfer inspector identifies an empty folder holder and separate holders for a folder and its nested file.");
+  console.log("Verified Disk information finds a process holding a nested file and clears it after release and recheck.");
 }

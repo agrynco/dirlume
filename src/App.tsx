@@ -22,7 +22,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview, type DragDropEvent } from "@tauri-apps/api/webview";
 import { getAllWebviewWindows } from "@tauri-apps/api/webviewWindow";
 import { listen } from "@tauri-apps/api/event";
-import { api, connectFtpLocation, describeError, folderLabel, isFileServer, isLockError, isPermissionError, kswitcherPath, placePath, smbHost, watchDirectory, writableTextPlace, windowsClient, type ArchivePlace, type Entry, type FtpPlace, type KSwitcherPlace, type Listing, type NamedFile, type Operation, type Place, type QuickLocation, type RemotePlace, type SizeResult, type SshPlace } from "./api";
+import { api, connectFtpLocation, describeError, documentPath, folderLabel, isFileServer, isLockError, isPermissionError, kswitcherPath, placePath, smbHost, watchDirectory, writableTextPlace, windowsClient, type ArchivePlace, type Entry, type FtpPlace, type KSwitcherPlace, type Listing, type NamedFile, type Operation, type Place, type QuickLocation, type RemotePlace, type SizeResult, type SshPlace } from "./api";
 import { extensionApi, googleDriveSignInRequired, retiredKSwitcherLan, smbLocation, uncParts, type AdministratorWorkspace, type ConnectionSource, type ExtensionChoice, type ExtensionConnection, type FileLocation, type GoogleDrivePlace, type SavedConnection, type SshHostVerification } from "./api";
 import { connectExtension, extensionDisconnected, extensionEntry } from "./panes";
 import type { ExtensionLinkAction } from "./ExtensionViewerWindow";
@@ -67,7 +67,7 @@ import { FileOpenFeedback, FileOpensTerminal, useFileOpens } from "./FileOpens";
 import { topicForControl, useHelpShortcut } from "./contextHelp";
 import { AboutDialog, DonationButton, donationUrl, InstalledVersion, MainMenu, type MainMenuHandle, type MenuGroup } from "./MainMenu";
 import { McpDialog, McpRequests } from "./McpDialog";
-import type { McpCollectionReference } from "./mcp";
+import type { McpCollectionReference, McpFileView } from "./mcp";
 import { Pane } from "./Pane";
 import { PaneSources, type PaneSource } from "./PaneSources";
 import { RecentLocationsPane } from "./RecentLocationsPane";
@@ -85,7 +85,7 @@ import { NewFolderDialog } from "./NewFolderDialog";
 import { ArchiveDialog, ArchivePasswordDialog, isArchiveName, passwordError } from "./ArchiveDialog";
 import { findFiles, SearchDialog } from "./SearchDialog";
 import { ElevationButton, ElevationContext, LockDialog } from "./ProcessTools";
-import { DeletionDialog } from "./DeletionDialog";
+import { DeletionDialog, DeletionMeter } from "./DeletionDialog";
 import { DiskInformation, type DiskInformationTarget } from "./DiskInformation";
 import type { Deletion } from "./api";
 import { Settings } from "./Settings";
@@ -893,7 +893,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   }, [dropTerminal, updatePane]);
 
   const load = useCallback(async function loadPlace(side: Side, place: Place, action: ListingAction | "background" | "startup" = "push",
-    reveal?: string, sudoPassword?: string, addressFrom?: PaneFolder): Promise<boolean> {
+    reveal?: string, sudoPassword?: string, addressFrom?: PaneFolder, onLoaded?: (place: Place) => void): Promise<boolean> {
     if (place.kind === "kswitcher") {
       if (action !== "background") updatePane(side, (pane) => ({ ...pane, error: retiredKSwitcherLan }));
       return false;
@@ -964,6 +964,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         return found && reveal !== undefined ? { ...listing, selected: reveal, revealedHidden: revealed?.hidden ? reveal : undefined, filter: "", marked: [] } : listing;
       });
       if (action === "push" || typeof action === "number") rememberRecentLocation(openedPlace);
+      onLoaded?.(openedPlace);
       return true;
     };
     try {
@@ -1509,9 +1510,26 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     });
   }
 
+  function otherPaneFolder(side: Side) {
+    const other = opposite(side);
+    const place = panes[other].place;
+    return place && place.kind !== "connections" && place.kind !== "kswitcher" &&
+      !paneCovered(other) && !processPanels[other] ? place : null;
+  }
+
   function openPaneSource(side: Side, source: PaneSource) {
+    const otherFolder = source === "otherPane" ? otherPaneFolder(side) : null;
     closeSourceMenu(false);
     revealWorkspaceSide(side);
+    if (source === "otherPane") {
+      if (!otherFolder) return;
+      showProcesses(side, false);
+      void load(side, otherFolder, "push", undefined, undefined, undefined, (opened) => {
+        if (opened.kind === "server" || isFileServer(opened)) connected.current[side] = opened;
+      });
+      focusRevealedSide(side);
+      return;
+    }
     if (source === "recent" || source === "collections") {
       showProcesses(side, false);
       cancelFolderOperation(side);
@@ -1604,8 +1622,12 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   }
 
   function paneSources(side: Side, overlay = false) {
+    const place = otherPaneFolder(side);
+    const otherPaneLocation = place && (isFileServer(place) || place.kind === "server"
+      ? `${place.address} › ${placePath(place)}` : placePath(place));
     return <PaneSources side={side} overlay={overlay} open={sourceMenu?.side === side && (overlay || !paneCovered(side))}
       locations={locations} userFolders={preferences.showUserFolders ? userFolders : undefined}
+      otherPaneLocation={otherPaneLocation ?? undefined}
       shortcuts={shortcuts} initialRemote={sourceMenu?.side === side && sourceMenu.remote}
       onToggle={() => toggleSourceMenu(side)} onClose={closeSourceMenu}
       onPick={(source) => openPaneSource(side, source)} />;
@@ -3772,6 +3794,25 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     return documentForItem(paneItem(panes[side], entry));
   }
 
+  function openMcpFileView(side: Side, name: string, mode: McpFileView) {
+    const matches = entries[side].filter((entry) => entry.name !== ".." &&
+      (entry.name === name || entry.googleDrive?.name === name));
+    if (!matches.length || panes[side].loading) throw new Error("The named item is not in the selected folder.");
+    if (matches.length !== 1) throw new Error("More than one file has that name in the selected pane.");
+    const file = fileFor(side, matches[0]);
+    if (!file) throw new Error("Choose a readable file in the selected pane.");
+    if (mode === "viewer") openDocument(file, false, { fromPane: side });
+    else {
+      if (!canToggleQuickView) throw new Error("Quick View is unavailable in the current workspace view.");
+      selectionAnchor.current[side] = matches[0].name;
+      updatePane(side, (pane) => ({ ...pane, selected: matches[0].name }));
+      setQuickViewSourceText(false);
+      setQuickViewSource(side);
+      focus(side);
+    }
+    return documentPath(file);
+  }
+
   function documentForItem(item: ReturnType<typeof paneItem>): NamedFile | null {
     if (item?.place.kind === "extension") {
       const node = item.entry.extension;
@@ -4870,6 +4911,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           const target = currentDiskTarget(side);
           return target && <DiskInformation key={side + (target.kind === "local" ? target.path : target.id)}
             side={side} target={target} active={active === side} onFocus={() => setActive(side)}
+            light={isLightTheme(theme)} markdownSize={preferences.viewFontSizes.markdown} mermaidScale={preferences.mermaidScale}
             onClose={() => closeDiskInformation(side)} onScan={(root) => openSpaceAnalyzer(side, root, true, root.kind === "googleDrive" ? "treemap" : "sunburst")}
             onViewReadme={(name) => {
               if (target.kind === "local") openDocument({ place: localPath(target.path), name }, false, { fromPane: opposite(side) });
@@ -5613,18 +5655,11 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       }} />}
       {(modal?.kind === "rename" || modal?.kind === "newFile" || modal?.kind === "recycle" || modal?.kind === "delete") && (
         <FileDialog modal={modal} onClose={() => setModal(null)}
-          hasNonemptyFolders={(modal.remote || modal.kswitcher || modal.shared) && modal.kind === "delete" ? async () => {
+          hasNonemptyFolders={(modal.remote?.kind === "ftp" || modal.kswitcher || modal.shared) && modal.kind === "delete" ? async () => {
             for (const name of modal.directories ?? []) {
               const segments = modal.relativePaths?.[modal.names.indexOf(name)] ?? [name];
               const remote = modal.remote;
-              const listing = remote ? await (remote.kind === "ssh"
-                ? api.listSsh(remote.id, [...remote.segments, ...segments], undefined, true).catch((error: unknown) => {
-                  if ((error instanceof Error ? error.message : String(error)) === "SSH permission denied.") {
-                    return { entries: [], omitted: 1 };
-                  }
-                  throw error;
-                })
-                : api.listFtp(remote.id, [...remote.segments, ...segments]))
+              const listing = remote?.kind === "ftp" ? await api.listFtp(remote.id, [...remote.segments, ...segments])
                 : modal.shared ? await api.listServer(modal.shared.id, [...modal.shared.segments, ...segments])
                 : await api.listKSwitcher(modal.kswitcher!.directory, modal.kswitcher!.peer, kswitcherPath(modal.path, segments.join("\\")));
               if (listing.entries.length || listing.omitted) return true;
@@ -5751,7 +5786,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             try {
               await batch(modal.names, async (name, index) => {
                 const segments = [...remote.segments, ...(modal.relativePaths?.[index] ?? [name])];
-                const directory = recursive && (modal.directories?.includes(name) ?? false);
+                const directory = modal.kind === "delete" && (remote.kind === "ssh" || recursive) &&
+                  (modal.directories?.includes(name) ?? false);
                 const recycle = modal.kind === "recycle";
                 if (remote.kind === "ssh") {
                   if (!progress?.ssh) throw new Error("The SSH deletion request has closed.");
@@ -5861,7 +5897,14 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         }} />
       </Suspense>}
       <McpRequests context={{
-        active, panes, preferences, shortcuts: folderShortcuts, load, remote: routeLocation, refresh,
+        active, panes, preferences, shortcuts: folderShortcuts, remote: routeLocation, refresh,
+        canConfirm: !modal && !helpRequest,
+        view: openMcpFileView,
+        load: async (side, destination) => {
+          let opened: Place | null = null;
+          await load(side, destination, "push", undefined, undefined, undefined, (place) => { opened = place; });
+          return opened;
+        },
         selection: (side, names) => {
           updatePane(side, (pane) => ({ ...pane, marked: names, selected: names[0] ?? pane.selected }));
           setActive(side);
@@ -5952,6 +5995,8 @@ function FileDialog({ modal, onClose, onSubmit, hasNonemptyFolders }: {
     remoteRecycle ? "Move to remote recycle bin" : titles[modal.kind]);
   const removing = "names" in modal;
   const permanent = modal.kind === "delete";
+  const permanentSsh = permanent && modal.remote?.kind === "ssh";
+  const sshDeleting = permanentSsh && waiting;
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -6018,17 +6063,19 @@ function FileDialog({ modal, onClose, onSubmit, hasNonemptyFolders }: {
 
   return (
     <>
-    <Dialog key={String(recursive)} title={recursive ? t(modal.kswitcher || modal.shared ? "Delete contents" :
-      modal.remote?.kind === "ssh" ? "Delete SSH folder contents" : "Delete FTP folder contents") : title} tone={permanent ? "warning" : undefined}
-      onClose={close}>
+    <Dialog key={sshDeleting ? "ssh-deleting" : String(recursive)} title={sshDeleting ? t("Deletion progress") : recursive ?
+      t(modal.remote?.kind === "ftp" ? "Delete FTP folder contents" : "Delete contents") : title}
+      tone={permanent && !sshDeleting ? "warning" : undefined} helpTopic={permanentSsh ? "operations" : undefined} onClose={close}>
       <form className="dialog-form" onSubmit={(event) => { void submit(event); }}>
-        <div className="dialog-body">
-          {removing
+        <div className={sshDeleting ? "dialog-body deletion-body" : "dialog-body"}>
+          {sshDeleting ? <div className="deletion-path">
+            <Trash2 aria-hidden="true" />
+            <span className="deletion-progress-path" dir="auto">{modal.path}</span>
+          </div> : removing
             ? <div className={permanent ? "permanent-delete-message" : "trash-confirmation"}>
               {permanent ? <Trash2 aria-hidden="true" /> : <CircleHelp aria-hidden="true" />}
               <div>
                 <p>{recursive ? t(modal.kswitcher || modal.shared ? "Permanently delete the selected folders and all their contents?" :
-                  modal.remote?.kind === "ssh" ? "Permanently delete the selected SSH folders and all their contents?" :
                   "Permanently delete the selected FTP folders and all their contents?") :
                   <Message text={modal.collection ? "Remove {0} from Collections?" :
                     permanent ? "Permanently delete {0}?" : remoteRecycle ? "Move {0} to the remote recycle bin?" : "Move {0} to Trash?"}>
@@ -6036,6 +6083,8 @@ function FileDialog({ modal, onClose, onSubmit, hasNonemptyFolders }: {
                   </Message>}</p>
                 {permanent && <p className="permanent-delete-note">{t(modal.collection ? "Original files and folders stay in place." :
                   modal.archive ? "These items will be permanently deleted from the archive." : "This action cannot be undone.")}</p>}
+                {permanentSsh && Boolean(modal.directories?.length) &&
+                  <p className="permanent-delete-note">{t("Selected folders and all their contents will be deleted.")}</p>}
                 {modal.showPaths && modal.names.length > 1 &&
                   <ul className="file-action-paths">{modal.names.map((path) => <li key={path}>{path}</li>)}</ul>}
                 {remoteRecycle && modal.remote?.environment?.recycleBin?.folder && <p dir="auto">{modal.remote.environment.recycleBin.folder}</p>}
@@ -6054,7 +6103,10 @@ function FileDialog({ modal, onClose, onSubmit, hasNonemptyFolders }: {
           {modal.kind === "newFile" && <p dir="auto">{remoteAddress ? remoteAddress + " · " + modal.path : modal.path}</p>}
           {error && <p className="dialog-error" role="alert">{errorText(error)}</p>}
           {updatesArchive && waiting && <progress aria-label={t("Archive update progress")} max={100} value={archiveChange.progress} />}
-          {canCancelRemote && removing && waiting && <>
+          {sshDeleting && removing ? <>
+            <DeletionMeter label="Overall progress" current={completed} total={modal.names.length} />
+            {cancelingRemote && <p role="status">{t("Cancelling deletion…")}</p>}
+          </> : canCancelRemote && removing && waiting && <>
             <progress aria-label={t(remoteRecycle ? "Moving to the remote recycle bin" : "Deleting…")} max={modal.names.length} value={completed} />
             <p role="status">{t("{0} of {1} completed", completed, modal.names.length)}</p>
           </>}
@@ -6067,12 +6119,12 @@ function FileDialog({ modal, onClose, onSubmit, hasNonemptyFolders }: {
         <footer className="dialog-footer">
           <Button type="button" data-initial-focus={removing ? true : undefined} onClick={close}
             disabled={waiting && (canCancelRemote ? cancelingRemote : !updatesArchive || archiveChange.canceling)}>
-            {t(archiveChange.canceling || cancelingRemote ? "Canceling…" : "Cancel")}
+            {t(sshDeleting ? "Cancel deletion" : archiveChange.canceling || cancelingRemote ? "Canceling…" : "Cancel")}
           </Button>
-          <Button type="submit" className={permanent ? "alert-confirm" : removing ? undefined : "primary"}
+          {!sshDeleting && <Button type="submit" className={permanent ? "alert-confirm" : removing ? undefined : "primary"}
             disabled={waiting || (!removing && (!name || name === modal.name && modal.kind === "rename"))}>
             {waiting ? t("Working…") : recursive ? t("Delete contents") : modal.kind === "newFile" ? t("Create") : title}
-          </Button>
+          </Button>}
         </footer>
       </form>
     </Dialog>

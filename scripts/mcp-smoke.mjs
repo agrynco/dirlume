@@ -1,7 +1,7 @@
 import { editPaneAddress } from "./pane-address-smoke.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { close, withServer } from "./server-smoke.mjs";
 import { closeToolWindow, openOptionsWindow } from "./tool-window-smoke.mjs";
@@ -157,19 +157,11 @@ export async function testMcp({ page, root, startDesktop, exitDesktop, pid }) {
   const invalidSearch = await call("search_settings", { query: "  " });
   assert.match(invalidSearch.result.content[0].text, /Enter a settings search query/);
   assert.deepEqual(await settingsState(), beforeSearch);
-  await data("create_entry", { side: "left", kind: "file", name: "new-file.txt" });
-  const original = await data("read_text", { side: "left", name: "new-file.txt" });
-  await data("save_text", { side: "left", name: "new-file.txt", text: "Saved by MCP", revision: original.revision });
-  await data("rename_item", { side: "left", name: "new-file.txt", newName: "example.txt" });
-  await data("select_items", { side: "left", names: ["example.txt"] });
-  assert.deepEqual((await data("workspace")).panes.left.marked, ["example.txt"]);
-  assert.equal((await data("search_files", { side: "left", mask: "*.txt" })).matches[0].path, "example.txt");
-  await data("transfer_items", { side: "left", destination: "right", operation: "copy", names: ["example.txt"] });
-  const path = join(target, "example.txt");
-  assert.equal(await readFile(path, "utf8"), "Saved by MCP");
-  assert.ok((await call("delete_items", { paths: [path], permanent: true, approved: true })).error);
-  assert.ok((await stat(path)).isFile());
-
+  const navigatedLocal = await data("navigate_pane", { side: "left", path: source });
+  assert.equal(navigatedLocal.path, (await data("workspace")).panes.left.path);
+  const absent = await call("navigate_pane", { side: "left", path: join(source, "missing-child") });
+  assert.equal(absent.result.isError, true);
+  assert.equal((await data("workspace")).panes.left.path, navigatedLocal.path);
   const confirmation = dialog("Confirm MCP request");
   function waitForApproval(request, target) {
     return Promise.race([
@@ -180,11 +172,109 @@ export async function testMcp({ page, root, startDesktop, exitDesktop, pid }) {
       request.then((response) => { throw new Error(response.error?.message ?? response.result.content[0].text); }),
     ]);
   }
+  await data("create_entry", { side: "left", kind: "file", name: "new-file.txt" });
+  const original = await data("read_text", { side: "left", name: "new-file.txt" });
+  await data("save_text", { side: "left", name: "new-file.txt", text: "Saved by MCP", revision: original.revision });
+  const renameArgs = { side: "left", name: "new-file.txt", newName: "example.txt" };
+  const originalPath = join(source, "new-file.txt");
+  const renamedPath = join(source, "example.txt");
+  assert.ok((await call("rename_item", { ...renameArgs, approved: true })).error);
+  const dismissedRename = call("rename_item", renameArgs);
+  await waitForApproval(dismissedRename, originalPath);
+  await confirmation.getByText(renamedPath, { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  assert.equal((await dismissedRename).result.isError, true);
+  await confirmation.waitFor({ state: "hidden" });
+  assert.equal(await readFile(originalPath, "utf8"), "Saved by MCP");
+  await assert.rejects(stat(renamedPath), { code: "ENOENT" });
+
+  const changedRename = call("rename_item", renameArgs);
+  await waitForApproval(changedRename, originalPath);
+  const displaced = join(source, "before-rename.txt");
+  await rename(originalPath, displaced);
+  await writeFile(originalPath, "replaced while waiting");
+  await button(confirmation, "Rename").click();
+  assert.match((await changedRename).result.content[0].text, /file operation target changed/);
+  await confirmation.waitFor({ state: "hidden" });
+  assert.equal(await readFile(originalPath, "utf8"), "replaced while waiting");
+  await assert.rejects(stat(renamedPath), { code: "ENOENT" });
+  await writeFile(originalPath, "Saved by MCP");
+
+  const approvedRename = call("rename_item", renameArgs);
+  await waitForApproval(approvedRename, originalPath);
+  await button(confirmation, "Rename").click();
+  assert.equal((await approvedRename).result.isError, undefined);
+  await confirmation.waitFor({ state: "hidden" });
+  await assert.rejects(stat(originalPath), { code: "ENOENT" });
+  assert.equal(await readFile(renamedPath, "utf8"), "Saved by MCP");
+
+  await page.locator("#left-files").getByRole("option", { name: /^example\.txt/ }).waitFor();
+  await data("open_viewer", { side: "left", name: "example.txt" });
+  const viewer = page.getByRole("region", { name: "example.txt", exact: true });
+  await button(viewer, "Close document").click();
+  await page.locator("#left-files").waitFor();
+  await data("open_quick_view", { side: "left", name: "example.txt" });
+  const preview = page.locator(".quick-view-right");
+  await preview.getByText("Saved by MCP", { exact: true }).waitFor();
+  await button(page, "Quick View").click();
+  await preview.waitFor({ state: "hidden" });
+  await page.locator("#right-files").waitFor();
+
+  const moving = { side: "left", destination: "right", operation: "move", names: ["move-first.txt", "move-second.txt"] };
+  for (const name of moving.names) await writeFile(join(source, name), name);
+  assert.ok((await call("transfer_items", { ...moving, approved: true })).error);
+  const declinedMove = call("transfer_items", moving);
+  await waitForApproval(declinedMove, join(source, moving.names[0]));
+  for (const name of moving.names) {
+    await confirmation.getByText(join(source, name), { exact: true }).waitFor();
+    await confirmation.getByText(join(target, name), { exact: true }).waitFor();
+  }
+  await button(confirmation, "Cancel").click();
+  assert.equal((await declinedMove).result.isError, true);
+  await confirmation.waitFor({ state: "hidden" });
+  for (const name of moving.names) {
+    assert.equal(await readFile(join(source, name), "utf8"), name);
+    await assert.rejects(stat(join(target, name)), { code: "ENOENT" });
+  }
+  const approvedMove = call("transfer_items", moving);
+  await waitForApproval(approvedMove, join(source, moving.names[0]));
+  await button(confirmation, "Move").click();
+  assert.equal((await approvedMove).result.isError, undefined);
+  await confirmation.waitFor({ state: "hidden" });
+  for (const name of moving.names) {
+    assert.equal(await readFile(join(target, name), "utf8"), name);
+    await assert.rejects(stat(join(source, name)), { code: "ENOENT" });
+  }
+  await data("select_items", { side: "left", names: ["example.txt"] });
+  assert.deepEqual((await data("workspace")).panes.left.marked, ["example.txt"]);
+  assert.ok((await data("search_files", { side: "left", mask: "*.txt" })).matches.some(({ path }) => path === "example.txt"));
+  await data("transfer_items", { side: "left", destination: "right", operation: "copy", names: ["example.txt"] });
+  const path = join(target, "example.txt");
+  assert.equal(await readFile(path, "utf8"), "Saved by MCP");
+  assert.ok((await call("delete_items", { paths: [path], permanent: true, approved: true })).error);
+  assert.ok((await stat(path)).isFile());
+
   const decline = call("delete_items", { paths: [path], permanent: true });
   await waitForApproval(decline, path);
   await button(confirmation, "Cancel").click();
   assert.equal((await decline).result.isError, true);
+  await confirmation.waitFor({ state: "hidden" });
   assert.ok((await stat(path)).isFile());
+
+  const trashPath = join(target, "mcp-trash-fixture.txt");
+  await writeFile(trashPath, "Trash fixture");
+  const dismissedTrash = call("delete_items", { paths: [trashPath] });
+  await waitForApproval(dismissedTrash, trashPath);
+  await page.keyboard.press("Escape");
+  assert.equal((await dismissedTrash).result.isError, true);
+  await confirmation.waitFor({ state: "hidden" });
+  assert.equal(await readFile(trashPath, "utf8"), "Trash fixture");
+  const trash = call("delete_items", { paths: [trashPath] });
+  await waitForApproval(trash, trashPath);
+  await button(confirmation, "Move to Trash").click();
+  assert.equal((await trash).result.isError, undefined);
+  await confirmation.waitFor({ state: "hidden" });
+  await assert.rejects(stat(trashPath), { code: "ENOENT" });
 
   const fixtureHandle = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
     `(Get-Process -Id ${pid()}).MainWindowHandle.ToInt64()`], { encoding: "utf8", windowsHide: true, timeout: 10_000 }).trim();
@@ -200,10 +290,28 @@ if ([McpFixtureWindow]::IsIconic($fixture) -ne (${state} -eq 6)) { throw 'Test w
   }
   windowState(6);
   try {
-    const unavailable = await call("delete_items", { paths: [path], permanent: true });
-    assert.equal(unavailable.result.content[0].text, "Open the Dirlume window to handle the MCP request.");
+    for (const [tool, args] of [
+      ["delete_items", { paths: [path], permanent: true }],
+      ["delete_items", { paths: [path] }],
+      ["rename_item", { side: "left", name: "example.txt", newName: "blocked-rename.txt" }],
+      ["transfer_items", { side: "left", destination: "right", operation: "move", names: ["before-rename.txt"] }],
+    ]) {
+      const unavailable = await call(tool, args);
+      assert.equal(unavailable.result.content[0].text, "Open the Dirlume window to handle the MCP request.");
+    }
     assert.ok((await stat(path)).isFile());
+    assert.ok((await stat(renamedPath)).isFile());
+    assert.ok((await stat(displaced)).isFile());
+    await assert.rejects(stat(join(source, "blocked-rename.txt")), { code: "ENOENT" });
+    await assert.rejects(stat(join(target, "before-rename.txt")), { code: "ENOENT" });
   } finally { windowState(9); }
+
+  const timedOut = call("rename_item", { side: "left", name: "example.txt", newName: "expired-rename.txt" });
+  await waitForApproval(timedOut, renamedPath);
+  assert.match((await timedOut).result.content[0].text, /did not respond in time/);
+  await confirmation.waitFor({ state: "hidden" });
+  assert.ok((await stat(renamedPath)).isFile());
+  await assert.rejects(stat(join(source, "expired-rename.txt")), { code: "ENOENT" });
 
   const approve = call("delete_items", { paths: [path], permanent: true });
   await waitForApproval(approve, path);
@@ -227,8 +335,14 @@ if ([McpFixtureWindow]::IsIconic($fixture) -ne (${state} -eq 6)) { throw 'Test w
 
   await withServer(async ({ invitation, bytes }) => {
     await data("connect_dirlume_server", { side: "left", invitation });
-    await data("navigate_pane", { side: "left", path: "/folder" });
+    const navigated = await data("navigate_pane", { side: "left", path: "/folder" });
+    assert.equal((await data("workspace")).panes.left.path, navigated.path);
     assert.ok((await data("list_directory", { side: "left" })).entries.some(({ name }) => name === "файл.bin"));
+    await page.locator("#left-files").getByRole("option", { name: /^remote\.md/ }).waitFor();
+    await data("open_quick_view", { side: "left", name: "remote.md" });
+    await preview.getByRole("heading", { name: "Remote Markdown" }).waitFor();
+    await button(page, "Quick View").click();
+    await preview.waitFor({ state: "hidden" });
     await data("transfer_items", { side: "left", destination: "right", operation: "copy", names: ["файл.bin"] });
     assert.deepEqual(await readFile(join(target, "файл.bin")), bytes);
   });

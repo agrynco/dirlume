@@ -200,11 +200,12 @@ function MarkdownContent({ source, prefix, htmlFormatting = false }: {
     rehypePlugins={[rehypeTaskRows, [rehypeSlug, { prefix }]]} skipHtml components={components}>{source}</Markdown>;
 }
 
-export function ReadOnlyMarkdown({ source, light, fontSize, mermaidScale }: {
-  source: string; light: boolean; fontSize?: number; mermaidScale?: number;
+export function ReadOnlyMarkdown({ source, light, fontSize, mermaidScale, label }: {
+  source: string; light: boolean; fontSize?: number; mermaidScale?: number; label?: string;
 }) {
   const diagramScale = useDiagramScale(fontSize, light);
-  return <div className="markdown" tabIndex={0} data-font-zoom="markdown" style={viewFontStyle(fontSize)}>
+  return <div className="markdown" tabIndex={0} role={label ? "region" : undefined} aria-label={label}
+    data-font-zoom="markdown" style={viewFontStyle(fontSize)}>
     <div className="markdown-content">
       <PreviewContext.Provider value={{ writable: false, saving: false, light, diagramScale, mermaidScale }}>
         <MarkdownContent source={source} prefix="dirlume-quick-view-" />

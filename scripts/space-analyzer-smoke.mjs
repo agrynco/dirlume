@@ -83,18 +83,33 @@ async function fixture(browser, layout, source = "local", diskBinding) {
             if (args.path === other) return { path: other, share: false, label: "Other fixture disk", filesystem: windows ? "NTFS" : "ext4",
               capacity: { total: 8192, available: 4096 } };
             return { path: base, share: source === "unc" || source === "mounted", label: "Fixture disk",
-              filesystem: windows ? "NTFS" : "smbfs", capacity: source === "unc" ? null : { total: 4096, available: 1024 },
+              filesystem: windows ? "NTFS" : "smbfs", capacity: source === "unc" ? null : { total: 4096, available: 1024, used: 2048 },
               driveType: source === "local" ? "fixed" : "network", identifier: source === "local" ? "ABCD-1234" : null };
           case "disk_system_information":
-            return { computer: "FIXTURE-PC", user: "fixture-user", elevated: false, memoryTotal: 16 * gib, memoryAvailable: 8 * gib };
+            return { computer: "FIXTURE-PC", user: "fixture-user", elevated: false, memoryTotal: 16 * gib, memoryAvailable: 8 * gib,
+              memoryInstalled: 18 * gib, commitUsed: 5 * gib, commitLimit: 25 * gib };
+          case "locking_processes": {
+            window.spaceCalls.push({ command, paths: args.paths });
+            if (window.folderLockFixture === "failure") throw new Error("Fixture denied the scan.");
+            if (window.folderLockFixture === "wait") await new Promise((resolve) => { window.finishFolderLock = resolve; });
+            const held = window.folderLockFixture === "held" || window.folderLockFixture === "wait";
+            return { incomplete: window.folderLockFixture === "incomplete", processes: held ? [
+              { name: "Fixture editor", pid: 713, started: 123, executable: "C:\\Very long folder name\\App\\editor.exe", canTerminate: false },
+            ] : [] };
+          }
           case "disk_folder_readme": {
             if (!window.diskReadmeFixture) return { kind: "missing" };
+            if (window.diskReadmeFixture === "markdown") return {
+              kind: "preview", name: "README.md", truncated: true,
+              text: "# Folder guide\n\n**Important**\n\n- First step\n\n| Name | Value |\n| --- | --- |\n| One | Two |\n\n```text\nexample\n```\n\n" +
+                "More details.\n\n".repeat(50),
+            };
             if (args.path === folder) {
               await new Promise((resolve) => { window.finishOldReadme = resolve; });
               return { kind: "preview", name: "README.md", text: "Stale README", truncated: false };
             }
             return args.path.endsWith(joiner + "branch")
-              ? { kind: "preview", name: "README.txt", text: "Nested README preview", truncated: true }
+              ? { kind: "preview", name: "README.txt", text: "# Nested README preview", truncated: true }
               : { kind: "missing" };
           }
           case "read_text":
@@ -477,8 +492,9 @@ try {
       await origin.focus();
       await page.locator(`#${sourceSide}-pane.active`).waitFor();
       await page.keyboard.press("Control+l");
-      await disk.locator(".disk-identity strong").waitFor();
-      assert.equal(await disk.locator(".disk-identity strong").textContent(), label, `${source} ${sourceSide}: ${originBefore.path}`);
+      await disk.getByText(label, { exact: true }).waitFor();
+      const locks = disk.getByRole("region", { name: "Folder locks", exact: true });
+      assert.equal(await locks.count(), source === "local" ? 1 : 0);
       assert.equal(await disk.getAttribute("data-pane-side"), coveredSide);
       assert.equal(await origin.isVisible(), true);
       assert.deepEqual(await state(sourceSide), originBefore);
@@ -515,21 +531,93 @@ try {
     const volume = disk.getByRole("region", { name: "Volume details" });
     await volume.getByText("Fixed drive", { exact: true }).waitFor();
     await volume.getByText("ABCD-1234", { exact: true }).waitFor();
+    await volume.getByText("2 KiB", { exact: true }).waitFor();
+    await volume.getByText("25%", { exact: true }).waitFor();
     const computer = disk.getByRole("region", { name: "This computer" });
     for (const text of ["FIXTURE-PC", "fixture-user", "Standard access", "16 GiB", "8 GiB"]) {
       await computer.getByText(text, { exact: true }).waitFor();
     }
-    assert.equal(await computer.getByText("Commit limit", { exact: true }).count(), 0);
+    const memory = computer.getByRole("table", { name: "Memory", exact: true });
+    const committed = memory.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "Committed memory", exact: true }) });
+    await committed.waitFor();
+    assert.deepEqual(await committed.getByRole("cell").allTextContents(), ["25 GiB", "20 GiB", "—"]);
+    const locks = disk.getByRole("region", { name: "Folder locks", exact: true });
+    const lockScan = (mode) => page.evaluate((mode) => { window.folderLockFixture = mode; }, mode);
+    const emptyLocks = locks.getByText("Windows found no processes using these files.", { exact: true });
+    const retry = button(locks, "Check again");
+    assert.equal(await page.evaluate(() => window.spaceCalls.some(({ command }) => command === "locking_processes")), false);
+    await lockScan("held");
+    await button(locks, "Check for locks").click();
+    const processes = locks.getByRole("table", { name: "Locking processes", exact: true });
+    await processes.getByRole("rowheader", { name: "Fixture editor", exact: true }).waitFor();
+    assert.deepEqual(await processes.getByRole("cell").allTextContents(), ["713", "C:\\Very long folder name\\App\\editor.exe"]);
+    await lockScan("empty");
+    await retry.click();
+    await emptyLocks.waitFor();
+    assert.equal(await processes.count(), 0);
+    await lockScan("incomplete");
+    await retry.click();
+    await locks.getByText("Only some files could be checked.", { exact: true }).waitFor();
+    assert.equal(await emptyLocks.count(), 0);
+    await lockScan("failure");
+    await retry.click();
+    await locks.getByRole("alert").filter({ hasText: "Fixture denied the scan." }).waitFor();
+    await lockScan("wait");
+    await retry.click();
+    await page.waitForFunction(() => window.finishFolderLock);
+    assert.equal(await button(locks, "Checking for locks…").isDisabled(), true);
     await files.locator('[data-tooltip="branch"]').dblclick();
     const readme = disk.getByRole("region", { name: "Folder README" });
-    await readme.getByText("Nested README preview", { exact: true }).waitFor();
+    const preview = readme.locator("pre[aria-label='README preview']");
+    await preview.waitFor();
+    assert.equal(await preview.textContent(), "# Nested README preview");
     await readme.getByText("Only the beginning of this README is shown.", { exact: true }).waitFor();
     await page.evaluate(() => window.finishOldReadme());
     assert.equal(await readme.getByText("Stale README", { exact: true }).count(), 0);
     const folder = await page.locator("#left-path").getAttribute("data-path");
+    await locks.getByText(folder, { exact: true }).waitFor();
+    await page.evaluate(() => window.finishFolderLock());
+    await button(locks, "Check for locks").waitFor();
+    await lockScan("held");
+    await button(locks, "Check for locks").click();
+    await processes.getByRole("rowheader", { name: "Fixture editor", exact: true }).waitFor();
+    assert.deepEqual(await page.evaluate(() => window.spaceCalls.filter(({ command }) => command === "locking_processes").at(-1)?.paths), [folder]);
+    await page.setViewportSize({ width: 630, height: 520 });
+    await page.evaluate(() => document.documentElement.style.setProperty("--font-zoom-ui", "21px"));
+    await readme.getByRole("button", { name: "Open README in Viewer", exact: true }).scrollIntoViewIfNeeded();
+    const content = disk.locator(".disk-content");
+    assert.ok(await content.evaluate((node) => node.scrollWidth <= node.clientWidth + 1));
     await button(readme, "Open README in Viewer").click();
     await page.waitForFunction((folder) => window.spaceCalls.some(({ command, directory, name }) =>
       command === "read_text" && directory === folder && name === "README.txt"), folder);
+    await page.close();
+  }
+
+  for (const source of ["local", "mounted"]) {
+    const page = await fixture(browser, "standard", source);
+    await page.setViewportSize({ width: 1440, height: 1000 });
+    await page.evaluate(() => { window.diskReadmeFixture = "markdown"; });
+    await pane(page, "left").getByRole("listbox").press("Control+l");
+    const disk = page.getByRole("region", { name: "Disk information", exact: true });
+    const readme = disk.getByRole("region", { name: "Folder README" });
+    const preview = readme.locator(".markdown[aria-label='README preview']");
+    await preview.getByRole("heading", { name: "Folder guide", level: 1 }).waitFor();
+    assert.equal(await preview.locator("strong").textContent(), "Important");
+    assert.equal(await preview.getByRole("listitem").textContent(), "First step");
+    assert.equal(await preview.getByRole("cell", { name: "Two" }).count(), 1);
+    assert.equal((await preview.locator("pre code").textContent()).trim(), "example");
+    const height = await preview.evaluate((node) => node.clientHeight);
+    await page.setViewportSize({ width: 1440, height: 1200 });
+    assert.ok(await preview.evaluate((node, previousHeight) =>
+      node.clientHeight > previousHeight + 150 && node.scrollHeight > node.clientHeight, height));
+    const notice = readme.getByText("Only the beginning of this README is shown.");
+    assert.ok(await notice.evaluate((node) => {
+      const content = node.closest(".disk-content");
+      return Math.abs(content.getBoundingClientRect().bottom - node.getBoundingClientRect().bottom -
+        parseFloat(getComputedStyle(content).paddingBottom)) <= 2;
+    }));
+    await button(readme, "Open README in Viewer").click();
+    await page.waitForFunction(() => window.spaceCalls.some(({ command, name }) => command === "read_text" && name === "README.md"));
     await page.close();
   }
 
