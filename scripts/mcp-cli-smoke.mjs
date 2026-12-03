@@ -79,9 +79,9 @@ async function desktopEnvironment(name) {
 async function windowFor(environment, pid) {
   for (let attempt = 0; attempt < 100; attempt++) {
     if (!windows) {
-      const match = pid ? ["--pid", String(pid)] : ["--name", "^Dirlume$"];
+      assert.ok(pid, "The X11 window search requires a process ID.");
       try {
-        return execFileSync("xdotool", ["search", "--onlyvisible", ...match], {
+        return execFileSync("xdotool", ["search", "--onlyvisible", "--pid", String(pid)], {
           encoding: "utf8",
           stdio: ["ignore", "pipe", "ignore"],
         }).trim().split(/\s+/)[0];
@@ -116,7 +116,7 @@ async function openDesktop(name) {
 
 async function focus({ child, page }) {
   if (!windows) {
-    execFileSync("xdotool", ["windowfocus", "--sync", page], { timeout: 5000 });
+    execFileSync("xdotool", ["windowactivate", "--sync", page], { timeout: 5000 });
     return;
   }
   execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command",
@@ -135,17 +135,28 @@ async function closeWindow(page) {
 }
 
 let coldWindow;
+let coldPid;
 try {
   // The app flag also provides stdio for portable packages.
   const cold = await desktopEnvironment("cold");
   const firstClient = client(cold, "dirlume", ["--mcp"]);
-  await Promise.all([firstClient.initialize(), windowFor(cold).then((window) => { coldWindow = window; })]);
+  await firstClient.initialize();
+  if (windows) {
+    coldWindow = await windowFor(cold);
+  } else {
+    const pid = firstClient.child.pid;
+    const launched = (await readFile("/proc/" + pid + "/task/" + pid + "/children", "utf8")).trim();
+    assert.match(launched, /^\d+$/, "The MCP CLI should launch one Dirlume process.");
+    coldPid = Number(launched);
+  }
   assert.ok((await firstClient.rpc("tools/list")).tools.some(({ name }) => name === "workspace"));
   assert.ok((await firstClient.workspace()).panes.left.path);
   const coldExit = once(firstClient.child, "exit");
-  await closeWindow(coldWindow);
+  if (windows) await closeWindow(coldWindow);
+  else process.kill(coldPid, "SIGTERM");
   assert.deepEqual(await coldExit, [1, null]);
   coldWindow = undefined;
+  coldPid = undefined;
 
   const first = await openDesktop("first");
   const second = await openDesktop("second");
@@ -182,7 +193,10 @@ try {
   assert.equal((await fresh.workspace()).panes.left.path, second.folder);
   console.log("Verified MCP CLI cold start, workspace selection, session pinning, and disconnect.");
 } finally {
-  if (coldWindow && (!windows || !coldWindow.isClosed())) await closeWindow(coldWindow).catch(() => {});
+  if (coldWindow && !coldWindow.isClosed()) await closeWindow(coldWindow).catch(() => {});
+  if (coldPid) {
+    try { process.kill(coldPid, "SIGTERM"); } catch {}
+  }
   for (const child of children.reverse()) await close(child);
   for (const browser of browsers) await browser.close().catch(() => {});
   await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
