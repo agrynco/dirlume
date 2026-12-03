@@ -55,26 +55,32 @@ export const isSizeField = (field: PanelField) => field === "size" || field === 
 export function panelColumnTracks(columns: PanelColumn[], status = false, rowActionTracks: readonly number[] = []) {
   const names = columns.filter(({ field }) => isNameField(field)).length;
   const flexibleNames = columns.filter(({ field, width }) => isNameField(field) && width === "0").length;
-  const contentWidth = rowActionTracks.length ? `max(0px, 100% - ${rowActionTracks.length} * var(--row-action-width))` : "100%";
-  const minimumPerName = names ? `min(5ch, calc(${contentWidth} * ${0.55 / names}))` : "0px";
-  const nameMinimum = names ? `min(${names * 5}ch, calc(${contentWidth} * .55))` : "0px";
   const preferredWidth = (field: PanelField, width: string) => {
     const variable = `--${status ? "status" : "file"}-${field}-width`;
     const padded = `calc(${Number(width) || autoWidths[field]}ch + 8px)`;
     if (width === "0") return `var(${variable}, ${padded})`;
     return padded;
   };
-  const fixed = columns.flatMap(({ field, width }, i) => {
-    const measuredSize = isSizeField(field);
+  const preferred = columns.map(({ field, width }) => {
     const variable = `--${status ? "status" : "file"}-${field}-width`;
     const measuredWidth = `var(${variable}, 0px)`;
-    const percentage = width.endsWith("%");
-    if (percentage && !measuredSize) return [];
-    if (width === "0" && isNameField(field)) return [];
+    if (isSizeField(field)) return width.endsWith("%") ? measuredWidth : `max(${measuredWidth}, ${preferredWidth(field, width)})`;
+    if (width.endsWith("%") || width === "0" && isNameField(field)) return null;
+    return preferredWidth(field, width);
+  });
+  // Give inline actions the space left after the metadata and a usable filename width.
+  const readingWidth = columns.map(({ field }, i) => isNameField(field)
+    ? `max(16ch, ${preferred[i] ?? "0px"})` : preferred[i]).filter(Boolean).join(" + ") || "0px";
+  const actionWidth = rowActionTracks.length
+    ? `clamp(var(--row-action-min), calc((100% - (${readingWidth})) / ${rowActionTracks.length}), var(--row-action-max))` : "0px";
+  const contentWidth = rowActionTracks.length ? `max(0px, 100% - ${rowActionTracks.length} * ${actionWidth})` : "100%";
+  const minimumPerName = names ? `min(5ch, calc(${contentWidth} * ${0.55 / names}))` : "0px";
+  const nameMinimum = names ? `min(${names * 5}ch, calc(${contentWidth} * .55))` : "0px";
+  const fixed = columns.flatMap(({ field, width }, i) => {
+    const wanted = preferred[i];
+    if (!wanted) return [];
     const chars = Number(width) || autoWidths[field];
-    if (measuredSize) return [{ i, chars, expression: percentage ? measuredWidth : `max(${measuredWidth}, ${preferredWidth(field, width)})` }];
-    const preferred = preferredWidth(field, width);
-    const expression = isNameField(field) ? `max(0px, calc(${preferred} - ${minimumPerName}))` : preferred;
+    const expression = isNameField(field) ? `max(0px, calc(${wanted} - ${minimumPerName}))` : wanted;
     return [{ i, chars, expression }];
   });
   const totalFixed = fixed.reduce((total, { chars }) => total + chars, 0);
@@ -110,7 +116,7 @@ export function panelColumnTracks(columns: PanelColumn[], status = false, rowAct
     const preferred = `var(--${status ? "status" : "file"}-${field}-width, 0px)`;
     const share = `calc((${contentWidth} - (${used}) - ${nameMinimum}) * ${(1 - percentageShare) / flexibleNames})`;
     return `minmax(max(${minimumPerName}, min(${preferred}, calc(${minimumPerName} + ${share}))), 1fr)`;
-  }).map((track, index) => rowActionTracks.includes(index) ? `${track} var(--row-action-width)` : track).join(" ");
+  }).map((track, index) => rowActionTracks.includes(index) ? `${track} ${actionWidth}` : track).join(" ");
 }
 
 export function FileColumns({ container, groups, columns, tracks, rowActions, samples, statusSamples, visibility, sort, onSort, onVisibility }: {

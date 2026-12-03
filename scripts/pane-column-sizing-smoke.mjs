@@ -135,6 +135,9 @@ try {
     for (const field of [".file-name-text", ".file-date", ".file-time", ".file-links", ".file-size:nth-child(3)"]) {
       await assertFits(row(left).locator(field));
     }
+    const actions = left.locator("[data-current='true'] .file-row-actions");
+    await actions.getByRole("button", { name: language === "uk" ? "Інші дії" : "More actions", exact: true }).waitFor();
+    assert.equal(await actions.getByRole("button").count(), 1, "Dense columns should leave More actions available.");
     await page.close();
   }
   console.log("Verified automatic widths in List and Tree, legacy defaults, custom widths, later metadata, and pane independence.");
