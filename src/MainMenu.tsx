@@ -35,6 +35,18 @@ type MenuItem = MenuAction | (Omit<MenuAction, "run"> & { items: MenuAction[] })
 export type MenuGroup = { label: string; items: MenuItem[]; search?: { shortcut: string } };
 export type MainMenuHandle = { open: () => void; search: () => void };
 
+function menuItemContent({ label, shortcut, checked, translated, Icon }: MenuItem) {
+  const legacyChoice = !Icon && checked !== undefined;
+  return <>
+    {Icon && <Icon className="main-menu-action-icon" aria-hidden="true" focusable="false" />}
+    <span className={Icon ? "main-menu-action-label" : legacyChoice ? "main-menu-choice" : undefined}>
+      {legacyChoice && <span aria-hidden="true">{checked && <Check />}</span>}
+      {translated ? label : t(label)}
+    </span>{shortcut && <kbd aria-hidden="true">{shortcut}</kbd>}
+    {Icon && checked && <Check className="main-menu-action-check" aria-hidden="true" focusable="false" />}
+  </>;
+}
+
 export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByDefault = false }: {
   groups: MenuGroup[];
   shortcut?: string;
@@ -221,8 +233,7 @@ export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByD
       <div className="main-menu-strip" role="none">{groups.map(({ label, items, search }, index) => {
         const shown = expanded === index;
         const actions = shown && visibleActions.map((action, item) => {
-          const { label, shortcut, disabled, separatorBefore, checked, checkbox, id, translated, Icon } = action;
-          const legacyChoice = !Icon && checked !== undefined;
+          const { label, shortcut, disabled, separatorBefore, checked, checkbox, id } = action;
           const nested = "items" in action;
           return <Fragment key={id ?? label}>
             {action.section && action.section !== visibleActions[item - 1]?.section &&
@@ -242,13 +253,8 @@ export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByD
                   action.run();
                 }
               }}>
-              {Icon && <Icon className="main-menu-action-icon" aria-hidden="true" focusable="false" />}
-              <span className={Icon ? "main-menu-action-label" : legacyChoice ? "main-menu-choice" : undefined}>
-                {legacyChoice && <span aria-hidden="true">{checked && <Check />}</span>}
-                {translated ? label : t(label)}
-              </span>{shortcut && <kbd aria-hidden="true">{shortcut}</kbd>}
-              {Icon && checked && <Check className="main-menu-action-check" aria-hidden="true" focusable="false" />}
-              {nested && <ChevronRight aria-hidden="true" />}
+              {menuItemContent(action)}
+              {nested && <ChevronRight className="main-menu-submenu-arrow" aria-hidden="true" focusable="false" />}
             </Button>
           </Fragment>;
         });
@@ -270,14 +276,16 @@ export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByD
             </> : actions}
           </div>}
           {shown && submenuItem && "items" in submenuItem && (
-            <div className="main-menu-dropdown main-menu-submenu" role="menu" aria-label={t(submenuItem.label)} data-tauri-drag-region="false">
-              {submenuItem.items.map(({ label, disabled, run }, item) => (
-                <Button key={label} type="button" role="menuitem" tabIndex={-1} data-submenu-item={item}
-                  aria-disabled={disabled || undefined} onClick={() => {
-                    if (disabled) return;
+            <div className="main-menu-dropdown main-menu-submenu" role="menu" aria-label={t(submenuItem.label)}
+              data-tauri-drag-region="false" data-action-icons={submenuItem.items.some(({ Icon }) => Icon) || undefined}>
+              {submenuItem.items.map((action, item) => (
+                <Button key={action.id ?? action.label} type="button" tabIndex={-1} data-submenu-item={item}
+                  role={action.checked === undefined ? "menuitem" : action.checkbox ? "menuitemcheckbox" : "menuitemradio"}
+                  aria-checked={action.checked} aria-disabled={action.disabled || undefined} shortcut={action.shortcut} onClick={() => {
+                    if (action.disabled) return;
                     close(true);
-                    run();
-                  }}><span>{t(label)}</span></Button>
+                    action.run();
+                  }}>{menuItemContent(action)}</Button>
               ))}
             </div>
           )}

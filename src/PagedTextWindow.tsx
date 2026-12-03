@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { cursorCharLeft, cursorCharRight, cursorLineDown, cursorLineUp, cursorPageDown, cursorPageUp,
   selectCharLeft, selectCharRight, selectLineDown, selectLineUp, selectPageDown, selectPageUp } from "@codemirror/commands";
 import { EditorView, type Command as EditorCommand } from "@codemirror/view";
-import { ArrowDown, Copy, Search, Settings2, X } from "lucide-react";
+import { ArrowDown, Brackets, CodeXml, Copy, FileType, Maximize2, Pilcrow, Search, Settings2, WandSparkles, X } from "lucide-react";
 import { api, describeError, documentPath, isPermissionError, textEncodingLabels, writableTextPlace, type NamedFile, type TextPages, type TextPoint } from "./api";
 import { Button } from "./Button";
 import CodeSurface, { runStructureCommand } from "./CodeSurface";
@@ -314,6 +314,7 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
     }}
     onKeyDownCapture={(event) => {
       if (confirm || sudo || syntaxOpen || event.nativeEvent.isComposing) return;
+      if ((event.target as Element).closest?.("[role=menu], [role=menubar]")) return;
       const shortcut = eventShortcut(event);
       if (!shortcut) return;
       const base = shortcut.replace(/\bShift\+/, "");
@@ -321,6 +322,7 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
         bindingMatches(shortcuts.cancelText, shortcut) || bindingMatches(shortcuts.closeText, shortcut) ? searchOpen ? closeSearch : close :
         bindingMatches(shortcuts.switchDocumentMode, shortcut) ? () => { if (!event.repeat) switchMode(); } :
         !hex && bindingMatches(shortcuts.documentSearch, shortcut) ? () => { setSearchOpen(true); searchField.current?.focus(); } :
+        !hex && bindingMatches(shortcuts.documentWhitespace, shortcut) ? () => { if (!event.repeat) onToggleTextWhitespace(); } :
         editSurface && event.target !== searchField.current && bindingMatches(shortcuts.documentMatchDelimiter, shortcut) ?
           () => runStructureCommand(editor.current, "documentMatchDelimiter") :
         editSurface && event.target !== searchField.current && bindingMatches(shortcuts.documentExpandSelection, shortcut) ?
@@ -360,16 +362,17 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
     <header className={editSurface ? "document-heading text-document-heading" : "document-heading viewer-controls"}>
       <div className="document-menu">
         {!hex && <MainMenu label="Document menu" groups={[...(editSurface ? [{ label: "Navigate", items: [
-          { label: "Go to matching delimiter", shortcut: showShortcut(shortcuts.documentMatchDelimiter[0]),
+          { label: "Go to matching delimiter", Icon: Brackets, shortcut: showShortcut(shortcuts.documentMatchDelimiter[0]),
             run: () => runStructureCommand(editor.current, "documentMatchDelimiter") },
-          { label: "Expand selection", shortcut: showShortcut(shortcuts.documentExpandSelection[0]),
+          { label: "Expand selection", Icon: Maximize2, shortcut: showShortcut(shortcuts.documentExpandSelection[0]),
             run: () => runStructureCommand(editor.current, "documentExpandSelection") },
         ] }] : []), { label: "Display", items: [
-          { label: "Show whitespace", checked: showTextWhitespace, checkbox: true, run: onToggleTextWhitespace },
+          { label: "Show whitespace", Icon: Pilcrow, shortcut: showShortcut(shortcuts.documentWhitespace[0]),
+            checked: showTextWhitespace, checkbox: true, run: onToggleTextWhitespace },
         ] }, { label: "Syntax", items: [
-          { label: "Automatic", run: () => setSyntax("auto") },
-          { label: "Plain text", run: () => setSyntax("plain") },
-          { label: "Choose syntax…", run: () => setSyntaxOpen(true) },
+          { label: "Automatic", Icon: WandSparkles, run: () => setSyntax("auto") },
+          { label: "Plain text", Icon: FileType, run: () => setSyntax("plain") },
+          { label: "Choose syntax…", Icon: CodeXml, run: () => setSyntaxOpen(true) },
         ] }]} />}
         <Button type="button" onClick={onOptions}>
           {!editSurface && <Settings2 aria-hidden="true" />}<span className="viewer-compact-label">{t("Options")}</span>

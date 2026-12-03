@@ -190,6 +190,7 @@ export const commands = {
   documentFollowReference: { label: "Go to implementation", key: "" },
   documentCodeBack: { label: "Navigate back in Editor", key: "Alt+ArrowLeft" },
   documentProblems: { label: "Problems", key: "" },
+  documentWhitespace: { label: "Show whitespace", key: "Ctrl+Shift+8" },
   bookmarkLine: { label: "Bookmark line", key: `${documentModifier}+Alt+B` },
   fileBookmarks: { label: "File bookmarks", key: `${documentModifier}+Shift+B` },
   previousChange: { label: "Previous difference", key: "F7" },
