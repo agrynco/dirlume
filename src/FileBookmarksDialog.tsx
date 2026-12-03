@@ -89,8 +89,8 @@ export function FileBookmarksDialog({ bookmarks, addKey, onOpen, onRename, onRem
               </div>)}
             </div>;
           })}
-        </div> : <p role="status">{addKey ? t("Click beside a line number in the text Viewer or press {0} to bookmark a line.", addKey) :
-          t("Click beside a line number in the text Viewer to bookmark a line.")}</p>}
+        </div> : <p role="status">{addKey ? t("Click beside a line number in the text Viewer or Editor or press {0} to bookmark a line.", addKey) :
+          t("Click beside a line number in the text Viewer or Editor to bookmark a line.")}</p>}
       </div>
     </Dialog>
     {rename && <Dialog title={t("Rename bookmark")} onClose={() => setRename(null)}>

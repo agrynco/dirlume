@@ -3,7 +3,7 @@ import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } f
 import { cursorDocEnd, cursorDocStart, cursorMatchingBracket, defaultKeymap, history, historyKeymap, redo,
   redoDepth, selectAll, selectParentSyntax, undo, undoDepth } from "@codemirror/commands";
 import { bracketMatching, forceParsing, HighlightStyle, syntaxHighlighting, unfoldAll } from "@codemirror/language";
-import { Annotation, Compartment, EditorState, Prec, StateEffect, StateField, Transaction, type ChangeSet } from "@codemirror/state";
+import { Annotation, Compartment, EditorState, Prec, StateEffect, StateField, Transaction, type ChangeSet, type Text } from "@codemirror/state";
 import { Decoration, drawSelection, EditorView, gutter, GutterMarker, highlightActiveLine, highlightWhitespace, keymap, lineNumbers,
   MatchDecorator, ViewPlugin, type Command, type ViewUpdate } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
@@ -139,7 +139,7 @@ export default function CodeSurface({ file, editing, viewingDraft = false, locke
   textTabWidth?: number;
   showTextWhitespace?: boolean;
   value: string;
-  onChange: (text: string, changes: ChangeSet) => void;
+  onChange: (text: string, changes: ChangeSet, previous: Text) => void;
   indentationShortcuts?: IndentationShortcuts;
   ref?: Ref<SourceActions>;
   syntaxOverride?: string;
@@ -263,7 +263,7 @@ export default function CodeSurface({ file, editing, viewingDraft = false, locke
           EditorView.updateListener.of((update) => {
             if (editing && update.docChanged && update.transactions.some((transaction) =>
               transaction.docChanged && !transaction.annotation(externalEdit))) {
-              latest.current.onChange(update.state.doc.toString(), update.changes);
+              latest.current.onChange(update.state.doc.toString(), update.changes, update.startState.doc);
             }
             if (update.selectionSet || update.docChanged) {
               const { doc, selection } = update.state;

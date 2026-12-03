@@ -58,7 +58,8 @@ import { ContextMenuAction, FileContextMenu, FileContextSubmenu } from "./FileCo
 import { canCreateIn, canRenameItem, fileSourceActions } from "./fileSourceActions";
 import { FolderShortcutsDialog, type FolderShortcutScreen } from "./FolderShortcutsDialog";
 import { FileBookmarksDialog } from "./FileBookmarksDialog";
-import { bookmarkFile, fileBookmarkKey, readFileBookmarks, saveFileBookmarks, type BookmarkJump, type FileBookmark } from "./fileBookmarks";
+import { bookmarkFile, bookmarkKey, bookmarksForFile, fileBookmarkKey, readFileBookmarks, replaceLineBookmarks, saveFileBookmarks,
+  type BookmarkJump, type FileBookmark, type LineFileBookmark } from "./fileBookmarks";
 import { persistFolderShortcuts, readFolderShortcuts, shortcutFromPlace, shortcutFromRecent, type FolderGroup, type FolderShortcut } from "./folderShortcuts";
 import type { HelpTopic } from "./helpTopics";
 import { TerminalShortcutHint } from "./TerminalShortcutHint";
@@ -482,9 +483,12 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const codeJumpRequest = useRef(0);
   const [extensionConnections, setExtensionConnections] = useState<{ side: Side; choice: ExtensionChoice } | null>(null);
   const [fileBookmarks, setFileBookmarks] = useState(readFileBookmarks);
+  const [bookmarkDrafts, setBookmarkDrafts] = useState<Partial<Record<number, { path: string; lines: LineFileBookmark[] }>>>({});
   const [fileBookmarksOpen, setFileBookmarksOpen] = useState(false);
   const bookmarkRequest = useRef(0);
   const [activeDocument, setActiveDocument] = useState<number | null>(startup?.activeDocument ?? null);
+  const activeBookmarkDraft = activeDocument === null || documents.some((tab) => tab.id === activeDocument && tab.viewingDraft)
+    ? undefined : bookmarkDrafts[activeDocument];
   const nextDocument = useRef(Math.max(0, ...(startup?.documents ?? []).map(({ id }) => id)));
   const dirtyDocuments = useRef(new Set<number>());
   const imageEditors = useRef(new Map<number, ImageEditorHandle>());
@@ -1987,11 +1991,33 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
 
   function updateFileBookmark(bookmark: FileBookmark, change: (current: FileBookmark) => FileBookmark | null) {
     const key = fileBookmarkKey(bookmark);
+    if ("line" in bookmark && activeDocument !== null && activeBookmarkDraft &&
+      bookmarkKey(bookmark.path) === bookmarkKey(activeBookmarkDraft.path)) {
+      updateBookmarkDraft(activeDocument, activeBookmarkDraft.path, (lines) => lines.flatMap((item) => {
+        if (fileBookmarkKey(item) !== key) return [item];
+        const next = change(item);
+        return next && "line" in next ? [next] : [];
+      }));
+      return;
+    }
     setFileBookmarks((items) => items.flatMap((item) => {
       if (fileBookmarkKey(item) !== key) return [item];
       const next = change(item);
       return next ? [next] : [];
     }));
+  }
+
+  function updateBookmarkDraft(id: number, path: string, change: (lines: readonly LineFileBookmark[]) => LineFileBookmark[]) {
+    setBookmarkDrafts((drafts) => ({ ...drafts, [id]: { path, lines: change(drafts[id]?.lines ?? bookmarksForFile(fileBookmarks, path)) } }));
+  }
+
+  function clearBookmarkDraft(id: number) {
+    setBookmarkDrafts((drafts) => {
+      if (!drafts[id]) return drafts;
+      const remaining = { ...drafts };
+      delete remaining[id];
+      return remaining;
+    });
   }
 
   function addFileBookmark(bookmark: FileBookmark) {
@@ -2013,6 +2039,11 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     const request = ++bookmarkRequest.current;
     const bookmarkJump = "anchor" in bookmark ? { anchor: bookmark.anchor, request }
       : { line: bookmark.line, fingerprint: bookmark.fingerprint, request };
+    const editor = documents.find((tab) => tab.id === activeDocument && tab.editing && !tab.viewingDraft && sameDocumentFile(tab.file, file));
+    if (editor && "line" in bookmark) {
+      setDocuments((tabs) => tabs.map((tab) => tab.id === editor.id ? { ...tab, bookmarkJump } : tab));
+      return;
+    }
     if (file.place.kind === "extension" && file.extension) {
       try {
         const place = await connectExtension(file.place);
@@ -2058,6 +2089,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     closedDocuments.current.push({ file, editing: editing && !viewingDraft, diagnosticLog });
     const neighbor = documentTabs.remove(id);
     setDocuments(remaining);
+    clearBookmarkDraft(id);
     dirtyDocuments.current.delete(id);
     if (activeDocument === id) {
       if (returnTo?.kind === "document" && remaining.some((tab) => tab.id === returnTo.id)) selectDocument(returnTo.id);
@@ -5150,7 +5182,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
               problemsOpen: editorProblemsOpen, setProblemsOpen: setEditorProblemsOpen,
               shellCheck: preferences.shellCheckEnabled, roslynChecks: preferences.roslynChecksEnabled,
               follow: (target, origin) => followCodeTarget(id, file, target, origin) } : undefined}
-            fileBookmarks={fileBookmarks} bookmarkJump={bookmarkJump} onBookmark={addFileBookmark}
+            fileBookmarks={fileBookmarks} draftLineBookmarks={bookmarkDrafts[id]?.lines} bookmarkJump={bookmarkJump} onBookmark={addFileBookmark}
+            onUpdateLineBookmarks={(path, change) => updateBookmarkDraft(id, path, change)} onResetLineBookmarks={() => clearBookmarkDraft(id)}
             onFileBookmarks={showFileBookmarks}
             viewerContentWidth={preferences.viewerContentWidth} viewerMarkdownContentWidth={preferences.viewerMarkdownContentWidth}
             mermaidScale={preferences.mermaidScale}
@@ -5180,6 +5213,11 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
               else dirtyDocuments.current.delete(id);
             }}
             onSaved={() => {
+              const draft = bookmarkDrafts[id];
+              if (draft) {
+                setFileBookmarks((items) => replaceLineBookmarks(items, draft.path, draft.lines));
+                clearBookmarkDraft(id);
+              }
               if (isFileServer(file.place)) invalidateDirectories({ kind: file.place.kind, id: file.place.profileId });
               if (gitView) setGitRefresh((revision) => revision + 1);
               if (editing && file.place.kind !== "local") {
@@ -5631,7 +5669,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           void openFolderShortcut(modal.side, entry);
         }}
         onClose={() => closeFolderShortcuts(modal.side)} />}
-      {fileBookmarksOpen && <FileBookmarksDialog bookmarks={fileBookmarks} addKey={keyLabel("bookmarkLine")}
+      {fileBookmarksOpen && <FileBookmarksDialog bookmarks={activeBookmarkDraft ?
+        replaceLineBookmarks(fileBookmarks, activeBookmarkDraft.path, activeBookmarkDraft.lines) : fileBookmarks} addKey={keyLabel("bookmarkLine")}
         onOpen={openFileBookmark} onRename={(bookmark, name) => updateFileBookmark(bookmark, (item) => ({ ...item, name: name || undefined }))}
         onRemove={(bookmark) => updateFileBookmark(bookmark, () => null)} onClose={() => setFileBookmarksOpen(false)} />}
       {modal?.kind === "connectionEditor" && modal.source === "googleDrive" && <GoogleDriveConnectionDialog
