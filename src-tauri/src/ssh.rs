@@ -382,6 +382,11 @@ impl Connection {
         format!("{}:{}", endpoint.host, endpoint.port)
     }
 
+    pub(crate) fn same_copy_route(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+            || (self.profile == other.profile && self.host_keys == other.host_keys)
+    }
+
     pub(crate) fn authorized_operation<T>(
         &self,
         password: Option<Zeroizing<String>>,

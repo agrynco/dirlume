@@ -1319,7 +1319,7 @@ struct TransferRequest {
     ftp_destination: Option<u32>,
     ssh_destination: Option<u32>,
     #[serde(default)]
-    direct_ssh_copy: bool,
+    direct_ssh_copy: Option<bool>,
     server_destination: Option<u32>,
     archive_destination: Option<ArchiveDestination>,
     kswitcher_destination: Option<String>,
@@ -2334,7 +2334,7 @@ pub(crate) fn verify_ssh_moves(remote: &mut ssh::Session, local_root: &Path, rem
         destination: "/".to_owned(),
         ftp_destination: None,
         ssh_destination: Some(12),
-        direct_ssh_copy: false,
+        direct_ssh_copy: None,
         server_destination: None,
         archive_destination: None,
         kswitcher_destination: None,
