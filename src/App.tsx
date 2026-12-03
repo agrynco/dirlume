@@ -1505,6 +1505,34 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     });
   }
 
+  const openShellLocation = useEffectEvent(async () => {
+    if (!ready || modal || helpTopic) return;
+    try {
+      const target = await api.takeShellLocation();
+      if (!target) return;
+      const side = active;
+      setActiveDocument(null);
+      setPanelsHidden(false);
+      setSourceMenu(null);
+      revealWorkspaceSide(side);
+      if (processPanels[side]) setProcessPanels((panels) => ({ ...panels, [side]: null }));
+      if (await load(side, filesystemPlace(target.directory), "push", target.selected ?? undefined)) focusRevealedSide(side);
+    } catch (error) {
+      setStatus({ text: describeError(error), error: true });
+    }
+  });
+
+  useEffect(() => {
+    if (!isTauri() || !ready || modal || helpTopic) return;
+    let stopped = false;
+    const listening = listen("dirlume:shell-location", () => { if (!stopped) void openShellLocation(); });
+    void listening.catch(() => {}).then(() => { if (!stopped) void openShellLocation(); });
+    return () => {
+      stopped = true;
+      void listening.then((unlisten) => unlisten()).catch(() => {});
+    };
+  }, [ready, modal, helpTopic]);
+
   function otherPaneFolder(side: Side) {
     const other = opposite(side);
     const place = panes[other].place;

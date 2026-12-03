@@ -1113,6 +1113,7 @@ export const api = {
   saveEnvironment: (scope: EnvironmentScope, edits: EnvironmentEdit[], integrate = false) =>
     invoke<EnvironmentSave>("save_environment", { scope, edits, integrate }),
   requestedLocation: () => invoke<string | null>("requested_location"),
+  takeShellLocation: () => invoke<{ directory: string; selected: string | null } | null>("take_shell_location"),
   listProcesses: () => invoke<ProcessInfo[]>("list_processes"),
   processIcons: (ids: ProcessId[]) => invoke<(string | null)[]>("process_icons", { ids }),
   streamSortSupported: (directory: string) => invoke<boolean>("stream_sort_supported", { directory }),
