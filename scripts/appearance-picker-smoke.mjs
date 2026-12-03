@@ -224,7 +224,10 @@ export async function testDocumentHeaders(browser, platform) {
     assert.equal(await background(header), "rgb(32, 51, 84)");
     assert.equal(await background(status), statusColor);
     await contrast(shortcuts.locator("button:disabled").first(), shortcuts);
-    await toolbar.getByRole("button", { name: "Search" }).click();
+    assert.equal(await toolbar.getByRole("button", { name: "Search", exact: true }).count(), 0);
+    const editorMenu = active.getByRole("menubar", { name: "Document menu" });
+    await editorMenu.getByRole("menuitem", { name: "Navigate", exact: true }).press("ArrowDown");
+    await editorMenu.getByRole("menuitem", { name: "Search", exact: true }).press("Enter");
     assert.equal(await background(active.locator("form.document-search-toolbar")), searchColor);
     await close();
     await open("doc.md", "F3");
