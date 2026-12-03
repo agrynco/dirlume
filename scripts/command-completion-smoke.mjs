@@ -141,6 +141,9 @@ export async function testCommandCompletion(page, root, docker) {
     } catch (error) {
       throw new Error(`The Docker fixture did not receive the expected completion. Terminal output: ${await terminalOutput.textContent()}`, { cause: error });
     }
+    await waitForSubmission(command);
+  }
+  async function waitForSubmission(command) {
     await page.waitForFunction((expected) => JSON.parse(localStorage.getItem("dirlume.command-history") ?? "[]")
       .some(({ text }) => text === expected), command);
     await atPrompt();
@@ -195,7 +198,11 @@ export async function testCommandCompletion(page, root, docker) {
   await draft("docker compose --file alternate.yaml logs --tail 20 we", "web-alternate");
   await draft("git checkout fixture-", "fixture-completion");
   await input.press("Tab");
-  await waitForDraft("git checkout fixture-completion");
+  await list.waitFor({ state: "hidden" });
+  await input.press("Enter");
+  await waitForSubmission("git checkout fixture-completion");
+  assert.equal(execFileSync("git", ["branch", "--show-current"], { cwd, encoding: "utf8", windowsHide: true }).trim(),
+    "fixture-completion");
 
   await replace("git ch --quiet");
   await waitForDraft("git ch --quiet");
