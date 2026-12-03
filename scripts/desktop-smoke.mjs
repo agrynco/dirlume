@@ -2627,7 +2627,14 @@ try {
         await rm(temp, { recursive: true, force: true, maxRetries: 5, retryDelay: 150 });
         break;
       } catch (error) {
-        if (attempt === 4) throw error;
+        if (attempt === 4) {
+          const disposableRunner = process.env.GITHUB_ACTIONS === "true" && process.env.RUNNER_ENVIRONMENT === "github-hosted";
+          const lockedHistoryFolder = error.code === "EBUSY" && error.syscall === "rmdir" &&
+            resolve(error.path ?? "") === join(temp, "history-right");
+          if (smokeFailed || !disposableRunner || !lockedHistoryFolder) throw error;
+          console.warn("Windows smoke tests passed. The hosted runner will discard the locked temporary history folder.", error);
+          break;
+        }
         await setTimeout(400);
       }
     }
