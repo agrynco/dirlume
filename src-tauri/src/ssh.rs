@@ -1,4 +1,5 @@
 mod compatibility;
+mod direct_copy;
 mod git_read;
 pub(crate) mod profiles;
 mod session;
@@ -41,6 +42,7 @@ use crate::{
     protocol::{file_server_origin, RemoteListing},
 };
 use compatibility::Compatibility;
+pub(crate) use direct_copy::DirectCopy;
 pub(crate) use git_read::GitOutput;
 use profiles::{
     Authentication, Config, ConnectionSettings, DraftHost, Endpoint, HostKey, ProfileInput,

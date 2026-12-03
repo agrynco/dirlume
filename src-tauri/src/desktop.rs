@@ -1322,6 +1322,8 @@ struct TransferRequest {
     destination: String,
     ftp_destination: Option<u32>,
     ssh_destination: Option<u32>,
+    #[serde(default)]
+    direct_ssh_copy: bool,
     server_destination: Option<u32>,
     archive_destination: Option<ArchiveDestination>,
     kswitcher_destination: Option<String>,
@@ -1557,6 +1559,9 @@ enum TransferEvent {
         path: String,
         bytes: u64,
         total: Option<u64>,
+    },
+    SshRoute {
+        leg: &'static str,
     },
     Conflict {
         conflict: local_transfer::Conflict,
@@ -2333,6 +2338,7 @@ pub(crate) fn verify_ssh_moves(remote: &mut ssh::Session, local_root: &Path, rem
         destination: "/".to_owned(),
         ftp_destination: None,
         ssh_destination: Some(12),
+        direct_ssh_copy: false,
         server_destination: None,
         archive_destination: None,
         kswitcher_destination: None,
