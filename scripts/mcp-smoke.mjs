@@ -445,7 +445,7 @@ if ([McpFixtureWindow]::IsIconic($fixture) -ne (${state} -eq 6)) { throw 'Test w
   const selector = options.getByLabel("Color scheme", { exact: true });
   await selector.getByRole("option", { name: "MCP smoke scheme", exact: true }).waitFor({ state: "attached" });
   assert.equal(await selector.locator("option:checked").textContent(), "MCP smoke scheme");
-  await closeToolWindow(optionsWindow);
+  await closeToolWindow(optionsWindow, () => button(options, "Close window").click());
   await page.waitForFunction(() => document.documentElement.style.getPropertyValue("--panel-bg") === "#264457");
   const restarted = await serverDialog();
   await button(restarted, "Reset access token").click();
