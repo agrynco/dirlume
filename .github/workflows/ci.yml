@@ -181,6 +181,9 @@ jobs:
       - name: Verify independent text surface appearance
         if: github.event.action != 'closed'
         run: node scripts/text-appearance-smoke.mjs
+      - name: Verify reopening closed document tabs
+        if: github.event.action != 'closed'
+        run: node scripts/reopen-document-smoke.mjs
       - name: Verify whitespace and shared tab stops in text documents
         if: github.event.action != 'closed'
         run: node scripts/text-whitespace-smoke.mjs
@@ -193,9 +196,15 @@ jobs:
       - name: Verify Mermaid diagram zoom and separate viewer
         if: github.event.action != 'closed'
         run: node scripts/mermaid-zoom-smoke.mjs
+      - name: Verify Markdown code blocks and copy behavior
+        if: github.event.action != 'closed'
+        run: node scripts/markdown-code-smoke.mjs
       - name: Verify main menu visibility and shortcuts
         if: github.event.action != 'closed'
         run: node scripts/menu-header-smoke.mjs
+      - name: Verify Viewer encoding choices and dialog layout
+        if: github.event.action != 'closed'
+        run: node scripts/file-viewer-smoke.mjs
       - name: Verify opening, editing, and running commands from User Menu
         if: github.event.action != 'closed' && runner.os != 'macOS'
         run: node scripts/user-menu-smoke.mjs
