@@ -128,6 +128,7 @@ export const commands = {
   recycleAlternate: { label: "Move to Trash (alternate)", key: "Delete" },
   delete: { label: "Delete permanently", key: "Shift+Delete" },
   menu: { label: "Open main menu", key: "F9" },
+  commandSearch: { label: "Open command search", key: "Ctrl+Shift+K" },
   menuAlternate: { label: "Open main menu (alternate)", key: "Alt" },
   close: { label: "Close main window", key: "F10" },
   leftLocations: { label: "Left pane sources", key: "Alt+F1" },

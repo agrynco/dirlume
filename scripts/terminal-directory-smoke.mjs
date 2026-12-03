@@ -197,30 +197,36 @@ async function testBrowserTerminalDirectory() {
 }
 
 async function testQuietSshDirectory(browser) {
-  const page = await browser.newPage({ userAgent: "Mozilla/5.0 (X11; Linux x86_64)", locale: "en-US" });
+  const page = await browser.newPage({ userAgent: "Mozilla/5.0 (X11; Linux x86_64)", locale: "en-US", colorScheme: "light" });
   page.setDefaultTimeout(8000);
   await page.route("http://dirlume.test/**", (route) => {
     const pathname = new URL(route.request().url()).pathname;
     return route.fulfill({ path: resolve("dist", pathname === "/" ? "index.html" : "." + pathname) });
   });
   const folder = "child's files";
-  await page.addInitScript((folder) => {
+  const argumentsText = '  "arg" $HOME | cat && true';
+  await page.addInitScript(({ folder, argumentsText }) => {
     const entries = [{ name: folder, directory: true, hidden: false, link: false, size: null, modified: null }];
     let terminal;
     let path = "/home";
     let draft = "";
     let refresh = false;
+    let lastCommand = "";
+    let waitingForPassword = false;
     const fixture = window.sshDirectoryFixture = { writes: [], finish: null };
     const encode = (text) => btoa(Array.from(new TextEncoder().encode(text), (byte) => String.fromCharCode(byte)).join(""));
     const print = (text) => terminal.output.onmessage({ event: "data", data: encode(text) });
     const marker = (value) => "\x1b]2;" + terminal.token + ":" + value + "\x07";
-    const prompt = () => print(marker("0:" + encode(path) + ":::bash::") + path + " $ ");
+    const shellPrompt = () => path + " $ " + marker("bash-input");
+    const prompt = () => print(fixture.plainPrompt ? "plain $ " : marker("0:" + encode(path) + ":::bash::") + shellPrompt());
     window.__TAURI_INTERNALS__ = {
       transformCallback: () => 1,
       invoke: async (command, args) => {
         if (command === "locations") return [{ label: "Home", path: "/fixture" }];
         if (command === "list_directory") return { path: "/fixture", parent: null, entries: [], omitted: 0 };
         if (command === "file_icons") return args.items.map(() => null);
+        if (command === "clipboard_text") return argumentsText;
+        if (command === "copy_path") { fixture.copied = args.path; return null; }
         if (command === "ftp_profiles") return [];
         if (command === "ssh_profiles") return [{ id: "ssh", label: "SSH fixture", host: "fixture", port: 22 }];
         if (command === "connect_ssh") return { kind: "connected", id: 17, address: "fixture", origin: "sftp://fixture",
@@ -252,18 +258,38 @@ async function testQuietSshDirectory(browser) {
           refresh = false;
           print("\r\n");
           prompt();
+        } else if (data === "\r" && waitingForPassword) {
+          waitingForPassword = false;
+          print("\r\n");
+          prompt();
+        } else if (waitingForPassword) {
+          return null;
         } else if (data === "\r") {
-          print("\r\n" + marker("command:" + encode(draft)));
+          lastCommand = draft;
+          fixture.lastCommand = lastCommand;
+          print("\r\n" + marker("bash-submit") + marker("command:" + encode(draft)));
           if (draft === "cd ..") path = "/home";
           draft = "";
-          prompt();
+          if (lastCommand.startsWith("sudo ")) {
+            waitingForPassword = true;
+            print("\x1b[31mANSI output --flag\x1b[0m\r\n[sudo] password: ");
+          } else prompt();
+        } else if (data === "\x1b[A" || data === "\x1bOA") {
+          draft = lastCommand;
+          print("\r\x1b[2K" + shellPrompt() + draft);
+        } else if (data === "\x7f") {
+          draft = draft.slice(0, -1);
+          print("\b \b");
+        } else if (data.startsWith("\x1b[200~") && data.endsWith("\x1b[201~")) {
+          draft += data.slice(6, -6);
+          print(data.slice(6, -6));
         } else if (!data.startsWith("\x1b")) {
           draft += data;
           print(data);
         }
       },
     };
-  }, folder);
+  }, { folder, argumentsText });
   await page.goto("http://dirlume.test/");
   const list = page.getByRole("listbox", { name: "left files", exact: true });
   await list.press("Alt+F1");
@@ -300,6 +326,71 @@ async function testQuietSshDirectory(browser) {
   const history = page.getByRole("dialog", { name: "Command history", exact: true });
   await history.getByRole("button", { name: "cd ..", exact: true }).waitFor();
   assert.deepEqual(await history.locator(".command-history-group button").allTextContents(), ["cd .."]);
+  await history.press("Escape");
+
+  const command = "sudo docker exec gitea gitea --version";
+  const row = terminal.locator(".xterm-rows > div");
+  async function tokenColor(text, previousColor) {
+    const token = await page.waitForFunction(({ text, previousColor }) => {
+      const lines = [...document.querySelectorAll(".terminal-card:not([hidden]) .xterm-rows > div")].reverse();
+      for (const line of lines) {
+        const start = line.textContent.indexOf(text);
+        if (start < 0) continue;
+        let offset = 0;
+        const colors = new Set();
+        for (const segment of line.children) {
+          const end = offset + segment.textContent.length;
+          if (offset < start + text.length && end > start) {
+            colors.add(segment.style.color ? getComputedStyle(segment).color : null);
+          }
+          offset = end;
+        }
+        const [color] = colors;
+        if (colors.size === 1 && color && color !== previousColor) return color;
+      }
+      return null;
+    }, { text, previousColor }).catch(async (error) => {
+      const rendered = await row.evaluateAll((lines) => lines.filter((line) => line.textContent.trim())
+        .map((line) => line.innerHTML));
+      throw new Error("Missing colored " + text + ": " + JSON.stringify(rendered), { cause: error });
+    });
+    return token.jsonValue();
+  }
+  await input.pressSequentially(command);
+  const light = await tokenColor("--version");
+  await input.press("Backspace");
+  await tokenColor("--versio");
+  await input.press("n");
+  await input.press("Control+v");
+  const tokenColors = await Promise.all(['"arg"', "$HOME", "|"].map((token) => tokenColor(token)));
+  assert.equal(new Set([light, ...tokenColors]).size, 4);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await tokenColor("--version", light);
+  await input.press("Enter");
+  await row.getByText("[sudo] password:", { exact: true }).waitFor();
+  await tokenColor("--version");
+  const ansi = row.locator(".xterm-fg-1").filter({ hasText: /^ANSI output --flag$/ });
+  await ansi.waitFor();
+  await input.pressSequentially("--secret");
+  assert.doesNotMatch(await terminal.locator(".xterm-rows").innerText(), /--secret/);
+  await input.press("Enter");
+  await input.press("ArrowUp");
+  await tokenColor("--version");
+  await input.press("Enter");
+  await row.getByText("[sudo] password:", { exact: true }).last().waitFor();
+  assert.equal(await page.evaluate(() => window.sshDirectoryFixture.lastCommand), command + argumentsText);
+  await terminal.locator(".xterm-screen").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Select All", exact: true }).click();
+  await input.press("Control+Shift+c");
+  await page.waitForFunction(() => typeof window.sshDirectoryFixture.copied === "string");
+  assert.ok((await page.evaluate(() => window.sshDirectoryFixture.copied)).includes(command + argumentsText));
+  await page.evaluate(() => { window.sshDirectoryFixture.plainPrompt = true; });
+  await input.press("Enter");
+  await row.getByText("plain $", { exact: true }).waitFor();
+  await input.pressSequentially("echo --ordinary");
+  const plain = row.locator("span").filter({ hasText: /^plain \$ echo --ordinary$/ });
+  await plain.waitFor();
+  assert.equal(await plain.evaluate((span) => span.style.color), "");
   await page.close();
 }
 

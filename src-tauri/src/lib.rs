@@ -16,7 +16,7 @@ mod desktop_share;
 mod diagnostics;
 #[cfg(feature = "desktop")]
 mod disk_information;
-#[cfg(feature = "desktop")]
+#[cfg(any(feature = "desktop", feature = "server"))]
 mod disk_space;
 #[cfg(feature = "desktop")]
 mod editor_analyzer;

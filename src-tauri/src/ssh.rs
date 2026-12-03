@@ -1,4 +1,5 @@
 mod compatibility;
+mod direct_copy;
 mod git_read;
 pub(crate) mod profiles;
 mod session;
@@ -41,6 +42,7 @@ use crate::{
     protocol::{file_server_origin, RemoteListing},
 };
 use compatibility::Compatibility;
+pub(crate) use direct_copy::DirectCopy;
 pub(crate) use git_read::GitOutput;
 use profiles::{
     Authentication, Config, ConnectionSettings, DraftHost, Endpoint, HostKey, ProfileInput,
@@ -935,6 +937,22 @@ pub async fn connect_ssh(
 pub fn disconnect_ssh(id: u32, state: State<'_, SshState>) -> Result<()> {
     state.connections.lock().map_err(message)?.remove(&id);
     Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn ssh_volume_space(
+    id: u32,
+    segments: Vec<String>,
+    state: State<'_, SshState>,
+) -> Result<Option<crate::disk_space::VolumeSpace>> {
+    let connection = state.connection(id)?;
+    blocking(move || {
+        connection
+            .open()?
+            .volume_space(&segments)
+            .map_err(Into::into)
+    })
+    .await
 }
 
 #[tauri::command]

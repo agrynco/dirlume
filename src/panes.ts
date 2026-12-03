@@ -1,4 +1,4 @@
-import { api, extensionApi, isFileServer, supportsFileTree, placePath, smbHost, smbLocation, uncParts, windowsClient, type ConnectionSource, type Entry, type ExtensionPlace, type FileLocation, type FilePlace, type Listing, type Place, type SizeResult, type SshPlace } from "./api";
+import { api, extensionApi, isFileServer, supportsFileTree, placePath, smbHost, smbLocation, uncParts, windowsClient, type ArchivePreparation, type ConnectionSource, type Entry, type ExtensionPlace, type FileLocation, type FilePlace, type Listing, type Place, type SizeResult, type SshPlace } from "./api";
 import type { BackgroundListing } from "./diagnostics";
 import { locale, t } from "./i18n";
 import type { ExtensionNode } from "./api";
@@ -49,6 +49,7 @@ export interface PaneState {
   filter: string;
   loading: boolean;
   loadingPath?: string;
+  archivePreparation?: ArchivePreparation;
   addressRevision?: number;
   addressTrail?: PaneFolder;
   omitted: number;
@@ -71,8 +72,8 @@ export const emptyPane: PaneState = {
 
 export function folderMeasurement(pane: PaneState, entry: Entry) {
   if (!entry.directory || entry.link || pane.search) return undefined;
-  const computed = pane.backgroundSizes?.get(entry.name);
-  return computed ? computed.unavailable ? undefined : computed : pane.sizes.get(entry.name);
+  const computed = pane.backgroundSizes?.get(entry.name) ?? pane.sizes.get(entry.name);
+  return computed?.unavailable ? undefined : computed;
 }
 
 export function entryLabel(entry: Entry) {
@@ -228,7 +229,7 @@ export function parentPlace(place: Place | null): PaneFolder | null {
   if (place.kind === "googleDrive" || place.kind === "extension") return place.folders.length ? { ...place, folders: place.folders.slice(0, -1) } : null;
   if (place.kind === "collection") return place.folders.length ? { ...place, folders: place.folders.slice(0, -1) } : null;
   if (place.kind === "archive") return place.segments.length
-    ? { ...place, segments: place.segments.slice(0, -1) } : localPath(place.parent);
+    ? { ...place, segments: place.segments.slice(0, -1) } : place.remoteArchive?.folder ?? localPath(place.parent);
   if (place.kind === "server" || isFileServer(place)) {
     return place.segments.length ? { ...place, segments: place.segments.slice(0, -1) } : null;
   }
@@ -485,6 +486,7 @@ export function applyListing(pane: PaneState, place: Place, listing: Listing, ac
     position: typeof action === "number" ? action : history === pane.history ? pane.position : history.length - 1,
     loading: false,
     loadingPath: undefined,
+    archivePreparation: undefined,
     error: "",
     kswitcherAvailabilityError: undefined,
     elevationPath: undefined,
