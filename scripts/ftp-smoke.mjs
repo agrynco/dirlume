@@ -214,7 +214,8 @@ export async function testFtp(page, temp, source, destination, config, restartDe
     await page.getByRole("heading", { name: "FTP Markdown", exact: true }).waitFor();
     const documentAddress = page.locator(".text-window:not([hidden]) .document-heading h2");
     const ftpOrigin = "ftp://127.0.0.1:" + ftpPort;
-    assert.equal(await documentAddress.textContent(), ftpOrigin + "/start/guide.md");
+    assert.equal(await documentAddress.textContent(), "guide.md");
+    assert.equal(await documentAddress.getAttribute("data-tooltip"), ftpOrigin + "/start/guide.md");
     await page.getByRole("checkbox", { name: "FTP task", exact: true }).click();
     await page.getByRole("checkbox", { name: "FTP task", exact: true, checked: true }).waitFor();
     assert.match(await readFile(join(remoteFolder, "guide.md"), "utf8"), /- \[x\] FTP task/);

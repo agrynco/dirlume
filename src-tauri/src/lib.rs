@@ -52,6 +52,10 @@ mod local_transfer;
 #[cfg(feature = "desktop")]
 mod mcp;
 #[cfg(feature = "desktop")]
+pub mod mcp_cli;
+#[cfg(feature = "desktop")]
+mod mcp_instances;
+#[cfg(feature = "desktop")]
 mod netbox_connection;
 #[cfg(feature = "desktop")]
 mod netbox_directories;
