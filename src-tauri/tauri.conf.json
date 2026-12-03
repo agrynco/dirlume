@@ -47,10 +47,14 @@
       "src/completion/NOTICE.txt": "licenses/Command-Completion-NOTICE.txt"
     },
     "windows": {
-      "nsis": { "installMode": "currentUser" }
+      "nsis": { "installMode": "currentUser", "installerHooks": "installer/windows-shell.nsh" }
     },
     "linux": {
-      "deb": { "depends": ["gvfs-backends", "gvfs-fuse"] }
+      "deb": {
+        "depends": ["gvfs-backends", "gvfs-fuse", "python3-nautilus"],
+        "desktopTemplate": "installer/dirlume.desktop",
+        "files": { "/usr/share/nautilus-python/extensions/dirlume.py": "installer/dirlume-nautilus.py" }
+      }
     }
   }
 }

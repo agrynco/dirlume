@@ -91,12 +91,18 @@ export async function testNativeJumpHosts(page, temp, destination, config, resta
     await row("left", "download-from-jumps.txt").waitFor();
     assert.equal(await readFile(join(source, "download-from-jumps.txt"), "utf8"), "download through both hops");
     const terminal = page.getByRole("region", { name: "Terminal", exact: true });
-    if (!await terminal.isVisible()) await list("right").press("F12");
+    if (!await button(terminal, "Close terminal").isVisible()) await list("right").press("F12");
     await terminal.getByRole("heading", { name: "SSH terminal", exact: true }).waitFor();
     const shell = terminal.locator(".xterm-helper-textarea");
-    await shell.focus();
-    await page.keyboard.type("jump-shell-echo");
-    await terminal.locator(".xterm-rows").getByText("jump-shell-echo", { exact: false }).waitFor();
+    const rows = terminal.locator(".xterm-rows");
+    try {
+      await rows.getByText("jump-shell-ready", { exact: false }).last().waitFor();
+    } catch (error) {
+      throw new Error("The SSH terminal did not report readiness. Terminal: " + await terminal.innerText() +
+        "; fixture: " + stderr, { cause: error });
+    }
+    await shell.pressSequentially("jump-shell-echo");
+    await rows.getByText("jump-shell-echo", { exact: false }).waitFor();
     await button(terminal, "Close terminal").click();
 
     await list("right").press("Control+Shift+Digit1");

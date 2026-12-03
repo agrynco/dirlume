@@ -143,9 +143,11 @@ export async function testCommandCompletion(page, root, docker) {
     }
     await waitForSubmission(command);
   }
-  async function waitForSubmission(command) {
-    await page.waitForFunction((expected) => JSON.parse(localStorage.getItem("dirlume.command-history") ?? "[]")
-      .some(({ text }) => text === expected), command);
+  const submissionCount = ({ command }) => JSON.parse(localStorage.getItem("dirlume.command-history") ?? "[]")
+    .filter(({ text }) => text === command).length;
+  async function waitForSubmission(command, count = 1) {
+    await page.waitForFunction(({ command, count }) => JSON.parse(localStorage.getItem("dirlume.command-history") ?? "[]")
+      .filter(({ text }) => text === command).length >= count, { command, count });
     await atPrompt();
   }
   async function replace(value) {
@@ -259,10 +261,13 @@ export async function testCommandCompletion(page, root, docker) {
   await draft("Write-Output 'completion-history-", /completion-history-first/);
   assert.match(await list.getByRole("option").nth(0).innerText(), /completion-history-first/);
   assert.match(await list.getByRole("option").nth(1).innerText(), /completion-history-second/);
+  const recalled = "Write-Output 'completion-history-first'";
+  const previousSubmissions = await page.evaluate(submissionCount, { command: recalled });
   await input.press("ArrowDown");
   await input.press("Enter");
-  await waitForDraft("Write-Output 'completion-history-first'");
-  await input.press("Control+c");
+  await list.waitFor({ state: "hidden" });
+  await input.press("Enter");
+  await waitForSubmission(recalled, previousSubmissions + 1);
   console.log("Verified PowerShell command completions, editing at the caret, and command history suggestions.");
 
   await openTerminal();
@@ -360,6 +365,8 @@ export async function testCommandCompletion(page, root, docker) {
   assert.equal(await terminalOption("inspect").count(), 0);
   await terminalInput.press("ArrowDown");
   await terminalInput.press("Enter");
+  await terminalOptions.waitFor({ state: "hidden" });
+  await waitForDraft("docker container logs");
   await terminalInput.pressSequentially(" web");
   await terminalOption("web-api").click();
   await terminalOptions.waitFor({ state: "hidden" });
