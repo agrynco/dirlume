@@ -441,10 +441,26 @@ struct VolumeMetadata {
 }
 
 #[tauri::command]
-pub async fn volume_information(path: String) -> Result<VolumeInformation, String> {
+pub async fn volume_information(
+    path: String,
+    smb_uri: Option<String>,
+) -> Result<VolumeInformation, String> {
     crate::desktop::blocking(move || {
+        #[cfg(target_os = "linux")]
+        if let Some(uri) = smb_uri.as_deref() {
+            return Ok(VolumeInformation {
+                path: uri.to_owned(),
+                share: true,
+                label: None,
+                filesystem: Some("SMB".to_owned()),
+                drive_type: Some("network"),
+                identifier: None,
+                capacity: crate::smb::mounted_volume_space(uri)?,
+            });
+        }
         let path = local::absolute(&path).map_err(|error| error.to_string())?;
         let (root, share) = platform::mount(path).map_err(|error| error.to_string())?;
+        let share = share || smb_uri.is_some();
         let details = platform::volume_details(&root);
         Ok(VolumeInformation {
             path: local::display_path(&root).map_err(|error| error.to_string())?,

@@ -1,20 +1,90 @@
-use std::{io, path::Path};
+use std::io;
+#[cfg(any(windows, feature = "desktop", test))]
+use std::path::Path;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Space on the volume that contains a folder, in bytes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 pub struct DiskSpace {
     /// Bytes the current user can still write, which respects quotas.
     pub available: u64,
     pub total: u64,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 pub struct VolumeSpace {
     #[serde(flatten)]
     space: DiskSpace,
     used: Option<u64>,
+}
+
+impl VolumeSpace {
+    pub(crate) fn from_bytes(total: u64, available: u64, used: Option<u64>) -> Self {
+        Self {
+            space: DiskSpace { total, available },
+            used,
+        }
+    }
+
+    #[cfg(any(unix, feature = "desktop"))]
+    pub(crate) fn from_blocks(
+        total: impl Into<u64>,
+        free: impl Into<u64>,
+        available: impl Into<u64>,
+        unit: impl Into<u64>,
+    ) -> Self {
+        let (total, free, available, unit) =
+            (total.into(), free.into(), available.into(), unit.into());
+        Self::from_bytes(
+            total.saturating_mul(unit),
+            available.saturating_mul(unit),
+            Some(total.saturating_sub(free).saturating_mul(unit)),
+        )
+    }
+}
+
+#[cfg(windows)]
+pub(crate) fn opened_volume(directory: &std::fs::File) -> io::Result<VolumeSpace> {
+    use std::{
+        ffi::OsString,
+        os::windows::{ffi::OsStringExt, io::AsRawHandle},
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFinalPathNameByHandleW, GetVolumePathNameW, VOLUME_NAME_DOS,
+    };
+
+    let mut path = vec![0u16; 32_768];
+    // SAFETY: the directory handle and path buffer are live, and the returned length is checked.
+    let length = unsafe {
+        GetFinalPathNameByHandleW(
+            directory.as_raw_handle(),
+            path.as_mut_ptr(),
+            path.len() as u32,
+            VOLUME_NAME_DOS,
+        )
+    } as usize;
+    if length == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if length >= path.len() {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    }
+    let mut root = vec![0u16; path.len()];
+    // SAFETY: GetFinalPathNameByHandleW NUL-terminated the path and root is a live output buffer.
+    let found =
+        unsafe { GetVolumePathNameW(path.as_ptr(), root.as_mut_ptr(), root.len() as u32) } != 0;
+    let path = OsString::from_wide(&path[..length]);
+    let path = Path::new(&path);
+    if found {
+        let end = root
+            .iter()
+            .position(|unit| *unit == 0)
+            .unwrap_or(root.len());
+        volume(path, Path::new(&OsString::from_wide(&root[..end])))
+    } else {
+        volume(path, path)
+    }
 }
 
 #[cfg(windows)]
@@ -47,13 +117,11 @@ pub fn volume(path: &Path, root: &Path) -> io::Result<VolumeSpace> {
         if result == 0 && details.BytesPerSector > 0 && details.SectorsPerAllocationUnit > 0 {
             let unit =
                 u64::from(details.BytesPerSector) * u64::from(details.SectorsPerAllocationUnit);
-            return Ok(VolumeSpace {
-                space: DiskSpace {
-                    available: details.CallerAvailableAllocationUnits.saturating_mul(unit),
-                    total: details.ActualTotalAllocationUnits.saturating_mul(unit),
-                },
-                used: Some(details.UsedAllocationUnits.saturating_mul(unit)),
-            });
+            return Ok(VolumeSpace::from_bytes(
+                details.ActualTotalAllocationUnits.saturating_mul(unit),
+                details.CallerAvailableAllocationUnits.saturating_mul(unit),
+                Some(details.UsedAllocationUnits.saturating_mul(unit)),
+            ));
         }
     }
     query(path).map(|space| VolumeSpace { space, used: None })
@@ -85,12 +153,12 @@ pub fn query(path: &Path) -> io::Result<DiskSpace> {
     Ok(DiskSpace { available, total })
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, any(feature = "desktop", test)))]
 pub fn query(path: &Path) -> io::Result<DiskSpace> {
     volume(path, path).map(|capacity| capacity.space)
 }
 
-#[cfg(unix)]
+#[cfg(all(unix, any(feature = "desktop", test)))]
 pub fn volume(path: &Path, _root: &Path) -> io::Result<VolumeSpace> {
     use std::{ffi::CString, os::unix::ffi::OsStrExt};
 
@@ -102,20 +170,23 @@ pub fn volume(path: &Path, _root: &Path) -> io::Result<VolumeSpace> {
     if unsafe { libc::statvfs(path.as_ptr(), &mut stat) } != 0 {
         return Err(io::Error::last_os_error());
     }
-    fn bytes(blocks: impl Into<u64>, fragment: impl Into<u64>) -> u64 {
-        blocks.into().saturating_mul(fragment.into())
-    }
+    Ok(unix_volume(stat))
+}
 
-    Ok(VolumeSpace {
-        space: DiskSpace {
-            available: bytes(stat.f_bavail, stat.f_frsize),
-            total: bytes(stat.f_blocks, stat.f_frsize),
-        },
-        used: Some(bytes(
-            stat.f_blocks.saturating_sub(stat.f_bfree),
-            stat.f_frsize,
-        )),
-    })
+#[cfg(unix)]
+pub(crate) fn opened_volume(directory: &std::fs::File) -> io::Result<VolumeSpace> {
+    use std::os::fd::AsRawFd;
+    // SAFETY: the directory descriptor and statvfs output buffer are valid for the call.
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::fstatvfs(directory.as_raw_fd(), &mut stat) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(unix_volume(stat))
+}
+
+#[cfg(unix)]
+fn unix_volume(stat: libc::statvfs) -> VolumeSpace {
+    VolumeSpace::from_blocks(stat.f_blocks, stat.f_bfree, stat.f_bavail, stat.f_frsize)
 }
 
 #[cfg(test)]

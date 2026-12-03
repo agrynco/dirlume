@@ -2117,15 +2117,12 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   }, []);
 
   function diskTarget(side: Side) {
-    const place = analysisPanes[side]?.location.place ?? treeFolder(side) ?? panes[side].place;
-    return place?.kind === "local" || place?.kind === "googleDrive" ? place : null;
+    return analysisPanes[side]?.location.place ?? treeFolder(side) ?? panes[side].place;
   }
 
   function currentDiskTarget(side: Side) {
     const open = diskPanes[side];
-    if (open?.kind !== "local") return open;
-    const source = diskTarget(opposite(side));
-    return source?.kind === "local" ? source : open;
+    return open ? diskTarget(opposite(side)) ?? open : null;
   }
 
   function toggleDiskInformation(side: Side) {
@@ -2134,7 +2131,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       return;
     }
     const target = diskTarget(side);
-    if (!target || !canSelectPanelMode(side)) return;
+    if (!target || !canSelectPanelMode(side, true)) return;
     setDiskPanes((current) => ({ ...current, [opposite(side)]: target }));
   }
 
@@ -3953,10 +3950,10 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     });
   }
 
-  function canSelectPanelMode(side: Side) {
+  function canSelectPanelMode(side: Side, includeCatalog = false) {
     const place = panes[side].place;
     return !gitView && !environmentPanels[side] && side !== previewSide && side !== gitChangesSide && !panelsHidden && activeDocument === null && !processPanels[side] &&
-      !!place && place.kind !== "connections";
+      !!place && (includeCatalog || place.kind !== "connections");
   }
 
   async function setPanelMode(side: Side, id: PanelModeId) {
@@ -4656,7 +4653,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             if (analysisPanes[side]) focus(side);
             else if (canAnalyze(target.place)) openSpaceAnalyzer(side, target.place);
           } },
-        { ...menuCommand("diskInformation", !diskSide && (!canSelectPanelMode(side) || !diskTarget(side))),
+        { ...menuCommand("diskInformation", !diskSide && (!canSelectPanelMode(side, true) || !diskTarget(side))),
           checked: diskSide === opposite(side), run: () => toggleDiskInformation(side) },
         { ...menuCommand("sortMenu", !canSelectPanelMode(side)), separatorBefore: true, run: () => showSortMenu(side) },
         menuCommand(side === "left" ? "leftLocations" : "rightLocations", activeDocument !== null, "Sources"),
@@ -4909,7 +4906,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         </Suspense>}
         {(["left", "right"] as const).map((side) => {
           const target = currentDiskTarget(side);
-          return target && <DiskInformation key={side + (target.kind === "local" ? target.path : target.id)}
+          return target && <DiskInformation key={side + (target.kind === "connections" ? target.source : placeKey(target))}
             side={side} target={target} active={active === side} onFocus={() => setActive(side)}
             light={isLightTheme(theme)} markdownSize={preferences.viewFontSizes.markdown} mermaidScale={preferences.mermaidScale}
             onClose={() => closeDiskInformation(side)} onScan={(root) => openSpaceAnalyzer(side, root, true, root.kind === "googleDrive" ? "treemap" : "sunburst")}
