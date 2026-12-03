@@ -158,8 +158,9 @@ async function testStatusBar() {
       const list = page.getByRole("listbox", { name: "left files", exact: true });
       const actions = page.getByRole("navigation", { name: "File actions", exact: true });
       const fileGrip = resizeMarker(page, ".actionbar-row");
-      const originalHeight = (await workspace.boundingBox()).height;
       await status.waitFor();
+      await page.locator(".terminal-card[data-compact]:not([hidden]) .xterm-rows > div").waitFor();
+      const originalHeight = (await workspace.boundingBox()).height;
       await button(page, "Options").click();
       const options = optionsOf(page);
       await openStatusSetting(options);
@@ -230,7 +231,7 @@ async function testStatusBar() {
       await hint.waitFor();
       await button(terminal, "Close terminal").click();
       await hint.waitFor({ state: "hidden" });
-      await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Command line");
+      await page.waitForFunction(() => document.activeElement?.matches("[id$='-files']"));
       await list.focus();
       const commands = await openMainMenu(page, "Commands");
       await commands.getByRole("menuitemradio", { name: "Environment variables", exact: true }).click();

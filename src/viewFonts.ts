@@ -11,7 +11,7 @@ export const viewFonts = {
   dialog: { label: "File pane dialogs", group: "dialog", family: "--dialog-font", sample: "Folder shortcuts" },
   options: { label: "Options window", group: "options", family: "--options-font", sample: "Appearance" },
   terminal: { label: "Terminal", group: "terminal", family: "--terminal-font", sample: "Get-Location" },
-  command: { label: "Command line", group: "command", family: "--command-font", sample: "dir" },
+  command: { label: "Compact terminal", group: "command", family: "--command-font", sample: "dir" },
   compare: { label: "Compare files", group: "compare", family: "--compare-font", sample: "File differences" },
 } as const;
 

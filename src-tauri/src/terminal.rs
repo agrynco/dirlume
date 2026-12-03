@@ -25,6 +25,18 @@ $global:DirlumeLatestCommand = ''
 Microsoft.PowerShell.Core\Import-Module -Name PSReadLine -ErrorAction SilentlyContinue
 $dirlumeReadLine = Get-Item Function:PSConsoleHostReadLine -ErrorAction SilentlyContinue
 $global:DirlumeTracksSubmissions = [bool]$dirlumeReadLine
+$global:DirlumeInsertModeKey = ''
+if ($dirlumeReadLine) {
+    $insertBinding = Get-PSReadLineKeyHandler -Bound | Where-Object Key -eq 'Insert' | Select-Object -First 1
+    if (!$insertBinding) {
+        $overwrite = Get-PSReadLineKeyHandler -Unbound | Where-Object Function -match '^(Toggle)?OverwriteMode$' | Select-Object -First 1
+        if ($overwrite) {
+            Set-PSReadLineKeyHandler -Key Insert -Function $overwrite.Function
+            $insertBinding = $overwrite
+        }
+    }
+    if ($insertBinding.Function -match '^(Toggle)?OverwriteMode$') { $global:DirlumeInsertModeKey = 'overwrite' }
+}
 function global:Send-DirlumeCommand([string]$line) {
     if ($line.Trim()) {
         $global:DirlumeCommandCount++
@@ -131,7 +143,7 @@ function global:prompt {
     }
     $settingsBytes = [Text.Encoding]::UTF8.GetBytes((Microsoft.PowerShell.Utility\ConvertTo-Json $settings -Compress))
     $settingsMarker = if ($settingsBytes.Length -le 12288) { [Convert]::ToBase64String($settingsBytes) }
-    [Console]::Title = '{0}:{1}:{2}:{3}:{4}:{5}:{6}' -f $env:DIRLUME_PROMPT_TOKEN, $global:DirlumePromptCount, $path, $global:DirlumeCommandCount, $global:DirlumeLatestCommand, $editor, $settingsMarker
+    [Console]::Title = '{0}:{1}:{2}:{3}:{4}:{5}:{6}::{7}' -f $env:DIRLUME_PROMPT_TOKEN, $global:DirlumePromptCount, $path, $global:DirlumeCommandCount, $global:DirlumeLatestCommand, $editor, $settingsMarker, $global:DirlumeInsertModeKey
     $text
 }
 "#;
@@ -190,7 +202,7 @@ pub(crate) fn unix_prompt(shell: &str, remote: bool) -> String {
     }).collect::<Vec<_>>().join("; ");
     let environment = crate::ssh::quote(&environment);
     let marker = format!(
-        r#"printf '\033]2;%s:0:%s:::{editor}{}:%s\007' "$DIRLUME_PROMPT_TOKEN" "$(printf '%s' "$PWD" | base64 | tr -d '\n')"{search_path} "$(/bin/sh -c {environment} | /usr/bin/base64 | /usr/bin/tr -d '\n')""#,
+        r#"printf '\033]2;%s:0:%s:::{editor}{}:%s:%s\007' "$DIRLUME_PROMPT_TOKEN" "$(printf '%s' "$PWD" | base64 | tr -d '\n')"{search_path} "$(/bin/sh -c {environment} | /usr/bin/base64 | /usr/bin/tr -d '\n')" "${{__dirlume_insert_key-}}""#,
         if remote { ":%s" } else { ":" }
     );
     let bash_input = if remote {
@@ -200,6 +212,8 @@ pub(crate) fn unix_prompt(shell: &str, remote: bool) -> String {
     };
     let mut prompt = match shell {
         "bash" => [
+            r#"case "$(builtin bind -p; builtin bind -s; builtin bind -X 2>/dev/null)" in *'"\e[2~":'*) ;; *) builtin bind '"\e[2~":overwrite-mode' ;; esac;"#,
+            r#"case "$(builtin bind -q overwrite-mode)" in *'"\e[2~"'*) __dirlume_insert_key=overwrite ;; esac;"#,
             r#"__dirlume_history() { local command id pattern='^[[:blank:]]*([0-9]+)[ *] (.*)$';"#,
             r#"command=$(HISTTIMEFORMAT= builtin history 1; printf .); command=${command%.}; command=${command%$'\n'};"#,
             r#"if [[ ! $command =~ $pattern || -z ${BASH_REMATCH[2]} ]]; then return; fi;"#,
@@ -216,7 +230,7 @@ pub(crate) fn unix_prompt(shell: &str, remote: bool) -> String {
             r#"else __dirlume_prompt_mode=prompt; fi;"#,
             r#"if [[ $(declare -p PROMPT_COMMAND 2>/dev/null) == 'declare -a '* ]]; then PROMPT_COMMAND+=(__dirlume_prompt); else PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND; }__dirlume_prompt"; fi"#,
         ].join(" "),
-        "zsh" => format!(r#"__dirlume_prompt() {{ {marker}; }}; __dirlume_history() {{ printf '\033]2;%s:command:%s\007' "$DIRLUME_PROMPT_TOKEN" "$(printf '%s' "$1" | base64 | tr -d '\n')"; }}; precmd_functions+=(__dirlume_prompt); preexec_functions+=(__dirlume_history)"#),
+        "zsh" => format!(r#"case "$(bindkey '\e[2~')" in *' undefined-key') bindkey '\e[2~' overwrite-mode ;; esac; case "$(bindkey '\e[2~')" in *' overwrite-mode') __dirlume_insert_key=overwrite ;; esac; __dirlume_prompt() {{ {marker}; }}; __dirlume_history() {{ printf '\033]2;%s:command:%s\007' "$DIRLUME_PROMPT_TOKEN" "$(printf '%s' "$1" | base64 | tr -d '\n')"; }}; precmd_functions+=(__dirlume_prompt); preexec_functions+=(__dirlume_history)"#),
         _ => format!("PS1='$(__dirlume_prompt)'\"$PS1\"; __dirlume_prompt() {{ {marker}; }}"),
     };
     if remote {
@@ -843,6 +857,7 @@ fn check_ssh_directory_widget(shell: &str, args: &[&str]) {
     command.env("TERM", "xterm-256color");
     command.env("HOME", &root);
     command.env("ZDOTDIR", &root);
+    command.env("INPUTRC", "/dev/null");
     command.env("HISTFILE", &history);
     command.env("PS1", "quiet-fixture> ");
     command.env("DIRLUME_PROMPT_TOKEN", token);
@@ -954,6 +969,17 @@ fn check_ssh_directory_widget(shell: &str, args: &[&str]) {
         wait(&title(&format!("command:{}", STANDARD.encode("cd .."))));
         wait(&path_marker(&root));
         wait("quiet-fixture> ");
+        if shell_name == "bash" {
+            for (keys, command) in [
+                (b"echo abc\x1b[DX\r".as_slice(), "echo abXc"),
+                (b"echo abc\x1b[D\x1b[2~X\r".as_slice(), "echo abX"),
+            ] {
+                send(keys);
+                wait(&title(&format!("command:{}", STANDARD.encode(command))));
+                wait(&path_marker(&root));
+                wait("quiet-fixture> ");
+            }
+        }
         send(b"exit\r");
         assert!(child.wait().unwrap().success());
         let history = fs::read_to_string(history).unwrap();

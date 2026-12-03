@@ -67,21 +67,10 @@ try {
     await page.locator(`html[data-theme="${theme}"]`).waitFor();
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
 
-    const commandBar = page.locator(".command-bar");
-    const command = commandBar.getByRole("combobox", { name: "Command line" });
-    await command.fill("first line\nsecond line");
-    assert.equal(await command.getAttribute("rows"), "2");
-    backgrounds.add(await checkControl(command));
-    await commandBar.getByRole("button", { name: "Show entry history", exact: true }).click();
-    assert.equal(await command.evaluate((field) => field === document.activeElement), true);
-    await command.press("ArrowDown");
-    await command.press("Enter");
-    assert.equal(await command.inputValue(), "echo previous");
-
     const left = page.locator("#left-pane");
     await left.locator('.address-breadcrumbs[data-editable="true"]').click();
     const address = left.locator("#left-address");
-    await checkControl(address);
+    backgrounds.add(await checkControl(address));
     await address.press("Alt+ArrowDown");
     const pathHistory = left.getByRole("listbox", { name: "Entry history", exact: true });
     await pathHistory.getByRole("option").waitFor();

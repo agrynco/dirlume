@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { pasteTerminal } from "./terminal-smoke-helpers.mjs";
 import { resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { chromium } from "playwright-core";
@@ -278,8 +279,9 @@ export async function testSmbNavigation() {
     const suggestions = sshTerminal.getByRole("listbox", { name: "Command suggestions", exact: true });
     await suggestions.getByRole("option", { name: "remote-fixture", exact: true }).waitFor();
     assert.ok((await suggestions.boundingBox()).width < 320, "Short suggestions should stay compact.");
+    const sshSession = Number(await sshTerminal.locator(".terminal-surface").getAttribute("data-terminal-session"));
     assert.deepEqual(await page.evaluate(() => window.lastSshCompletion), {
-      id: 1, line: "remote-fi", caret: 9, directory: "/var/log", searchPath: "/fixture/bin:/usr/bin", shellEnvironment: undefined,
+      id: sshSession, line: "remote-fi", caret: 9, directory: "/var/log", searchPath: "/fixture/bin:/usr/bin", shellEnvironment: undefined,
     });
     assert.equal(await page.evaluate(() => !!window.unexpectedLocalCompletion), false);
     await sshInput.press("Tab");
@@ -335,16 +337,11 @@ export async function testSmbNavigation() {
     const remoteDraft = await page.evaluate(() => window.lastSshCompletion);
     assert.deepEqual(remoteDraft.shellEnvironment, { COMPOSE_FILE: "remote.yaml", DOCKER_CONTEXT: "remote-engine", COMPOSE_PROFILES: null });
     assert.equal(remoteDraft.directory, "/var/log");
-    assert.equal(remoteDraft.id, 1);
+    assert.equal(remoteDraft.id, sshSession);
     assert.equal(await page.evaluate(() => !!window.unexpectedLocalCompletion), false);
     await sshInput.press("Tab");
     await page.waitForFunction(() => window.terminalWrites.at(-1)?.endsWith("web-remote"));
-    const commandLine = page.getByRole("combobox", { name: "Command line", exact: true });
-    await commandLine.fill("docker compose logs --tail 20 we");
-    const lineOptions = page.locator(".command-entry").getByRole("listbox", { name: "Command suggestions", exact: true });
-    await lineOptions.getByRole("option", { name: "web-remote", exact: true }).waitFor();
-    assert.deepEqual(await page.evaluate(() => window.lastSshCompletion), remoteDraft);
-    await commandLine.fill("");
+    await sshInput.press("Control+c");
     await sshInput.focus();
     await right.focus();
     await terminalHint.waitFor({ state: "hidden" });
@@ -375,21 +372,34 @@ export async function testSmbNavigation() {
     await page.evaluate(() => { window.localStartup = "stall"; });
     await navigateLocal("left", localProjects);
     const local = page.getByRole("region", { name: "Terminal", exact: true });
+    const localInput = local.locator(".xterm-helper-textarea");
+    if (!await page.evaluate(() => typeof window.finishStalledLocalStartup === "function")) {
+      const close = local.getByRole("button", { name: "Close terminal", exact: true });
+      if (!await close.isVisible()) await page.getByRole("button", { name: "Toggle terminal", exact: true }).click();
+      await close.click();
+    }
     const queued = local.getByText("Command queued. It will run when the terminal is ready.", { exact: true });
     const restart = local.getByRole("button", { name: "Restart terminal", exact: true });
     const ended = local.getByText("This terminal session has closed.", { exact: true });
     async function submitLocal(command) {
-      await commandLine.fill(command);
-      await commandLine.press("Enter");
+      await pasteTerminal(localInput, command);
+      await localInput.press("Enter");
     }
-    await submitLocal("Write-Output fixture-discarded");
-    await queued.waitFor();
     await page.waitForFunction(() => typeof window.finishStalledLocalStartup === "function");
+    await submitLocal("Write-Output fixture-discarded");
+    await queued.waitFor({ timeout: 3000 }).catch(async (error) => {
+      const state = await page.evaluate(() => ({
+        id: document.querySelector(".terminal-card:not([hidden]) .terminal-surface")?.dataset.terminalSession,
+        starts: window.localTerminalStarts, writes: window.localTerminalWrites, closes: window.localTerminalCloses,
+        text: document.querySelector(".terminal-card:not([hidden])")?.innerText,
+      }));
+      throw new Error(`PowerShell startup did not queue the draft. ${JSON.stringify(state)}`, { cause: error });
+    });
     await page.clock.fastForward(16_000);
     await local.getByText("PowerShell did not reach its prompt in time.", { exact: true }).waitFor();
     await queued.waitFor({ state: "hidden" });
     await page.getByRole("alert").filter({ hasText: "Could not submit the command." }).waitFor();
-    const stalled = await page.evaluate(() => window.localTerminalStarts[0].id);
+    const stalled = await page.evaluate(() => window.localTerminalStarts.at(-1).id);
     const restartDirectory = "C:\\Restart folder";
     await navigateLocal("left", restartDirectory);
     await page.evaluate(() => { window.localStartup = "ready"; });
@@ -403,7 +413,8 @@ export async function testSmbNavigation() {
     await page.evaluate(() => window.localPrompt());
     await queued.waitFor({ state: "hidden" });
     await page.waitForFunction(() => window.localTerminalWrites.some(({ data }) => data.includes("fixture-queued")));
-    const lifecycle = await page.evaluate(() => ({ starts: window.localTerminalStarts, writes: window.localTerminalWrites }));
+    const lifecycle = await page.evaluate((id) => ({ starts: window.localTerminalStarts.filter((item) => item.id >= id),
+      writes: window.localTerminalWrites.filter((item) => item.id >= id) }), stalled);
     assert.equal(lifecycle.starts[1].directory, restartDirectory);
     assert.equal(lifecycle.writes.filter(({ data }) => data.includes("fixture-queued")).length, 1);
     assert.ok(lifecycle.writes.every(({ id, data }) => id === lifecycle.starts[1].id && !data.includes("fixture-discarded")));
@@ -434,7 +445,6 @@ export async function testSmbNavigation() {
     assert.equal(await hostname.isVisible(), true);
     assert.equal(await suggestions.getByRole("option", { name: "hostname-stale", exact: true }).count(), 0);
     await left.focus();
-    const localInput = local.locator(".xterm-helper-textarea");
     await localInput.pressSequentially("exit");
     await localInput.press("Enter");
     await ended.waitFor();
@@ -451,13 +461,13 @@ export async function testSmbNavigation() {
     await page.evaluate(() => { window.localStartup = "reject"; });
     await restart.click();
     await local.getByText("PowerShell could not start.", { exact: true }).waitFor();
-    await local.getByRole("button", { name: "Close terminal", exact: true }).click();
-    await local.waitFor({ state: "hidden" });
     await page.evaluate(() => { window.localStartup = "ready"; });
+    await local.getByRole("button", { name: "Close terminal", exact: true }).click();
+    await page.locator(".terminal-card[data-compact]:not([hidden])").waitFor();
     await left.press("F12");
     await local.waitFor();
     await localInput.waitFor({ state: "attached" });
-    await page.waitForFunction(() => window.localTerminalStarts.length === 4);
+    await page.waitForFunction((id) => window.localTerminalStarts.filter((item) => item.id >= id).length === 4, stalled);
     await page.evaluate(() => window.localPrompt());
     assert.equal(await restart.isVisible(), false);
     const localSuggestion = local.getByRole("option", { name: /^Write-Output 'history / });

@@ -65,6 +65,7 @@ try {
           ] }));
       }
       const home = /Windows/.test(navigator.userAgent) ? "C:\\fixture" : "/fixture";
+      window.markTerminalWrites = [];
       const entries = [...names, "sample-folder"].map((name, index) =>
         ({ name, directory: name === "sample-folder", hidden: index === 2 || index === 3,
           system: index === 3, link: false, size: 0, modified: null }));
@@ -74,6 +75,8 @@ try {
           if (command === "locations") return [{ label: "Home", path: home }];
           if (command === "list_directory") return { path: args.path, parent: null, entries, omitted: 0 };
           if (command === "file_icons" || command === "installed_fonts") return [];
+          if (command === "open_terminal") return false;
+          if (command === "write_terminal") window.markTerminalWrites.push(args.data);
           return null;
         },
       };
@@ -198,12 +201,11 @@ try {
     await row(1, "right").click({ modifiers: [markModifier] });
     assert.equal(await right.locator(".marked").count(), 2);
     await row(2).click();
-    const command = page.getByRole("combobox", { name: "Command line", exact: true });
-    await command.fill("echo");
+    const command = page.locator(".terminal-card:not([hidden]) .xterm-helper-textarea");
+    await command.pressSequentially("echo");
     await command.press("Space");
-    assert.equal(await command.inputValue(), "echo ");
+    await page.waitForFunction(() => window.markTerminalWrites.join("") === "echo ");
     assert.equal(await left.locator(".marked").count(), 3);
-    await command.fill("");
     await left.press("Space");
     assert.equal(await left.locator(".marked").count(), 0);
     assert.equal(await right.locator(".marked").count(), 2);

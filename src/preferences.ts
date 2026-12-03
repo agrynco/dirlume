@@ -107,8 +107,8 @@ export const commands = {
   environmentVariables: { label: "Environment variables", key: "" },
   analyzeSpace: { label: "Analyze space", key: "Ctrl+Shift+D" },
   diskInformation: { label: "Disk information", key: "Ctrl+L" },
-  cancelMeasure: { label: "Cancel folder operation or clear command line", key: "Escape" },
-  returnToFilePane: { label: "Return from command line to file pane", key: "Escape" },
+  cancelMeasure: { label: "Cancel folder operation", key: "Escape" },
+  returnToFilePane: { label: "Return from terminal to file pane", key: "Escape" },
   edit: { label: "Edit text", key: "F4" },
   newFile: { label: "New file", key: "Shift+F4" },
   createArchive: { label: "Create archive", key: "Shift+F1" },
@@ -143,8 +143,8 @@ export const commands = {
   copyTerminalText: { label: "Copy selected terminal text", key: macDocumentKeys ? "Meta+C" : "Ctrl+Shift+C" },
   expandTerminal: { label: "Make the terminal taller", key: "Ctrl+ArrowUp" },
   collapseTerminal: { label: "Make the terminal shorter", key: "Ctrl+ArrowDown" },
-  commandPath: { label: "Insert selected path in command line", key: "Ctrl+F" },
-  commandName: { label: "Insert selected name in command line", key: "Ctrl+Enter" },
+  commandPath: { label: "Insert selected path in terminal", key: "Ctrl+F" },
+  commandName: { label: "Insert selected name in terminal", key: "Ctrl+Enter" },
   previousCommand: { label: "Previous command", key: "Ctrl+E" },
   commandHistory: { label: "Command history", key: "Alt+F8" },
   settings: { label: "Options", key: "Ctrl+Alt+S" },
@@ -265,7 +265,7 @@ export function commandScope(command: Command) {
   if (command === "searchHelp") return "help";
   if (command === "zoomFont") return "wheel";
   if (command === "pasteTerminalText" || command === "copyTerminalText") return "terminal";
-  if (command === "returnToFilePane") return "commandLine";
+  if (command === "returnToFilePane") return "terminal";
   if (command === "processContextMenu") return "processPane";
   if (command === "fileContextMenu") return "filePane";
   if (command === "documentTabMenu") return "documentTabs";

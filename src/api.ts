@@ -805,12 +805,13 @@ export interface EnvironmentSave {
 import type { MenuRun, MenuEntry, MenuSource, MenuSourceVersion, PreparedMenuRun } from "./userMenu";
 
 export type TerminalOutput = { event: "data"; data: string } | { event: "finished"; code: number } | { event: "closed" | "disconnected" };
-export type TerminalCommand = { command: string; directory: string; menu?: boolean } | null;
+export type TerminalInvocation = { command: string; directory: string; menu?: boolean };
+export type TerminalDraftInput = { type: "draft"; text: string; replace?: boolean };
+export type TerminalCommand = TerminalInvocation | TerminalDraftInput | null;
 export type TerminalSession = { id: number; path: string; refreshEnvironment: boolean } &
   ({ kind: "local"; userMenu?: MenuRun } | { kind: "ssh"; connection: number; address: string; segments: string[] });
 export type CommandCompletion = { index: number; length: number; exclusive?: boolean; matches: { label: string; text: string; directory: boolean }[] };
 export type ShellCompletionEnvironment = Record<string, string | null>;
-export type TerminalCompletionContext = { searchPath?: string; environment?: ShellCompletionEnvironment };
 export interface SizeResult {
   name: string;
   bytes: number;

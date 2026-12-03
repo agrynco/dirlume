@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { pasteTerminal } from "./terminal-smoke-helpers.mjs";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 
@@ -114,10 +115,11 @@ export async function testNativeTerminalLinks(page) {
   });
   const terminal = page.getByRole("region", { name: "Terminal", exact: true });
   try {
-    if (await terminal.isVisible()) await terminal.getByRole("button", { name: "Close terminal", exact: true }).click();
-    const command = page.getByRole("combobox", { name: "Command line", exact: true });
+    const close = terminal.getByRole("button", { name: "Close terminal", exact: true });
+    if (await close.isVisible()) await close.click();
+    const command = terminal.locator(".xterm-helper-textarea");
     const encoded = Buffer.from(output, "utf8").toString("base64");
-    await command.fill(`[Console]::WriteLine([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded}')))`);
+    await pasteTerminal(command, `[Console]::WriteLine([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded}')))`);
     await command.press("Enter");
     await terminal.locator(".xterm-helper-textarea").press("Control+o");
     await page.locator(".app.panels-hidden").waitFor();
@@ -131,7 +133,8 @@ export async function testNativeTerminalLinks(page) {
       window.fetch = window.terminalLinks.originalFetch;
       delete window.terminalLinks;
     });
-    if (await terminal.isVisible()) await terminal.getByRole("button", { name: "Close terminal", exact: true }).click();
+    const close = terminal.getByRole("button", { name: "Close terminal", exact: true });
+    if (await close.isVisible()) await close.click();
   }
   console.log("Verified native WebView2 URL activation, selection, context menus, launch errors, and continued PowerShell input.");
 }
@@ -184,7 +187,7 @@ async function testBrowserTerminalLinks() {
           await list.getByRole("option", { name: /SSH fixture/ }).dblclick();
         }
         await list.getByRole("option", { name: /^fixture\.txt/ }).waitFor();
-        await page.locator(".command-bar").getByRole("button", { name: "Terminal", exact: true }).click();
+        await page.getByRole("button", { name: "Toggle terminal", exact: true }).click();
         const terminal = page.getByRole("region", { name: "Terminal", exact: true });
         await checkLinks(page, terminal, { mac: platform.startsWith("Macintosh") }).catch((error) => {
           throw new Error(`Terminal links failed with ${platform} in a ${ssh ? "SSH" : "local"} session.`, { cause: error });

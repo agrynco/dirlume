@@ -87,7 +87,8 @@ try {
   const documentWindow = page.locator(".text-window:not([hidden])");
   const showDocument = async (name, key) => { await file(left, name).click(); await left.press(key); };
   const closeDocument = () => documentWindow.getByRole("button", { name: "Close document", exact: true }).click();
-  const command = page.getByRole("combobox", { name: "Command line" });
+  const compactTerminal = page.locator(".terminal-card[data-compact]:not([hidden])");
+  const command = compactTerminal.locator(".xterm-rows");
   const options = page.getByRole("dialog", { name: "Options", exact: true });
   const exactButton = (scope, name) => scope.getByRole("button", { name, exact: true });
   const openOptions = () => exactButton(page, "Options").click();
@@ -211,8 +212,8 @@ try {
   await field("Terminal selection").fill("#345678");
   await field("Terminal background").fill("#dee4ed");
   await font("Terminal").fill("23");
-  await font("Command line").fill("24");
-  await field("Command line input background").fill("#edf3fc");
+  await font("Compact terminal").fill("24");
+  await field("Compact terminal background").fill("#edf3fc");
   await search.fill("Compare files added lines");
   await search.press("Enter");
   await options.getByRole("heading", { name: "Text tools", exact: true }).waitFor();
@@ -230,9 +231,8 @@ try {
   const terminal = page.getByRole("region", { name: "Terminal", exact: true });
   assert.equal(await style(terminal.locator(".xterm-rows"), "font-size"), "23px");
   await left.press("F12");
+  await waitForTerminalStyle(".terminal-card[data-compact]:not([hidden])", "#edf3fc");
   assert.equal(await style(command, "font-size"), "24px");
-  assert.equal(await style(command, "background-color"), "rgba(0, 0, 0, 0)");
-  assert.equal(await style(command.locator(".."), "background-color"), "rgb(237, 243, 252)");
 
   await showDocument("sample.rs", "F3");
   const code = documentWindow.locator(".code-surface");

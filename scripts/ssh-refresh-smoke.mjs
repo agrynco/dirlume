@@ -57,6 +57,11 @@ async function fixture(browser, refresh) {
       requests: [], listings: [], closedTerminals: [], connectAttempts: [], hold: false, fail: false, transfer: "complete",
       archivePreparations: [], openedArchives: [], closedArchives: [],
     };
+    state.terminals = new Map();
+    state.activeTerminal = () => state.terminals.get(Number(document.querySelector(".terminal-card:not([hidden]) [data-terminal-session]")?.dataset.terminalSession));
+    function showTerminalPrompt({ output, request, directory }) {
+      output.onmessage({ event: "data", data: btoa(`\x1b]2;${request.promptToken}:0:${btoa(directory)}:::bash:${btoa("/usr/bin")}::overwrite\x07fixture> `) });
+    }
     const entriesFor = async (path) => window.sftpFixture
       ? (await window.sftpFixture("list", path)).map(entry) : remote[path].slice();
     state.write = async (path, name) => {
@@ -116,6 +121,8 @@ async function fixture(browser, refresh) {
         if (command === "list_ssh") {
           const path = "/" + args.segments.join("/");
           state.listings.push([args.id, path]);
+          const terminal = state.activeTerminal();
+          if (state.testCompletion && terminal?.connection === args.id) terminal.directory = path;
           if (args.reuseSudo) state.requests.push(["ssh", args.id, path]);
           if (args.id === state.offline || (args.id === 37 && path === state.lostPath)) {
             if (state.deferLoss) {
@@ -142,23 +149,30 @@ async function fixture(browser, refresh) {
           return listing;
         }
         if (command === "open_terminal") {
-          state.terminal = { id: args.request.id, connection: args.request.ssh?.connection, output: args.output };
+          const terminal = { id: args.request.id, connection: args.request.ssh?.connection, output: args.output, request: args.request, directory: args.request.directory };
+          state.terminals.set(terminal.id, terminal);
+          if (state.testCompletion && terminal.connection !== undefined) { showTerminalPrompt(terminal); return true; }
           return false;
+        }
+        if (command === "write_terminal" && state.testCompletion && state.terminals.has(args.id)) {
+          if (args.data.endsWith("\r")) showTerminalPrompt(state.terminals.get(args.id));
+          return null;
         }
         if (command === "close_terminal") {
           state.closedTerminals.push(args.id);
           return null;
         }
-        if (command === "complete_ssh_command") {
+        if (command === "complete_ssh_terminal") {
           state.completion ??= [];
           state.completion.push(args);
-          const prefix = args.line.split(" ").at(-1);
-          const names = args.segments[0] === "elsewhere" ? ["compose elsewhere"] : ["container", "compose"];
+          const { caret, directory, line } = args.request;
+          const prefix = line.split(" ").at(-1);
+          const names = directory === "/elsewhere" ? ["compose elsewhere"] : ["container", "compose"];
           if (state.holdCompletion) {
             state.holdCompletion = false;
             await new Promise((resolve) => { state.releaseCompletion = resolve; });
           }
-          return { index: args.caret - prefix.length, length: prefix.length,
+          return { index: caret - prefix.length, length: prefix.length,
             matches: names.map((label) => ({ label, text: label, directory: false })) };
         }
         if (command === "transfer_item") {
@@ -319,16 +333,17 @@ const waitPath = (page, side, path) => page.waitForFunction(({ side, path }) =>
   document.getElementById(side + "-files")?.getAttribute("aria-busy") === "false", { side, path });
 
 async function startSshTerminal(page, side) {
-  const former = await page.evaluate(() => window.sshFixture.terminal?.id ?? 0);
   await row(page, side, "remote.txt").click();
-  await list(page, side).press("F12");
-  await page.waitForFunction((previous) => window.sshFixture.terminal?.id > previous, former);
-  return page.evaluate(() => window.sshFixture.terminal.id);
+  const heading = page.getByRole("heading", { name: "SSH terminal", exact: true });
+  if (!await heading.isVisible()) await list(page, side).press("F12");
+  await heading.waitFor();
+  await page.waitForFunction(() => window.sshFixture.activeTerminal()?.connection !== undefined);
+  return page.evaluate(() => window.sshFixture.activeTerminal().id);
 }
 
 async function closeSshTerminal(page, event) {
   const id = await page.evaluate((event) => {
-    const { terminal } = window.sshFixture;
+    const terminal = window.sshFixture.activeTerminal();
     terminal.output.onmessage({ event });
     return terminal.id;
   }, event);
@@ -431,12 +446,14 @@ async function verifyConnectionLoss(browser) {
     await closeSshTerminal(other, "disconnected");
     await other.waitForFunction(() => window.sshFixture.releaseLoss);
     await row(other, "right", "remote.txt").click();
-    await other.waitForFunction(() => window.sshFixture.terminal?.connection === 38);
+    await other.waitForFunction(() => window.sshFixture.activeTerminal()?.connection === 38);
     await other.evaluate(() => window.sshFixture.releaseLoss());
     await waitPath(other, "left", "NetBox");
     await waitPath(other, "right", "/destination");
     await other.locator(".terminal-divider").waitFor();
-    const { terminal, closedTerminals } = await other.evaluate(() => window.sshFixture);
+    const { terminal, closedTerminals } = await other.evaluate(() => ({
+      terminal: window.sshFixture.activeTerminal(), closedTerminals: window.sshFixture.closedTerminals,
+    }));
     assert.equal(terminal.connection, 38);
     assert.equal(closedTerminals.includes(terminal.id), false);
   } finally { await other.close(); }
@@ -517,28 +534,34 @@ try {
   console.log("Verified SSH connection loss, normal terminal exit, catalog routing, reconnection, listing errors, and stale probes.");
   {
     const page = await fixture(browser);
+    await page.evaluate(() => { window.sshFixture.testCompletion = true; });
     await connect(page, "right");
-    const input = page.getByRole("combobox", { name: "Command line", exact: true });
+    const terminal = page.locator(".terminal-card[data-compact]:not([hidden])");
+    const input = terminal.locator(".xterm-helper-textarea");
     const choices = page.getByRole("listbox", { name: "Command suggestions", exact: true });
     // The pane returns focus on a frame after its listing has been rendered.
     const finishPaneFocus = () => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await finishPaneFocus();
-    await input.fill("docker co");
+    await page.waitForFunction(() => document.querySelector(".terminal-card:not([hidden]) .terminal-location")?.textContent?.includes("/destination"));
+    await input.pressSequentially("docker co");
     await choices.getByRole("option", { name: "container", exact: true }).waitFor();
-    assert.equal(await page.locator(".terminal-card:visible").count(), 0);
+    assert.equal(await terminal.isVisible(), true);
     assert.deepEqual(await page.evaluate(() => window.sshFixture.completion.at(-1)),
-      { id: 37, segments: ["destination"], line: "docker co", caret: 9 });
+      { id: await page.evaluate(() => window.sshFixture.activeTerminal().id),
+        request: { directory: "/destination", searchPath: "/usr/bin", line: "docker co", caret: 9, shellEnvironment: undefined } });
     await page.evaluate(() => { window.sshFixture.holdCompletion = true; });
-    await input.fill("docker con");
+    await input.press("n");
     await page.waitForFunction(() => window.sshFixture.releaseCompletion);
+    await input.press("Escape");
     const address = await editPaneAddress(page, "right");
     await address.fill("/elsewhere");
     await address.press("Enter");
     await waitPath(page, "right", "/elsewhere");
     await finishPaneFocus();
-    await input.fill("docker co");
-    await choices.getByRole("option", { name: "compose elsewhere", exact: true }).waitFor();
+    await page.waitForFunction(() => document.querySelector(".terminal-card:not([hidden]) .terminal-location")?.textContent?.includes("/elsewhere"));
+    await input.pressSequentially("docker co");
     await page.evaluate(() => window.sshFixture.releaseCompletion());
+    await choices.getByRole("option", { name: "compose elsewhere", exact: true }).waitFor();
     assert.equal(await choices.getByRole("option", { name: "container", exact: true }).count(), 0);
     await page.close();
   }

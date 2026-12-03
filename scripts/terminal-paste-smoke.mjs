@@ -253,7 +253,7 @@ export async function testTerminalPaste() {
         await paneHint.waitFor();
         await terminal.getByRole("button", { name: "Close terminal", exact: true }).click();
         await paneHint.waitFor({ state: "hidden" });
-        await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Command line");
+        await page.waitForFunction(() => document.activeElement?.matches("[id$='-files']"));
         await list.press("Control+v");
         await page.waitForFunction(() => window.terminalPaste.filePastes === 1);
         await page.reload();
@@ -272,7 +272,7 @@ export async function testTerminalPaste() {
       await page.locator("#right-pane .location-popup").getByRole("button", { name: "NetBox", exact: true }).click();
       await right.getByRole("option", { name: /SSH fixture/ }).dblclick();
       await right.getByRole("option", { name: /^fixture\.txt/ }).waitFor();
-      if (!await terminal.isVisible()) {
+      if (!await terminal.getByRole("heading", { name: "SSH terminal", exact: true }).isVisible()) {
         await page.getByRole("button", { name: "Toggle terminal", exact: true }).click();
       }
       await terminal.getByRole("heading", { name: "SSH terminal", exact: true }).waitFor();

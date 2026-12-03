@@ -52,7 +52,7 @@ export const colorGroups = {
       surface: "Toolbar and status bar",
       "titlebar-bg": "Main title bar background",
       "main-toolbar-icon": "Main toolbar icon color",
-      "command-strip-bg": "Command line strip background",
+      "command-strip-bg": "Compact terminal strip background",
       "file-actions-bg": "File actions bar background",
       raised: "Raised surfaces",
       "document-header": "Document header",
@@ -257,10 +257,10 @@ export const surfaceColors = {
     "terminal-empty-ink": ["Empty-state text", "var(--terminal-ink)"],
   },
   command: {
-    "command-bg": ["Command line input background", "var(--canvas)"],
-    "command-ink": ["Command line text", "var(--ink)"],
-    "command-caret": ["Command line caret", "var(--ink)"],
-    "command-selection": ["Command line selection", "Highlight"],
+    "command-bg": ["Compact terminal background", "var(--canvas)"],
+    "command-ink": ["Compact terminal text", "var(--ink)"],
+    "command-caret": ["Compact terminal cursor", "var(--ink)"],
+    "command-selection": ["Compact terminal selection", "Highlight"],
   },
   compare: {
     "compare-bg": ["Compare files background", "var(--text-bg)"],
@@ -296,7 +296,7 @@ export const fontGroups = {
   "terminal-empty": { label: "Terminal empty state", fallback: "var(--ui-font)" },
   hex: { label: "Hex Viewer", fallback: "var(--viewer-font)" },
   markdown: { label: "Markdown preview", fallback: "var(--markdown-inherited-font)" },
-  command: { label: "Command line", fallback: "var(--terminal-font)" },
+  command: { label: "Compact terminal", fallback: "var(--terminal-font)" },
   compare: { label: "Compare files", fallback: "var(--mono)" },
 } as const;
 
