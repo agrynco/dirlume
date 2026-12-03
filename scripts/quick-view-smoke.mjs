@@ -426,12 +426,16 @@ async function checkImageEditor(page, side, name, capture = false) {
   await control(editor, "Crop").click();
   await control(editor, "Cancel crop").click();
   await size(editor, "720 × 405");
+  const documentId = (surface) => surface.evaluate((element) => element.closest("[data-document-id]").dataset.documentId);
+  const imageId = await documentId(editor);
   await editor.press("F6");
   await size(viewer, "1,200 × 800");
+  assert.equal(await documentId(viewer), imageId);
   await viewer.press("F4");
   await viewer.getByLabel("Hexadecimal contents").waitFor();
   await viewer.press("F6");
   await size(editor, "720 × 405");
+  assert.equal(await documentId(editor), imageId);
   await editor.press("Escape");
   const unsaved = page.getByRole("dialog", { name: "Unsaved changes", exact: true });
   await control(unsaved, "Cancel").click();
