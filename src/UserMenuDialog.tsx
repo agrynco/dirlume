@@ -14,8 +14,8 @@ const separator: MenuEntry = { kind: "separator" };
 const rules: Record<MenuVisibility, string> = { always: "Always", selection: "Has marked items", file: "Focused item is a file", folder: "Focused item is a folder" };
 const menuChanged = "The menu definition changed on disk. Reload before continuing.";
 
-export function UserMenuDialog({ context, onRun, onClose }: {
-  context: MenuContext; onRun: (run: MenuRun) => boolean; onClose: () => void;
+export function UserMenuDialog({ context, canRun, onRun, onClose }: {
+  context: MenuContext; canRun: boolean; onRun: (run: MenuRun) => Promise<void>; onClose: () => void;
 }) {
   const [sources, setSources] = useState<MenuSource[]>([]);
   const [path, setPath] = useState("");
@@ -45,7 +45,7 @@ export function UserMenuDialog({ context, onRun, onClose }: {
 
   useEffect(() => {
     let active = true;
-    void api.userMenuSources(context.folder).then((next) => {
+    void api.userMenuSources(context.localFolder).then((next) => {
       if (!active) return;
       setSources(next);
       const first = next[0];
@@ -53,7 +53,7 @@ export function UserMenuDialog({ context, onRun, onClose }: {
     }, (failure) => { if (active) setError(describeError(failure)); })
       .finally(() => { if (active) setBusy(false); });
     return () => { active = false; };
-  }, [context.folder]);
+  }, [context.localFolder]);
 
   const source = sources.find((candidate) => candidate.path === path);
   const entries = draft ?? source?.entries ?? [];
@@ -68,7 +68,7 @@ export function UserMenuDialog({ context, onRun, onClose }: {
   const current = rows.find(({ index }) => index === currentIndex);
   const values = menuValues(context);
   const dirty = draft !== undefined;
-  const sourceVersion = source ? { folder: context.folder, path: source.path, revision: source.revision } : undefined;
+  const sourceVersion = source ? { folder: context.localFolder, path: source.path, revision: source.revision } : undefined;
   const editable = !!source?.writable && !source.error;
   const canArrange = managing && editable && !busy;
   const moving = dragIndex === undefined ? undefined : items[dragIndex];
@@ -112,8 +112,8 @@ export function UserMenuDialog({ context, onRun, onClose }: {
     else onClose();
   }
 
-  function begin(command: Command, index: number, inputs?: Record<string, string>) {
-    if (!sourceVersion || !source?.approved || managing) return;
+  async function begin(command: Command, index: number, inputs?: Record<string, string>) {
+    if (!sourceVersion || !source?.approved || managing || busy || !canRun) return;
     const argumentsByName = inputs ?? Object.fromEntries(command.prompts.map(({ name, initial }) => [name, initial]));
     const missing = command.steps.flatMap((step) => menuPreview(step, menuValues(context, argumentsByName), true).missing);
     if (missing.length) { setError(t("No value is available for {0}.", [...new Set(missing)].join(", "))); return; }
@@ -122,9 +122,15 @@ export function UserMenuDialog({ context, onRun, onClose }: {
       setParameters({ entry: command, index, inputs: argumentsByName });
       return;
     }
-    if (!onRun({ source: sourceVersion, index: [...level, index], opposite: context.opposite,
-      marked: context.marked, focused: context.focused?.path ?? null, inputs: argumentsByName })) {
-      setError(t("Stop or wait for the current User Menu command."));
+    setBusy(true);
+    setError("");
+    try {
+      await onRun({ source: sourceVersion, index: [...level, index], folder: context.folder, opposite: context.opposite,
+        marked: context.marked, focused: context.focused?.path ?? null, focusedDirectory: context.focused?.directory ?? null, inputs: argumentsByName });
+    } catch (failure) {
+      setError(describeError(failure));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -332,8 +338,8 @@ export function UserMenuDialog({ context, onRun, onClose }: {
       <Button className="primary" disabled={busy || !editor.entry.label.trim() ||
         editor.entry.kind === "command" && editor.entry.steps.some((step) => !step.trim())} onClick={() => void commitEditor()}>
         {t(managing ? "Apply" : busy ? "Saving…" : editor.entry.kind === "command" ? "Save command" : "Save submenu")}</Button></> :
-      parameters ? <><Button onClick={() => setParameters(undefined)}>{t("Cancel")}</Button><Button className="primary" disabled={promptPreview?.some(({ missing }) => missing.length > 0)}
-        onClick={() => begin(parameters.entry, parameters.index, parameters.inputs)}>{t("Run")}</Button></> :
+      parameters ? <><Button onClick={() => setParameters(undefined)}>{t("Cancel")}</Button><Button className="primary" disabled={busy || promptPreview?.some(({ missing }) => missing.length > 0)}
+        onClick={() => void begin(parameters.entry, parameters.index, parameters.inputs)}>{t("Run")}</Button></> :
       review ? <><Button onClick={() => setReview(false)}>{t("Cancel")}</Button><Button className="primary" disabled={busy || !source?.revision} onClick={() => void approve()}>{t("Approve this version")}</Button></> :
       managing ? <><Button disabled={busy} onClick={() => {
         if (dirty) { setLevel([]); setSelected(undefined); }
@@ -346,11 +352,12 @@ export function UserMenuDialog({ context, onRun, onClose }: {
         {editable && <Button ref={empty ? newCommandButton : undefined} className={empty ? "primary" : undefined} disabled={busy}
           onClick={() => add(newCommand())}><Plus aria-hidden="true" />{t("New command")}</Button>}
         {editable && current && current.entry.kind !== "separator" && <Button disabled={busy} onClick={() => edit(current)}><Pencil aria-hidden="true" />{t("Edit")}</Button>}
-        {launch && <Button className="primary" disabled={busy} onClick={() => activate(current)}><Play aria-hidden="true" />
+        {launch && <Button className="primary" disabled={busy || !canRun && current.entry.kind === "command"} onClick={() => activate(current)}><Play aria-hidden="true" />
           {t(current.entry.kind === "submenu" ? "Open submenu" : "Run")}</Button>}</>}>
     <div className="dialog-body user-menu-body">
       {error && <p role="alert">{errorText(error)}</p>}
       {notice && <p className="user-menu-notice" role="status">{notice}</p>}
+      {!canRun && !editor && !managing && <p className="user-menu-notice">{t("Choose a local or SSH folder to run User Menu commands.")}</p>}
       {editor ? <>
         {!managing && error === menuChanged && <div><Button disabled={busy} onClick={() => void reloadForEditor()}>{t("Reload menu and keep draft")}</Button></div>}
         <fieldset className="user-menu-editor" disabled={busy}>

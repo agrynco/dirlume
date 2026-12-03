@@ -1,3 +1,6 @@
+import { shellArgument } from "./shell";
+import { t } from "./i18n";
+
 export type MenuVisibility = "always" | "selection" | "file" | "folder";
 export type MenuPrompt = { name: string; label: string; initial: string };
 export type MenuEntry =
@@ -6,17 +9,19 @@ export type MenuEntry =
   | { kind: "separator" };
 export type MenuSource = { path: string; personal: boolean; writable: boolean; revision: string | null; approved: boolean;
   entries: MenuEntry[]; error: string | null };
-export type MenuSourceVersion = Pick<MenuSource, "path" | "revision"> & { folder: string };
-export type MenuContext = { folder: string; opposite: string | null;
+export type MenuSourceVersion = Pick<MenuSource, "path" | "revision"> & { folder: string | null };
+export type MenuContext = { folder: string | null; localFolder: string | null; opposite: string | null;
   focused: { path: string; name: string; directory: boolean } | null; marked: string[] };
-export type MenuRun = { source: MenuSourceVersion; index: number[]; opposite: string | null; focused: string | null;
+export type MenuRun = { source: MenuSourceVersion; index: number[]; folder: string | null; opposite: string | null;
+  focused: string | null; focusedDirectory: boolean | null;
   marked: string[]; inputs: Record<string, string> };
+export type PreparedMenuRun = { label: string; steps: string[]; values: Record<string, string[]> };
 
 export const menuTokens = ["activeFolder", "oppositeFolder", "focusedName", "focusedPath", "focusedStem", "focusedExtension", "markedPaths"];
 
 export function menuValues(context: MenuContext, inputs: Record<string, string> = {}) {
   const values: Record<string, string[]> = Object.create(null);
-  values.activeFolder = [context.folder];
+  if (context.folder) values.activeFolder = [context.folder];
   if (context.opposite) values.oppositeFolder = [context.opposite];
   if (context.focused) {
     const { name, path } = context.focused;
@@ -29,6 +34,48 @@ export function menuValues(context: MenuContext, inputs: Record<string, string> 
   if (context.marked.length) values.markedPaths = context.marked;
   for (const [key, value] of Object.entries(inputs)) values[`prompt:${key}`] = [value];
   return values;
+}
+
+export function interactiveMenuScript({ steps, values }: PreparedMenuRun, windows: boolean) {
+  const prefix = "__dirlume_menu_" + Array.from(crypto.getRandomValues(new Uint32Array(2)), (part) => part.toString(16)).join("_");
+  const bindings: { name: string; value: string }[] = [];
+  const expanded = steps.map((step) => step.replace(/\{\{([^{}]*)\}\}/gu, (_, token: string) => {
+    const key = token.trim();
+    const argumentsForToken = Object.hasOwn(values, key) ? values[key] : undefined;
+    if (!argumentsForToken?.length) throw new Error(t("No value is available for {0}.", `{{${key}}}`));
+    return argumentsForToken.map((value) => {
+      if (value.includes("\0")) throw new Error(t("A token contains a null character."));
+      const name = `${prefix}_${bindings.length}`;
+      bindings.push({ name, value });
+      return windows ? `([string]$${name})` : `"\${${name}}"`;
+    }).join(" ");
+  }));
+  const bind = bindings.map(({ name, value }) => `${windows ? "$" : ""}${name}=${shellArgument(value, windows)}`);
+  const names = bindings.map(({ name }) => name);
+  if (windows) {
+    const previous = `${prefix}_error`;
+    return [
+      `$${previous} = $ErrorActionPreference`, "$ErrorActionPreference = 'Stop'", "try {", ...bind,
+      ...expanded.flatMap((step, index) => [
+        `Write-Host ${shellArgument(t("Step {0}", index + 1), true)}`,
+        "$global:LASTEXITCODE = 0", `. ([ScriptBlock]::Create(${shellArgument(step, true)}))`,
+        `if (!$? -or $global:LASTEXITCODE -ne 0) { throw ${shellArgument(t("Step {0} failed.", index + 1), true)} }`,
+      ]),
+      "} catch { Write-Error -ErrorRecord $_ -ErrorAction Continue } finally {",
+      `$ErrorActionPreference = $${previous}`,
+      `Remove-Variable -Name ${[...names, previous].join(",")} -ErrorAction SilentlyContinue`, "}",
+    ].join("\n");
+  }
+  // eval runs inside the current shell. The token values are expanded only as variables,
+  // after the approved step has been parsed, so they cannot introduce shell syntax.
+  const execute = expanded.map((step, index) => [
+    `printf '%s\\n' ${shellArgument(t("Step {0}", index + 1), false)}`,
+    `if eval ${shellArgument(step, false)}; then`,
+  ].join("\n"));
+  const errors = expanded.map((_, index) => [
+    "else", `printf '%s (exit %s)\\n' ${shellArgument(t("Step {0} failed.", index + 1), false)} "$?" >&2`, "fi",
+  ].join("\n")).reverse();
+  return [...bind, ...execute, ":", ...errors, ...(names.length ? [`unset ${names.join(" ")}`] : [])].join("\n");
 }
 
 export function menuPreview(template: string, values: Record<string, string[]>, command = false) {

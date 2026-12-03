@@ -48,7 +48,7 @@ import { GoogleDriveConnectionDialog } from "./GoogleDriveConnectionDialog";
 import { connectionCommands, RemoveConnectionDialog, SavedConnectionDialog } from "./SavedConnectionDialog";
 import { FileHistoryDialog } from "./FileHistoryDialog";
 import { UserMenuDialog } from "./UserMenuDialog";
-import type { MenuContext, MenuRun } from "./userMenu";
+import { interactiveMenuScript, type MenuContext, type MenuRun } from "./userMenu";
 import { VerifyHostDialog } from "./SshDialog";
 import { RemoteScriptDialog } from "./RemoteScriptDialog";
 import { remoteScriptDirectory, remoteScriptSource, type RemoteScriptRoute } from "./remoteScripts";
@@ -221,7 +221,7 @@ type Modal =
   | { kind: "gitPane"; side: Side; target: GitPaneTarget | GitCommitDiffTarget }
   | { kind: "transfer"; side: Side; transfer: Transfer; temporary?: Resource[] }
   | { kind: "fileHistory"; direction?: "undo" | "redo" }
-  | { kind: "userMenu"; side: Side; context: MenuContext }
+  | { kind: "userMenu"; side: Side; context: MenuContext; target: Extract<Place, { kind: "local" | "ssh" }> | null }
   | { kind: "deletion"; deletion: Deletion; searchSide?: Side; sourceSide?: Side }
   | { kind: "search"; side: Side; place: FileLocation }
   | { kind: "mkdir"; side: Side; place: Extract<Place, { kind: "local" | "archive" | "kswitcher" | "ftp" | "ssh" }> |
@@ -493,8 +493,6 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const busy = modal?.kind === "transfer";
   const [terminals, setTerminals] = useState<Record<string, TerminalSession>>({});
   const [attachedTerminals, setAttachedTerminals] = useState<Partial<Record<Side, { sourceKey: string; place: SshPlace }>>>({});
-  const [userMenuOutput, setUserMenuOutput] = useState(false);
-  const userMenuInProgress = useRef<number | null>(null);
   const [fileOpensVisible, setFileOpensVisible] = useState(false);
   const fileOpens = useFileOpens();
   const [terminalCompletion, setTerminalCompletion] = useState<Record<number, TerminalCompletionContext & { id: number }>>({});
@@ -662,9 +660,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const terminalPlace = attachedPlace ?? (terminalLocation?.kind === "local" || terminalLocation?.kind === "ssh" ? terminalLocation : null);
   const terminalKey = terminalPlace ? terminalPlace.kind === "ssh" ? "ssh:" + terminalPlace.id : "local" : null;
   const terminal = terminalKey ? terminals[terminalKey] : undefined;
-  const terminalViewKey = userMenuOutput && terminals.userMenu ? "userMenu" : terminalKey;
   const visibleTerminalKey = useRef<string | null>(null);
-  visibleTerminalKey.current = terminalVisible && !fileOpensVisible && activeDocument === null ? terminalViewKey : null;
+  visibleTerminalKey.current = terminalVisible && !fileOpensVisible && activeDocument === null ? terminalKey : null;
   const ftp = pane.place?.kind === "ftp" ? pane.place : undefined;
   const archive = pane.place?.kind === "archive" ? pane.place : undefined;
   const fileServer = isFileServer(pane.place) ? pane.place : undefined;
@@ -2364,7 +2361,6 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     const session = openTerminal(true, directory);
     if (!session) return;
     setFileOpensVisible(false);
-    setUserMenuOutput(false);
     if (!terminalVisible) setTerminalShare(terminalHeight);
     queueTerminalCommand(session, shellScriptCommand(name), directory.path);
     focusTerminalInput();
@@ -2374,7 +2370,6 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     const session = openTerminal(true, place);
     if (!session) return;
     setFileOpensVisible(false);
-    setUserMenuOutput(false);
     if (!terminalVisible) setTerminalShare(terminalHeight);
     queueTerminalCommand(session, remoteShellScriptCommand(name,
       t("Cannot run {0}. Check that it exists and is executable on the SSH host.", name)), placePath(place));
@@ -3134,35 +3129,41 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   }
 
   function openUserMenu() {
-    if (!canOpenUserMenu || !local) return;
+    if (!canOpenUserMenu) return;
     const otherSide = opposite(active);
-    const other = panes[otherSide];
-    const itemDetails = (item: typeof currentItem) => item?.place.kind === "local" && !smbHost(item.place)
+    const other = treeFolder(otherSide) ?? panes[otherSide].place;
+    const place = treeFolder(active) ?? pane.place;
+    const target = !pane.search && terminalPlace && (terminalPlace.kind === "ssh" || !smbHost(terminalPlace)) ? terminalPlace : null;
+    const compatible = (place: Place | null): place is NonNullable<typeof target> => target?.kind === "ssh" ? place?.kind === "ssh" && place.id === target.id :
+      place?.kind === "local" && !smbHost(place);
+    const itemDetails = (item: typeof currentItem) => item && compatible(item.place)
       ? { path: placePath(childPlace(item.place, item.entry.name)), name: item.entry.name, directory: item.entry.directory } : null;
     const marked = pane.marked.flatMap((name) => {
       const row = trees[active].enabled ? trees[active].lookup(pane, name) : pane.entries.find((entry) => entry.name === name);
       const item = itemDetails(paneItem(pane, row ?? undefined));
       return item ? [item.path] : [];
     });
-    setModal({ kind: "userMenu", side: active, context: { folder: local.path,
-      opposite: !other.search && !processPanels[otherSide] && other.place?.kind === "local" && !smbHost(other.place) ? other.place.path : null,
+    const contextPlace = target ?? place;
+    setModal({ kind: "userMenu", side: active, target, context: { folder: contextPlace ? placePath(contextPlace) || null : null,
+      localFolder: target?.kind !== "ssh" && local && !smbHost(local) && !pane.search ? local.path : null,
+      opposite: !panes[otherSide].search && !processPanels[otherSide] && compatible(other) ? placePath(other) : null,
       focused: itemDetails(currentItem), marked } });
   }
 
-  function runUserMenu(userMenu: MenuRun) {
-    if (userMenuInProgress.current !== null) return false;
-    const session: TerminalSession = { id: ++nextSession.current, kind: "local", path: userMenu.source.folder,
-      refreshEnvironment: preferences.refreshEnvironment, userMenu };
-    userMenuInProgress.current = session.id;
-    const previous = terminals.userMenu;
-    if (previous) clearTerminalState(previous.id);
-    terminalFocus.current = session.id;
-    setTerminals((current) => ({ ...current, userMenu: session }));
-    setUserMenuOutput(true);
+  async function runUserMenu(userMenu: MenuRun) {
+    const launcher = modal?.kind === "userMenu" ? modal : null;
+    const target = launcher?.target;
+    if (!target) throw new Error(t("Choose a local or SSH folder to run User Menu commands."));
+    const prepared = await api.prepareUserMenuCommand(userMenu, target.kind === "ssh" ? target.id : null);
+    if (workspaceState.current.modal !== launcher) return;
+    const command = interactiveMenuScript(prepared, windowsClient && target.kind === "local");
+    const session = openTerminal(true, target);
+    if (!session) return;
     setFileOpensVisible(false);
-    setTerminalShare(terminalHeight);
+    if (!terminalVisible) setTerminalShare(terminalHeight);
+    queueTerminalCommand(session, command, placePath(target), true);
     setModal(null);
-    return true;
+    focusTerminalInput();
   }
 
   function confirmDeletion(command: "recycle" | "delete", place: RenameLocation | SshPlace | ArchivePlace | KSwitcherPlace | WritableServerPlace,
@@ -3555,7 +3556,6 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (!session) return;
     setGitView((current) => current && { ...current, terminal: { path, request: (current.terminal?.request ?? 0) + 1 } });
     setFileOpensVisible(false);
-    setUserMenuOutput(false);
     setTerminalShare(terminalHeight);
     focusTerminalInput();
   }
@@ -3667,7 +3667,6 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
 
   function toggleTerminal() {
     if (terminalVisible) showCommandLine();
-    else if (userMenuOutput && terminals.userMenu) setTerminalShare(terminalHeight);
     else if (!terminalPlace && fileOpens.history.length) {
       setTerminalShare(terminalHeight);
       setFileOpensVisible(true);
@@ -3736,11 +3735,11 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     historyIndex.current = -1;
   }
 
-  function queueTerminalCommand(session: TerminalSession, command: string, directory: string) {
+  function queueTerminalCommand(session: TerminalSession, command: string, directory: string, menu = false) {
     setPendingCommands((commands) => ({
-      ...commands, [session.id]: [...(commands[session.id] ?? []), { command, directory }],
+      ...commands, [session.id]: [...(commands[session.id] ?? []), { command, directory, menu: menu || undefined }],
     }));
-    recordCommand(command, session.kind);
+    if (!menu) recordCommand(command, session.kind);
   }
 
   function submitCommand(event: FormEvent) {
@@ -3750,9 +3749,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       else if (!analysis && currentRow) open(active, currentRow);
       return;
     }
-    const session = openTerminal(!terminalVisible || userMenuOutput);
+    const session = openTerminal(!terminalVisible);
     if (!session || !terminalPlace) return;
-    setUserMenuOutput(false);
     if (!terminalVisible) setTerminalShare(terminalHeight);
     queueTerminalCommand(session, commandLine, placePath(terminalPlace));
     setCommandLine("");
@@ -4592,7 +4590,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   ] as const);
   const filesAvailable = panesAvailable && !analysis && !diskActive && !gitView && !gitChangesActive &&
     !environmentActive && !recentActive && !processPanels[active] && !pane.loading;
-  const canOpenUserMenu = filesAvailable && !modal && !panelsHidden && !!local && !smbHost(local) && !pane.search;
+  const canOpenUserMenu = filesAvailable && !modal && !panelsHidden;
   const systemFolder = currentRow?.name === ".." ? pane.place :
     currentItem?.entry.directory && currentItem.place.kind === "local" ? childPlace(currentItem.place, currentItem.entry.name) : null;
   const systemFolderPath = systemFolder?.kind === "local" && !smbHost(systemFolder) ? systemFolder.path : null;
@@ -5090,7 +5088,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           <TerminalPanel key={session.id} session={session}
             directory={key === terminalKey && terminalPlace && !processPanels[active] ? placePath(terminalPlace) : null}
             directoryRequest={key === terminalKey ? gitView?.terminal?.request : undefined}
-            visible={key === terminalViewKey && terminalVisible && !fileOpensVisible && activeDocument === null} theme={theme} scheme={scheme}
+            visible={key === terminalKey && terminalVisible && !fileOpensVisible && activeDocument === null} theme={theme} scheme={scheme}
             fontSize={preferences.viewFontSizes.terminal}
             history={localTerminalHistory}
             rowHeight={terminalRowHeight} focusRequested={terminalFocus}
@@ -5113,13 +5111,10 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             onRestart={session.kind === "local" && !session.userMenu && terminalPlace?.kind === "local"
               ? () => openTerminal(true, terminalPlace, session.id) : undefined}
             onFileOpens={showFileOpens}
-            onRunFinished={key === "userMenu" ? () => {
-              if (userMenuInProgress.current === session.id) userMenuInProgress.current = null;
-              fileLocationsChanged();
-            } : undefined}
-            onClose={() => { dropTerminal(key); if (key === "userMenu") setUserMenuOutput(false); showCommandLine(); }} />
+            onRunFinished={fileLocationsChanged}
+            onClose={() => { dropTerminal(key); showCommandLine(); }} />
         ))}
-        {!(terminalViewKey && terminals[terminalViewKey]) && terminalPlaceholder}
+        {!(terminalKey && terminals[terminalKey]) && terminalPlaceholder}
       </Suspense>
       {terminalVisible && fileOpensVisible && activeDocument === null &&
         <FileOpensTerminal history={fileOpens.history} onBack={backFromFileOpens} onClose={() => showCommandLine()} />}
@@ -5127,11 +5122,6 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         <Button type="button" className="toolbar-button" aria-pressed={terminalVisible} onClick={toggleTerminal} shortcut={keyLabel("toggleTerminal")}>
           <TerminalIcon /> {t("Terminal")}
         </Button>
-        {terminalVisible && terminals.userMenu && <Button type="button" onClick={() => {
-          if (userMenuOutput && !openTerminal()) return;
-          setUserMenuOutput(!userMenuOutput);
-          setFileOpensVisible(false);
-        }}>{t(userMenuOutput ? "Interactive terminal" : "User Menu output")}</Button>}
         <span data-tooltip={terminalLocation ? placePath(terminalLocation) : undefined}>{terminalLocation ? placePath(terminalLocation) : ""}</span>
         <CommandField input={commandInput} draft={commandLine} directory={processPanels[active] || terminalPlace?.kind !== "local" ? null : terminalPlace.path}
           remote={!processPanels[active] && terminalPlace?.kind === "ssh" ? terminalPlace : null}
@@ -5278,7 +5268,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         <FileHistoryDialog initial={modal.direction} onClose={() => { setModal(null); requestAnimationFrame(() => focus(active)); }}
           onChanged={fileLocationsChanged} />
       )}
-      {modal?.kind === "userMenu" && <UserMenuDialog context={modal.context} onRun={runUserMenu}
+      {modal?.kind === "userMenu" && <UserMenuDialog context={modal.context} canRun={!!modal.target} onRun={runUserMenu}
         onClose={() => { setModal(null); requestAnimationFrame(() => focus(modal.side)); }} />}
       {modal?.kind === "search" && (
         <SearchDialog root={modal.place} showHidden={preferences.hidden} onClose={() => setModal(null)}

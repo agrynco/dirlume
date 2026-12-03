@@ -1,7 +1,7 @@
 use std::{collections::HashMap, path::Path};
 
 use portable_pty::CommandBuilder;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::{directory, Entry, SourceVersion, Visibility};
 use crate::{local, Result};
@@ -13,6 +13,8 @@ pub(crate) struct Run {
     index: Vec<usize>,
     opposite: Option<String>,
     focused: Option<String>,
+    focused_directory: Option<bool>,
+    folder: Option<String>,
     marked: Vec<String>,
     inputs: HashMap<String, String>,
 }
@@ -27,18 +29,18 @@ fn entry_at<'a>(entries: &'a [Entry], index: &[usize]) -> Option<&'a Entry> {
     }
 }
 
-pub(super) fn name_matches(mask: &str, name: &str) -> bool {
+fn name_matches(mask: &str, name: &str, windows: bool) -> bool {
     if mask.is_empty() {
         return true;
     }
-    let pattern: Vec<char> = if cfg!(windows) {
+    let pattern: Vec<char> = if windows {
         mask.to_lowercase()
     } else {
         mask.to_owned()
     }
     .chars()
     .collect();
-    let name: Vec<char> = if cfg!(windows) {
+    let name: Vec<char> = if windows {
         name.to_lowercase()
     } else {
         name.to_owned()
@@ -88,7 +90,7 @@ fn checked_item(path: &str, folder: &Path) -> Result<(String, bool)> {
 
 struct Template<'a> {
     command: &'a mut CommandBuilder,
-    values: HashMap<&'a str, Vec<String>>,
+    values: HashMap<String, Vec<String>>,
     prefix: String,
     count: usize,
 }
@@ -131,12 +133,24 @@ impl Template<'_> {
     }
 }
 
-pub(super) fn prepare(
+#[derive(Serialize)]
+pub(crate) struct InteractiveRun {
+    label: String,
+    steps: Vec<String>,
+    values: HashMap<String, Vec<String>>,
+}
+
+fn posix_folder(path: &str) -> bool {
+    path.starts_with('/')
+        && !path.contains('\0')
+        && !path.split('/').any(|part| matches!(part, "." | ".."))
+}
+
+pub(super) fn interactive(
     request: Run,
     entries: &[Entry],
-    folder: &Path,
-    refresh_environment: bool,
-) -> Result<(CommandBuilder, String)> {
+    local_folder: Option<&Path>,
+) -> Result<InteractiveRun> {
     let Some(Entry::Command {
         label,
         visibility,
@@ -148,25 +162,71 @@ pub(super) fn prepare(
     else {
         return Err("The selected User Menu command is unavailable.".into());
     };
+    let folder = if let Some(folder) = local_folder {
+        let working = request.folder.as_deref().map(directory).transpose()?;
+        if working
+            .as_ref()
+            .is_some_and(|working| !working.starts_with(folder))
+        {
+            return Err("The working folder is outside the captured pane.".into());
+        }
+        local::display_path(working.as_deref().unwrap_or(folder)).map_err(crate::message)?
+    } else {
+        request
+            .folder
+            .filter(|path| posix_folder(path))
+            .ok_or("The working folder is unavailable.")?
+    };
+    let checked = |path: &str| -> Result<String> {
+        if let Some(folder) = local_folder {
+            checked_item(path, folder).map(|(path, _)| path)
+        } else if posix_folder(path)
+            && path
+                .rsplit_once('/')
+                .is_some_and(|(_, name)| !name.is_empty())
+        {
+            Ok(path.to_owned())
+        } else {
+            Err("The selected item is outside the working folder.".into())
+        }
+    };
     let focused = request
         .focused
         .as_deref()
-        .map(|path| checked_item(path, folder))
+        .map(|path| {
+            if let Some(folder) = local_folder {
+                checked_item(path, folder)
+            } else {
+                Ok((checked(path)?, request.focused_directory.unwrap_or(false)))
+            }
+        })
         .transpose()?;
-    let marked: Vec<String> = request
+    let marked = request
         .marked
         .iter()
-        .map(|path| checked_item(path, folder).map(|(path, _)| path))
-        .collect::<Result<_>>()?;
+        .map(|path| checked(path))
+        .collect::<Result<Vec<_>>>()?;
+    let filename = |path: &str| -> String {
+        if local_folder.is_some() {
+            Path::new(path)
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or_default()
+                .to_owned()
+        } else {
+            path.rsplit('/').next().unwrap_or_default().to_owned()
+        }
+    };
     let visible = match visibility {
         Visibility::Always => true,
         Visibility::Selection => !marked.is_empty(),
         Visibility::File | Visibility::Folder => focused.as_ref().is_some_and(|(path, folder)| {
             *folder == matches!(visibility, Visibility::Folder)
-                && Path::new(path)
-                    .file_name()
-                    .and_then(|name| name.to_str())
-                    .is_some_and(|name| name_matches(mask, name))
+                && name_matches(
+                    mask,
+                    &filename(path),
+                    local_folder.is_some() && cfg!(windows),
+                )
         }),
     };
     if !visible {
@@ -174,48 +234,61 @@ pub(super) fn prepare(
     }
 
     let mut values = HashMap::new();
-    values.insert(
-        "activeFolder",
-        vec![local::display_path(folder).map_err(crate::message)?],
-    );
+    values.insert("activeFolder".to_owned(), vec![folder]);
     if let Some(opposite) = &request.opposite {
-        if let Ok(path) = directory(opposite) {
-            values.insert(
-                "oppositeFolder",
-                vec![local::display_path(&path).map_err(crate::message)?],
-            );
+        let path = if local_folder.is_some() {
+            directory(opposite)
+                .ok()
+                .map(|path| local::display_path(&path).map_err(crate::message))
+                .transpose()?
+        } else {
+            posix_folder(opposite).then(|| opposite.clone())
+        };
+        if let Some(path) = path {
+            values.insert("oppositeFolder".into(), vec![path]);
         }
     }
     if let Some((path, _)) = &focused {
-        let file = Path::new(path);
+        let name = filename(path);
+        let (stem, extension) = name
+            .rsplit_once('.')
+            .filter(|(stem, _)| !stem.is_empty())
+            .unwrap_or((&name, ""));
         for (key, part) in [
-            ("focusedName", file.file_name()),
-            ("focusedStem", file.file_stem()),
-            ("focusedExtension", file.extension()),
+            ("focusedName", name.as_str()),
+            ("focusedStem", stem),
+            ("focusedExtension", extension),
         ] {
-            values.insert(
-                key,
-                vec![part
-                    .and_then(|value| value.to_str())
-                    .unwrap_or_default()
-                    .to_owned()],
-            );
+            values.insert(key.into(), vec![part.to_owned()]);
         }
-        values.insert("focusedPath", vec![path.clone()]);
+        values.insert("focusedPath".into(), vec![path.clone()]);
     }
-    values.insert("markedPaths", marked);
-    let prompt_tokens: Vec<String> = prompts
-        .iter()
-        .map(|prompt| format!("prompt:{}", prompt.name))
-        .collect();
-    for (prompt, key) in prompts.iter().zip(&prompt_tokens) {
+    values.insert("markedPaths".into(), marked);
+    for prompt in prompts {
         let value = request
             .inputs
             .get(&prompt.name)
             .ok_or_else(|| format!("Enter a value for {}.", prompt.label))?;
-        values.insert(key, vec![value.clone()]);
+        values.insert(format!("prompt:{}", prompt.name), vec![value.clone()]);
     }
+    Ok(InteractiveRun {
+        label: label.clone(),
+        steps: steps.clone(),
+        values,
+    })
+}
 
+pub(super) fn prepare(
+    request: Run,
+    entries: &[Entry],
+    folder: &Path,
+    refresh_environment: bool,
+) -> Result<(CommandBuilder, String)> {
+    let InteractiveRun {
+        label,
+        steps,
+        values,
+    } = interactive(request, entries, Some(folder))?;
     #[cfg(windows)]
     let shell = {
         let root = std::env::var_os("SystemRoot")
@@ -290,7 +363,7 @@ pub(super) fn prepare(
     }
     #[cfg(unix)]
     command.args(["-c", script.as_str()]);
-    Ok((command, label.clone()))
+    Ok((command, label))
 }
 
 #[cfg(test)]
@@ -340,13 +413,15 @@ mod tests {
         let prompt = "literal ' \" $ && ` & $(bad)";
         let request = || Run {
             source: SourceVersion {
-                folder: wire_path(&folder),
+                folder: Some(wire_path(&folder)),
                 path: wire_path(&local_file),
                 revision: Some(revision(&bytes)),
             },
             index: vec![0],
             opposite: Some(wire_path(&opposite)),
             focused: Some(wire_path(&first)),
+            focused_directory: None,
+            folder: None,
             marked: vec![wire_path(&first), wire_path(&second)],
             inputs: HashMap::from([("value".into(), prompt.into())]),
         };
