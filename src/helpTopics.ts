@@ -35,14 +35,14 @@ const { filePanels, viewer, editor, terminal } = featureOptions;
 
 export const helpTopics = {
   ...controlHelpTopics,
-  files: { title: filePanels.label, keys: ["switchPane", "open", "parent", "mark", "selectUpRow", "selectDownRow", "selectLeftRow", "selectRightRow", "hidden", "leftLocations", "rightLocations", "addFolderShortcut"] },
+  files: { title: filePanels.label, keys: ["switchPane", "open", "parent", "mark", "selectUpRow", "selectDownRow", "selectLeftRow", "selectRightRow", "hidden", "leftLocations", "rightLocations", "addFolderShortcut", "reopenClosedDocument"] },
   operations: { title: "File operations", keys: ["copy", "move", "mkdir", "recycle", "delete", "copyClipboard", "pasteClipboard", "restoreOperationMarks"] },
   archives: { title: "Archives", keys: ["createArchive", "open", "parent", "copy", "view", "edit", "recycle"] },
   search: { title: "Find files", keys: ["quickSearch", "search"] },
-  viewer: { title: viewer.label, keys: ["view", "viewAsHex", "documentSearch", "documentStart", "documentEnd", "switchDocumentMode", "nextDocument", "previousDocument", "cancelText", "zoomFont"] },
+  viewer: { title: viewer.label, keys: ["view", "viewAsHex", "documentSearch", "documentStart", "documentEnd", "switchDocumentMode", "nextDocument", "previousDocument", "reopenClosedDocument", "cancelText", "zoomFont"] },
   editor: { title: editor.label, keys: ["edit", "newFile", "documentSearch", "documentStart", "documentEnd",
     "documentMatchDelimiter", "documentExpandSelection", "documentSymbols", "documentFollowReference", "documentCodeBack", "documentProblems",
-    "switchDocumentMode", "saveText", "cancelText", "closeText", "zoomFont"] },
+    "switchDocumentMode", "saveText", "cancelText", "closeText", "reopenClosedDocument", "zoomFont"] },
   terminal: { title: terminal.label, keys: ["toggleTerminal", "expandTerminal", "collapseTerminal", "terminal", "commandPath", "commandName", "previousCommand", "commandHistory"] },
   terminalShortcuts: { title: "File shortcuts in the terminal", keys: [] },
   compare: { title: "Compare files", keys: ["compare", "previousChange", "nextChange"] },

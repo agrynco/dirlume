@@ -181,6 +181,9 @@ jobs:
       - name: Verify independent text surface appearance
         if: github.event.action != 'closed'
         run: node scripts/text-appearance-smoke.mjs
+      - name: Verify reopening closed document tabs
+        if: github.event.action != 'closed'
+        run: node scripts/reopen-document-smoke.mjs
       - name: Verify whitespace and shared tab stops in text documents
         if: github.event.action != 'closed'
         run: node scripts/text-whitespace-smoke.mjs
