@@ -1664,7 +1664,7 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
   display: flex; flex-wrap: wrap; align-items: center; gap: 3px; min-width: 0; max-width: 100%;
 }
 .markdown-tool-group, .markdown-view-switch { padding-inline: 6px 2px; border-inline-start: 1px solid var(--line); }
-.markdown-document-identity { flex: 1 1 260px; flex-wrap: nowrap; justify-content: flex-end; gap: 3px 6px; }
+.markdown-document-identity { flex: 1 1 12rem; flex-wrap: nowrap; justify-content: flex-end; gap: 3px 6px; }
 .markdown-document-identity > .document-path { flex: 0 1 auto; max-width: min(260px, 100%); }
 .markdown-document-identity .document-status:empty { display: none; }
 .markdown-document-identity h2 { display: block; }

@@ -13,6 +13,7 @@ const longName = "review-notes-with-a-name-that-uses-the-full-width-of-the-docum
 const reorderNames = ["reorder-a.txt", "reorder-b.txt", "reorder-c.txt", "reorder-d.txt"];
 
 export async function testDocumentTabs(page, folder, navigate) {
+  const mac = await page.evaluate(() => navigator.userAgent.includes("Macintosh"));
   if (folder) {
     for (const [name, text] of Object.entries(files)) await writeFile(join(folder, name), text);
     await navigate("left", folder);
@@ -37,7 +38,7 @@ export async function testDocumentTabs(page, folder, navigate) {
     await tab.press("Shift+F10");
     await page.getByRole("menuitem", { name: action, exact: true }).click();
   };
-  await editor.press("Control+End");
+  await editor.press(mac ? "Meta+ArrowDown" : "Control+End");
   await editor.press("x");
   await editor.press("Shift+ArrowLeft");
   const snapshot = await editor.evaluate((content) => {
@@ -143,9 +144,9 @@ export async function testDocumentTabs(page, folder, navigate) {
   await editor.waitFor();
   assert.ok(await editor.evaluate((node) => node.closest(".cm-editor") === window.fixtureDocumentEditor));
   await page.waitForFunction(() => window.fixtureDocumentPopup.closed);
-  await editor.press("Control+Z");
+  await editor.press(mac ? "Meta+Z" : "Control+Z");
   assert.ok((await editor.textContent()).endsWith("Line 180"));
-  await editor.press("Control+Y");
+  await editor.press(mac ? "Meta+Shift+Z" : "Control+Y");
   assert.ok((await editor.textContent()).endsWith("x"));
   await button(page.getByRole("navigation", { name: "Open documents" }), "Close tab draft.sql").press("Enter");
   const unsaved = page.getByRole("dialog", { name: "Unsaved changes", exact: true });
@@ -371,10 +372,10 @@ export async function testTabReordering(page, folder, navigate) {
   console.log("Verified tab insertion, cancellation, draft retention, keyboard reordering, and independent group order.");
 }
 
-async function testBrowser() {
+export async function testBrowser(userAgent) {
   const browser = await chromium.launch({ channel: "chrome" });
   try {
-    const page = await browser.newPage({ viewport: { width: 1280, height: 850 } });
+    const page = await browser.newPage({ userAgent, viewport: { width: 1280, height: 850 } });
     page.setDefaultTimeout(7000);
     await page.context().route("http://dirlume.test/**", (route) => {
       const path = new URL(route.request().url()).pathname;
