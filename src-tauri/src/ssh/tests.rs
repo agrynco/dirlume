@@ -223,6 +223,126 @@ fn relays_nested_folders_between_real_ftp_and_sftp_servers() {
 }
 
 #[test]
+fn copies_directly_between_two_openssh_servers() {
+    let (Ok(source_port), Ok(destination_port)) = (
+        std::env::var("DIRLUME_DIRECT_SSH_SOURCE_PORT"),
+        std::env::var("DIRLUME_DIRECT_SSH_DESTINATION_PORT"),
+    ) else {
+        return;
+    };
+    let connect = |port: &str| {
+        let input = json!({
+            "label": "Disposable direct SSH fixture",
+            "host": "127.0.0.1",
+            "port": port.parse::<u16>().unwrap(),
+            "username": "dirlume-fixture",
+            "auth": { "kind": "password" },
+            "secret": "fixture-login"
+        });
+        let approval = route(input.clone(), &[], &[]).unwrap().err().unwrap();
+        let (client, keys) = route(input.clone(), &[approval], &[])
+            .unwrap()
+            .ok()
+            .unwrap();
+        let mut saved = input.clone();
+        saved["id"] = json!(Uuid::new_v4());
+        Connection {
+            profile: serde_json::from_value(saved).unwrap(),
+            host_keys: keys,
+            listing: Mutex::new(open_sftp(client).unwrap()),
+            sudo: sudo::Access::default(),
+            fixture_login: Some(input),
+        }
+    };
+    let source = connect(&source_port);
+    let destination = connect(&destination_port);
+    let root = [
+        "home".to_owned(),
+        "dirlume-fixture".to_owned(),
+        Uuid::new_v4().to_string(),
+    ];
+    use crate::local_transfer::{Decision, Policy};
+    use crate::remote_transfer::{child, Entry as _, Session as _};
+    let mut on_source = source.open().unwrap();
+    let mut on_destination = destination.open().unwrap();
+    on_source.create_folder(&root).unwrap();
+    let original = child(&root, "folder with spaces");
+    let target = child(&root, "destination");
+    on_source.create_folder(&original).unwrap();
+    on_destination.create_folder(&target).unwrap();
+    let nested = child(&original, "nested 'folder'");
+    on_source.create_folder(&nested).unwrap();
+    let leaf = child(&nested, "archive & notes.txt");
+    let contents = b"direct fixture text";
+    on_source.create_file(&leaf, contents).unwrap();
+    let target_path = Session::absolute(&target).unwrap();
+    let stop = CancellationToken::new();
+    let run = DirectCopy {
+        source: &source,
+        destination: &destination,
+        path: &target_path,
+        multiple: false,
+        policy: Policy::Ask,
+        stop: &stop,
+    };
+    let mut bytes_seen = Vec::new();
+    assert!(run
+        .run(
+            &original,
+            |_, bytes, _| {
+                bytes_seen.push(bytes);
+                Ok(())
+            },
+            |_| panic!("an empty destination must not prompt")
+        )
+        .unwrap());
+    assert!(bytes_seen.windows(2).any(|bytes| bytes[0] < bytes[1]));
+    let copied = child(
+        &child(&child(&target, "folder with spaces"), "nested 'folder'"),
+        "archive & notes.txt",
+    );
+    assert_eq!(
+        on_destination
+            .read_limited(&copied, 0, contents.len() as u64)
+            .unwrap(),
+        contents
+    );
+    assert!(!run
+        .run(&original, |_, _, _| Ok(()), |_| Ok(Decision::Skip))
+        .unwrap());
+    assert_eq!(
+        on_destination
+            .read_limited(&copied, 0, contents.len() as u64)
+            .unwrap(),
+        contents
+    );
+    let loose = child(&root, "cancel me.bin");
+    on_source.create_file(&loose, &[0; 1024]).unwrap();
+    let cancel = run.run(
+        &loose,
+        |_, bytes, _| {
+            if bytes > 0 {
+                stop.cancel();
+            }
+            Ok(())
+        },
+        |_| panic!("a canceled copy must not prompt"),
+    );
+    assert!(cancel.is_err(), "{cancel:?}");
+    assert!(on_source.stat(&loose).unwrap().is_some());
+    assert!(on_destination
+        .stat(&child(&target, "cancel me.bin"))
+        .unwrap()
+        .is_none());
+    assert!(on_destination
+        .children(&target)
+        .unwrap()
+        .iter()
+        .all(|entry| !entry.name().starts_with(".dirlume-copy-")));
+    on_source.clear_copy_stage(&root);
+}
+
+#[test]
 fn resumes_transfers_and_deletion_with_an_openssh_sudo_session() {
     let Some(port) = std::env::var("DIRLUME_SSH_SUDO_TEST_PORT")
         .ok()

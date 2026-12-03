@@ -55,7 +55,13 @@ async function fixture(browser, refresh) {
     const state = window.sshFixture = {
       root, local: [entry("upload.txt"), entry("rollback.txt"), entry("another.txt")], remote,
       requests: [], listings: [], closedTerminals: [], connectAttempts: [], hold: false, fail: false, transfer: "complete",
+      archivePreparations: [], openedArchives: [], closedArchives: [],
     };
+    state.terminals = new Map();
+    state.activeTerminal = () => state.terminals.get(Number(document.querySelector(".terminal-card:not([hidden]) [data-terminal-session]")?.dataset.terminalSession));
+    function showTerminalPrompt({ output, request, directory }) {
+      output.onmessage({ event: "data", data: btoa(`\x1b]2;${request.promptToken}:0:${btoa(directory)}:::bash:${btoa("/usr/bin")}::overwrite\x07fixture> `) });
+    }
     const entriesFor = async (path) => window.sftpFixture
       ? (await window.sftpFixture("list", path)).map(entry) : remote[path].slice();
     state.write = async (path, name) => {
@@ -80,6 +86,25 @@ async function fixture(browser, refresh) {
           return { path: args.path, parent: null, entries: state.local, omitted: 0 };
         }
         if (command === "file_icons") return args.items.map(() => null);
+        if (command === "prepare_ssh_archive") {
+          const id = 70 + state.archivePreparations.length;
+          state.archivePreparations.push({ connection: args.id, segments: args.segments });
+          args.output.onmessage({ bytes: 2 * 1024 ** 3, total: Math.round(11.4 * 1024 ** 3) });
+          if (state.holdArchive) await new Promise((done) => { state.finishArchivePreparation = done; });
+          return id;
+        }
+        if (command === "open_prepared_archive") {
+          state.openedArchives.push(args);
+          if (state.archiveMode === "corrupt") throw new Error("The archive could not be read.");
+          if (state.archiveMode === "encrypted" && args.password !== "fixture-password") {
+            throw new Error("The archive needs a correct password.");
+          }
+          return { id: args.id, path: "/temporary/archive.zip", parent: "/temporary", canAdd: false, writable: false,
+            listing: { entries: [{ ...entry("reports"), size: null, directory: true }], omitted: 0 } };
+        }
+        if (command === "list_archive") return { entries: args.segments.length
+          ? [entry("summary.txt")] : [{ ...entry("reports"), size: null, directory: true }], omitted: 0 };
+        if (command === "close_archive") { state.closedArchives.push(args.id); return null; }
         if (command === "ssh_profiles") return [
           { id: "ssh", label: "Remote fixture", host: "fixture", port: 22 },
           { id: "other", label: "Alternate fixture", host: "other.example", port: 2202 },
@@ -96,6 +121,8 @@ async function fixture(browser, refresh) {
         if (command === "list_ssh") {
           const path = "/" + args.segments.join("/");
           state.listings.push([args.id, path]);
+          const terminal = state.activeTerminal();
+          if (state.testCompletion && terminal?.connection === args.id) terminal.directory = path;
           if (args.reuseSudo) state.requests.push(["ssh", args.id, path]);
           if (args.id === state.offline || (args.id === 37 && path === state.lostPath)) {
             if (state.deferLoss) {
@@ -122,23 +149,30 @@ async function fixture(browser, refresh) {
           return listing;
         }
         if (command === "open_terminal") {
-          state.terminal = { id: args.request.id, connection: args.request.ssh?.connection, output: args.output };
+          const terminal = { id: args.request.id, connection: args.request.ssh?.connection, output: args.output, request: args.request, directory: args.request.directory };
+          state.terminals.set(terminal.id, terminal);
+          if (state.testCompletion && terminal.connection !== undefined) { showTerminalPrompt(terminal); return true; }
           return false;
+        }
+        if (command === "write_terminal" && state.testCompletion && state.terminals.has(args.id)) {
+          if (args.data.endsWith("\r")) showTerminalPrompt(state.terminals.get(args.id));
+          return null;
         }
         if (command === "close_terminal") {
           state.closedTerminals.push(args.id);
           return null;
         }
-        if (command === "complete_ssh_command") {
+        if (command === "complete_ssh_terminal") {
           state.completion ??= [];
           state.completion.push(args);
-          const prefix = args.line.split(" ").at(-1);
-          const names = args.segments[0] === "elsewhere" ? ["compose elsewhere"] : ["container", "compose"];
+          const { caret, directory, line } = args.request;
+          const prefix = line.split(" ").at(-1);
+          const names = directory === "/elsewhere" ? ["compose elsewhere"] : ["container", "compose"];
           if (state.holdCompletion) {
             state.holdCompletion = false;
             await new Promise((resolve) => { state.releaseCompletion = resolve; });
           }
-          return { index: args.caret - prefix.length, length: prefix.length,
+          return { index: caret - prefix.length, length: prefix.length,
             matches: names.map((label) => ({ label, text: label, directory: false })) };
         }
         if (command === "transfer_item") {
@@ -232,21 +266,84 @@ async function connect(page, side, profile = "Remote fixture", source = "NetBox"
   await row(page, side, "remote.txt").waitFor();
 }
 
+async function testSftpArchiveBrowse(browser) {
+  const page = await fixture(browser);
+  const zip = "large archive.zip";
+  for (const side of ["left", "right"]) {
+    await connect(page, side);
+    if (side === "left") {
+      await page.evaluate(async (zip) => {
+        await window.sshFixture.write("/destination", zip);
+        window.sshFixture.holdArchive = true;
+      }, zip);
+      await button(pane(page, side), "Refresh folder").click();
+    }
+    const archive = row(page, side, zip);
+    await archive.click();
+    await list(page, side).press("Enter");
+    if (side === "left") {
+      const panel = pane(page, side);
+      await panel.getByRole("status").getByText(/Opening archive.*2 GiB of 11.4 GiB/).waitFor();
+      await button(panel, "Cancel opening archive").click();
+      await archive.waitFor();
+      await page.evaluate(() => {
+        window.sshFixture.holdArchive = false;
+        window.sshFixture.finishArchivePreparation();
+      });
+      await page.waitForFunction(() => window.sshFixture.closedArchives.includes(70));
+      assert.equal(await page.evaluate(() => window.sshFixture.openedArchives.length), 0);
+      await archive.click();
+      await list(page, side).press("Enter");
+    }
+    await row(page, side, "reports").waitFor();
+    assert.match(await page.locator("#" + side + "-path").getAttribute("data-path"), /^sftp:\/\/fixture\/destination\/large%20archive\.zip!\//);
+    await row(page, side, "reports").dblclick();
+    await row(page, side, "summary.txt").waitFor();
+    await button(pane(page, side), "Parent folder").click();
+    await row(page, side, "reports").waitFor();
+    await button(pane(page, side), "Parent folder").click();
+    await archive.waitFor();
+    assert.equal(await page.locator("#" + side + "-path").getAttribute("data-path"), "/destination");
+  }
+  assert.deepEqual(await page.evaluate(() => window.sshFixture.archivePreparations), Array.from({ length: 3 }, () => ({
+    connection: 37, segments: ["destination", zip],
+  })));
+  await page.evaluate(() => { window.sshFixture.archiveMode = "encrypted"; });
+  const archive = row(page, "right", zip);
+  await archive.click();
+  await list(page, "right").press("Enter");
+  const password = page.getByRole("dialog", { name: "Archive password", exact: true });
+  await password.getByLabel("Password", { exact: true }).fill("fixture-password");
+  await button(password, "Open").click();
+  await row(page, "right", "reports").waitFor();
+  assert.equal(await page.evaluate(() => window.sshFixture.archivePreparations.length), 4);
+  await button(pane(page, "right"), "Parent folder").click();
+  await archive.waitFor();
+  await page.evaluate(() => { window.sshFixture.archiveMode = "corrupt"; });
+  await archive.click();
+  await list(page, "right").press("Enter");
+  await pane(page, "right").getByRole("alert").filter({ hasText: "The archive could not be read." }).waitFor();
+  assert.equal(await page.locator("#right-path").getAttribute("data-path"), "/destination");
+  await page.close();
+  console.log("Verified Enter on SFTP archives in either pane, progress and cancellation, password reuse, and return to the original remote folder.");
+}
+
 const waitPath = (page, side, path) => page.waitForFunction(({ side, path }) =>
   document.getElementById(side + "-path")?.dataset.path === path &&
   document.getElementById(side + "-files")?.getAttribute("aria-busy") === "false", { side, path });
 
 async function startSshTerminal(page, side) {
-  const former = await page.evaluate(() => window.sshFixture.terminal?.id ?? 0);
   await row(page, side, "remote.txt").click();
-  await list(page, side).press("F12");
-  await page.waitForFunction((previous) => window.sshFixture.terminal?.id > previous, former);
-  return page.evaluate(() => window.sshFixture.terminal.id);
+  const heading = page.getByRole("heading", { name: "SSH terminal", exact: true });
+  if (!await heading.isVisible()) await list(page, side).press("F12");
+  await heading.waitFor();
+  await page.waitForFunction(() => window.sshFixture.activeTerminal()?.connection !== undefined);
+  return page.evaluate(() => window.sshFixture.activeTerminal().id);
 }
 
 async function closeSshTerminal(page, event) {
   const id = await page.evaluate((event) => {
-    const { terminal } = window.sshFixture;
+    const terminal = window.sshFixture.activeTerminal();
     terminal.output.onmessage({ event });
     return terminal.id;
   }, event);
@@ -349,12 +446,14 @@ async function verifyConnectionLoss(browser) {
     await closeSshTerminal(other, "disconnected");
     await other.waitForFunction(() => window.sshFixture.releaseLoss);
     await row(other, "right", "remote.txt").click();
-    await other.waitForFunction(() => window.sshFixture.terminal?.connection === 38);
+    await other.waitForFunction(() => window.sshFixture.activeTerminal()?.connection === 38);
     await other.evaluate(() => window.sshFixture.releaseLoss());
     await waitPath(other, "left", "NetBox");
     await waitPath(other, "right", "/destination");
     await other.locator(".terminal-divider").waitFor();
-    const { terminal, closedTerminals } = await other.evaluate(() => window.sshFixture);
+    const { terminal, closedTerminals } = await other.evaluate(() => ({
+      terminal: window.sshFixture.activeTerminal(), closedTerminals: window.sshFixture.closedTerminals,
+    }));
     assert.equal(terminal.connection, 38);
     assert.equal(closedTerminals.includes(terminal.id), false);
   } finally { await other.close(); }
@@ -435,28 +534,34 @@ try {
   console.log("Verified SSH connection loss, normal terminal exit, catalog routing, reconnection, listing errors, and stale probes.");
   {
     const page = await fixture(browser);
+    await page.evaluate(() => { window.sshFixture.testCompletion = true; });
     await connect(page, "right");
-    const input = page.getByRole("combobox", { name: "Command line", exact: true });
+    const terminal = page.locator(".terminal-card[data-compact]:not([hidden])");
+    const input = terminal.locator(".xterm-helper-textarea");
     const choices = page.getByRole("listbox", { name: "Command suggestions", exact: true });
     // The pane returns focus on a frame after its listing has been rendered.
     const finishPaneFocus = () => page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await finishPaneFocus();
-    await input.fill("docker co");
+    await page.waitForFunction(() => document.querySelector(".terminal-card:not([hidden]) .terminal-location")?.textContent?.includes("/destination"));
+    await input.pressSequentially("docker co");
     await choices.getByRole("option", { name: "container", exact: true }).waitFor();
-    assert.equal(await page.locator(".terminal-card:visible").count(), 0);
+    assert.equal(await terminal.isVisible(), true);
     assert.deepEqual(await page.evaluate(() => window.sshFixture.completion.at(-1)),
-      { id: 37, segments: ["destination"], line: "docker co", caret: 9 });
+      { id: await page.evaluate(() => window.sshFixture.activeTerminal().id),
+        request: { directory: "/destination", searchPath: "/usr/bin", line: "docker co", caret: 9, shellEnvironment: undefined } });
     await page.evaluate(() => { window.sshFixture.holdCompletion = true; });
-    await input.fill("docker con");
+    await input.press("n");
     await page.waitForFunction(() => window.sshFixture.releaseCompletion);
+    await input.press("Escape");
     const address = await editPaneAddress(page, "right");
     await address.fill("/elsewhere");
     await address.press("Enter");
     await waitPath(page, "right", "/elsewhere");
     await finishPaneFocus();
-    await input.fill("docker co");
-    await choices.getByRole("option", { name: "compose elsewhere", exact: true }).waitFor();
+    await page.waitForFunction(() => document.querySelector(".terminal-card:not([hidden]) .terminal-location")?.textContent?.includes("/elsewhere"));
+    await input.pressSequentially("docker co");
     await page.evaluate(() => window.sshFixture.releaseCompletion());
+    await choices.getByRole("option", { name: "compose elsewhere", exact: true }).waitFor();
     assert.equal(await choices.getByRole("option", { name: "container", exact: true }).count(), 0);
     await page.close();
   }
@@ -678,6 +783,7 @@ try {
   await button(permissions, "Continue with sudo").click();
   await row(sudoPage, "right", "locked").waitFor({ state: "detached" });
   await sudoPage.close();
+  await testSftpArchiveBrowse(browser);
   console.log("Verified SSH uploads during listing and navigation, failures, skips, cancellation, pane refresh, and custom or disabled bindings.");
   console.log("Verified SFTP connection identity, local-to-remote move, editable paths, and cleanup retry in both pane positions.");
   if (process.env.DIRLUME_SFTP_TEST_PYTHON) console.log("Listings and writes used a live loopback SFTP connection.");

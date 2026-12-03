@@ -16,7 +16,7 @@ mod desktop_share;
 mod diagnostics;
 #[cfg(feature = "desktop")]
 mod disk_information;
-#[cfg(feature = "desktop")]
+#[cfg(any(feature = "desktop", feature = "server"))]
 mod disk_space;
 #[cfg(feature = "desktop")]
 mod editor_analyzer;
@@ -51,6 +51,10 @@ mod local;
 mod local_transfer;
 #[cfg(feature = "desktop")]
 mod mcp;
+#[cfg(feature = "desktop")]
+pub mod mcp_cli;
+#[cfg(feature = "desktop")]
+mod mcp_instances;
 #[cfg(feature = "desktop")]
 mod netbox_connection;
 #[cfg(feature = "desktop")]

@@ -30,7 +30,8 @@ async function fixture(browser, remote = false, { platform = "Windows NT 10.0; W
       requests: [], decisions: [], current: null,
       progress(bytes, total = 600_000) {
         const { output, request } = this.current;
-        output.onmessage({ kind: "progress", file: request.source.name, path: request.source.name, bytes, total });
+        const name = request.source.name ?? request.source.segments.at(-1);
+        output.onmessage({ kind: "progress", file: name, path: name, bytes, total });
       },
       conflict(readOnly = false) {
         this.current.output.onmessage({ kind: "conflict", conflict: {
@@ -48,11 +49,16 @@ async function fixture(browser, remote = false, { platform = "Windows NT 10.0; W
           case "list_directory": return { path: args.path, entries: args.path === home ? entries : [], parent: null, omitted: 0 };
           case "file_icons": return args.items.map(() => null);
           case "ftp_profiles": return [];
-          case "ssh_profiles": return [{ id: "fixture", label: "Fixture", host: "fixture.example", port: 22 }];
+          case "ssh_profiles": return [
+            { id: "fixture", label: "Fixture", host: "fixture.example", port: 22 },
+            ...(remote === "both" ? [{ id: "origin", label: "Source server", host: "origin.example", port: 22 }] : []),
+          ];
           case "connect_ssh":
+            if (args.id === "origin") return { kind: "connected", id: 13, address: "Source server", origin: "sftp://origin.example",
+              segments: ["outgoing"], listing: { entries, omitted: 0, elevated: false } };
             return { kind: "connected", id: 12, address: "Fixture", origin: "sftp://fixture.example",
               segments: ["incoming"], listing: { entries: [], omitted: 0, elevated: false } };
-          case "list_ssh": return { entries: [], omitted: 0, elevated: false };
+          case "list_ssh": return { entries: args.id === 13 ? entries : [], omitted: 0, elevated: false };
           case "transfer_item":
             state.requests.push(args.request);
             return new Promise((resolve, reject) => { state.current = { ...args, resolve, reject }; });
@@ -68,7 +74,7 @@ async function fixture(browser, remote = false, { platform = "Windows NT 10.0; W
       },
     };
   }, { home, target, remote, language });
-  await page.goto("http://dirlume.test/");
+  await page.goto("http://dirlume.test/", { waitUntil: "domcontentloaded" });
   const right = page.getByRole("region", { name: "right pane", exact: true });
   if (remote) {
     await button(right, "Locations for right pane").press("Enter");
@@ -82,10 +88,18 @@ async function fixture(browser, remote = false, { platform = "Windows NT 10.0; W
     await page.evaluate(() => new Promise((ready) => requestAnimationFrame(ready)));
     await page.waitForFunction(() => document.activeElement?.id === "right-files");
   }
+  if (remote === "both") {
+    const left = page.getByRole("region", { name: "left pane", exact: true });
+    await button(left, "Locations for left pane").press("Enter");
+    await button(left, "NetBox").press("Enter");
+    await left.getByRole("option", { name: /^Source server/ }).dispatchEvent("dblclick", { button: 0 });
+    await page.waitForFunction(() => document.getElementById("left-path")?.dataset.path === "/outgoing" &&
+      document.activeElement?.id === "left-files");
+  }
   return page;
 }
 
-async function start(page, names, move = false, policy = "ask") {
+async function start(page, names, move = false, policy = "ask", direct = false) {
   const source = page.locator('#left-files[aria-busy="false"]');
   await page.locator("dialog[open]").waitFor({ state: "hidden" });
   const row = (name, attributes = "") => source.locator(`[role="option"][data-tooltip=${JSON.stringify(name)}]${attributes}`);
@@ -118,6 +132,11 @@ async function start(page, names, move = false, policy = "ask") {
     assert.equal(await choice.inputValue(), policy);
     assert.equal(await setup.getByRole("checkbox", { name: "Also ask about read-only files" }).isDisabled(), true);
   }
+  if (direct) {
+    const option = setup.getByLabel("Copy directly between servers", { exact: true });
+    assert.equal(await option.isChecked(), false);
+    await option.check();
+  }
   await button(setup, move ? "Move" : "Copy").press("Enter");
   await waitForSource(page, names[0]);
   return dialog(page, move ? "Moving…" : "Copying…");
@@ -126,7 +145,7 @@ async function start(page, names, move = false, policy = "ask") {
 function waitForSource(page, name, retry = false) {
   return page.waitForFunction(({ name, retry }) => {
     const request = window.transferFixture.current?.request;
-    return request?.source.name === name && request.retry === retry;
+    return (request?.source.name ?? request?.source.segments?.at(-1)) === name && request.retry === retry;
   }, { name, retry });
 }
 
@@ -295,6 +314,48 @@ try {
   await upload.waitFor({ state: "hidden" });
   assert.equal(await remotePage.locator(".transfer-estimate").count(), 0);
   await remotePage.close();
+  const relay = await fixture(browser, "both");
+  const copyProgress = await start(relay, ["a.bin"], false, "ask", true);
+  assert.equal(await relay.evaluate(() => window.transferFixture.current.request.directSshCopy), true);
+  const leg = (step) => relay.evaluate((value) => {
+    window.transferFixture.current.output.onmessage({ kind: "ssh_route", leg: value });
+  }, step);
+  await leg("direct");
+  await copyProgress.getByText("Copying directly between servers", { exact: true }).waitFor();
+  await relay.evaluate(() => window.transferFixture.current.reject(new Error("Install rsync on the source server.")));
+  const stopped = dialog(relay, "Transfer stopped");
+  await stopped.getByRole("alert").getByText("Install rsync on the source server.", { exact: true }).waitFor();
+  assert.equal(await relay.evaluate(() => window.transferFixture.requests.length), 1);
+  await button(stopped, "Copy through this computer").click();
+  await waitForSource(relay, "a.bin", true);
+  assert.deepEqual(await relay.evaluate(() => window.transferFixture.requests.map(({ source, destination, sshDestination, directSshCopy }) =>
+    [source.connection, destination, sshDestination, directSshCopy ?? false])), [[13, "/incoming", 12, true], [13, "/incoming", 12, false]]);
+  await leg("download");
+  await copyProgress.getByText("Downloading from the source server", { exact: true }).waitFor();
+  await relay.clock.runFor(3_000);
+  await report(relay, 300_000);
+  await relay.clock.runFor(3_200);
+  await copyProgress.locator("#transfer-estimate").getByText(/About \d+ seconds remaining/).waitFor();
+  await leg("upload");
+  await copyProgress.getByText("Uploading to the destination server", { exact: true }).waitFor();
+  await copyProgress.locator("#transfer-estimate").waitFor({ state: "hidden" });
+  await complete(relay);
+  await copyProgress.waitFor({ state: "hidden" });
+  for (const failure of ["ssh: connect to host fixture.example port 22: Connection timed out",
+    "storage@fixture.example: Permission denied (publickey)."]) {
+    await start(relay, ["a.bin"], false, "ask", true);
+    const requests = await relay.evaluate((message) => {
+      window.transferFixture.current.reject(new Error(message));
+      return window.transferFixture.requests.length;
+    }, failure);
+    await stopped.getByRole("alert").getByText(failure, { exact: true }).waitFor();
+    assert.equal(await relay.evaluate(() => window.transferFixture.requests.length), requests);
+    await button(stopped, "Copy through this computer").waitFor();
+    await button(stopped, "Cancel").click();
+    await stopped.waitFor({ state: "hidden" });
+  }
+  await relay.close();
+  console.log("Verified opt-in direct SSH copy, confirmation before fallback, both relay legs, and a fresh ETA on upload.");
   console.log("Verified delayed, byte-based, stalled, conflict-paused, and retried transfer estimates in rendered Copy and Move dialogs.");
 } finally {
   await browser.close();

@@ -1,5 +1,6 @@
 import { closeToolWindow, openOptionsWindow } from "./tool-window-smoke.mjs";
 import assert from "node:assert/strict";
+import { pasteTerminal } from "./terminal-smoke-helpers.mjs";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 
@@ -47,8 +48,10 @@ export async function testTerminalEnvironment(page) {
     }, { name: variable, value, kind });
     assert.deepEqual(result.outcomes, [{ name: variable, result: "saved" }]);
   };
-  const field = page.getByRole("combobox", { name: "Command line", exact: true });
   const terminal = page.getByRole("region", { name: "Terminal", exact: true });
+  const input = terminal.locator(".xterm-helper-textarea");
+  const compact = page.locator(".terminal-card[data-compact]:not([hidden])");
+  const closeTerminal = terminal.getByRole("button", { name: "Close terminal", exact: true });
   const toggle = page.getByRole("button", { name: "Toggle terminal", exact: true });
   const notice = terminal.getByText(/Windows environment changed/);
   const oldPath = process.env.CI ? userEnvironment({ name: "Path", read: true }) : null;
@@ -69,16 +72,18 @@ export async function testTerminalEnvironment(page) {
 
   async function run(code, expected) {
     const marker = `ENVPROBE${++serial}`;
-    if (await terminal.isVisible()) await toggle.click();
-    await field.fill(`${code}; Write-Output ('${marker}' + '=' + $result)`);
-    await field.press("Enter");
+    if (await closeTerminal.isVisible()) await toggle.click();
+    await compact.waitFor();
+    await pasteTerminal(input, `${code}; Write-Output ('${marker}' + '=' + $result)`);
+    await input.press("Enter");
     await page.waitForFunction((value) => document.querySelector(".xterm-rows")?.textContent.replace(/\s/g, "").includes(value.replace(/\s/g, "")),
       `${marker}=${expected}`, { timeout: 15000 });
   }
 
   async function reopen() {
-    await terminal.getByRole("button", { name: "Close terminal", exact: true }).click();
-    await terminal.waitFor({ state: "hidden" });
+    if (!await closeTerminal.isVisible()) await toggle.click();
+    await closeTerminal.click();
+    await compact.waitFor();
     await toggle.click();
     await terminal.waitFor();
   }
@@ -133,6 +138,6 @@ export async function testTerminalEnvironment(page) {
     }
   }
   await setting(true);
-  await terminal.getByRole("button", { name: "Close terminal", exact: true }).click();
+  await closeTerminal.click();
   console.log("Verified Windows environment broadcasts, refreshed PowerShell sessions, Unicode and expansion, process-only variables, and disabling refresh.");
 }

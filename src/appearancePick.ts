@@ -9,8 +9,8 @@ const targets = {
   row: "File row", dialog: "Dialog", dialogHeader: "Dialog header or footer",
   dialogField: "Dialog field", viewer: "Viewer", editor: "Editor", terminal: "Terminal", terminalEmpty: "Terminal empty state",
   diagram: "Mermaid diagrams", comparison: "Compare files", hex: "Hex Viewer", markdown: "Markdown preview",
-  command: "Command line",
-  commandStrip: "Command line strip", fileActions: "File actions",
+  command: "Compact terminal",
+  commandStrip: "Compact terminal strip", fileActions: "File actions",
   mainToolbarIcon: "Main toolbar icon",
   drivePlaceButton: "Drive or place button",
   documentSearchToolbar: "Document search toolbar", editorShortcuts: "Editor shortcuts",
@@ -149,12 +149,12 @@ export function resolvePick(element: Element): Target | null {
   }
 
   return match(".statusbar", { target: "status", colors: ["surface", "muted", "line", ...(element.closest(".statusbar.danger") ? ["danger"] as const : [])], font: "ui" }) ??
+    match(".terminal-card[data-compact] .terminal-surface", surfacePick("command", "command")) ??
+    match(".terminal-card[data-compact]", { target: "commandStrip", colors: ["command-strip-bg", "ink", "muted", "line"], font: "ui" }) ??
     match(".terminal-surface", surfacePick("terminal", "terminal")) ??
     match(".terminal-empty", surfacePick("terminalEmpty", "terminal-empty")) ??
     match(".terminal-card header", { target: "terminal", colors: ["raised", "ink", "muted", "line"], font: "ui" }) ??
     match(".terminal-card", surfacePick("terminal", "terminal")) ??
-    match(".command-bar .command-entry", surfacePick("command", "command")) ??
-    match(".command-bar", { target: "commandStrip", colors: ["command-strip-bg", "ink", "muted", "line"], font: "ui" }) ??
     match(".main-menu, [role=menu]", { target: "menu", colors: ["surface", "raised", "ink", "muted", "line", "accent"], font: "ui" }) ??
     match(".pane .drive-bar > button", {
       target: "drivePlaceButton", colors: ["drive-place-hover", "panel-header", "panel-ink", "accent"], font: "panel",

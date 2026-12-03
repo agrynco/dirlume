@@ -1,18 +1,17 @@
 import assert from "node:assert/strict";
-import { mkdir, rmdir } from "node:fs/promises";
+import { mkdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { editPaneAddress } from "./pane-address-smoke.mjs";
+import { pasteTerminal } from "./terminal-smoke-helpers.mjs";
 
 export async function testRetainedTerminalDirectory(page, root) {
   const left = join(root, "terminal left");
   const right = join(root, "terminal right");
   const terminal = page.getByRole("region", { name: "Terminal", exact: true });
   const toggle = page.getByRole("button", { name: "Toggle terminal", exact: true });
-  const field = page.getByRole("combobox", { name: "Command line", exact: true });
   const input = terminal.locator(".xterm-helper-textarea");
   const files = (side) => page.getByRole("listbox", { name: `${side} files`, exact: true });
-  const queued = terminal.getByText("Command queued. It will run when the terminal is ready.", { exact: true });
 
   async function openFolder(side, path) {
     const address = await editPaneAddress(page, side);
@@ -34,13 +33,12 @@ export async function testRetainedTerminalDirectory(page, root) {
   async function expectDirectory(side, path) {
     await waitForIdle(path);
     assert.equal(await page.locator(`#${side}-path`).getAttribute("data-path"), path);
-    assert.equal(await page.locator(".command-bar > span").textContent(), path);
   }
 
   async function submitProbe(side, path, tag) {
-    await field.fill(`Write-Output ('dirlume-' + '${tag}:' + (Get-Location).Path + ':' + $dirlumeSmokeSession)`);
-    assert.equal(await field.getAttribute("aria-activedescendant"), null);
-    await field.press("Enter");
+    await expectDirectory(side, path);
+    await pasteTerminal(input, `Write-Output ('dirlume-' + '${tag}:' + (Get-Location).Path + ':' + $dirlumeSmokeSession)`);
+    await input.press("Enter");
     const expected = `dirlume-${tag}:${path}:370`;
     const output = terminal.locator(".xterm-accessibility-tree");
     await waitForOutput(expected);
@@ -57,7 +55,8 @@ export async function testRetainedTerminalDirectory(page, root) {
     document.getElementById(`${side}-path`)?.dataset.path && document.getElementById(`${side}-files`)?.getAttribute("aria-busy") === "false"));
   const previousLeft = await page.locator("#left-path").getAttribute("data-path");
   const previousRight = await page.locator("#right-path").getAttribute("data-path");
-  if (await terminal.isVisible()) await terminal.getByRole("button", { name: "Close terminal", exact: true }).click();
+  const close = terminal.getByRole("button", { name: "Close terminal", exact: true });
+  if (await close.isVisible()) await close.click();
   await mkdir(left);
   await mkdir(right);
   await openFolder("left", left);
@@ -72,19 +71,15 @@ export async function testRetainedTerminalDirectory(page, root) {
   await submitProbe("right", right, "visible");
 
   await toggle.click();
-  await terminal.waitFor({ state: "hidden" });
+  await page.locator(".terminal-card[data-compact]:not([hidden])").waitFor();
   await files("left").focus();
-  await submitProbe("left", left, "hidden");
+  await submitProbe("left", left, "collapsed");
 
   await input.pressSequentially("Write-Output ('dirlume-' + 'discarded-draft')");
+  await input.press("Escape");
+  await waitForIdle(left);
   await files("right").focus();
-  await field.fill("Write-Output ('dirlume-' + 'after-cancel')");
-  await field.press("Enter");
-  await queued.waitFor();
-  await input.press("Control+c");
-  await queued.waitFor({ state: "hidden" });
-  await waitForOutput("dirlume-after-cancel");
-  await expectDirectory("right", right);
+  await submitProbe("right", right, "after-cancel");
   const output = terminal.locator(".xterm-accessibility-tree");
   assert.doesNotMatch(await output.textContent(), /dirlume-discarded-draft/);
 
@@ -94,19 +89,12 @@ export async function testRetainedTerminalDirectory(page, root) {
   await input.press("Enter");
   await waitForOutput("dirlume-waiting");
   await files("right").focus();
-  assert.equal(await page.locator(".command-bar > span").textContent(), right);
-  await field.fill("Write-Output ('dirlume-' + 'must-not-run')");
-  await field.press("Enter");
-  await queued.waitFor();
-  await rmdir(right);
-  await waitForOutput("PathNotFound");
-  await waitForIdle(left);
-  assert.doesNotMatch(await output.textContent(), /dirlume-must-not-run/);
-  await terminal.getByRole("button", { name: "Close terminal", exact: true }).click();
+  await submitProbe("right", right, "after-process");
+  await close.click();
   await openFolder("left", previousLeft);
   await openFolder("right", previousRight);
   await files("left").focus();
-  console.log("Verified retained PowerShell directory synchronization, one result per command, canceled shell drafts, and failure to enter the submission directory.");
+  console.log("Verified retained PowerShell directory synchronization across resizing, one result per command, and canceled drafts.");
 }
 
 async function testBrowserTerminalDirectory() {
@@ -125,6 +113,7 @@ async function testBrowserTerminalDirectory() {
         window.submittedCommands = [];
         const file = { name: "fixture.txt", directory: false, hidden: false, link: false, size: 7, modified: null };
         function prompt(directory, result = "") {
+          shell.directory = directory;
           const marker = `\x1b]2;${shell.token}:${++promptSequence}:${btoa(directory)}:::${editor}::\x07`;
           shell.output.onmessage({ event: "data", data: btoa(`${result}${marker}${directory} $ `) });
         }
@@ -135,19 +124,25 @@ async function testBrowserTerminalDirectory() {
             if (command === "list_directory") return { path: args.path, parent: "/fixture", entries: [file], omitted: 0 };
             if (command === "file_icons") return args.items.map(() => null);
             if (command === "open_terminal") {
-              shell = { token: args.request.promptToken, id: args.request.id, output: args.output };
+              shell = { token: args.request.promptToken, id: args.request.id, output: args.output, draft: "" };
               window.terminalStarts = (window.terminalStarts ?? 0) + 1;
               queueMicrotask(() => prompt(args.request.directory));
               return true;
             }
             if (command === "write_terminal") {
               if (args.id !== shell.id) throw new Error("Command was sent to the wrong terminal session.");
+              if (window.rejectTerminalWrite) throw new Error("Fixture terminal write failed.");
               const match = /^: '[^']+'; cd -- '([^']+)'(?: && ([^\r]+))?\r$/.exec(args.data);
               if (match) {
-                if (window.rejectTerminalWrite) throw new Error("Fixture terminal write failed.");
                 const [, directory, command] = match;
                 if (command) window.submittedCommands.push({ directory, command });
                 prompt(directory, command ? `\r\nResult: ${directory}\r\n` : "\r\n");
+              } else if (args.data === "\r") {
+                window.submittedCommands.push({ directory: shell.directory, command: shell.draft });
+                shell.draft = "";
+                prompt(shell.directory, `\r\nResult: ${shell.directory}\r\n`);
+              } else {
+                shell.draft += args.data;
               }
             }
             return null;
@@ -162,15 +157,12 @@ async function testBrowserTerminalDirectory() {
         document.getElementById(`${side}-files`)?.getAttribute("aria-busy") === "false"), left);
       const leftFiles = page.locator("#left-files");
       await leftFiles.focus();
-      const commandBar = page.locator(".command-bar");
-      await commandBar.locator(":scope > span").getByText(left, { exact: true }).waitFor();
-      await commandBar.getByRole("button", { name: "Terminal", exact: true }).click();
+      await page.getByRole("button", { name: "Toggle terminal", exact: true }).click();
       const terminal = page.getByRole("region", { name: "Terminal", exact: true });
       const header = terminal.locator(".terminal-location");
       await header.getByText(left, { exact: true }).waitFor().catch(async (error) => {
         const state = await page.locator(".app").evaluate((app) => ({
           layout: app.className,
-          directory: app.querySelector(".command-bar > span")?.textContent,
           terminalDirectory: app.querySelector(".terminal-card:not([hidden]) .terminal-location")?.textContent,
           sessions: window.terminalStarts ?? 0,
         }));
@@ -182,8 +174,8 @@ async function testBrowserTerminalDirectory() {
       await page.waitForFunction((right) => document.getElementById("right-path")?.dataset.path === right &&
         document.getElementById("right-files")?.getAttribute("aria-busy") === "false", right);
       await header.getByText(right, { exact: true }).waitFor();
-      const field = page.getByRole("combobox", { name: "Command line", exact: true });
-      await field.fill("pwd");
+      const field = terminal.locator(".xterm-helper-textarea");
+      await field.pressSequentially("pwd");
       await field.press("Enter");
       await terminal.locator(".xterm-rows").getByText(`Result: ${right}`, { exact: true }).waitFor();
       const submitted = await page.evaluate(() => window.submittedCommands);
@@ -192,7 +184,7 @@ async function testBrowserTerminalDirectory() {
       await leftFiles.focus();
       await header.getByText(left, { exact: true }).waitFor();
       await page.evaluate(() => { window.rejectTerminalWrite = true; });
-      await field.fill("pwd");
+      await field.pressSequentially("pwd");
       await field.press("Enter");
       await page.getByRole("alert").filter({ hasText: "Fixture terminal write failed." }).waitFor();
       await page.close();
@@ -205,37 +197,44 @@ async function testBrowserTerminalDirectory() {
 }
 
 async function testQuietSshDirectory(browser) {
-  const page = await browser.newPage({ userAgent: "Mozilla/5.0 (X11; Linux x86_64)", locale: "en-US" });
+  const page = await browser.newPage({ userAgent: "Mozilla/5.0 (X11; Linux x86_64)", locale: "en-US", colorScheme: "light" });
   page.setDefaultTimeout(8000);
   await page.route("http://dirlume.test/**", (route) => {
     const pathname = new URL(route.request().url()).pathname;
     return route.fulfill({ path: resolve("dist", pathname === "/" ? "index.html" : "." + pathname) });
   });
   const folder = "child's files";
-  await page.addInitScript((folder) => {
+  const argumentsText = '  "arg" $HOME | cat && true';
+  await page.addInitScript(({ folder, argumentsText }) => {
     const entries = [{ name: folder, directory: true, hidden: false, link: false, size: null, modified: null }];
     let terminal;
     let path = "/home";
     let draft = "";
     let refresh = false;
+    let lastCommand = "";
+    let waitingForPassword = false;
     const fixture = window.sshDirectoryFixture = { writes: [], finish: null };
     const encode = (text) => btoa(Array.from(new TextEncoder().encode(text), (byte) => String.fromCharCode(byte)).join(""));
     const print = (text) => terminal.output.onmessage({ event: "data", data: encode(text) });
     const marker = (value) => "\x1b]2;" + terminal.token + ":" + value + "\x07";
-    const prompt = () => print(marker("0:" + encode(path) + ":::bash::") + path + " $ ");
+    const shellPrompt = () => path + " $ " + marker("bash-input");
+    const prompt = () => print(fixture.plainPrompt ? "plain $ " : marker("0:" + encode(path) + ":::bash::") + shellPrompt());
     window.__TAURI_INTERNALS__ = {
       transformCallback: () => 1,
       invoke: async (command, args) => {
         if (command === "locations") return [{ label: "Home", path: "/fixture" }];
         if (command === "list_directory") return { path: "/fixture", parent: null, entries: [], omitted: 0 };
         if (command === "file_icons") return args.items.map(() => null);
+        if (command === "clipboard_text") return argumentsText;
+        if (command === "copy_path") { fixture.copied = args.path; return null; }
         if (command === "ftp_profiles") return [];
         if (command === "ssh_profiles") return [{ id: "ssh", label: "SSH fixture", host: "fixture", port: 22 }];
         if (command === "connect_ssh") return { kind: "connected", id: 17, address: "fixture", origin: "sftp://fixture",
           segments: ["home"], listing: { entries, omitted: 0, elevated: false } };
         if (command === "list_ssh") return { entries: args.segments.length === 1 ? entries : [], omitted: 0, elevated: false };
         if (command === "open_terminal") {
-          if (args.request.ssh?.connection !== 17) throw new Error("Expected the remote shell.");
+          if (!args.request.ssh) return false;
+          if (args.request.ssh.connection !== 17) throw new Error("Expected the remote shell.");
           terminal = { token: args.request.promptToken, id: args.request.id, output: args.output };
           print(marker("init"));
           return true;
@@ -259,18 +258,38 @@ async function testQuietSshDirectory(browser) {
           refresh = false;
           print("\r\n");
           prompt();
+        } else if (data === "\r" && waitingForPassword) {
+          waitingForPassword = false;
+          print("\r\n");
+          prompt();
+        } else if (waitingForPassword) {
+          return null;
         } else if (data === "\r") {
-          print("\r\n" + marker("command:" + encode(draft)));
+          lastCommand = draft;
+          fixture.lastCommand = lastCommand;
+          print("\r\n" + marker("bash-submit") + marker("command:" + encode(draft)));
           if (draft === "cd ..") path = "/home";
           draft = "";
-          prompt();
+          if (lastCommand.startsWith("sudo ")) {
+            waitingForPassword = true;
+            print("\x1b[31mANSI output --flag\x1b[0m\r\n[sudo] password: ");
+          } else prompt();
+        } else if (data === "\x1b[A" || data === "\x1bOA") {
+          draft = lastCommand;
+          print("\r\x1b[2K" + shellPrompt() + draft);
+        } else if (data === "\x7f") {
+          draft = draft.slice(0, -1);
+          print("\b \b");
+        } else if (data.startsWith("\x1b[200~") && data.endsWith("\x1b[201~")) {
+          draft += data.slice(6, -6);
+          print(data.slice(6, -6));
         } else if (!data.startsWith("\x1b")) {
           draft += data;
           print(data);
         }
       },
     };
-  }, folder);
+  }, { folder, argumentsText });
   await page.goto("http://dirlume.test/");
   const list = page.getByRole("listbox", { name: "left files", exact: true });
   await list.press("Alt+F1");
@@ -278,8 +297,7 @@ async function testQuietSshDirectory(browser) {
   await list.getByRole("option", { name: /SSH fixture/ }).dblclick();
   const child = list.getByRole("option", { name: new RegExp(folder) });
   await child.waitFor();
-  const commandBar = page.locator(".command-bar");
-  await commandBar.getByRole("button", { name: "Terminal", exact: true }).click();
+  await page.getByRole("button", { name: "Toggle terminal", exact: true }).click();
   const terminal = page.getByRole("region", { name: "Terminal", exact: true });
   const home = terminal.locator('.terminal-location[data-tooltip="/home"]');
   await home.waitFor();
@@ -304,10 +322,75 @@ async function testQuietSshDirectory(browser) {
   assert.ok(output.includes("/home/" + folder + " $"), output);
   assert.doesNotMatch(output, /; cd --|directory-(?:input|done)/);
   assert.ok(!output.includes(Buffer.from("/home/" + folder).toString("base64")), output);
-  await commandBar.getByRole("combobox", { name: "Command line", exact: true }).press("Alt+F8");
+  await input.press("Alt+F8");
   const history = page.getByRole("dialog", { name: "Command history", exact: true });
   await history.getByRole("button", { name: "cd ..", exact: true }).waitFor();
   assert.deepEqual(await history.locator(".command-history-group button").allTextContents(), ["cd .."]);
+  await history.press("Escape");
+
+  const command = "sudo docker exec gitea gitea --version";
+  const row = terminal.locator(".xterm-rows > div");
+  async function tokenColor(text, previousColor) {
+    const token = await page.waitForFunction(({ text, previousColor }) => {
+      const lines = [...document.querySelectorAll(".terminal-card:not([hidden]) .xterm-rows > div")].reverse();
+      for (const line of lines) {
+        const start = line.textContent.indexOf(text);
+        if (start < 0) continue;
+        let offset = 0;
+        const colors = new Set();
+        for (const segment of line.children) {
+          const end = offset + segment.textContent.length;
+          if (offset < start + text.length && end > start) {
+            colors.add(segment.style.color ? getComputedStyle(segment).color : null);
+          }
+          offset = end;
+        }
+        const [color] = colors;
+        if (colors.size === 1 && color && color !== previousColor) return color;
+      }
+      return null;
+    }, { text, previousColor }).catch(async (error) => {
+      const rendered = await row.evaluateAll((lines) => lines.filter((line) => line.textContent.trim())
+        .map((line) => line.innerHTML));
+      throw new Error("Missing colored " + text + ": " + JSON.stringify(rendered), { cause: error });
+    });
+    return token.jsonValue();
+  }
+  await input.pressSequentially(command);
+  const light = await tokenColor("--version");
+  await input.press("Backspace");
+  await tokenColor("--versio");
+  await input.press("n");
+  await input.press("Control+v");
+  const tokenColors = await Promise.all(['"arg"', "$HOME", "|"].map((token) => tokenColor(token)));
+  assert.equal(new Set([light, ...tokenColors]).size, 4);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await tokenColor("--version", light);
+  await input.press("Enter");
+  await row.getByText("[sudo] password:", { exact: true }).waitFor();
+  await tokenColor("--version");
+  const ansi = row.locator(".xterm-fg-1").filter({ hasText: /^ANSI output --flag$/ });
+  await ansi.waitFor();
+  await input.pressSequentially("--secret");
+  assert.doesNotMatch(await terminal.locator(".xterm-rows").innerText(), /--secret/);
+  await input.press("Enter");
+  await input.press("ArrowUp");
+  await tokenColor("--version");
+  await input.press("Enter");
+  await row.getByText("[sudo] password:", { exact: true }).last().waitFor();
+  assert.equal(await page.evaluate(() => window.sshDirectoryFixture.lastCommand), command + argumentsText);
+  await terminal.locator(".xterm-screen").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Select All", exact: true }).click();
+  await input.press("Control+Shift+c");
+  await page.waitForFunction(() => typeof window.sshDirectoryFixture.copied === "string");
+  assert.ok((await page.evaluate(() => window.sshDirectoryFixture.copied)).includes(command + argumentsText));
+  await page.evaluate(() => { window.sshDirectoryFixture.plainPrompt = true; });
+  await input.press("Enter");
+  await row.getByText("plain $", { exact: true }).waitFor();
+  await input.pressSequentially("echo --ordinary");
+  const plain = row.locator("span").filter({ hasText: /^plain \$ echo --ordinary$/ });
+  await plain.waitFor();
+  assert.equal(await plain.evaluate((span) => span.style.color), "");
   await page.close();
 }
 

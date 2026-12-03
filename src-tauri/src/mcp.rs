@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     fs,
-    net::{IpAddr, Ipv4Addr, SocketAddr},
+    net::Ipv4Addr,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
     time::{Duration, SystemTime},
@@ -34,6 +34,8 @@ use crate::{
     local, processes,
 };
 
+pub(crate) mod cli;
+
 const TOOLS: &str = include_str!("mcp_tools.json");
 const PROTOCOL: &str = "2025-11-25";
 
@@ -51,10 +53,20 @@ struct Session {
     calls: Arc<Semaphore>,
 }
 
-#[derive(Default)]
 pub struct McpService {
     session: Mutex<Option<Session>>,
     calls: Mutex<HashMap<String, Pending>>,
+    executor: Arc<Semaphore>,
+}
+
+impl Default for McpService {
+    fn default() -> Self {
+        Self {
+            session: Mutex::default(),
+            calls: Mutex::default(),
+            executor: Arc::new(Semaphore::new(1)),
+        }
+    }
 }
 
 enum Pending {
@@ -83,42 +95,55 @@ impl Session {
     }
 }
 
+impl Session {
+    fn new(app: tauri::AppHandle, port: u16, service: &McpService) -> Result<Self> {
+        let mut secret = [0u8; 32];
+        SystemRandom::new()
+            .fill(&mut secret)
+            .map_err(|_| "Unable to create an MCP access token.")?;
+        Ok(Self {
+            app,
+            port,
+            token: URL_SAFE_NO_PAD.encode(secret),
+            stopped: CancellationToken::new(),
+            calls: service.executor.clone(),
+        })
+    }
+}
+
+fn router(session: Session) -> Router {
+    Router::new()
+        .route("/mcp", post(rpc))
+        .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
+        .with_state(session)
+}
+
 #[tauri::command]
 pub async fn start_mcp(
     app: tauri::AppHandle,
     service: State<'_, McpService>,
 ) -> Result<McpConnection> {
-    let listener = TcpListener::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0))
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
         .await
         .map_err(message)?;
-    let port = listener.local_addr().map_err(message)?.port();
-    let mut secret = [0u8; 32];
-    SystemRandom::new()
-        .fill(&mut secret)
-        .map_err(|_| "Unable to create an MCP access token.")?;
+    let session = Session::new(
+        app,
+        listener.local_addr().map_err(message)?.port(),
+        &service,
+    )?;
     let mut current = service.session.lock().map_err(message)?;
     if let Some(session) = current.as_ref() {
         return Ok(session.connection());
     }
-    let session = Session {
-        app,
-        port,
-        token: URL_SAFE_NO_PAD.encode(secret),
-        stopped: CancellationToken::new(),
-        calls: Arc::new(Semaphore::new(1)),
-    };
     let connection = session.connection();
     let stop = session.stopped.clone();
-    let router = Router::new()
-        .route("/mcp", post(rpc))
-        .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
-        .with_state(session.clone());
-    *current = Some(session);
+    let routes = router(session.clone());
     tauri::async_runtime::spawn(async move {
-        let _ = axum::serve(listener, router)
+        let _ = axum::serve(listener, routes)
             .with_graceful_shutdown(stop.cancelled_owned())
             .await;
     });
+    *current = Some(session);
     Ok(connection)
 }
 

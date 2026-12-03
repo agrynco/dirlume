@@ -753,6 +753,10 @@ impl Connection {
                 message(error)
             }
         })?;
+        if response.status() == reqwest::StatusCode::NOT_FOUND && action == "v1/storage" {
+            // Servers released before the storage endpoint did not advertise capacity.
+            return Ok(response);
+        }
         if response.status() == reqwest::StatusCode::NOT_FOUND
             && matches!(action, "v1/list" | "v1/download" | "v1/bytes")
         {
@@ -1318,6 +1322,8 @@ struct TransferRequest {
     destination: String,
     ftp_destination: Option<u32>,
     ssh_destination: Option<u32>,
+    #[serde(default)]
+    direct_ssh_copy: bool,
     server_destination: Option<u32>,
     archive_destination: Option<ArchiveDestination>,
     kswitcher_destination: Option<String>,
@@ -1553,6 +1559,9 @@ enum TransferEvent {
         path: String,
         bytes: u64,
         total: Option<u64>,
+    },
+    SshRoute {
+        leg: &'static str,
     },
     Conflict {
         conflict: local_transfer::Conflict,
@@ -2329,6 +2338,7 @@ pub(crate) fn verify_ssh_moves(remote: &mut ssh::Session, local_root: &Path, rem
         destination: "/".to_owned(),
         ftp_destination: None,
         ssh_destination: Some(12),
+        direct_ssh_copy: false,
         server_destination: None,
         archive_destination: None,
         kswitcher_destination: None,
@@ -3870,6 +3880,27 @@ async fn list_server(
 }
 
 #[tauri::command]
+async fn server_volume_space(
+    id: u32,
+    segments: Vec<String>,
+    state: State<'_, Connections>,
+) -> Result<Option<crate::disk_space::VolumeSpace>> {
+    let connection = state.get(id)?;
+    let response = connection
+        .request(
+            "v1/storage",
+            RemotePath { segments },
+            Duration::from_secs(12),
+        )
+        .await?;
+    if response.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    let bytes = collect_response(response, 4096).await?;
+    serde_json::from_slice(&bytes).map_err(message)
+}
+
+#[tauri::command]
 async fn disconnect_server(id: u32, state: State<'_, Connections>) -> Result<()> {
     state.connections.lock().map_err(message)?.remove(&id);
     Ok(())
@@ -5180,7 +5211,11 @@ pub fn run() {
     }
     let builder = tauri::Builder::default()
         .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, WindowEvent::Focused(true)) {
+                let _ = window.state::<crate::mcp::cli::CliDesktop>().focus();
+            }
             if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
+                window.state::<crate::mcp::cli::CliDesktop>().close();
                 for (label, tool) in window.app_handle().webview_windows() {
                     if label == "options"
                         || label.starts_with("compare-")
@@ -5217,12 +5252,16 @@ pub fn run() {
         .manage(crate::processes::ProcessMonitor::default())
         .manage(crate::extensions::ExtensionHost::default())
         .manage(crate::mcp::McpService::default())
+        .manage(crate::mcp::cli::CliDesktop::default())
         .manage(crate::image_edit::ImageEdits::default())
         .manage(crate::text_pages::Documents::default())
         .manage(crate::file_clipboard::FileClipboard::default());
     #[cfg(windows)]
     let builder = builder.manage(crate::windows_shell::ShellIcons::default());
     let builder = builder.setup(|app| {
+        if let Err(error) = app.state::<crate::mcp::cli::CliDesktop>().register() {
+            eprintln!("Could not register the Dirlume MCP instance: {error}");
+        }
         if let Some(config) = app
             .config()
             .app
@@ -5299,6 +5338,7 @@ pub fn run() {
         crate::processes::process_icons,
         crate::processes::terminate_processes,
         crate::mcp::start_mcp,
+        crate::mcp::cli::mcp_cli_ready,
         crate::mcp::stop_mcp,
         crate::mcp::mcp_connection,
         crate::mcp::mcp_decision,
@@ -5412,6 +5452,8 @@ pub fn run() {
         crate::archive_create::create_archive,
         crate::archive_create::cancel_archive,
         crate::archives::open_archive,
+        crate::archives::prepare_ssh_archive,
+        crate::archives::open_prepared_archive,
         crate::archives::close_archive,
         crate::archives::list_archive,
         crate::archives::read_archive_text,
@@ -5447,6 +5489,8 @@ pub fn run() {
         server_profile_fingerprints,
         remove_server_invitation,
         list_server,
+        server_volume_space,
+        crate::ssh::ssh_volume_space,
         disconnect_server,
         crate::google_drive::google_drive_profiles,
         crate::google_drive::sign_in_google_drive,
@@ -5536,6 +5580,7 @@ pub fn run() {
         crate::user_menu::user_menu_sources,
         crate::user_menu::approve_user_menu,
         crate::user_menu::save_user_menu,
+        crate::user_menu::prepare_user_menu_command,
         crate::completion::complete_command,
         crate::completion::complete_ssh_terminal,
         crate::completion::complete_ssh_command,

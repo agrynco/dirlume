@@ -183,7 +183,7 @@ export function SettingsPreview({ page, preferences, pick }: { page: PreviewPage
                 {page === "fonts" && <CodeSample />}
               </div>
               {page === "window" && <>
-                <div className="preview-toolbar" style={{ background: "var(--command-strip-bg, transparent)" }}>{t("Command line strip")}</div>
+                <div className="preview-toolbar" style={{ background: "var(--command-strip-bg, transparent)" }}>{t("Compact terminal strip")}</div>
                 <div className="preview-toolbar" style={{ background: "var(--file-actions-bg, transparent)" }}>{t("File actions")}</div>
                 <div className="preview-toolbar" style={{ background: "var(--document-search-bg)", color: "var(--document-search-bg-ink)" }}>{t("Document search toolbar")}</div>
                 <div className="preview-toolbar" style={{ background: "var(--editor-shortcuts-bg)", color: "var(--editor-shortcuts-bg-ink)" }}>{t("Editor shortcuts")}</div>

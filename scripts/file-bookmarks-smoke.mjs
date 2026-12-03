@@ -239,7 +239,7 @@ try {
   await openSelected();
   await awaitLine("Bookmarks work in Source.");
   await closeViewer();
-  await page.getByRole("navigation", { name: "Open documents" }).getByRole("button", { name: "Edit reader.md", exact: true }).click();
+  await page.getByRole("navigation", { name: "Open documents" }).getByRole("button", { name: "View reader.md", exact: true }).click();
   await viewer.press("F6");
   assert.match(await editor.locator(".cm-content").textContent(), /# Draft heading/);
   await editor.press(defaultModifier + "+Shift+b");

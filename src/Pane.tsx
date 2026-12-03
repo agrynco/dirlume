@@ -6,7 +6,7 @@ import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
 import { createPortal } from "react-dom";
 import {
   ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, Check, ChevronDown, ChevronRight, File, Folder, Ruler,
-  Activity, GitBranch, HardDrive, Link2, LoaderCircle, RefreshCw, Search, Server, TriangleAlert, X,
+  Activity, Ellipsis, GitBranch, HardDrive, Link2, List, ListTree, LoaderCircle, RefreshCw, Search, Server, TriangleAlert, X, type LucideIcon,
 } from "lucide-react";
 import { api, describeError, folderLabel, googleDriveSignInRequired, supportsFileTree, placeAddress, smbHost, windowsClient, type ComputerDrive, type ConnectionSource, type DiskSpace, type Entry, type FileLocation, type PanelMetadataRequest, type Place, type QuickLocation } from "./api";
 import { entryLabel, folderMeasurement, formatDate, formatSize, paneCursorIndex, paneItem, type FilePaneView, type PaneState, type Side, type SortColumn } from "./panes";
@@ -17,7 +17,7 @@ import { bindingMatches, eventShortcut, showShortcut, type PanelLayout } from ".
 import { useTimestamps } from "./useTimestamps";
 import { viewFontStyle } from "./viewFonts";
 import { columnGroupTrack, fieldClass, FileColumns, isSizeField, panelColumnTracks, readColumnLayout, saveColumnLayout, type ColumnSamples } from "./FileColumns";
-import { defaultPanelModes, displayPanelName, isNameField, panelColumnGroups, type PanelField, type PanelMode, type PanelModeId } from "./panelModes";
+import { defaultPanelModes, displayPanelName, isNameField, panelColumnGroups, type PanelColumn, type PanelField, type PanelMode, type PanelModeId } from "./panelModes";
 import { usePanelMetadata } from "./usePanelMetadata";
 import { markedQuickSearchName, QuickSearch, quickSearchFold, quickSearchRanges, useQuickSearch } from "./QuickSearch";
 import { SpaceControl } from "./SpaceControl";
@@ -117,6 +117,7 @@ interface PaneProps {
   onShowExecutable: (path: string) => Promise<void>;
   onProcessFeedback: (text: string, error?: boolean) => void;
   onContext: (x: number, y: number, entry?: Entry, held?: boolean) => void;
+  rowActions?: readonly { label: string; shortcut: string; Icon: LucideIcon; disabled: boolean; run: () => void }[];
   onAnalyze: (place: SpacePlace) => void;
   spaceDisabled: boolean;
   gitListing?: GitPaneListing;
@@ -166,7 +167,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
   onRightClickMark, onQuickMatch, onOpen, fileOpenFeedback, onPath, onLocalLocation,
   onHistory, onParent, onRefresh, onFilter, onSort, sourceMenu, fontSize, onCloseResults, onRevealResult,
   onStartDrag, dropTarget, processView, onProcesses, processContextMenuShortcut, fileContextMenuShortcut, onShowExecutable, onProcessFeedback,
-  onContext, onCancelFolderOperation, cancelFolderShortcut,
+  onContext, rowActions, onCancelFolderOperation, cancelFolderShortcut,
   onPathAncestor, onOpenConnections, onAddConnection, onReconnectGoogleDrive, onCreateCollection, onCopyPath, onDismissError, onRetryWorkspaceLocation, onRetryWithSudo, onAnalyze, spaceDisabled,
   gitListing, gitUnavailable }: PaneProps) {
   const section = useRef<HTMLElement>(null);
@@ -199,15 +200,20 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
   const sourceColumns = definition.list.filter(({ field }) => field !== "git" || gitListing);
   const withGit = gitListing && !sourceColumns.some(({ field }) => field === "git") ? sourceColumns.flatMap((column) =>
     isNameField(column.field) ? [column, { field: "git" as const, width: "0" }] : [column]) : sourceColumns;
-  const columnsInMode = withGit.filter(({ field }) => isNameField(field) || visibility[fieldClass[field]] !== false);
-  const modeGroups = panelColumnGroups(columnsInMode);
-  const groups = (tree ? modeGroups.slice(0, 1) : modeGroups).map((group) =>
+  const modeGroups = panelColumnGroups(withGit);
+  const configuredGroups = tree ? modeGroups.slice(0, 1) : modeGroups;
+  const withMeasuredSize = (group: PanelColumn[]): PanelColumn[] =>
     (folderSizes.active || folderSizes.branchActive) && !group.some(({ field }) => field === "size" || field === "bytes")
-      ? [...group, { field: "size" as const, width: "0" }] : group);
+      ? [...group, { field: "size", width: "0" }] : group;
+  const groups = configuredGroups.map((group) => withMeasuredSize(group.filter(({ field }) =>
+    isNameField(field) || visibility[fieldClass[field]] !== false)));
   const columns = groups.flat();
+  const reserveRowActions = !catalog && !processView && !!pane.place && pane.place.kind !== "smbRoot";
+  const actionTracks = reserveRowActions ? groups.map((_, index) => groups.slice(0, index + 1).flat().length - 1) : [];
   const tlsProfiles = netbox && pane.entries.some(({ connection }) =>
     connection?.kind === "ftp" && connection.encryption && connection.encryption !== "plain");
-  const tracks = driveCatalog ? "minmax(0, 2fr) minmax(0, 3fr) minmax(0, 2fr)" : netbox ? `minmax(0, 2fr) minmax(0, ${tlsProfiles ? 15 : 7}ch) minmax(0, 3fr)` : panelColumnTracks(columns);
+  const tracks = driveCatalog ? "minmax(0, 2fr) minmax(0, 3fr) minmax(0, 2fr)" : netbox ? `minmax(0, 2fr) minmax(0, ${tlsProfiles ? 15 : 7}ch) minmax(0, 3fr)`
+    : panelColumnTracks(columns, false, actionTracks, configuredGroups.flatMap(withMeasuredSize));
   const rowProbe = useRef<HTMLDivElement>(null);
   const filterField = useRef<HTMLInputElement>(null);
   const selected = paneCursorIndex(pane, entries);
@@ -360,7 +366,11 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
 
   const title = processView ? t("Processes") : search ? t("Search results") : pane.place ? folderLabel(pane.place) : t(side === "left" ? "Left pane" : "Right pane");
   const cancelKey = cancelFolderShortcut[0] === "Escape" ? "Esc" : showShortcut(cancelFolderShortcut[0]);
-  const loadingLabel = t(search ? "Searching…" : "Opening folder…");
+  const preparing = pane.archivePreparation;
+  const downloaded = preparing?.bytes ? formatSize(preparing.bytes) : "";
+  const loadingLabel = preparing
+    ? [t("Opening archive…"), downloaded && (preparing.total == null ? downloaded : t("{0} of {1}", downloaded, formatSize(preparing.total)))].filter(Boolean).join(" ")
+    : t(search ? "Searching…" : "Opening folder…");
   const measuringLabel = t("Calculating folder sizes…");
   const host = smbHost(pane.place);
   const isRemote = host || (pane.place && pane.place.kind !== "local" && pane.place.kind !== "collection");
@@ -402,6 +412,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
       case "bytes": {
         const background = pane.backgroundSizes?.get(entry.name);
         if (background?.unavailable) return missing;
+        if (!background && entry.directory && pane.sizes.get(entry.name)?.unavailable) return t("Unavailable");
         if (background?.pending && background.bytes === 0) return "…";
         const size = background ?? folderMeasurement(pane, entry);
         const count = size?.bytes ?? (entry.directory ? null : entry.size);
@@ -482,8 +493,8 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
   const treeView = !pane.search && !pane.loading && supportsFileTree(pane.place);
   const viewControls = !catalog && !processView && !search && pane.place && <div className="pane-view-toolbar" data-help-topic="paneViews">
       <div className="pane-view-modes" role="group" aria-label={t("File pane view")}>
-          <Button type="button" aria-pressed={!tree} disabled={!treeView} onClick={() => onFileView("list")}>{t("List")}</Button>
-          <Button type="button" aria-pressed={tree} disabled={!treeView} onClick={() => onFileView("tree")}>{t("Tree")}</Button>
+          <Button type="button" aria-pressed={!tree} disabled={!treeView} onClick={() => onFileView("list")}><List aria-hidden="true" />{t("List")}</Button>
+          <Button type="button" aria-pressed={tree} disabled={!treeView} onClick={() => onFileView("tree")}><ListTree aria-hidden="true" />{t("Tree")}</Button>
         </div>
         <Button type="button" aria-pressed={driveView ? undefined : folderSizes.active}
           disabled={!localView && !collectionView && (!driveView || !availableEntries.some(({ googleDrive }) => googleDrive?.directory))} onClick={onFolderSizes}>
@@ -501,6 +512,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
       </div>;
   return (
     <section ref={section} id={`${side}-pane`} style={viewFontStyle(fontSize)} inert={covered} data-font-zoom={side}
+      data-row-actions={reserveRowActions ? grouped ? "compact" : "full" : undefined}
       data-panel-mode={catalog || processView ? undefined : modeId}
       data-help-topic={processView ? "processes" : search ? "search" : catalog ? "remote" : "files"}
       data-drop-pane={side} data-pane-side={side} data-layout={layout} className={`pane${active ? " active" : ""}${dropTarget ? " drop-target" : ""}`}
@@ -599,7 +611,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
           <div className="file-column"><span className="file-column-label">{t(driveCatalog ? "Account email" : "Protocol")}</span></div>
           <div className="file-column"><span className="file-column-label">{t(driveCatalog ? "Status" : "Host")}</span></div>
         </div>
-      </div> : <FileColumns container={columnHeader} groups={groups} columns={withGit} tracks={tracks} samples={widthSamples} statusSamples={statusSamples}
+      </div> : <FileColumns container={columnHeader} groups={groups} columns={withGit} tracks={tracks} rowActions={reserveRowActions} samples={widthSamples} statusSamples={statusSamples}
         visibility={visibility} sort={sortAvailable ? pane.sort : { ...pane.sort, column: "name", asc: true }} onSort={onSort}
         onVisibility={(column, visible) => {
           const next = { ...visibility, [column]: visible };
@@ -646,7 +658,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
         {virtual && <div ref={rowProbe} className="file-row-probe" aria-hidden="true" />}
         {entries.length > 0 && <div className="file-list-grid" style={{ gridTemplateColumns: tracks }} role="presentation">
           {renderedGroups.map(({ group, first, last, indices }, groupIndex) => <div key={groupIndex} className="file-row-group"
-            style={netbox || driveCatalog ? { gridColumn: "1 / -1" } : columnGroupTrack(groups, groupIndex)} role="presentation">
+            style={netbox || driveCatalog ? { gridColumn: "1 / -1" } : columnGroupTrack(groups, groupIndex, reserveRowActions)} role="presentation">
           {indices.map((index, offset) => {
             const gap = index - (indices[offset - 1] ?? first - 1) - 1;
             const entry = entries[index];
@@ -739,6 +751,24 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
                     {(field === "bytes" || field === "size") && measuring ?
                       <LoaderCircle className="spin" aria-label={t("Measuring folder")} /> : itemValue(entry, field)}
                   </span>)}
+                {rowActions && reserveRowActions && index === selected && <span className="file-row-actions"
+                  onPointerDown={(event) => { if (event.button === 0) event.stopPropagation(); }}
+                  onDoubleClick={(event) => event.stopPropagation()}>
+                  {rowActions.filter(({ disabled }) => !disabled).map(({ label, shortcut, Icon, run }) =>
+                    <Button key={label} type="button" tabIndex={-1} aria-label={t(label)} shortcut={shortcut}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        list.current?.focus({ preventScroll: true });
+                        run();
+                      }}><Icon aria-hidden="true" /></Button>)}
+                  <Button type="button" tabIndex={-1} aria-label={t("More actions")} aria-haspopup="menu"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      list.current?.focus({ preventScroll: true });
+                      const { left, bottom } = event.currentTarget.getBoundingClientRect();
+                      onContext(left, bottom, entry.name === ".." ? undefined : entry);
+                    }}><Ellipsis aria-hidden="true" /></Button>
+                </span>}
               </div>
             </Fragment>;
           })}
@@ -785,7 +815,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
             <span>{loadingLabel}</span>
             {pane.loadingPath && <span className="pane-progress-path">{pane.loadingPath}</span>}
           </div>
-          <Button type="button" aria-label={t("Cancel folder navigation")}
+          <Button type="button" aria-label={t(preparing ? "Cancel opening archive" : "Cancel folder navigation")}
             shortcut={cancelKey} onClick={onCancelFolderOperation}>
             {t("Cancel")}{cancelKey && <kbd aria-hidden="true">{cancelKey}</kbd>}
           </Button>

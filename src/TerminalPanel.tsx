@@ -8,12 +8,14 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { X } from "lucide-react";
 import { ContextMenuAction, FileContextMenu } from "./FileContextMenu";
-import { api, describeError, windowsClient, type ShellCompletionEnvironment, type TerminalCompletionContext, type TerminalCommand, type TerminalOutput, type TerminalSession } from "./api";
+import { api, describeError, windowsClient, type ShellCompletionEnvironment, type TerminalCommand,
+  type TerminalDraftInput, type TerminalInvocation, type TerminalOutput, type TerminalSession } from "./api";
 import type { Scheme, Theme } from "./appearance";
 import { changeShellDirectory } from "./shell";
 import { bindingMatches, eventShortcut } from "./preferences";
 import { CommandSuggestions, commandSuggestions, moveSuggestion, type CommandSuggestion } from "./CommandSuggestions";
 import { createTerminalSnippetTicket, replaceTerminalRange, replaceTerminalSnippet, trackTerminalDraft, type TerminalDraft } from "./terminalDraft";
+import { createTerminalCommandHighlight } from "./terminalCommandHighlight";
 import { showTooltipAtPointer } from "./tooltips";
 import "@xterm/xterm/css/xterm.css";
 
@@ -23,6 +25,7 @@ const macClient = /Macintosh/.test(navigator.userAgent);
 const windowsStartupTimeout = 15_000;
 const sshDirectoryKey = "\x1b[999~";
 const sshDirectoryTimeout = 8_000;
+const insertModeKey = "\x1b[2~";
 
 function isWebLink(text: string) {
   if (!/^https?:\/\/[^/\\?#\s]/i.test(text) || /[\p{Cc}\s\\]|%(?![\da-f]{2})/iu.test(text)) return false;
@@ -49,29 +52,34 @@ function isLightBackground(hex: string) {
   return 0.2126 * luminance[0] + 0.7152 * luminance[1] + 0.0722 * luminance[2] > 0.179;
 }
 
-function terminalAppearance(): ITerminalOptions {
+function terminalAppearance(compact: boolean): ITerminalOptions {
   const root = getComputedStyle(document.documentElement);
   const value = (name: string) => root.getPropertyValue(name).trim();
-  const background = value("--terminal-bg");
+  const surface = compact ? "command" : "terminal";
+  const background = value(`--${surface}-bg`);
   return {
-    fontFamily: value("--terminal-font"),
-    fontSize: Number.parseFloat(value("--font-zoom-terminal") || value("--terminal-size")),
+    fontFamily: value(`--${surface}-font`),
+    fontSize: Number.parseFloat(value(`--font-zoom-${surface}`) || value(`--${surface}-size`)),
     minimumContrastRatio: 4.5,
     theme: {
       ...(isLightBackground(background) ? lightAnsi : darkAnsi),
-      background, foreground: value("--terminal-ink"),
-      cursor: value("--terminal-cursor"), cursorAccent: background, selectionBackground: value("--terminal-selection"),
+      background, foreground: value(`--${surface}-ink`),
+      cursor: value(compact ? "--command-caret" : "--terminal-cursor"), cursorAccent: background,
+      selectionBackground: value(`--${surface}-selection`),
+      selectionForeground: compact ? value("--command-selection-ink") : undefined,
     },
   };
 }
 
-export default function TerminalPanel({ session, directory, directoryRequest, visible, theme, scheme, fontSize, pendingCommands, watchEnvironment,
+export default function TerminalPanel({ session, directory, directoryRequest, visible, compact, theme, scheme, fontSize, pendingCommands, watchEnvironment,
   history, copyShortcut, pasteShortcut, pasteOnRightClick, onClipboardError, onTerminalError, onDisconnected,
-  onCommandsQueued, rowHeight, onCommandSubmitted, onDirectoryChange, onCompletionContext, focusRequested, focusHint, onFileOpens, onRestart, onRunFinished, onClose }: {
+  onCommandsQueued, rowHeight, onCommandSubmitted, onDirectoryChange, focusRequested, focusHint, onFileOpens,
+  returnShortcut, onReturnToPane, onDraftSubmitted, onRestart, onRunFinished, onClose }: {
   session: TerminalSession;
   directory: string | null;
   directoryRequest?: number;
   visible: boolean;
+  compact?: boolean;
   focusHint?: React.ReactNode;
   theme: Theme;
   scheme: Scheme | null;
@@ -88,10 +96,12 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
   onCommandsQueued: (count: number) => void;
   onCommandSubmitted: (command: string) => void;
   onDirectoryChange: (directory: string) => void;
-  onCompletionContext: (context: TerminalCompletionContext | null) => void;
   rowHeight: { current: number };
   focusRequested: { current: number | null };
   onFileOpens: () => void;
+  returnShortcut: readonly string[];
+  onReturnToPane?: () => void;
+  onDraftSubmitted?: () => void;
   onRestart?: () => void;
   onRunFinished?: () => void;
   onClose: () => void;
@@ -99,7 +109,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
   const remoteTerminal = session.kind === "ssh";
   const menuRun = session.kind === "local" && !!session.userMenu;
   const container = useRef<HTMLDivElement>(null);
-  const instance = useRef<{ term: Terminal; fit: () => void; paste: () => void; copy: (text: string) => void; openLink: (href: string) => void } | null>(null);
+  const instance = useRef<{ term: Terminal; fit: () => void; paste: () => void; copy: (text: string) => void; openLink: (href: string) => void; refreshHighlight: () => void } | null>(null);
   const [shellDirectory, setShellDirectory] = useState(session.path);
   const [environmentChanged, setEnvironmentChanged] = useState(false);
   const [commandsWaiting, setCommandsWaiting] = useState(false);
@@ -108,6 +118,8 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
   const stopRun = useRef<(() => void) | null>(null);
   const runFinished = useRef(onRunFinished);
   runFinished.current = onRunFinished;
+  const draftActions = useRef({ returnShortcut, onReturnToPane, onDraftSubmitted });
+  draftActions.current = { returnShortcut, onReturnToPane, onDraftSubmitted };
   const [menu, setMenu] = useState<{ x: number; y: number; selection: string; href: string | null } | null>(null);
   const suggestionId = useId();
   const [popup, setPopup] = useState<{ options: CommandSuggestion[]; selected: number; style: CSSProperties } | null>(null);
@@ -123,8 +135,6 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
   record.current = onCommandSubmitted;
   const reportDirectory = useRef(onDirectoryChange);
   reportDirectory.current = onDirectoryChange;
-  const reportCompletion = useRef(onCompletionContext);
-  reportCompletion.current = onCompletionContext;
   const reportError = useRef(onTerminalError);
   reportError.current = onTerminalError;
   const reportDisconnected = useRef(onDisconnected);
@@ -152,13 +162,15 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     let hoveredLink: { href: string; range: IBufferRange } | null = null;
     let dismissLinkTooltip: (() => void) | undefined;
     const term = new Terminal({
-      ...terminalAppearance(), cursorBlink: true, screenReaderMode: true, rightClickSelectsWord: false,
+      ...terminalAppearance(surface.parentElement?.hasAttribute("data-compact") ?? false), cursorBlink: true, screenReaderMode: true, rightClickSelectsWord: false,
+      allowProposedApi: session.kind === "ssh",
       linkHandler: { activate: activateLink, hover: hoverLink, leave: hideLinkTooltip },
     });
     const fitAddon = new FitAddon();
     term.loadAddon(fitAddon);
     term.loadAddon(new WebLinksAddon(activateLink, { hover: hoverLink, leave: hideLinkTooltip }));
     term.open(surface);
+    const bashHighlight = session.kind === "ssh" ? createTerminalCommandHighlight(term) : undefined;
 
     function trackLinkDrag(event: MouseEvent) {
       if (linkMouseDown && Math.hypot(linkMouseDown.x - event.clientX, linkMouseDown.y - event.clientY) > 4) {
@@ -204,17 +216,24 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     }
     const fit = () => {
       if (!surface.clientWidth || !surface.clientHeight) return;
-      fitAddon.fit();
+      const dimensions = fitAddon.proposeDimensions();
+      if (!dimensions) return;
+      term.resize(dimensions.cols, surface.parentElement?.hasAttribute("data-compact") ? 1 : dimensions.rows);
       const height = surface.querySelector(".xterm-screen")?.getBoundingClientRect().height;
-      if (height && term.rows) rowHeight.current = height / term.rows;
+      if (height && term.rows) {
+        rowHeight.current = height / term.rows;
+        surface.style.setProperty("--terminal-row-height", `${rowHeight.current}px`);
+      }
     };
-    instance.current = { term, fit, paste, copy, openLink };
+    instance.current = { term, fit, paste, copy, openLink, refreshHighlight: () => bashHighlight?.refresh() };
     fit();
     const output = new Channel<TerminalOutput>();
     let stopped = false;
     let closed = false;
     let opened = false;
+    let reachedPrompt = false;
     let atPrompt = false;
+    let menuInFlight = false;
     let tracksPrompt = true;
     let draft = false;
     let currentDirectory: string | null = session.path;
@@ -232,6 +251,8 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     let shellEnvironment: ShellCompletionEnvironment | undefined;
     let environmentMarker = "";
     let editorSupported = false;
+    let insertModeSupported = false;
+    let overwrite = false;
     const sessionHistory: string[] = [];
     let revision = 0;
     let completionTimer = 0;
@@ -247,7 +268,8 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     let quietDirectorySupported = false;
     let quietDirectory: { path: string; phase: "request" | "payload" | "prompt"; deferredInput: string[]; timer: number } | null = null;
     const submitted = new Map<string, { original: string; pending: number }>();
-    const applicationQueue: Exclude<TerminalCommand, null>[] = [];
+    const applicationQueue: TerminalInvocation[] = [];
+    const draftQueue: (TerminalDraftInput | string)[] = [];
     // Keep the accessibility receiver beside the xterm input so a request
     // can only target the terminal that owns focus.
     const snippetInput = windowsClient && !menuRun && term.textarea?.parentElement
@@ -294,7 +316,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
         editable = replacement.draft;
         snippetTicket = "";
         hideSuggestions();
-        send(replacement.data, false);
+        sendInsert(replacement.data);
       }
       restoreSnippetFocus();
     }
@@ -328,14 +350,14 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       const cellHeight = screen.height / term.rows;
       const cellWidth = screen.width / term.cols;
       const y = screen.top + row * cellHeight;
-      const x = screen.left + Math.min(cursor.cursorX * cellWidth, screen.width - cellWidth);
-      const spaceRight = screen.right - x;
-      const spaceLeft = x - screen.left + cellWidth;
-      const alignLeft = spaceRight >= Math.min(168, spaceLeft);
-      const horizontal = alignLeft
-        ? { left: x, right: "auto", maxWidth: Math.min(320, spaceRight) }
-        : { left: "auto", right: innerWidth - x - cellWidth, maxWidth: Math.min(320, spaceLeft) };
       const gap = 4;
+      const windowWidth = document.documentElement.clientWidth;
+      const x = Math.max(gap, screen.left + Math.min(cursor.cursorX * cellWidth, screen.width - cellWidth));
+      const horizontal = {
+        left: x, right: "auto", maxWidth: Math.max(0, windowWidth - 2 * gap),
+        // The percentage uses the list's own width, including labels and padding.
+        transform: `translateX(min(0px, calc(${windowWidth - x - gap}px - 100%)))`,
+      };
       const down = screen.bottom - y - cellHeight - gap;
       const above = y - screen.top - gap;
       const fontSize = Number(term.options.fontSize) || 14;
@@ -394,7 +416,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
           (windows && option.text.startsWith("'") && option.text.endsWith("'") || remote && option.text.endsWith("/'"));
         const arrow = term.modes.applicationCursorKeysMode ? "\x1bOD" : "\x1b[D";
         if (trailingQuote) editable = { ...editable, caret: editable.caret - 1 };
-        send(replacement.data + (trailingQuote ? arrow : ""), false);
+        sendInsert(replacement.data + (trailingQuote ? arrow : ""));
       }
       hideSuggestions();
       term.focus();
@@ -420,19 +442,22 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       const entry = applicationQueue.shift();
       if (!entry) return false;
       setCommandsWaiting(applicationQueue.length > 0);
-      const { command, directory } = entry;
+      const { command, directory, menu } = entry;
       // This command already tries to enter the requested directory and show any failure.
       if (nextDirectory === directory) nextDirectory = null;
       const prefix = tracksPrompt ? internalPrefix : "";
       const location = changeShellDirectory(directory, windows);
       const guard = windows ? `try { ${location} } catch { Write-Error -ErrorRecord $_ -ErrorAction Continue; return }; ` : `${location} && `;
-      const text = prefix + guard + (tracksPrompt ? shellCommand(command) : command);
-      const prior = submitted.get(text);
-      if (submitted.size >= 1000 && !prior) {
-        const oldest = submitted.keys().next().value;
-        if (oldest !== undefined) submitted.delete(oldest);
+      const text = prefix + guard + (tracksPrompt || menu ? shellCommand(command) : command);
+      menuInFlight = !!menu;
+      if (!menu) {
+        const prior = submitted.get(text);
+        if (submitted.size >= 1000 && !prior) {
+          const oldest = submitted.keys().next().value;
+          if (oldest !== undefined) submitted.delete(oldest);
+        }
+        submitted.set(text, { original: command, pending: (prior?.pending ?? 0) + 1 });
       }
-      submitted.set(text, { original: command, pending: (prior?.pending ?? 0) + 1 });
       term.scrollToBottom();
       send(text + "\r", true, (error) => endSession(t("This terminal session has closed."), error, true));
       return true;
@@ -442,6 +467,26 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       reportError.current(t("Could not submit the command. {0}", errorText(describeError(error))));
     }
 
+    function applyDrafts() {
+      if (!draftQueue.length || !opened || closed || stopped || tracksPrompt && !atPrompt) return;
+      if (!applicationQueue.length) setCommandsWaiting(false);
+      for (const item of draftQueue.splice(0)) {
+        if (typeof item === "string") {
+          receiveInput(item);
+          continue;
+        }
+        const { text, replace } = item;
+        const value = shellCommand(text);
+        if (replace && editable?.text) {
+          const replacement = replaceTerminalRange(editable, 0, editable.text.length, value,
+            term.modes.applicationCursorKeysMode, term.modes.bracketedPasteMode);
+          if (replacement) { editable = replacement.draft; sendInsert(replacement.data); }
+        } else {
+          term.paste(value);
+        }
+      }
+    }
+
     function closeSession() {
       closing ??= opening.then(() => api.closeTerminal(session.id)).catch(() => {});
     }
@@ -449,15 +494,16 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     function endSession(reason: string, error: unknown, writeFailed = false, disconnected = false) {
       if (closed || stopped) return;
       closed = true;
+      bashHighlight?.cancel();
       clearTimeout(startupTimer);
       if (quietDirectory) clearTimeout(quietDirectory.timer);
-      setSessionError(windows ? reason : null);
-      reportCompletion.current(null);
+      setSessionError(remote ? null : reason);
       editable = null;
       hideSuggestions();
       closeSession();
-      if (writeFailed || applicationQueue.length) commandFailed(error);
+      if (writeFailed || applicationQueue.length || draftQueue.some((entry) => typeof entry === "string" && entry.endsWith("\r"))) commandFailed(error);
       applicationQueue.length = 0;
+      draftQueue.length = 0;
       setCommandsWaiting(false);
       if (remote && (writeFailed || disconnected)) reportDisconnected.current?.();
     }
@@ -468,7 +514,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       if (!/\p{Cc}/u.test(command)) return command;
       const encoded = encode(command);
       if (windows) return ". ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encoded + "'))))";
-      return "__dirlume_command=$(printf '%s' '" + encoded + "' | base64 -d; printf .); eval -- \"${__dirlume_command%.}\"";
+      return "__dirlume_command=$(printf '%s' '" + encoded + "' | base64 -d; printf .); eval \"${__dirlume_command%.}\"";
     }
 
     function encode(value: string) {
@@ -532,6 +578,14 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     function prompt(title: string) {
       if (!title.startsWith(promptPrefix)) return false;
       if (closed || stopped) return true;
+      if (remote && title === promptPrefix + "bash-input") {
+        bashHighlight?.start();
+        return true;
+      }
+      if (remote && title === promptPrefix + "bash-submit") {
+        bashHighlight?.submit();
+        return true;
+      }
       if (remote && title === promptPrefix + "init") {
         if (!installedPrompt) {
           installedPrompt = true;
@@ -572,10 +626,12 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
           else recordMarker(path);
           return true;
         }
-        const [directory, sequence, encoded, editor, searchPath, unixEnvironment] = path.split(":");
+        const [directory, sequence, encoded, editor, searchPath, unixEnvironment, modeKey] = path.split(":");
         if (encoded) recordMarker(encoded, sequence);
         currentDirectory = directory ? decode(directory) : null;
         editorSupported = windows ? editor === "powershell" : editor === "bash" || editor === "zsh";
+        insertModeSupported = editorSupported && modeKey === "overwrite";
+        if (!insertModeSupported) overwrite = false;
         sshSearchPath = remote && searchPath !== undefined ? decode(searchPath) : null;
         environmentMarker = (windows ? searchPath : unixEnvironment) || "";
         shellEnvironment = !environmentMarker || environmentMarker.length > 65_536 ? undefined : windows
@@ -587,9 +643,6 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       } catch { return true; }
       if (opened) clearTimeout(startupTimer);
       setShellDirectory(currentDirectory ?? "");
-      if (sshSearchPath !== previousSearchPath || environmentMarker !== previousEnvironmentMarker) {
-        reportCompletion.current({ searchPath: sshSearchPath ?? undefined, environment: shellEnvironment });
-      }
       // ConPTY can deliver the prompt redraw for a canceled edit after the next keystroke.
       if (atPrompt && editable?.text && editorSupported && currentDirectory === previousDirectory && sshSearchPath === previousSearchPath && environmentMarker === previousEnvironmentMarker) {
         return true;
@@ -597,7 +650,12 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       const deferredInput = quietDirectory?.deferredInput;
       if (quietDirectory) clearTimeout(quietDirectory.timer);
       quietDirectory = null;
+      reachedPrompt = true;
       atPrompt = true;
+      if (menuInFlight) {
+        menuInFlight = false;
+        runFinished.current?.();
+      }
       draft = false;
       hideSuggestions();
       editable = editorSupported ? { text: "", caret: 0 } : null;
@@ -608,6 +666,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       }
       followingPane = false;
       for (const data of deferredInput ?? []) send(data);
+      applyDrafts();
       if (!runQueuedCommand()) synchronize();
       return true;
     }
@@ -652,6 +711,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       opened = true;
       tracksPrompt = tracked;
       if (!tracked || atPrompt) clearTimeout(startupTimer);
+      applyDrafts();
       if (!tracked) {
         while (runQueuedCommand()) { /* Unsupported shells have no prompt marker. */ }
       } else if (!runQueuedCommand()) synchronize();
@@ -663,8 +723,12 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
         term.writeln(describeError(error));
       }
     });
+    function sendInsert(data: string) {
+      send(overwrite ? insertModeKey + data + insertModeKey : data, false);
+    }
     function send(data: string, observe = true, onFailure?: (error: unknown) => void) {
       if (closed || stopped) return;
+      if (data === "\x03" || data.startsWith(internalPrefix)) bashHighlight?.cancel();
       // Readline can redraw its current prompt after canceling an edit without running the prompt hook.
       const canceledDraft = data === "\x03" && atPrompt && editable !== null;
       if (canceledDraft) {
@@ -676,11 +740,14 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
         draft = false;
         editable = null;
         hideSuggestions();
+      } else if (observe && atPrompt && insertModeSupported && data === insertModeKey) {
+        overwrite = !overwrite;
+        hideSuggestions();
       } else if (!terminalReport.test(data)) {
         draft = true;
         if (observe && atPrompt && editable) {
           hideSuggestions();
-          editable = trackTerminalDraft(editable, data);
+          editable = trackTerminalDraft(editable, data, overwrite);
           if (editable?.text.trim()) completionTimer = window.setTimeout(() => void completeDraft(), 160);
         }
       }
@@ -697,10 +764,16 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       }).catch((error: unknown) => {
         if (stopped || closed) return;
         if (onFailure) onFailure(error);
-        else if (remote) endSession(t("This terminal session has closed."), error, true);
+        else endSession(t("This terminal session has closed."), error, true);
       });
     }
     function receiveInput(data: string) {
+      if (!terminalReport.test(data) && tracksPrompt && !atPrompt && (!reachedPrompt || draftQueue.length)) {
+        draftQueue.push(data);
+        if (data.endsWith("\r")) setCommandsWaiting(true);
+        return;
+      }
+      if (data.endsWith("\r")) draftActions.current.onDraftSubmitted?.();
       if (quietDirectory) quietDirectory.deferredInput.push(data);
       else send(data);
     }
@@ -713,10 +786,24 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
         commandFailed(new Error(t("This terminal session has closed.")));
         return;
       }
+      if ("type" in entry) {
+        draftQueue.push(entry);
+        applyDrafts();
+        return;
+      }
       applicationQueue.push(entry);
       if (!runQueuedCommand()) setCommandsWaiting(true);
     };
     const data = term.onData(receiveInput);
+    function insertDraft(event: Event) {
+      const { detail } = event as CustomEvent<TerminalDraftInput>;
+      if (closed || stopped) return;
+      event.preventDefault();
+      draftQueue.push(detail);
+      applyDrafts();
+      term.focus();
+    }
+    surface.addEventListener("dirlume-terminal-draft", insertDraft);
     let pasting = Promise.resolve();
     function paste() {
       pasting = pasting.then(async () => {
@@ -746,6 +833,29 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
         return false;
       }
       const command = eventShortcut(event);
+      const escape = event.key === "Escape" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
+      const returnRequested = bindingMatches(draftActions.current.returnShortcut, command);
+      if (escape && atPrompt && editorSupported && draft && !editable) {
+        send(windows ? "\x1b" : "\x05\x15", false);
+        editable = { text: "", caret: 0 };
+        draft = false;
+        event.preventDefault();
+        return false;
+      }
+      if (atPrompt && editable && draftActions.current.onReturnToPane && (escape && editable.text || returnRequested)) {
+        if (escape && editable.text) {
+          const cleared = replaceTerminalRange(editable, 0, editable.text.length, "", term.modes.applicationCursorKeysMode, false);
+          if (cleared) {
+            editable = cleared.draft;
+            send(cleared.data, false);
+            draft = false;
+          }
+        } else {
+          draftActions.current.onReturnToPane();
+        }
+        event.preventDefault();
+        return false;
+      }
       if (bindingMatches(clipboard.current.copyShortcut, command)) {
         event.preventDefault();
         if (!event.repeat) copy(term.getSelection());
@@ -796,7 +906,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     });
     const resized = term.onResize(({ rows, cols }) => {
       hoveredLink = null;
-      hideSuggestions();
+      bashHighlight?.refresh();
       resizing = resizing.then(async () => {
         await opening;
         if (!closed && !stopped) await api.resizeTerminal(session.id, rows, cols);
@@ -808,8 +918,15 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       if (term.buffer.active.viewportY !== term.buffer.active.baseY) hideSuggestions();
       else renderSuggestions();
     });
-    const outputChanged = term.onWriteParsed(() => { hoveredLink = null; });
-    const resize = new ResizeObserver(fit);
+    const outputChanged = term.onWriteParsed(() => {
+      hoveredLink = null;
+      bashHighlight?.update();
+    });
+    const bufferChanged = term.buffer.onBufferChange(() => bashHighlight?.refresh());
+    const resize = new ResizeObserver(() => {
+      fit();
+      renderSuggestions();
+    });
     resize.observe(surface);
     return () => {
       stopped = true;
@@ -828,7 +945,9 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       resized.dispose();
       scrolled.dispose();
       outputChanged.dispose();
+      bufferChanged.dispose();
       term.textarea?.removeEventListener("blur", blurTerminal);
+      surface.removeEventListener("dirlume-terminal-draft", insertDraft);
       surface.removeEventListener("mousedown", preserveSelection, true);
       surface.removeEventListener("mousemove", trackLinkDrag, true);
       surface.removeEventListener("contextmenu", openContextMenu, true);
@@ -848,7 +967,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       focusRequested.current = null;
       if (!document.querySelector("dialog[open]")) instance.current.term.focus();
     }
-  }, [visible, session.id, focusRequested]);
+  }, [visible, compact, session.id, focusRequested]);
 
   useEffect(() => { moveTo.current?.(directory); }, [directory, directoryRequest]);
 
@@ -862,16 +981,17 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     const match = window.matchMedia("(prefers-color-scheme: dark)");
     const update = () => {
       if (!instance.current) return;
-      const { term, fit } = instance.current;
-      const appearance = terminalAppearance();
+      const { term, fit, refreshHighlight } = instance.current;
+      const appearance = terminalAppearance(!!compact);
       term.options = appearance;
       fit();
+      refreshHighlight();
     };
     const frame = requestAnimationFrame(update);
     const onChange = () => requestAnimationFrame(update);
     match.addEventListener("change", onChange);
     return () => { cancelAnimationFrame(frame); match.removeEventListener("change", onChange); };
-  }, [theme, scheme, fontSize]);
+  }, [compact, theme, scheme, fontSize]);
 
   useEffect(() => {
     if (popup && popup.selected >= 0) document.getElementById(`${suggestionId}-${popup.selected}`)?.scrollIntoView({ block: "nearest" });
@@ -890,7 +1010,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
   }
 
   return (
-    <section className="terminal-card" data-font-zoom="terminal" data-help-topic="terminal" aria-label={t("Terminal")} hidden={!visible}>
+    <section className="terminal-card" data-compact={compact || undefined} data-font-zoom={compact ? "command" : "terminal"} data-help-topic="terminal" aria-label={t("Terminal")} hidden={!visible}>
       <header onClick={(event) => { if (!(event.target as Element).closest("button")) instance.current?.term.focus(); }}>
         <h2>{t(remoteTerminal ? "SSH terminal" : menuRun ? "User Menu command" : "Terminal")}</h2>
         <span className="terminal-location" data-tooltip={shellDirectory}>{remoteTerminal ? session.address + " · " : ""}{shellDirectory}</span>
@@ -910,7 +1030,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
         <span role="status">{sessionError}</span>
         {onRestart && <Button type="button" onClick={onRestart}>{t("Restart terminal")}</Button>}
       </div>}
-      <div className="terminal-surface" ref={container} />
+      <div className="terminal-surface" data-terminal-session={session.id} ref={container} />
       {visible && popup && <CommandSuggestions id={suggestionId} {...popup} choose={(option) => chooseSuggestion.current(option)} />}
       {visible && menu && <FileContextMenu label="Terminal actions" x={menu.x} y={menu.y}
         onClose={() => setMenu(null)} onReturn={() => instance.current?.term.focus()}>

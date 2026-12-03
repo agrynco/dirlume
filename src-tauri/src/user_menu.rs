@@ -141,17 +141,17 @@ fn local_volume(path: &Path) -> bool {
 }
 
 fn sources<'a>(
-    folder: &'a Path,
+    folder: Option<&'a Path>,
     personal: &Path,
 ) -> impl Iterator<Item = (PathBuf, bool)> + use<'a> {
-    folder.ancestors().enumerate().filter_map(move |(index, folder)| {
+    folder.into_iter().flat_map(Path::ancestors).enumerate().filter_map(move |(index, folder)| {
         let path = folder.join(LOCAL_NAME);
         (index == 0 || !matches!(path.symlink_metadata(), Err(error) if error.kind() == io::ErrorKind::NotFound))
             .then_some((path, false))
     }).chain(std::iter::once((personal.to_path_buf(), true)))
 }
 
-fn allowed_path(folder: &Path, personal: &Path, path: &str) -> Result<(PathBuf, bool)> {
+fn allowed_path(folder: Option<&Path>, personal: &Path, path: &str) -> Result<(PathBuf, bool)> {
     sources(folder, personal)
         .find(|(candidate, _)| local::display_path(candidate).is_ok_and(|name| name == path))
         .ok_or_else(|| "The menu source is no longer available.".into())
@@ -308,16 +308,16 @@ fn load_source(
 
 #[tauri::command]
 pub async fn user_menu_sources(
-    folder: String,
+    folder: Option<String>,
     app: AppHandle,
     state: State<'_, UserMenus>,
 ) -> Result<Vec<Source>> {
     let menus = state.inner().clone();
     let personal = config_path(&app)?;
     blocking(move || {
-        let folder = directory(&folder)?;
+        let folder = folder.as_deref().and_then(|folder| directory(folder).ok());
         let approvals = menus.0.lock().map_err(message)?;
-        sources(&folder, &personal)
+        sources(folder.as_deref(), &personal)
             .map(|(path, personal)| load_source(&path, personal, &approvals))
             .collect()
     })
@@ -327,7 +327,7 @@ pub async fn user_menu_sources(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SourceVersion {
-    folder: String,
+    folder: Option<String>,
     path: String,
     revision: Option<String>,
 }
@@ -349,7 +349,8 @@ pub async fn approve_user_menu(
     let menus = state.inner().clone();
     let personal = config_path(&app)?;
     blocking(move || {
-        let (path, personal) = allowed_path(&directory(&source.folder)?, &personal, &source.path)?;
+        let folder = source.folder.as_deref().map(directory).transpose()?;
+        let (path, personal) = allowed_path(folder.as_deref(), &personal, &source.path)?;
         let mut approvals = menus.0.lock().map_err(message)?;
         let bytes =
             checked_read(&path, source.revision.as_deref())?.ok_or("The menu file is missing.")?;
@@ -373,8 +374,11 @@ pub async fn save_user_menu(
     let personal_path = config_path(&app)?;
     blocking(move || {
         validate(&entries, 0)?;
-        let (path, personal) =
-            allowed_path(&directory(&source.folder)?, &personal_path, &source.path)?;
+        let folder = source
+            .folder
+            .as_deref()
+            .and_then(|folder| directory(folder).ok());
+        let (path, personal) = allowed_path(folder.as_deref(), &personal_path, &source.path)?;
         let mut approvals = menus.0.lock().map_err(message)?;
         let bytes = serde_json::to_vec_pretty(&Document {
             version: 1,
@@ -397,6 +401,35 @@ pub async fn save_user_menu(
 
 pub(crate) use shell::Run;
 
+#[tauri::command]
+pub(crate) async fn prepare_user_menu_command(
+    request: Run,
+    remote: Option<u32>,
+    app: AppHandle,
+    state: State<'_, UserMenus>,
+    ssh: State<'_, crate::ssh::SshState>,
+) -> Result<shell::InteractiveRun> {
+    if let Some(id) = remote {
+        ssh.connection(id)?;
+    }
+    let menus = state.inner().clone();
+    let personal = config_path(&app)?;
+    blocking(move || {
+        let folder = request
+            .source
+            .folder
+            .as_deref()
+            .map(directory)
+            .transpose()?;
+        if remote.is_some() == folder.is_some() {
+            return Err("Choose a local or SSH folder to run User Menu commands.".into());
+        }
+        let document = menus.read_approved(&request.source, folder.as_deref(), &personal)?;
+        shell::interactive(request, &document.entries, folder.as_deref())
+    })
+    .await
+}
+
 impl UserMenus {
     pub(crate) fn prepare(
         &self,
@@ -404,20 +437,33 @@ impl UserMenus {
         personal: &Path,
         refresh_environment: bool,
     ) -> Result<(portable_pty::CommandBuilder, String)> {
-        let folder = directory(&request.source.folder)?;
-        let (path, personal) = allowed_path(&folder, personal, &request.source.path)?;
-        let bytes = checked_read(&path, request.source.revision.as_deref())?
-            .ok_or("The menu file is missing.")?;
-        if !personal
-            && self.0.lock().map_err(message)?.get(&path) != request.source.revision.as_ref()
-        {
+        let folder = request
+            .source
+            .folder
+            .as_deref()
+            .map(directory)
+            .transpose()?
+            .ok_or("Choose a local file pane to use the User Menu.")?;
+        let document = self.read_approved(&request.source, Some(&folder), personal)?;
+        shell::prepare(request, &document.entries, &folder, refresh_environment)
+    }
+
+    fn read_approved(
+        &self,
+        source: &SourceVersion,
+        folder: Option<&Path>,
+        personal: &Path,
+    ) -> Result<Document> {
+        let (path, personal) = allowed_path(folder, personal, &source.path)?;
+        let bytes =
+            checked_read(&path, source.revision.as_deref())?.ok_or("The menu file is missing.")?;
+        if !personal && self.0.lock().map_err(message)?.get(&path) != source.revision.as_ref() {
             return Err(
                 "Review and approve this version of the folder menu before running commands."
                     .into(),
             );
         }
-        let document = parse(&bytes)?;
-        shell::prepare(request, &document.entries, &folder, refresh_environment)
+        parse(&bytes)
     }
 }
 
@@ -433,7 +479,7 @@ mod tests {
         let personal = fixture.path().join(PERSONAL_NAME);
         fs::create_dir_all(&folder).unwrap();
         fs::write(root.join(LOCAL_NAME), b"invalid").unwrap();
-        let paths: Vec<_> = sources(&folder, &personal).take(3).collect();
+        let paths: Vec<_> = sources(Some(&folder), &personal).take(3).collect();
         assert_eq!(
             paths,
             [

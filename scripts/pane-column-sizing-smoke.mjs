@@ -90,6 +90,22 @@ try {
     assert.equal(await width(size(left, 159)), beforeScroll, "Scrolling to a longer size changed the column width.");
     const rightBefore = await width(size(right));
 
+    // This width allows the row actions to grow if they borrow the hidden Size track.
+    await page.setViewportSize({ width: 890, height: 640 });
+    const dateHeader = left.locator(".col-modified");
+    const datePosition = () => dateHeader.evaluate((header) => header.getBoundingClientRect().left);
+    const dateBefore = await datePosition();
+    const sizeLabel = language === "uk" ? "Розмір" : "Size";
+    await dateHeader.click({ button: "right" });
+    const sizeOption = page.getByRole("menuitemcheckbox", { name: sizeLabel, exact: true });
+    await sizeOption.click();
+    await left.locator(".col-size").waitFor({ state: "hidden" });
+    assert.ok(Math.abs(await datePosition() - dateBefore) <= 1, "Hiding Size must keep the following Date column in place.");
+    await sizeOption.click();
+    await left.locator(".col-size").waitFor();
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({ width: 1940, height: 640 });
+
     await left.locator(".file-columns").click({ button: "right" });
     const menu = page.getByRole("menu");
     await menu.getByRole("menuitemcheckbox", { name: language === "uk" ? "Дата" : "Date", exact: true }).click();
@@ -135,6 +151,9 @@ try {
     for (const field of [".file-name-text", ".file-date", ".file-time", ".file-links", ".file-size:nth-child(3)"]) {
       await assertFits(row(left).locator(field));
     }
+    const actions = left.locator("[data-current='true'] .file-row-actions");
+    await actions.getByRole("button", { name: language === "uk" ? "Інші дії" : "More actions", exact: true }).waitFor();
+    assert.equal(await actions.getByRole("button").count(), 1, "Dense columns should leave More actions available.");
     await page.close();
   }
   console.log("Verified automatic widths in List and Tree, legacy defaults, custom widths, later metadata, and pane independence.");

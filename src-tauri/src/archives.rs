@@ -11,7 +11,7 @@ use std::{
 
 use ring::digest::{self, Digest, SHA256};
 use serde::Serialize;
-use tauri::{AppHandle, State};
+use tauri::{ipc::Channel, AppHandle, State};
 use uuid::Uuid;
 
 use crate::{
@@ -32,6 +32,13 @@ mod updates;
 pub struct Archives {
     next: AtomicU32,
     items: Mutex<HashMap<u32, ArchiveHandle>>,
+    staged: Mutex<HashMap<u32, PreparedArchive>>,
+}
+
+#[derive(Clone)]
+struct PreparedArchive {
+    _directory: Arc<tempfile::TempDir>,
+    path: PathBuf,
 }
 
 struct ArchiveHandle {
@@ -76,6 +83,7 @@ pub struct Archive {
     generation: String,
     writable: bool,
     byte_cache: Option<MemberCache>,
+    _staged: Option<PreparedArchive>,
 }
 
 pub(crate) enum MoveOutcome {
@@ -95,6 +103,127 @@ pub struct OpenedArchive {
     listing: RemoteListing,
 }
 
+#[derive(Clone, Copy, Serialize)]
+pub(crate) struct ArchivePreparation {
+    bytes: u64,
+    total: Option<u64>,
+}
+
+#[tauri::command]
+pub(crate) async fn prepare_ssh_archive(
+    id: u32,
+    segments: Vec<String>,
+    request: Option<Uuid>,
+    output: Channel<ArchivePreparation>,
+    ssh: State<'_, crate::ssh::SshState>,
+    requests: State<'_, crate::netbox_connection::Requests>,
+    state: State<'_, Archives>,
+) -> Result<u32> {
+    use crate::remote_transfer::{Entry as _, Session as _};
+    use std::time::{Duration, Instant};
+
+    let connection = ssh.connection(id)?;
+    let stop = requests.token(request)?;
+    let prepared = blocking(move || {
+        let mut session = connection.open_with_cancel(stop.clone())?;
+        let initial = session
+            .stat(&segments)?
+            .filter(|entry| entry.is_file())
+            .ok_or("Choose a regular archive file.")?;
+        let total = initial.size();
+        let directory = Arc::new(
+            tempfile::Builder::new()
+                .prefix("dirlume-ssh-archive-")
+                .tempdir()
+                .map_err(message)?,
+        );
+        let name = segments.last().ok_or("Choose a regular archive file.")?;
+        let extension = name
+            .rsplit_once('.')
+            .map(|(_, extension)| extension)
+            .filter(|value| {
+                !value.is_empty()
+                    && value.len() <= 8
+                    && value.bytes().all(|byte| byte.is_ascii_alphanumeric())
+            })
+            .ok_or("Choose a supported archive file.")?;
+        let path = directory.path().join(format!("archive.{extension}"));
+        let mut file = fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .open(&path)
+            .map_err(message)?;
+        let send = |bytes| {
+            output
+                .send(ArchivePreparation { bytes, total })
+                .map_err(message)
+        };
+        send(0)?;
+        let mut last = Instant::now();
+        let mut bytes = 0;
+        session.download_file(&segments, &mut file, |count| {
+            bytes = count;
+            if last.elapsed() >= Duration::from_millis(125) {
+                send(count)?;
+                last = Instant::now();
+            }
+            Ok(())
+        })?;
+        let current = session
+            .stat(&segments)?
+            .ok_or("The remote archive changed while it was opening.")?;
+        if initial.revision() != current.revision()
+            || total.is_some_and(|expected| expected != bytes)
+        {
+            return Err("The remote archive changed while it was opening.".to_owned());
+        }
+        send(bytes)?;
+        Ok(PreparedArchive {
+            _directory: directory,
+            path,
+        })
+    })
+    .await?;
+    let id = state.next.fetch_add(1, Ordering::Relaxed);
+    state.staged.lock().map_err(message)?.insert(id, prepared);
+    Ok(id)
+}
+
+#[tauri::command]
+pub(crate) async fn open_prepared_archive(
+    id: u32,
+    password: Option<String>,
+    app: AppHandle,
+    state: State<'_, Archives>,
+) -> Result<OpenedArchive> {
+    let prepared = state
+        .staged
+        .lock()
+        .map_err(message)?
+        .get(&id)
+        .cloned()
+        .ok_or("Open the archive again.")?;
+    let engine = Engine::for_app(&app)?;
+    let opened = blocking(move || {
+        let mut opened = Archive::open(engine, prepared.path.clone(), password)?;
+        opened.writable = false;
+        opened._staged = Some(prepared);
+        Ok(opened)
+    })
+    .await?;
+    let view = opened.view(id)?;
+    let mut staged = state.staged.lock().map_err(message)?;
+    staged.remove(&id).ok_or("Open the archive again.")?;
+    state.items.lock().map_err(message)?.insert(
+        id,
+        ArchiveHandle {
+            path: opened.path.clone(),
+            archive: Arc::new(Mutex::new(opened)),
+        },
+    );
+    Ok(view)
+}
+
 #[tauri::command]
 pub async fn open_archive(
     path: String,
@@ -112,18 +241,7 @@ pub async fn open_archive(
     })
     .await?;
     let id = state.next.fetch_add(1, Ordering::Relaxed);
-    let parent = opened
-        .path
-        .parent()
-        .ok_or("Open an archive inside a folder.")?;
-    let view = OpenedArchive {
-        id,
-        path: local::display_path(&opened.path).map_err(message)?,
-        parent: local::display_path(parent).map_err(message)?,
-        writable: opened.writable,
-        can_add: opened.can_add(),
-        listing: opened.list(&[])?,
-    };
+    let view = opened.view(id)?;
     let mut items = state.items.lock().map_err(message)?;
     let mut existing = None;
     if opened.password.is_none() {
@@ -149,6 +267,8 @@ pub async fn open_archive(
 
 #[tauri::command]
 pub fn close_archive(id: u32, state: State<'_, Archives>) -> Result<()> {
+    let mut staged = state.staged.lock().map_err(message)?;
+    staged.remove(&id);
     state.items.lock().map_err(message)?.remove(&id);
     Ok(())
 }
@@ -331,6 +451,22 @@ impl Archive {
             generation: Uuid::new_v4().to_string(),
             writable,
             byte_cache: None,
+            _staged: None,
+        })
+    }
+
+    fn view(&self, id: u32) -> Result<OpenedArchive> {
+        let parent = self
+            .path
+            .parent()
+            .ok_or("Open an archive inside a folder.")?;
+        Ok(OpenedArchive {
+            id,
+            path: local::display_path(&self.path).map_err(message)?,
+            parent: local::display_path(parent).map_err(message)?,
+            writable: self.writable,
+            can_add: self.can_add(),
+            listing: self.list(&[])?,
         })
     }
 

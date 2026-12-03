@@ -60,6 +60,8 @@ pub async fn connect_smb(
 
 #[cfg(unix)]
 mod unix;
+#[cfg(target_os = "linux")]
+pub(crate) use unix::mounted_volume_space;
 
 #[cfg(unix)]
 #[derive(Serialize)]
