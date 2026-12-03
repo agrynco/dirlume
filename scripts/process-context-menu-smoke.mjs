@@ -13,7 +13,7 @@ const menu = (page) => page.getByRole("menu", { name: "Process actions", exact: 
 const item = (page, name) => menu(page).getByRole("menuitem", { name, exact: true });
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
 
-async function fixture(browser, userAgent, shortcuts, language = "en") {
+async function fixture(browser, userAgent, shortcuts, language = "en", homeFolder) {
   const page = await browser.newPage({ viewport: { width: 1100, height: 660 }, userAgent, locale: "en-US" });
   page.setDefaultTimeout(8000);
   await page.route("http://dirlume.test/**", (route) => {
@@ -23,8 +23,8 @@ async function fixture(browser, userAgent, shortcuts, language = "en") {
   const windows = userAgent === platforms[0];
   const directory = windows ? "C:\\Program Files\\Fixture" : "/opt/Fixture App";
   const executable = directory + (windows ? "\\" : "/") + "worker.exe";
-  await page.addInitScript(({ windows, directory, executable, shortcuts, language }) => {
-    const home = windows ? "C:\\fixture" : "/fixture";
+  await page.addInitScript(({ windows, directory, executable, shortcuts, language, homeFolder }) => {
+    const home = homeFolder ?? (windows ? "C:\\fixture" : "/fixture");
     const entry = (name) => ({ name, directory: false, hidden: false, link: false, size: 5, modified: null });
     const process = (pid, cpu, canTerminate, path) => ({ pid, started: 10, name: "worker", cpu, memory: 4096, canTerminate, executable: path });
     if (shortcuts || language !== "en") localStorage.setItem("dirlume.preferences.v1", JSON.stringify({
@@ -41,6 +41,7 @@ async function fixture(browser, userAgent, shortcuts, language = "en") {
     window.clipboardWrites = [];
     window.terminationRequests = [];
     window.windowsMenus = [];
+    window.lockScans = [];
     window.__TAURI_INTERNALS__ = {
       transformCallback: () => 1,
       invoke: async (command, args) => {
@@ -53,6 +54,7 @@ async function fixture(browser, userAgent, shortcuts, language = "en") {
         }
         if (command === "list_processes") return structuredClone(window.fixtureProcesses);
         if (command === "locking_processes") {
+          window.lockScans.push(args.paths);
           const results = () => structuredClone(window.fixtureProcesses);
           if (window.holdLockScan) {
             window.updateLockResults = () => args.output.onmessage({ checked: 4, processes: results() });
@@ -75,7 +77,7 @@ async function fixture(browser, userAgent, shortcuts, language = "en") {
         return null;
       },
     };
-  }, { windows, directory, executable, shortcuts, language });
+  }, { windows, directory, executable, shortcuts, language, homeFolder });
   await page.goto("http://dirlume.test/");
   return { page, executable };
 }
@@ -233,7 +235,8 @@ try {
   assert.equal(await menu(page).count(), 0);
   await page.close();
 
-  const { page: lock } = await fixture(browser, platforms[0], ["Ctrl+Alt+M"]);
+  const lockFolder = "C:\\fixture\\" + "directory-with-a-long-name\\".repeat(5) + "work";
+  const { page: lock } = await fixture(browser, platforms[0], ["Ctrl+Alt+M"], "en", lockFolder);
   const lockedItem = pane(lock, "left").getByRole("option", { name: /^locked\.txt/ });
   const fileMenu = lock.getByRole("menu", { name: "File actions", exact: true });
   const nativeMenu = fileMenu.getByRole("menuitem", { name: "Windows context menu…", exact: true });
@@ -342,6 +345,33 @@ try {
   assert.equal(await lockedItem.getAttribute("data-current"), "true");
   await lock.evaluate(() => window.finishLockScan());
   await scanning.waitFor({ state: "hidden" });
+  await lock.setViewportSize({ width: 680, height: 660 });
+  const lockHeader = lockPane.locator(".locking-process-target");
+  const refreshScan = button(lockHeader, "Refresh");
+  const backToFiles = button(lockHeader, "Back to files");
+  assert.equal(await refreshScan.getAttribute("data-tooltip"), "Refresh");
+  assert.equal(await backToFiles.getAttribute("data-tooltip"), "Back to files");
+  await lock.mouse.move(0, 0);
+  for (const theme of ["light", "dark"]) {
+    await lock.evaluate((theme) => { document.documentElement.dataset.theme = theme; }, theme);
+    assert.ok(await lockHeader.evaluate((header) => {
+      const path = header.querySelector("span");
+      const [refresh, back] = header.querySelectorAll("button");
+      return path.scrollWidth > path.clientWidth && path.getBoundingClientRect().right < refresh.getBoundingClientRect().left &&
+        back.getBoundingClientRect().right <= header.getBoundingClientRect().right && [refresh, back].every((control) => {
+          const style = getComputedStyle(control);
+          return style.backgroundColor === "rgba(0, 0, 0, 0)" && style.borderTopColor === "rgba(0, 0, 0, 0)" &&
+            control.querySelector("svg[aria-hidden=true]") && control.tabIndex === 0;
+        });
+    }), `The locking-process header keeps both transparent actions visible in ${theme} mode.`);
+  }
+  await lock.evaluate(() => { window.holdLockScan = false; });
+  await refreshScan.press("Enter");
+  await lock.waitForFunction(() => window.lockScans.length === 2);
+  assert.deepEqual(await lock.evaluate(() => window.lockScans), [[`${lockFolder}\\locked.txt`], [`${lockFolder}\\locked.txt`]]);
+  await backToFiles.press("Space");
+  await lockGrid.waitFor({ state: "hidden" });
+  await lockPane.getByRole("option", { name: /^locked\.txt/ }).waitFor();
   await lock.close();
 
   const { page: translated } = await fixture(browser, platforms[1], undefined, "uk");

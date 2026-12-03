@@ -4,7 +4,7 @@ import { ColumnMenu, columnMenuBindings, type ColumnMenuAnchor } from "./ColumnM
 import { ColumnResizeHandle, clampColumnWidth } from "./ColumnResizeHandle";
 import { QuickSearch, useQuickSearch } from "./QuickSearch";
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { AppWindow, ArrowDown, ArrowUp, Cpu, FolderOpen, Hash, MemoryStick, Square } from "lucide-react";
+import { AppWindow, ArrowDown, ArrowUp, Cpu, FolderOpen, FolderOutput, Hash, MemoryStick, RefreshCw, Square } from "lucide-react";
 import { api, describeError, windowsClient, type ProcessInfo } from "./api";
 import { Dialog } from "./Dialog";
 import { FileContextMenu } from "./FileContextMenu";
@@ -332,8 +332,11 @@ export function ProcessBrowser({ side, lockingPath, menuShortcut, onShowExecutab
     <div className="process-browser" onContextMenu={(event) => event.preventDefault()}>
       {lockingPath && <div className="locking-process-target">
         <span data-tooltip={lockingPath}>{t("Locking processes for {0}", lockingPath)}</span>
-        <Button type="button" onClick={() => setRevision((previous) => previous + 1)}>{t("Refresh")}</Button>
-        <Button type="button" onClick={onClose}>{t("Back to files")}</Button>
+        <Button className="icon-button" type="button" aria-label={t("Refresh")}
+          onClick={() => setRevision((previous) => previous + 1)}><RefreshCw aria-hidden="true" /></Button>
+        <Button className="icon-button" type="button" aria-label={t("Back to files")} onClick={onClose}>
+          <FolderOutput aria-hidden="true" />
+        </Button>
       </div>}
       {lockingPath && !loaded && !error && <p className="pane-empty" role="status">{lockScanStatus(checked)}</p>}
       <div className="process-scroll">
