@@ -5333,6 +5333,8 @@ pub fn run() {
         crate::mcp::stop_mcp,
         crate::mcp::mcp_connection,
         crate::mcp::reset_mcp_token,
+        #[cfg(feature = "ui-automation")]
+        crate::mcp::clear_mcp_fixture,
         crate::mcp::mcp_decision,
         crate::mcp::mcp_result,
         crate::file_clipboard::copy_file_references,

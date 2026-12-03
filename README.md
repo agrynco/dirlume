@@ -336,7 +336,9 @@ KSwitcher LAN file access has been retired. Previous connections, folder shortcu
 
 ## MCP server
 
-Open **Commands → MCP server** and choose **Start server**. Copy the displayed Streamable HTTP configuration into a trusted MCP client on the same computer. The server listens on a loopback address and requires the displayed session bearer token. **Stop server** closes that endpoint and revokes the token. Starting the app again requires starting the server again.
+Open **Commands → MCP server** and choose **Start server**. Copy the displayed Streamable HTTP configuration into a trusted MCP client on this computer. The regular desktop profile keeps its loopback URL and bearer token in the system credential store. Select **Start server automatically** to start MCP when Dirlume opens. **Stop server** closes the server for the current session, and **Reset access token** issues a new token at the same URL. Copy the updated configuration to reconnect clients after a reset.
+
+The first ordinary instance to start MCP serves its own workspace. If another instance is serving MCP or another application occupies the saved port, the dialog reports the conflict. Once the endpoint is free, choose **Start server** to retry. On Windows, administrator windows start MCP manually and use a separate session URL and token.
 
 Use the client's tool list for argument schemas. The server works with the locations and credentials already available to the desktop app.
 

@@ -350,6 +350,7 @@ export type SettingsProfile = { id: string; name: string; values: ProfileValues 
 
 export interface Preferences {
   language: Language;
+  mcpAutoStart: boolean;
   theme: Theme;
   layout: PanelLayout;
   panelModes: PanelModes;
@@ -608,6 +609,7 @@ function customSchemeReference(value: unknown) {
 
 export const preferenceDefinitions: { [K in keyof Preferences]-?: PreferenceDefinition<K> } = {
   language: { group: "general", portable: true, read: readLanguage },
+  mcpAutoStart: { group: "general", portable: false, read: (value) => value === true },
   mainMenuAlignment: { group: "general", portable: true, read: (value) => readMenuAlignment(value) ?? "center" },
   showMainMenu: { group: "appearance", portable: true, read: (value) => value !== false },
   provider: { group: "general", portable: true, read: (value) => value === "kswitcher" ? "kswitcher" : "server" },

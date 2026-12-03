@@ -9,13 +9,15 @@ import { DialogIconButton } from "./DialogActions";
 import { errorText, t } from "./i18n";
 import { executeMcp, prepareMcpFileChange, type McpAction, type McpApproval, type McpContext, type McpFileChange, type McpRevisions } from "./mcp";
 
-export function McpRequests({ context }: { context: McpContext }) {
+export function McpRequests({ context, startAutomatically }: { context: McpContext; startAutomatically: boolean }) {
   const current = useRef(context);
   current.current = context;
   const [approval, setApproval] = useState<McpApproval | null>(null);
   const activeRequest = useRef("");
   const plan = useRef<{ id: string; tool: string; change: McpFileChange } | null>(null);
   const revisions = useRef<McpRevisions>(new Map());
+  const [listening, setListening] = useState(false);
+  const startRequested = useRef(false);
   useEffect(() => {
     if (!isTauri()) return;
     const subscriptions = [
@@ -52,8 +54,18 @@ export function McpRequests({ context }: { context: McpContext }) {
         else void api.mcpDecision(payload.id, false).catch(() => {});
       }),
     ];
-    return () => { for (const subscription of subscriptions) void subscription.then((close) => close()).catch(() => {}); };
+    let live = true;
+    void Promise.all(subscriptions).then(() => { if (live) setListening(true); }).catch(() => {});
+    return () => {
+      live = false;
+      for (const subscription of subscriptions) void subscription.then((close) => close()).catch(() => {});
+    };
   }, []);
+  useEffect(() => {
+    if (!listening || !startAutomatically || startRequested.current) return;
+    startRequested.current = true;
+    void api.startMcp(true).catch(() => {});
+  }, [listening, startAutomatically]);
   useEffect(() => {
     if (!approval) return;
     const timer = window.setTimeout(() => setApproval((current) => current?.id === approval.id ? null : current), 60_000);
@@ -87,41 +99,57 @@ export function McpRequests({ context }: { context: McpContext }) {
   </Dialog>;
 }
 
-export function McpDialog({ onClose }: { onClose: () => void }) {
+export function McpDialog({ onClose, administrator, autoStart, onAutoStart }: {
+  onClose: () => void; administrator?: boolean; autoStart: boolean; onAutoStart: (enabled: boolean) => Promise<void>;
+}) {
   const [connection, setConnection] = useState<McpConnection | null>(null);
   const [error, setError] = useState("");
   const [working, setWorking] = useState(true);
   const [copied, setCopied] = useState(false);
+  const [reset, setReset] = useState(false);
   useEffect(() => {
     let live = true;
-    void api.mcpConnection().then(
-      (current) => { if (live) setConnection(current); },
+    const refresh = () => api.mcpConnection().then(
+      (current) => { if (live && current) { setConnection(current.connection); setError(current.error ?? ""); } },
       (failure: unknown) => { if (live) setError(describeError(failure)); },
-    ).finally(() => { if (live) setWorking(false); });
-    return () => { live = false; };
+    );
+    const listening = isTauri() ? listen("dirlume:mcp-status", () => { void refresh(); }) : Promise.resolve(() => {});
+    void listening.catch(() => {}).then(refresh).finally(() => { if (live) setWorking(false); });
+    return () => { live = false; void listening.then((close) => close()).catch(() => {}); };
   }, []);
 
-  async function toggle() {
+  async function perform(action: () => Promise<void>) {
     setWorking(true);
     setError("");
     setCopied(false);
+    setReset(false);
     try {
-      if (connection) {
-        await api.stopMcp();
-        setConnection(null);
-      } else setConnection(await api.startMcp());
+      await action();
     } catch (failure) {
       setError(describeError(failure));
     } finally {
       setWorking(false);
     }
   }
+  const toggle = () => perform(async () => {
+    if (connection) {
+      await api.stopMcp();
+      setConnection(null);
+    } else setConnection(await api.startMcp());
+  });
   const configuration = connection ? JSON.stringify({
     url: connection.endpoint,
     headers: { Authorization: "Bearer " + connection.token },
   }, null, 2) : "";
   return <Dialog title={t("MCP server")} helpTopic="mcp" onClose={onClose}>
     <div className="dialog-body">
+      {!administrator && <label className="field-checkbox">
+        <input type="checkbox" checked={autoStart} disabled={working} onChange={(event) => {
+          const enabled = event.currentTarget.checked;
+          void perform(() => onAutoStart(enabled));
+        }} />
+        {t("Start server automatically")}
+      </label>}
       {connection ? <>
         <div className="mcp-configuration">
           <label className="field">{t("MCP connection configuration")}
@@ -134,11 +162,16 @@ export function McpDialog({ onClose }: { onClose: () => void }) {
           }}>{copied ? <Check /> : <Copy />}</DialogIconButton>
         </div>
         {copied && <span className="mcp-copy-status" role="status">{t("Copied")}</span>}
+        {reset && <p role="status">{t("Access token reset. Copy the new configuration to reconnect your client.")}</p>}
         <p>{t("Use this configuration in a trusted MCP client on this computer.")}</p>
       </> : <p>{t("Start the local MCP server to connect an AI client.")}</p>}
       {error && <p role="alert" className="dialog-error">{errorText(error)}</p>}
     </div>
     <footer className="dialog-footer">
+      {connection && <Button type="button" disabled={working} onClick={() => { void perform(async () => {
+        setConnection(await api.resetMcpToken());
+        setReset(true);
+      }); }}>{t("Reset access token")}</Button>}
       <Button type="button" onClick={onClose}>{t("Close")}</Button>
       <Button type="button" className="primary" onClick={() => { void toggle(); }} disabled={working}>
         {t(connection ? "Stop server" : "Start server")}

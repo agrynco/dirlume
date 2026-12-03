@@ -934,6 +934,7 @@ export interface ProcessInfo extends ProcessId {
 }
 
 export type McpConnection = { endpoint: string; token: string };
+export type McpStatus = { connection: McpConnection | null; error: string | null };
 
 export type ReleaseHighlights = { version: string; highlights: string[] };
 export type InstalledRelease = ReleaseHighlights & { showOnStartup: boolean };
@@ -963,9 +964,10 @@ export const api = {
   googleDriveSpacePage: (id: string, folder: string, pageToken: string | null, validateFolder: boolean) =>
     invoke<GoogleDriveSpacePage>("google_drive_space_page", { id, folder, pageToken, validateFolder }),
   changeGoogleDrive: (id: string, change: GoogleDriveChange) => invoke<string | null>("change_google_drive", { id, change }),
-  startMcp: () => invoke<McpConnection>("start_mcp"),
+  startMcp: (automatic = false) => invoke<McpConnection>("start_mcp", { automatic }),
   stopMcp: () => invoke<void>("stop_mcp"),
-  mcpConnection: () => invoke<McpConnection | null>("mcp_connection"),
+  mcpConnection: () => invoke<McpStatus>("mcp_connection"),
+  resetMcpToken: () => invoke<McpConnection>("reset_mcp_token"),
   mcpDecision: (id: string, approved: boolean) => invoke<void>("mcp_decision", { id, approved }),
   mcpResult: (id: string, output: { result?: unknown; error?: string }) => invoke<void>("mcp_result", { id, output }),
   buildVersion: () => invoke<string>("build_version"),
