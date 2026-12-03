@@ -2044,7 +2044,7 @@ try {
   const ukrainianTopics = ukrainianHelp.getByRole("navigation", { name: "Зміст" }).getByRole("link");
   const topicLinks = await ukrainianTopics.evaluateAll((links) => links.map((link) => link.getAttribute("href")));
   await ukrainianHelp.getByRole("link", { name: "Термінал", exact: true }).click();
-  assert.match(await ukrainianHelp.locator("#help-terminal").innerText(), /інтерактивну оболонку/);
+  assert.match(await ukrainianHelp.locator("#help-terminal").innerText(), /термінал спочатку займає один рядок/);
   await optionsPage.keyboard.press("Escape");
   assert.equal(await ukrainianSearch.inputValue(), "Шрифти");
   assert.equal(await ukrainianSearch.evaluate((field) => field === document.activeElement), true);
