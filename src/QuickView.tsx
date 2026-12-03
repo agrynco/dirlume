@@ -9,6 +9,7 @@ import { documentPath } from "./api";
 import { errorText, t } from "./i18n";
 import { isMarkdownFile } from "./markdown";
 import { ReadOnlyMarkdown } from "./MarkdownPreview";
+import { detectLanguage } from "./syntaxCatalog";
 import type { Side } from "./panes";
 
 type PreviewContent = { kind: "image"; url: string } | { kind: "text"; text: string } |
@@ -149,10 +150,12 @@ function PreviewFile({ file, source, light, markdownSize, mermaidScale, onFocusF
     fontSize={markdownSize} mermaidScale={mermaidScale} />;
   if (!source && /\.html?$/i.test(target.name)) return <HtmlPreview name={target.name}
     text={content.text} light={light} onFocusFiles={onFocusFiles} />;
-  const plain = <pre className="text-view" tabIndex={0}>{content.text || t("This file is empty.")}</pre>;
-  return content.text ? <Suspense fallback={plain}>
-    <QuickViewSource file={target} text={content.text} fallback={plain} />
-  </Suspense> : plain;
+  if (!content.text || !detectLanguage(target)) {
+    return <pre className="text-view" tabIndex={0}>{content.text || t("This file is empty.")}</pre>;
+  }
+  return <Suspense fallback={<p className="pane-empty" role="status">{t("Loading preview…")}</p>}>
+    <QuickViewSource file={target} text={content.text} />
+  </Suspense>;
 }
 
 export default function QuickView({ side, file, fileKey, name, message, source, light, markdownSize, mermaidScale, onFocusFiles,
