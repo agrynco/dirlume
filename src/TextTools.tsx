@@ -122,7 +122,7 @@ function StandardTextWindow(props: TextWindowProps) {
     return <section hidden={!active} className="text-window" aria-label={file.name}>
       <div className="dialog-body">
         <span role="status">{t("Loading…")}</span>
-        <Button type="button" onClick={onClose}>{t("Close document")}</Button>
+        <Button type="button" data-close-document onClick={onClose}>{t("Close document")}</Button>
       </div>
     </section>;
   }
