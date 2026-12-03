@@ -151,7 +151,7 @@ async function checkViews(page) {
   await list(page, "left").waitFor();
   assert.equal(await row(page, "left", "02-beta.txt").getAttribute("data-current"), "true");
 
-  await row(page, "left", "03-guide.md").click();
+  await list(page, "left").press("ArrowDown");
   await row(page, "left", "03-guide.md").and(list(page, "left").locator('[data-current="true"]')).waitFor();
   await list(page, "left").press("Control+q");
   await heading("Markdown heading").waitFor().catch(async (error) => {
