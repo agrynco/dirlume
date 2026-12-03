@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { closeToolWindow, openOptionsWindow } from "./tool-window-smoke.mjs";
+import { openSourcePicker, openSourceSubmenu, pickSource, selectSourceRow } from "./pane-source-smoke-helpers.mjs";
 
 const mainMenu = (page) => page.getByRole("menubar", { name: "Main menu", exact: true });
 
@@ -206,8 +207,11 @@ export async function testCommandIcons(page, native = false) {
     await commands.getByRole("menuitem", { name: "Check for updates", exact: true }).locator(".main-menu-action-icon").waitFor();
   }
   const git = commands.getByRole("menuitemradio", { name: "Git View", exact: true });
+  const search = mainMenu(page).getByRole("searchbox", { name: "Find a command", exact: true });
+  await search.fill("git view");
   await page.keyboard.press("ArrowDown");
   assert.ok(await git.evaluate((item) => item.matches(":focus-visible")));
+  await search.fill("");
   const environment = commands.getByRole("menuitemradio", { name: "Environment variables", exact: true });
   await environment.press("Enter");
   await commands.waitFor({ state: "hidden" });
@@ -236,6 +240,77 @@ export async function testCommandIcons(page, native = false) {
   await page.keyboard.press("Escape");
 }
 
+async function checkWorkspaceCommands(page) {
+  const left = page.locator("#left-files");
+  const right = page.locator("#right-files");
+  const search = mainMenu(page).getByRole("searchbox", { name: "Find a command", exact: true });
+  const modifier = await page.evaluate(() => /Macintosh/.test(navigator.userAgent) ? "Meta" : "Control");
+  const openSearch = () => page.keyboard.press(`${modifier}+Shift+k`);
+  await left.focus();
+  await openSearch();
+  await search.waitFor();
+  assert.ok(await search.evaluate((input) => input === document.activeElement));
+  const commands = mainMenu(page).getByRole("menu", { name: "Commands", exact: true });
+  await search.fill("no-matching-command");
+  await mainMenu(page).getByRole("status").getByText("No matching commands.").waitFor();
+  assert.equal(await commands.locator("[data-menu-item]").count(), 0);
+  await search.press("Escape");
+  await search.waitFor({ state: "hidden" });
+  assert.ok(await left.evaluate((list) => list === document.activeElement));
+
+  await openSearch();
+  await search.fill("switch pane");
+  await search.press("ArrowDown");
+  assert.equal(await commands.getByRole("menuitem", { name: "Switch pane", exact: true }).locator("kbd").textContent(), "Tab");
+  await page.keyboard.press("Enter");
+  await page.waitForFunction(() => document.activeElement?.id === "right-files");
+
+  const context = page.getByRole("menu", { name: "File actions", exact: true });
+  const pane = (side) => page.getByRole("region", { name: `${side} pane`, exact: true });
+  for (const [side, list, view] of [["right", right, "List"], ["left", left, "Tree"]]) {
+    const selectedPane = pane(side);
+    await selectedPane.getByRole("button", { name: view, exact: true }).click();
+    const row = list.locator('[data-tooltip="note.txt"]');
+    await row.click();
+    const actions = row.locator(".file-row-actions");
+    assert.equal(await actions.getByRole("button", { name: "View", exact: true }).isVisible(), true);
+    assert.equal(await actions.getByRole("button", { name: "Edit", exact: true }).isVisible(), true);
+    await actions.getByRole("button", { name: "Copy", exact: true }).click();
+    const copy = page.getByRole("dialog", { name: "Copy", exact: true });
+    await copy.getByText("note.txt", { exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    await copy.waitFor({ state: "hidden" });
+    const columnsBefore = await row.locator(".file-metadata").evaluateAll((cells) => cells.map((cell) => cell.getBoundingClientRect().x));
+    await actions.getByRole("button", { name: "More actions", exact: true }).click();
+    await context.getByRole("menuitem", { name: "Copy", exact: true }).waitFor();
+    assert.deepEqual(await row.locator(".file-metadata").evaluateAll((cells) => cells.map((cell) => cell.getBoundingClientRect().x)), columnsBefore);
+    await page.keyboard.press("Escape");
+  }
+  await page.setViewportSize({ width: 650, height: 600 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await pane("left").evaluate((element) => element.style.setProperty("--view-font-size", "20px"));
+  const activeRow = left.locator('[data-current="true"]');
+  await activeRow.getByRole("button", { name: "More actions", exact: true }).waitFor();
+  assert.equal(await activeRow.getByRole("button", { name: "Copy", exact: true }).isVisible(), false);
+  assert.ok(await left.evaluate((list) => list.scrollWidth <= list.clientWidth + 1));
+  await pane("left").evaluate((element) => element.style.removeProperty("--view-font-size"));
+  await page.setViewportSize({ width: 1120, height: 730 });
+  await page.emulateMedia({ colorScheme: "light" });
+  await pane("left").getByRole("button", { name: "List", exact: true }).click();
+  const sources = await openSourcePicker(page, "right");
+  await selectSourceRow(await openSourceSubmenu(sources, "Remote computers"), "Read-only fixture");
+  const remote = right.locator('[data-tooltip="readonly.txt"]');
+  await remote.click();
+  await remote.getByRole("button", { name: "Copy", exact: true }).waitFor();
+  assert.equal(await remote.getByRole("button", { name: "Edit", exact: true }).count(), 0);
+  await openSearch();
+  await search.fill("edit");
+  assert.equal(await commands.getByRole("menuitem", { name: "Edit", exact: true }).getAttribute("aria-disabled"), "true");
+  await page.keyboard.press("Escape");
+  await pickSource(await openSourcePicker(page, "right"), "Other pane location");
+  console.log("Verified command search, focus and action targeting in both panes, including Tree and compact row actions.");
+}
+
 async function checkMenuBindings(page) {
   const bar = mainMenu(page);
   const list = page.getByRole("listbox", { name: "left files", exact: true });
@@ -243,6 +318,7 @@ async function checkMenuBindings(page) {
   const options = page.getByRole("dialog", { name: "Options", exact: true });
   const openBindings = async () => {
     await button(page, "Options").click();
+    await options.getByRole("searchbox", { name: "Search settings", exact: true }).fill("");
     await button(options, "Keyboard shortcuts").click();
   };
   const setMenuVisibility = async (alwaysShow) => {
@@ -292,6 +368,30 @@ async function checkMenuBindings(page) {
       assert.equal(await bar.isVisible(), alwaysShow);
     }
   }
+  const originalSearch = mac ? "⌘⇧K" : "Ctrl+Shift+K";
+  const customSearch = mac ? "⌘⇧F9" : "Ctrl+Shift+F9";
+  const searchKey = mac ? "Meta+Shift+F9" : "Control+Shift+F9";
+  const commandSearch = bar.getByRole("searchbox", { name: "Find a command", exact: true });
+  await openBindings();
+  await button(options, `Change ${originalSearch} for Open command search`).click();
+  await options.getByRole("textbox", { name: `New shortcut to replace ${originalSearch} for Open command search`, exact: true }).press(searchKey);
+  await button(options, "Done").click();
+  await list.focus();
+  await page.keyboard.press(searchKey);
+  await commandSearch.waitFor();
+  assert.equal(await bar.locator(".main-menu-search kbd").textContent(), customSearch);
+  await commandSearch.press("Escape");
+  assert.ok(await listFocused());
+  await openBindings();
+  await button(options, `Remove ${customSearch} from Open command search`).click();
+  await button(options, "Done").click();
+  await list.focus();
+  await page.keyboard.press(searchKey);
+  assert.ok(await listFocused());
+  await setMenuVisibility(true);
+  await openMainMenu(page, "Commands");
+  assert.equal(await bar.locator(".main-menu-search kbd").count(), 0);
+  await commandSearch.press("Escape");
 }
 
 async function checkNestedMenu(page) {
@@ -343,11 +443,18 @@ export async function testBrowserHeader(userAgent) {
     await page.addInitScript(() => {
       const home = /Windows/i.test(navigator.userAgent) ? "C:\\fixture" : "/fixture";
       const entry = { name: "note.txt", directory: false, link: false, size: 4, modified: null };
+      const remoteListing = { entries: [{ ...entry, name: "readonly.txt" }], omitted: 0 };
+      localStorage.setItem("dirlume.remote-connections", JSON.stringify([
+        { id: "readonly", kind: "server", label: "Read-only fixture", credential: "fixture-invitation" },
+      ]));
       window.__TAURI_INTERNALS__ = {
         transformCallback: () => 1,
         invoke: async (command) => {
           if (command === "locations") return [{ label: "Home", path: home }];
           if (command === "list_directory") return { path: home, parent: null, entries: [entry], omitted: 0 };
+          if (command === "connect_saved_server") return { id: 6, share: "home", address: "Read-only fixture",
+            origin: "https://fixture", writable: false, listing: remoteListing };
+          if (command === "list_server") return remoteListing;
           if (command === "read_text") return { text: "Note", encoding: "utf8" };
           if (command === "file_icons") return [];
           return null;
@@ -358,6 +465,7 @@ export async function testBrowserHeader(userAgent) {
     await checkMenuPreference(page);
     await testHeaderMenus(page);
     await testCommandIcons(page);
+    await checkWorkspaceCommands(page);
     await page.setViewportSize({ width: 630, height: 600 });
     await page.emulateMedia({ colorScheme: "dark" });
     await testCommandIcons(page);
