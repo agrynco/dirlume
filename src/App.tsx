@@ -4629,14 +4629,18 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   ] as const) : standardFileActions;
   const filesAvailable = panesAvailable && !analysis && !diskActive && !gitView && !gitChangesActive &&
     !environmentActive && !recentActive && !processPanels[active] && !pane.loading;
+  const startupFocusPending = useRef(true);
+  const canFocusInitialPane = ready && !administratorWorkspace && filesAvailable && !modal && !helpTopic;
   const focusInitialPane = useEffectEvent(() => {
-    if (filesAvailable && document.activeElement === document.body) focus(active);
+    if (!canFocusInitialPane || !startupFocusPending.current) return;
+    startupFocusPending.current = false;
+    if (document.activeElement === document.body) focus(active);
   });
   useEffect(() => {
-    if (!ready || administratorWorkspace) return;
+    if (!canFocusInitialPane || !startupFocusPending.current) return;
     const frame = requestAnimationFrame(() => focusInitialPane());
     return () => cancelAnimationFrame(frame);
-  }, [ready, administratorWorkspace]);
+  }, [canFocusInitialPane]);
   const canOpenUserMenu = filesAvailable && !modal && !panelsHidden;
   const systemFolder = currentRow?.name === ".." ? pane.place :
     currentItem?.entry.directory && currentItem.place.kind === "local" ? childPlace(currentItem.place, currentItem.entry.name) : null;

@@ -19,7 +19,7 @@ export async function testNativeCompactTerminal(page) {
   await files("left").waitFor();
   await waitForScreen(/PS .*?>/);
   assert.equal(await compact(), 1);
-  assert.equal(await isFocused(files("left")), true);
+  await page.waitForFunction(() => document.activeElement?.id === "left-files");
   assert.equal(await page.getByRole("combobox", { name: "Command line", exact: true }).count(), 0);
   const session = await terminal.locator(".terminal-surface").getAttribute("data-terminal-session");
   const sameSession = async () => assert.equal(await terminal.locator(".terminal-surface").getAttribute("data-terminal-session"), session);

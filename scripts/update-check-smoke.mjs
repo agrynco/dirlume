@@ -14,6 +14,8 @@ try {
   });
   await page.addInitScript((message) => {
     const home = /Windows/.test(navigator.userAgent) ? "C:\\fixture" : "/fixture";
+    const showHighlights = new URL(location.href).searchParams.has("highlights");
+    const startupListing = showHighlights ? new Promise((resolve) => { window.finishStartupListing = resolve; }) : null;
     localStorage.setItem("dirlume.preferences.v1", JSON.stringify({ showStatusBar: true }));
     window.isTauri = true;
     window.triggers = [];
@@ -25,8 +27,11 @@ try {
       transformCallback: () => 1,
       invoke: async (command, args) => {
         if (command === "locations") return [{ label: "Home", path: home }];
-        if (command === "list_directory") return { path: args.path, parent: null, entries: [], omitted: 0 };
-        if (command === "installed_release") return { showOnStartup: false };
+        if (command === "list_directory") {
+          if (startupListing) await startupListing;
+          return { path: args.path, parent: null, entries: [], omitted: 0 };
+        }
+        if (command === "installed_release") return { version: "0.9.5", highlights: ["Release highlight fixture."], showOnStartup: showHighlights };
         if (command === "build_version") return "0.9.5+1203";
         if (command === "report_diagnostic") window.checkedDiagnostics.push(args);
         if (command === "open_web_link") window.openedLinks.push(args.href);
@@ -78,6 +83,15 @@ try {
   assert.deepEqual(checks.triggers, ["automatic", "manual", "manual"]);
   assert.ok(!checks.diagnostics.some(({ operation }) => operation === "check_for_update" || operation === "desktop_action"));
   console.log("Verified quiet startup checks, version parity with About, manual update status, donation, and diagnostic deduplication.");
+
+  await page.goto("http://dirlume.test/?highlights");
+  const highlights = page.getByRole("dialog", { name: "What's new", exact: true });
+  await highlights.getByText("Release highlight fixture.", { exact: true }).waitFor();
+  await page.evaluate(() => window.finishStartupListing());
+  await page.locator(".terminal-card[data-compact] .terminal-surface").waitFor({ state: "attached" });
+  await highlights.getByRole("button", { name: "Close", exact: true }).click();
+  await page.waitForFunction(() => document.activeElement?.id === "left-files");
+  console.log("Verified startup highlights return focus to the file pane after the compact shell starts.");
 } finally {
   await browser.close();
 }
