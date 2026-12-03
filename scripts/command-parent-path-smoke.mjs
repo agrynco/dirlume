@@ -245,7 +245,10 @@ try {
     commandPath: ["Ctrl+Shift+P"], openInSystem: ["Ctrl+Shift+F9"], open: ["Ctrl+Alt+F9"], returnToFilePane: ["Alt+F1"],
   });
   await row(page, "right", "ordinary.txt").click();
+  await page.waitForFunction(() =>
+    document.querySelector(".terminal-card:not([hidden]) .xterm-accessibility-tree")?.textContent.includes("fixture>"));
   await page.keyboard.type("remember");
+  await page.waitForFunction(() => window.fileOpenFixture.shellWrites.map(({ data }) => data).join("").endsWith("remember"));
   await commandLine(page).press("Escape");
   assert.equal(await focused(commandLine(page)), true);
   await commandLine(page).press("Alt+F1");
