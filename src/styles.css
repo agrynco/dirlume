@@ -2777,6 +2777,9 @@ button.color-swatch {
   background: var(--active-row);
   outline: 1px solid var(--accent);
 }
+.code-surface .source-search-match {
+  background: color-mix(in srgb, var(--accent-fill) 36%, transparent);
+}
 .code-surface .cm-content ::selection, .comparison ::selection {
   background: var(--document-selection, Highlight); color: var(--document-selection-ink, HighlightText);
 }

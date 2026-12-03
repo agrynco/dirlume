@@ -55,9 +55,9 @@ export async function testContinuousLargeText(page, folder) {
   await scroller.press("Control+Home");
   await gutter(1).waitFor();
   await find("find this marker");
-  await line(250_000).waitFor();
+  await line(250_000).locator(".source-search-match").waitFor();
   await button("Find next").click();
-  await line(499_999).waitFor();
+  await line(499_999).locator(".source-search-match").waitFor();
   await button("Close document").click();
 
   await show("F4");

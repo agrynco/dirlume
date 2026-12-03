@@ -415,7 +415,7 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
         <CodeSurface file={file} editing={editing} viewingDraft={viewingDraft} locked={busy || editing && !writable} active={active} firstLine={buffer.firstLine}
           showLineNumbers={!logSource} allowFolding={!logSource} pageStart={buffer.start} partialEnd={buffer.start + buffer.parts.length < info.pageCount}
           syntaxOverride={syntax} onSyntaxInfo={setSyntaxInfo}
-          showSearchSelection={searchOpen}
+          showSearchSelection={searchOpen} searchQuery={query}
           fontSize={fontSize} value={buffer.parts.map(({ text }) => text).join("")} onChange={(_, changes) =>
             setBuffer((current) => current && applyTextChanges(current, changes))} indentationShortcuts={shortcuts}
           onEditorView={(view) => { editor.current = view; }}
