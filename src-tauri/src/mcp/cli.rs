@@ -1,8 +1,14 @@
-use std::sync::Mutex;
+use std::{
+    net::{Ipv4Addr, TcpListener},
+    sync::Mutex,
+};
+
+use axum_server::{tls_rustls::RustlsConfig, Handle};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 
 use tauri::{Manager, State, WebviewWindow};
 
-use super::{check_window, listen, McpService, Session};
+use super::{check_window, router, McpService, Session};
 use crate::{
     desktop::{message, Result},
     mcp_instances::{self, Endpoint, Registration},
@@ -61,7 +67,32 @@ pub(crate) async fn mcp_cli_ready(
     service: State<'_, McpService>,
 ) -> Result<()> {
     check_window(&window)?;
-    let (listener, session) = Session::bind(window.app_handle().clone(), &service).await?;
+    if desktop
+        .0
+        .lock()
+        .map_err(message)?
+        .as_ref()
+        .is_none_or(|instance| instance.session.is_some())
+    {
+        return Ok(());
+    }
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(message)?;
+    listener.set_nonblocking(true).map_err(message)?;
+    let session = Session::new(
+        window.app_handle().clone(),
+        listener.local_addr().map_err(message)?.port(),
+        &service,
+    )?;
+    let rcgen::CertifiedKey { cert, signing_key } =
+        rcgen::generate_simple_self_signed(vec![Ipv4Addr::LOCALHOST.to_string()])
+            .map_err(message)?;
+    let tls = RustlsConfig::from_der(vec![cert.der().to_vec()], signing_key.serialize_der())
+        .await
+        .map_err(message)?;
+    let shutdown = Handle::new();
+    let server = axum_server::from_tcp_rustls(listener, tls)
+        .map_err(message)?
+        .handle(shutdown.clone());
     let mut current = desktop.0.lock().map_err(message)?;
     let Some(instance) = current
         .as_mut()
@@ -74,9 +105,22 @@ pub(crate) async fn mcp_cli_ready(
         .ready(Endpoint {
             port: session.port,
             token: session.token.clone(),
+            certificate: URL_SAFE_NO_PAD.encode(cert.der()),
         })
         .map_err(message)?;
-    listen(listener, &session);
+    let routes = router(session.clone());
+    let stop = session.stopped.clone();
+    tauri::async_runtime::spawn(async move {
+        let serve = server.serve(routes.into_make_service());
+        tokio::pin!(serve);
+        tokio::select! {
+            _ = &mut serve => {}
+            () = stop.cancelled() => {
+                shutdown.shutdown();
+                let _ = serve.await;
+            }
+        }
+    });
     instance.session = Some(session);
     Ok(())
 }

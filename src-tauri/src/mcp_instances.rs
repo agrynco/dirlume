@@ -16,6 +16,7 @@ const RECORD: &str = "connection.json";
 pub(crate) struct Endpoint {
     pub(crate) port: u16,
     pub(crate) token: String,
+    pub(crate) certificate: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -208,6 +209,7 @@ mod tests {
         Endpoint {
             port,
             token: String::new(),
+            certificate: String::new(),
         }
     }
 

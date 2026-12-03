@@ -6,7 +6,8 @@ use std::{
     time::Duration,
 };
 
-use reqwest::{redirect::Policy, Client, StatusCode};
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+use reqwest::{redirect::Policy, Certificate, Client, StatusCode};
 use tokio::time::{self, Instant};
 
 use crate::mcp_instances::{self, Instance};
@@ -32,15 +33,22 @@ pub fn run() -> i32 {
 
 async fn serve() -> Result<(), String> {
     let root = mcp_instances::directory().map_err(|error| error.to_string())?;
+    let instance = select_instance(&root).await?;
+    let endpoint = instance.endpoint().expect("selected instance is ready");
+    let certificate = URL_SAFE_NO_PAD
+        .decode(&endpoint.certificate)
+        .map_err(|_| "The selected Dirlume instance has an invalid certificate.")?;
+    let certificate = Certificate::from_der(&certificate).map_err(|error| error.to_string())?;
     let client = Client::builder()
         .no_proxy()
         .redirect(Policy::none())
+        .http1_only()
+        .tls_built_in_root_certs(false)
+        .add_root_certificate(certificate)
         .connect_timeout(Duration::from_secs(2))
         .build()
         .map_err(|error| error.to_string())?;
-    let instance = select_instance(&root).await?;
-    let endpoint = instance.endpoint().expect("selected instance is ready");
-    let address = format!("http://127.0.0.1:{}/mcp", endpoint.port);
+    let address = format!("https://127.0.0.1:{}/mcp", endpoint.port);
     let (sender, mut receiver) = tokio::sync::mpsc::channel::<io::Result<Vec<u8>>>(1);
 
     // A dedicated reader lets the bridge exit on disconnect even while the client holds stdin open.

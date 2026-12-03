@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     fs,
-    net::{IpAddr, Ipv4Addr, SocketAddr},
+    net::Ipv4Addr,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, OnceLock},
     time::{Duration, SystemTime},
@@ -96,39 +96,26 @@ impl Session {
 }
 
 impl Session {
-    async fn bind(app: tauri::AppHandle, service: &McpService) -> Result<(TcpListener, Self)> {
-        let listener = TcpListener::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0))
-            .await
-            .map_err(message)?;
-        let port = listener.local_addr().map_err(message)?.port();
+    fn new(app: tauri::AppHandle, port: u16, service: &McpService) -> Result<Self> {
         let mut secret = [0u8; 32];
         SystemRandom::new()
             .fill(&mut secret)
             .map_err(|_| "Unable to create an MCP access token.")?;
-        Ok((
-            listener,
-            Self {
-                app,
-                port,
-                token: URL_SAFE_NO_PAD.encode(secret),
-                stopped: CancellationToken::new(),
-                calls: service.executor.clone(),
-            },
-        ))
+        Ok(Self {
+            app,
+            port,
+            token: URL_SAFE_NO_PAD.encode(secret),
+            stopped: CancellationToken::new(),
+            calls: service.executor.clone(),
+        })
     }
 }
 
-fn listen(listener: TcpListener, session: &Session) {
-    let stop = session.stopped.clone();
-    let router = Router::new()
+fn router(session: Session) -> Router {
+    Router::new()
         .route("/mcp", post(rpc))
         .layer(DefaultBodyLimit::max(2 * 1024 * 1024))
-        .with_state(session.clone());
-    tauri::async_runtime::spawn(async move {
-        let _ = axum::serve(listener, router)
-            .with_graceful_shutdown(stop.cancelled_owned())
-            .await;
-    });
+        .with_state(session)
 }
 
 #[tauri::command]
@@ -136,13 +123,26 @@ pub async fn start_mcp(
     app: tauri::AppHandle,
     service: State<'_, McpService>,
 ) -> Result<McpConnection> {
-    let (listener, session) = Session::bind(app, &service).await?;
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .await
+        .map_err(message)?;
+    let session = Session::new(
+        app,
+        listener.local_addr().map_err(message)?.port(),
+        &service,
+    )?;
     let mut current = service.session.lock().map_err(message)?;
     if let Some(session) = current.as_ref() {
         return Ok(session.connection());
     }
     let connection = session.connection();
-    listen(listener, &session);
+    let stop = session.stopped.clone();
+    let routes = router(session.clone());
+    tauri::async_runtime::spawn(async move {
+        let _ = axum::serve(listener, routes)
+            .with_graceful_shutdown(stop.cancelled_owned())
+            .await;
+    });
     *current = Some(session);
     Ok(connection)
 }
