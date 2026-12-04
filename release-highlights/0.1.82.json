@@ -1,0 +1,7 @@
+{
+  "version": "0.1.82",
+  "highlights": [
+    "Browse environment variable scopes in the file panes. Use Quick View to read a value in the opposite pane, or press F4 to edit it in a resizable dialog.",
+    "Keep SSH screen reader announcements bounded during full-screen terminal redraws while preserving access to the current rows."
+  ]
+}
