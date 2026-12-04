@@ -1,6 +1,7 @@
 import { countText, errorText, locale, t } from "./i18n";
 import { Message } from "./Message";
 import { Button } from "./Button";
+import { createPortal } from "react-dom";
 import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import type { ChangeSet, Text } from "@codemirror/state";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Binary, Bookmark, Brackets, CircleAlert, CodeXml, Copy, Eye,
@@ -1037,13 +1038,13 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
           } else if (editing) await save(password);
           else if (deniedWrite !== null) await write(deniedWrite, password);
         }} />}
-      {confirm && <Dialog title={t("Unsaved changes")} tone="warning" onClose={keepDraft}>
+      {confirm && createPortal(<Dialog title={t("Unsaved changes")} tone="warning" onClose={keepDraft}>
         <div className="dialog-body"><p><Message text="Discard the unsaved changes to {0}?"><strong>{file.name}</strong></Message></p></div>
         <footer className="dialog-footer">
           <Button type="button" data-initial-focus onClick={keepDraft}>{t("Keep editing")}</Button>
           <Button type="button" className="alert-confirm" onClick={onClose}>{t("Discard changes")}</Button>
         </footer>
-      </Dialog>}
+      </Dialog>, owner.body)}
       {active && externalChange && !confirm && !saving && <Dialog title={t("File changed on disk")} tone="warning" onClose={keepEditing}
         footer={<>
           <Button type="button" data-initial-focus disabled={reloadingDisk} onClick={keepEditing}>{t("Keep editing")}</Button>

@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { cursorCharLeft, cursorCharRight, cursorLineDown, cursorLineUp, cursorPageDown, cursorPageUp,
   selectCharLeft, selectCharRight, selectLineDown, selectLineUp, selectPageDown, selectPageUp } from "@codemirror/commands";
 import { EditorView, type Command as EditorCommand } from "@codemirror/view";
@@ -18,6 +19,7 @@ import { viewFontStyle } from "./viewFonts";
 import { MainMenu } from "./MainMenu";
 import SyntaxPicker from "./SyntaxPicker";
 import { ViewerEncoding } from "./ViewerEncoding";
+import { useDocumentOwner } from "./documentOwner";
 
 const bufferPages = 8;
 const overlap = bufferPages / 2;
@@ -60,6 +62,7 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
   const [dirtyPages, setDirtyPages] = useState(false);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
+  const owner = useDocumentOwner();
   const [confirm, setConfirm] = useState(false);
   const [hex, setHex] = useState(false);
   const [hexControls, setHexControls] = useState<HTMLDivElement | null>(null);
@@ -440,13 +443,13 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
     {syntaxOpen && <SyntaxPicker syntax={syntax} editing={editSurface}
       onSelect={(choice) => { setSyntax(choice); setSyntaxOpen(false); }}
       onClose={() => setSyntaxOpen(false)} />}
-    {confirm && <Dialog title={t("Unsaved changes")} tone="warning" onClose={keepDraft}>
+    {confirm && createPortal(<Dialog title={t("Unsaved changes")} tone="warning" onClose={keepDraft}>
       <div className="dialog-body"><p><Message text="Discard the unsaved changes to {0}?"><strong>{file.name}</strong></Message></p></div>
       <footer className="dialog-footer">
         <Button type="button" data-initial-focus onClick={keepDraft}>{t("Keep editing")}</Button>
         <Button type="button" className="alert-confirm" onClick={onClose}>{t("Discard changes")}</Button>
       </footer>
-    </Dialog>}
+    </Dialog>, owner.body)}
     {sudo && file.place.kind === "ssh" && <SudoDialog operation="save" address={file.place.address} path={path}
       onClose={() => setSudo(false)} onConfirm={save} />}
   </section>;

@@ -1543,7 +1543,7 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .document-bar button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .document-bar.document-workspace-tabs:not(:empty) {
   align-items: stretch; gap: 0; padding: 0; overflow: hidden;
-  background: var(--raised); border-block-start: 1px solid var(--line);
+  background: var(--raised); box-shadow: inset 0 1px var(--line);
 }
 .document-workspace-tabs > .document-files-tab {
   align-self: center; margin-inline: 5px; padding-inline: 9px; position: relative;
@@ -1558,20 +1558,53 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
   flex: 1; min-width: 0; display: flex; overflow: auto hidden; scrollbar-width: thin;
 }
 .document-strip-tab {
+  --tab-curve-width: 14px;
   display: flex; flex: 0 0 auto; align-items: stretch; min-width: 0;
-  max-width: min(310px, 100%); padding-block-end: 2px;
+  position: relative; isolation: isolate;
+  max-width: min(310px, 100%); padding-inline: var(--tab-curve-width); padding-block-end: 2px;
 }
-.document-strip-tab[data-active="true"] { background: var(--surface); box-shadow: inset 0 -2px var(--accent); }
+.document-strip-tab:not(:last-child)::before {
+  content: ""; position: absolute; inset-block: 7px; inset-inline-end: 0;
+  inline-size: 1px; background: var(--line); pointer-events: none;
+}
+.document-strip-tab:is([data-active], :hover, :has(> button:focus-visible))::before,
+.document-strip-tab:has(+ .document-strip-tab:is([data-active], :hover, :has(> button:focus-visible)))::before {
+  visibility: hidden;
+}
+.document-tab-contour {
+  position: absolute; z-index: -1; inset: 0 0 1px; pointer-events: none;
+  visibility: hidden;
+}
+.document-tab-contour::before {
+  content: ""; position: absolute; inset-block: 0; inset-inline: var(--tab-curve-width);
+  background: var(--tab-surface); border-block-end: 1px solid var(--tab-edge);
+}
+.document-tab-contour svg {
+  position: absolute; inset-block: 0; width: var(--tab-curve-width); height: 100%;
+}
+.document-tab-contour [data-side="start"] { inset-inline-start: 0; }
+.document-tab-contour [data-side="end"] { inset-inline-end: 0; transform: scaleX(-1); }
+.document-tab-contour-fill { fill: var(--tab-surface); }
+.document-tab-contour-stroke { fill: none; stroke: var(--tab-edge); }
+.document-strip-tab:is([data-active], :hover, :has(> button:focus-visible)) > .document-tab-contour {
+  --tab-surface: var(--raised);
+  --tab-edge: var(--accent);
+  visibility: visible;
+}
+.document-strip-tab[data-active] > .document-tab-contour { --tab-surface: var(--canvas); }
 .document-strip-tab > button:not(.document-tab-close) {
   justify-content: start; flex: 1 1 auto; min-width: 0; max-width: none;
-  padding-inline: 10px; border: 0; border-radius: 0; color: var(--ink); background: transparent; touch-action: none;
+  padding-inline: 4px; border: 0; color: var(--ink); background: transparent; touch-action: none;
 }
 .document-strip-tab[data-active="true"] > button:not(.document-tab-close) { font-weight: 650; }
 .document-strip-tab > .document-tab-close {
-  align-self: center; margin-inline: 0 4px; min-width: 26px; width: 26px; height: 25px;
-  padding: 0; border: 0; background: transparent;
+  align-self: center; min-width: 26px; width: 26px; height: 26px; min-height: 0;
+  padding: 0; border: 0; background: transparent; opacity: 0; pointer-events: none;
 }
-.document-strip-tab > button:hover:not(:disabled), .document-workspace-tabs > .document-files-tab:hover:not(:disabled) { background: var(--hover); }
+.document-strip-tab:is([data-active], :hover, :has(> button:focus-visible)) > .document-tab-close {
+  opacity: 1; pointer-events: auto;
+}
+.document-strip-tab > .document-tab-close:hover, .document-workspace-tabs > .document-files-tab:hover:not(:disabled) { background: var(--hover); }
 .document-workspace-tabs button:focus-visible { outline-offset: -2px; }
 .document-tab-folder { flex: 0 1 auto; max-width: 45%; color: var(--muted); font-weight: normal; font-size: .88em; }
 .document-workspace {
