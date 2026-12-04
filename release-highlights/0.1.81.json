@@ -3,6 +3,7 @@
   "highlights": [
     "Dirlume skips Viewer and Editor tabs for confirmed missing files at startup.",
     "Menus fit their visible contents and right-align keyboard shortcuts across the workspace, Viewer, and Editor.",
-    "On Windows, pane navigation updates the PowerShell prompt without adding commands to the transcript or history."
+    "On Windows, pane navigation updates the PowerShell prompt without adding commands to the transcript or history.",
+    "Buttons across the workspace and dialogs now use rounded corners, subtle borders, and clearer selected states."
   ]
 }
