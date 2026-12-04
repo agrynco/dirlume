@@ -458,6 +458,60 @@ export async function testSyntaxMenu(userAgent) {
     await paged.locator(".cm-foldGutter").waitFor({ state: "hidden" });
     await closeSource(paged);
 
+    async function openDocumentMenu(surface, name) {
+      await surface.getByRole("menuitem", { name, exact: true }).click();
+      const menu = surface.getByRole("menu", { name, exact: true });
+      await menu.waitFor();
+      return menu;
+    }
+    const checkMenuSize = (menu) => menu.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const hints = [...element.querySelectorAll("kbd")].map((hint) => hint.getBoundingClientRect());
+      const withinWindow = box.left >= 4 && box.right <= innerWidth - 4;
+      const aligned = hints.every((hint) => Math.abs(hint.right - hints[0].right) <= 1);
+      const hasOverlap = [...element.querySelectorAll("button")].some((row) => {
+        const label = row.querySelector(".main-menu-action-label");
+        const hint = row.querySelector("kbd");
+        return label && hint && label.getBoundingClientRect().right > hint.getBoundingClientRect().left;
+      });
+      return { width: box.width, withinWindow, aligned, hasOverlap, trailing: hints.length && box.right - hints[0].right };
+    });
+    const viewer = await openSource("test.js", "F3");
+    const selectionMenu = await openDocumentMenu(viewer, "Selection");
+    const selectionSize = await checkMenuSize(selectionMenu);
+    assert.ok(selectionSize.withinWindow && selectionSize.aligned && !selectionSize.hasOverlap, JSON.stringify(selectionSize));
+    assert.ok(selectionSize.trailing <= 17, JSON.stringify(selectionSize));
+    await page.keyboard.press("Escape");
+    const plainMenu = await openDocumentMenu(viewer, "Syntax");
+    assert.ok((await checkMenuSize(plainMenu)).width < selectionSize.width);
+    await page.keyboard.press("Escape");
+    await closeSource(viewer);
+
+    const menuEditor = await openSource("test.js", "F4");
+    await menuEditor.getByRole("button", { name: "Editor options", exact: true }).click();
+    await editorOptions.getByRole("button", { name: "Keyboard shortcuts", exact: true }).click();
+    await editorOptions.getByRole("button", { name: /^Change (Ctrl\+C|⌘C) for Copy document selection$/ }).click();
+    await editorOptions.locator("[data-shortcut-capture]").press("Control+Alt+Shift+Backspace");
+    await editorOptions.getByRole("button", { name: /^Remove (Ctrl\+A|⌘A) from Select all document text$/ }).click();
+    await editorOptions.getByRole("button", { name: "Done", exact: true }).click();
+    const editMenu = await openDocumentMenu(menuEditor, "Edit");
+    assert.match(await editMenu.getByRole("menuitem", { name: "Copy", exact: true }).locator("kbd").textContent(), /Backspace/);
+    assert.equal(await editMenu.getByRole("menuitem", { name: "Select all", exact: true }).locator("kbd").count(), 0);
+    const editSize = await checkMenuSize(editMenu);
+    assert.ok(editSize.withinWindow && editSize.aligned && !editSize.hasOverlap && editSize.width > selectionSize.width, JSON.stringify(editSize));
+    await page.keyboard.press("Escape");
+
+    await page.evaluate(() => {
+      const key = "dirlume.preferences.v1";
+      localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key)), language: "uk" }));
+    });
+    await page.setViewportSize({ width: 360, height: 620 });
+    await page.reload();
+    const localized = await openDocumentMenu(menuEditor, "Редагувати");
+    const narrowSize = await checkMenuSize(localized);
+    assert.ok(narrowSize.withinWindow && narrowSize.aligned && !narrowSize.hasOverlap, JSON.stringify(narrowSize));
+    console.log("Verified content-sized document menus, right-aligned and remapped shortcuts, and localized narrow layouts.");
+
     console.log("Verified automatic Nginx highlighting in the SFTP viewer and editor.");
     console.log("Verified syntax selection, visible token colors, nested folds, original line numbers, and whole-file search.");
     console.log("Verified code navigation, draft symbols, remapped selection, live diagnostics, optional analyzer status, and rejection of stale results.");
