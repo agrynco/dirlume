@@ -21,8 +21,8 @@ async function checkTerminalHint(page, statusShown) {
   const output = terminal.locator(".terminal-surface");
   const input = terminal.locator(".xterm-helper-textarea");
   const bar = statusShown ? page.locator(".statusbar") : terminal.locator("header");
-  const hint = bar.getByRole("status").filter({ hasText: "File shortcuts paused. Click a file pane to use them." });
-  const helpButton = button(bar, "Why are file shortcuts paused?");
+  const hint = bar.getByRole("status").filter({ hasText: "File shortcuts at an idle prompt. Keys go to the shell while a command runs." });
+  const helpButton = button(bar, "File shortcuts in the terminal");
   const list = page.getByRole("listbox", { name: "left files", exact: true });
   await list.focus();
   await hint.waitFor({ state: "hidden" });
@@ -32,7 +32,7 @@ async function checkTerminalHint(page, statusShown) {
   assert.equal((await output.boundingBox()).height, height);
   assert.equal(await page.locator(".terminal-shortcut-hint").count(), 1);
   assert.equal(await hint.locator("strong").evaluate((node) => getComputedStyle(node).fontWeight), "600");
-  assert.equal(await hint.getAttribute("data-tooltip"), "File shortcuts paused. Click a file pane to use them.");
+  assert.equal(await hint.getAttribute("data-tooltip"), "File shortcuts at an idle prompt. Keys go to the shell while a command runs.");
   if (!statusShown) {
     const close = await button(terminal, "Close terminal").boundingBox();
     const question = await helpButton.boundingBox();
@@ -50,6 +50,7 @@ async function checkTerminalHint(page, statusShown) {
   await helpButton.click();
   await dialog.waitFor();
   await button(dialog, "Close").click();
+  await dialog.waitFor({ state: "hidden" });
   await page.waitForFunction(() => document.activeElement?.matches(".xterm-helper-textarea"));
   return { terminal, input };
 }
@@ -215,7 +216,7 @@ async function testStatusBar() {
       await fileGrip.waitFor();
       await list.press("F12");
       const terminal = page.getByRole("region", { name: "Terminal", exact: true });
-      const hint = terminal.getByRole("status").filter({ hasText: "File shortcuts paused." });
+      const hint = terminal.getByRole("status").filter({ hasText: "File shortcuts at an idle prompt." });
       await hint.waitFor();
       assert.ok(await terminal.locator(".xterm-helper-textarea").evaluate((input) => input === document.activeElement));
       const { input } = await checkTerminalHint(page, false);
@@ -255,7 +256,8 @@ async function testStatusBar() {
       await list.press("F12");
       await terminal.locator(".xterm-helper-textarea").waitFor({ state: "attached" });
       await checkTerminalHint(page, true);
-      await button(terminal, "Close terminal").click();
+      await button(terminal, "Close terminal").press("Enter");
+      await page.waitForFunction(() => document.activeElement?.matches("[id$='-files']"));
       await button(page, "Options").click();
       await page.evaluate(() => { window.statusFixture.imported = JSON.stringify(window.statusFixture.exported); });
       await settingsArchiveAction(options, "Import settings");

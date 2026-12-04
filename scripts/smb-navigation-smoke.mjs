@@ -255,7 +255,7 @@ export async function testSmbNavigation() {
     await right.getByRole("option", { name: /^ssh-notes/ }).waitFor();
     await right.press("F12");
     const sshTerminal = page.locator(".terminal-card").filter({ has: page.getByRole("heading", { name: "SSH terminal", exact: true }) });
-    const terminalHint = page.locator(".statusbar").getByRole("status").filter({ hasText: "File shortcuts paused. Click a file pane to use them." });
+    const terminalHint = page.locator(".statusbar").getByRole("status").filter({ hasText: "File shortcuts at an idle prompt. Keys go to the shell while a command runs." });
     await sshTerminal.waitFor();
     await terminalHint.waitFor();
     await page.waitForFunction(() => typeof window.sshPrompt === "function");

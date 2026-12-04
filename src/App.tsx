@@ -4534,10 +4534,13 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   }
 
   function keyDown(event: KeyboardEvent) {
-    const native = event.nativeEvent;
-    if ((event.target as HTMLElement).closest(".inline-rename")) return;
+    handlePaneKey(event, event.target as HTMLElement);
+  }
+
+  function handlePaneKey(event: KeyboardEvent | globalThis.KeyboardEvent, target: HTMLElement, atTerminal = false) {
+    const native = "nativeEvent" in event ? event.nativeEvent : event;
+    if (target.closest(".inline-rename")) return;
     if (modal || helpTopic || event.defaultPrevented || native.isComposing || native.getModifierState("AltGraph")) return;
-    const target = event.target as HTMLElement;
     if (target.closest("dialog[open]") || isTerminalInput(target)) return;
     const shortcut = eventShortcut(event);
     const fileKey = /^F\d{1,2}$/.test(event.key);
@@ -4550,6 +4553,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     const command = profileCommand ?? commandNames.find((command) => shortcut && command !== "settings" && commandScope(command) === "main" &&
       bindingMatches(shortcuts[command], shortcut)) ?? (["hidden", "attributes", "copyFullPath"] as const).find((command) =>
       commands[command].key === physical && shortcuts[command].includes(physical));
+    if (atTerminal && (!command || command === "quickSearch" || command === "close" ||
+        command === "terminal" || command === "toggleTerminal")) return;
     if (command === "commandSearch") {
       event.preventDefault();
       if (!event.repeat) mainMenu.current?.search();
@@ -4674,13 +4679,32 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
 
   function terminalPromptKey(event: globalThis.KeyboardEvent, focus: () => void) {
     if (modal || helpTopic || !filesAvailable || panelsHidden || !pane.place || catalog ||
-        event.getModifierState("AltGraph")) return false;
+        processPanels[active] || event.getModifierState("AltGraph")) return false;
     const shortcut = eventShortcut(event);
+    if ([shortcuts.returnToFilePane, shortcuts.copyTerminalText, shortcuts.pasteTerminalText].some((binding) =>
+      bindingMatches(binding, shortcut)) || shortcut === "Ctrl+C" || shortcut === "Meta+C" ||
+      shortcut === "Ctrl+V" || shortcut === "Meta+V") return false;
     const insert = bindingMatches(shortcuts.commandPath, shortcut) ? "commandPath" :
       bindingMatches(shortcuts.commandName, shortcut) ? "commandName" : undefined;
     if (insert) {
       if (!event.repeat) perform(insert);
       return true;
+    }
+    // Keep the line editor's ordinary input, Ctrl-letter commands, and navigation keys.
+    const functionKey = /^F\d{1,2}$/.test(event.key);
+    const chord = (event.altKey || event.metaKey || event.ctrlKey && event.shiftKey) &&
+      Array.from(event.key).length === 1 && event.key !== " ";
+    const list = document.getElementById(active + "-files");
+    if ((functionKey || chord) && list?.matches(".file-list") && !list.closest("[hidden]")) {
+      if (bindingMatches(shortcuts.fileContextMenu, shortcut)) {
+        if (!event.repeat) {
+          const bounds = (list.querySelector(".file-row[data-current=true]") ?? list).getBoundingClientRect();
+          contextActions(active, bounds.left + 8, bounds.bottom, currentRow?.name === ".." ? undefined : currentRow);
+        }
+        return true;
+      }
+      handlePaneKey(event, list, true);
+      if (event.defaultPrevented) return true;
     }
     const seed = quickSearchSeed(event, shortcuts.quickSearch);
     if (seed === null) return false;

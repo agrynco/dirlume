@@ -50,6 +50,7 @@ async function fixture(browser, userAgent, directory, parent, bindings, terminal
         if (command === "connect_ssh") return { kind: "connected", id: 2, address: "fixture", origin: "sftp://fixture",
           segments: ["Remote space", "child"], listing: { entries, omitted: 0, elevated: false } };
         if (command === "list_ssh") return { entries, omitted: 0, elevated: false };
+        if (command === "read_text" || command === "read_ssh_text") return { text: "File view fixture", encoding: "utf8" };
         if ((command === "complete_command" || command === "complete_ssh_terminal") && args.request.line === "git status") return {
           index: 0, length: "git status".length, matches: [{ label: "git status --short", text: "git status --short", directory: false }],
         };
@@ -240,6 +241,49 @@ async function checkPromptPaths(page, directory, separator, shortcut, defaultSho
   }
 }
 
+async function checkPromptPaneActions(page, side, findShortcut) {
+  const command = commandLine(page);
+  const source = row(page, side, "ordinary.txt");
+  const find = page.getByRole("dialog", { name: "Find files", exact: true });
+  const folder = page.getByRole("dialog", { name: "New folder", exact: true });
+  const viewer = page.getByRole("region", { name: "ordinary.txt", exact: true });
+  const toggle = page.getByRole("button", { name: "Toggle terminal", exact: true });
+  const cancel = (dialog) => dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  const initial = await toggle.getAttribute("aria-pressed");
+  for (const expanded of [false, true]) {
+    if ((await toggle.getAttribute("aria-pressed") === "true") !== expanded) await toggle.click();
+    await source.click();
+    await command.press("Control+c");
+    await command.pressSequentially("echo retained");
+    await command.press("Control+a");
+    await page.waitForFunction(() => window.fileOpenFixture.shellWrites.at(-1)?.data === "\x01");
+    assert.equal(await page.getByRole("dialog", { name: "File attributes", exact: true }).isVisible(), false);
+    const before = (await writes(page)).length;
+    await command.press(findShortcut);
+    await find.waitFor();
+    await find.locator(".dialog-footer").getByRole("button", { name: "Close", exact: true }).click();
+    await command.press("F7");
+    await folder.waitFor();
+    await cancel(folder);
+    await command.press("F3");
+    await viewer.getByText("File view fixture", { exact: true }).waitFor();
+    await viewer.press("F10");
+    assert.equal((await writes(page)).length, before);
+
+    await page.evaluate(() => { window.fileOpenFixture.holdPrompt = true; });
+    await command.press("Enter");
+    await page.waitForFunction(() => window.fileOpenFixture.shellWrites.at(-1)?.data === "\r");
+    await command.press("F7");
+    await page.waitForFunction(() => window.fileOpenFixture.shellWrites.at(-1)?.data === "\x1b[18~");
+    assert.equal(await folder.isVisible(), false);
+    await page.evaluate(() => window.fileOpenFixture.resumePrompt());
+    await command.press("F7");
+    await folder.waitFor();
+    await cancel(folder);
+  }
+  if (await toggle.getAttribute("aria-pressed") !== initial) await toggle.click();
+}
+
 async function checkOpenFeedback(page, directory, parent, separator) {
   const name = "Звіт дня.txt";
   const target = directory + separator + name;
@@ -298,7 +342,10 @@ try {
     const separator = userAgent === windows ? "\\" : "/";
     if (userAgent === windows || userAgent === linux) await checkCommandFocus(page);
     if (userAgent === linux || userAgent === windows && !directory.includes(" ")) await checkPromptSearch(page);
-    if (userAgent === windows || userAgent === linux) await checkPromptPaths(page, directory, separator, shortcut);
+    if (userAgent === windows || userAgent === linux) {
+      await checkPromptPaths(page, directory, separator, shortcut);
+      await checkPromptPaneActions(page, userAgent === windows ? "left" : "right", "Alt+F7");
+    }
     for (const side of ["left", "right"]) await expectPath(page, side, "..", shortcut, inserted, directory);
     await expectPath(page, "left", "ordinary.txt", shortcut, quote(directory + separator + "ordinary.txt"), directory);
     await expectPath(page, "right", "subfolder", shortcut, quote(directory + separator + "subfolder"), directory);
@@ -325,7 +372,7 @@ try {
 
   const page = await fixture(browser, windows, "C:\\fixture", "C:\\", {
     commandPath: ["Ctrl+Shift+P"], openInSystem: ["Ctrl+Shift+F9"], open: ["Ctrl+Alt+F9"], returnToFilePane: ["Alt+F1"],
-    quickSearch: ["Ctrl+Alt+Q"], commandName: ["Ctrl+Shift+I"],
+    quickSearch: ["Ctrl+Alt+Q"], commandName: ["Ctrl+Shift+I"], search: ["Ctrl+Shift+F"],
   });
   await checkPromptSearch(page, "Control+Alt+q", "Control+Shift+i", "");
   await checkPromptPaths(page, "C:\\fixture", "\\", "Control+Shift+p", false);
@@ -349,6 +396,7 @@ try {
   await left.getByRole("button", { name: "NetBox", exact: true }).click();
   await left.getByRole("option", { name: /^Remote fixture/ }).dblclick();
   await expectPath(page, "left", "..", "Control+Shift+p", "'/Remote space/child'", "/Remote space/child");
+  await checkPromptPaneActions(page, "left", "Control+Shift+f");
   await row(page, "left", "subfolder").click();
   await list(page, "left").press("Control+Shift+F9");
   assert.equal(await page.evaluate(() => window.fixtureOpens.length), 1);
@@ -361,7 +409,7 @@ try {
   await page.close();
 
   const disabled = await fixture(browser, windows, "C:\\fixture", "C:\\", {
-    commandPath: [], openInSystem: [], open: [], returnToFilePane: [], quickSearch: [], commandName: [],
+    commandPath: [], openInSystem: [], open: [], returnToFilePane: [], quickSearch: [], commandName: [], search: [],
   });
   await row(disabled, "left", "ordinary.txt").click();
   await list(disabled, "left").press("Alt+o");
@@ -369,6 +417,8 @@ try {
   await commandLine(disabled).press("Alt+o");
   await commandLine(disabled).press("Control+Enter");
   await commandLine(disabled).press("Control+f");
+  await commandLine(disabled).press("Alt+F7");
+  assert.equal(await disabled.getByRole("dialog", { name: "Find files", exact: true }).isVisible(), false);
   assert.equal(await disabled.getByRole("textbox", { name: "Quick search", exact: true }).isVisible(), false);
   assert.ok(!(await writes(disabled)).includes("ordinary.txt"));
   assert.ok(!(await writes(disabled)).includes("C:\\fixture\\ordinary.txt"));
@@ -392,6 +442,7 @@ try {
   console.log("Verified current and selected paths, Enter navigation, terminal path insertion, focus, and configurable shortcuts.");
   console.log("Verified typing from List and Tree, Escape for suggestions and drafts, retained selection, Quick search, and configurable focus return.");
   console.log("Verified Quick search, filenames and full paths in idle PowerShell and Bash prompts, including caret insertion, remapped and disabled shortcuts, and busy programs.");
+  console.log("Verified Find files, View and New folder from compact and expanded local and SSH prompts, with busy-shell passthrough.");
   console.log("Verified system opener destinations in both panes, archive handling, and shortcut scope.");
   console.log("Verified pending and failed opens, cross-pane deduplication, retained paths, reduced motion, and session-only Terminal history with an unavailable shell.");
 } finally {

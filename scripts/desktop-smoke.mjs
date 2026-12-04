@@ -1673,7 +1673,7 @@ try {
   const compactTerminal = page.locator(".terminal-card[data-compact]:not([hidden])");
   const waitForDraft = (text) => page.waitForFunction((text) =>
     document.querySelector(".terminal-card:not([hidden]) .xterm-rows")?.textContent.includes(text), text);
-  const terminalFocusHint = page.locator(".statusbar").getByRole("status").filter({ hasText: "File shortcuts paused. Click a file pane to use them." });
+  const terminalFocusHint = page.locator(".statusbar").getByRole("status").filter({ hasText: "File shortcuts at an idle prompt. Keys go to the shell while a command runs." });
   const paneHeight = () => left.evaluate((pane) => pane.getBoundingClientRect().height);
   const compactHeight = await paneHeight();
   await page.locator("#left-files").press("Control+ArrowRight");
@@ -1688,12 +1688,15 @@ try {
   assert.ok(firstHeight < compactHeight, "Opening the terminal should shrink both file panes.");
   const terminalSplit = await paneSplit();
   for (const key of ["ArrowUp", "ArrowDown", "Control+ArrowLeft", "Control+ArrowRight",
-    "Control+Shift+ArrowLeft", "Control+Shift+ArrowRight", "F5", "F8", "Alt+F7"]) {
+    "Control+Shift+ArrowLeft", "Control+Shift+ArrowRight"]) {
     await terminalInput.press(key);
   }
   assert.equal(await paneSplit(), terminalSplit);
   assert.equal(await paneHeight(), firstHeight);
   assert.equal(await page.getByRole("dialog").count(), 0);
+  await terminalInput.press("Alt+F7");
+  const searchFromPrompt = page.getByRole("dialog", { name: "Find files", exact: true });
+  await searchFromPrompt.locator(".dialog-footer").getByRole("button", { name: "Close", exact: true }).click();
   await terminalInput.press("Control+ArrowUp");
   const expandedHeight = await paneHeight();
   assert.ok(expandedHeight < firstHeight, "Ctrl+Up should make more room for the terminal.");
