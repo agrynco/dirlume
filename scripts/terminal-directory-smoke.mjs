@@ -64,8 +64,31 @@ export async function testRetainedTerminalDirectory(page, root) {
   await files("left").focus();
   await toggle.click();
   await expectDirectory("left", left);
-  await input.pressSequentially("$dirlumeSmokeSession = 370");
+  const establishHistory = "$dirlumeHistoryBefore = @(Get-History).Count; $dirlumeSmokeSession = 370";
+  await input.pressSequentially(establishHistory);
   await input.press("Enter");
+  await page.waitForFunction((command) => JSON.parse(localStorage.getItem("dirlume.command-history") ?? "[]")
+    .some(({ text }) => text === command), establishHistory);
+  await waitForIdle(left);
+  const appHistory = () => page.evaluate(() => localStorage.getItem("dirlume.command-history"));
+  const beforeHistory = await appHistory();
+  const completedLines = () => terminal.locator(".xterm-rows > div").evaluateAll((rows) =>
+    rows.map((row) => row.textContent.trim()).filter(Boolean).slice(0, -1));
+  const before = await completedLines();
+  for (const side of ["right", "left", "right"]) await files(side).focus();
+  await expectDirectory("right", right);
+  assert.deepEqual(await completedLines(), before);
+  await terminal.locator(".terminal-surface").evaluate((surface, directory) =>
+    window.__TAURI_INTERNALS__.invoke("follow_terminal_directory", { id: Number(surface.dataset.terminalSession), directory }),
+  join(root, "missing-directory-test"));
+  const failed = page.getByRole("alert").filter({ hasText: "missing-directory-test" });
+  await failed.waitFor();
+  await expectDirectory("right", right);
+  assert.equal(await appHistory(), beforeHistory);
+  assert.deepEqual(await completedLines(), before);
+  await input.pressSequentially("Write-Output ('automatic-location-history:' + (@(Get-History).Count - $dirlumeHistoryBefore))");
+  await input.press("Enter");
+  await waitForOutput("automatic-location-history:1");
   await files("right").focus();
   await expectDirectory("right", right);
   await submitProbe("right", right, "visible");
@@ -94,7 +117,7 @@ export async function testRetainedTerminalDirectory(page, root) {
   await openFolder("left", previousLeft);
   await openFolder("right", previousRight);
   await files("left").focus();
-  console.log("Verified retained PowerShell directory synchronization across resizing, one result per command, and canceled drafts.");
+  console.log("Verified quiet PowerShell directory following, failed changes, rapid switching, one result per command, and canceled drafts.");
 }
 
 async function testBrowserTerminalDirectory() {
