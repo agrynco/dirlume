@@ -175,7 +175,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
   const netbox = pane.place?.kind === "connections" && pane.place.source === "netbox";
   const driveCatalog = pane.place?.kind === "connections" && pane.place.source === "googleDrive";
   const [filterOpen, setFilterOpen] = useState(false);
-  const [quickSearch, setQuickSearch] = useQuickSearch(side, !processView);
+  const [quickSearch, setQuickSearch, returnSearchFocus] = useQuickSearch(side, !processView);
   const searchNeedle = !catalog && active && quickSearch ? quickSearchFold(quickSearch) : "";
   const list = useRef<HTMLDivElement>(null);
   const markedSet = new Set(pane.marked);
@@ -770,7 +770,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
         items={folderItems.map((entry) => ({ id: entry.name, name: searchName(entry) }))}
         onChange={setQuickSearch} onMatch={onQuickMatch}
         onAccept={(name) => { const entry = entries.find((item) => item.name === name); if (entry) onOpen(entry); }}
-        onClose={() => setQuickSearch(null)} focusList={() => list.current?.focus({ preventScroll: true })} />}
+        onClose={() => setQuickSearch(null)} focusList={() => list.current?.focus({ preventScroll: true })} returnFocus={returnSearchFocus} />}
       {fileOpenFeedback}
       {pane.error && <div className="pane-error" data-help-topic="paneStatus">
         <span role="alert">{errorText(pane.error)}</span>
