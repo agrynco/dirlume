@@ -207,19 +207,23 @@ export async function testDocumentHeaders(browser, platform) {
     const statusColor = await background(status);
     const searchColor = "rgb(255, 239, 173)";
     const shortcutsColor = "rgb(240, 218, 232)";
-    for (const [target, title, value, expected] of [
-      [toolbar, "Document search toolbar", "#ffefad", searchColor],
-      [shortcuts, "Editor shortcuts", "#f0dae8", shortcutsColor],
+    for (const [selector, title, value, expected] of [
+      [".text-toolbar.document-search-toolbar", "Document search toolbar", "#ffefad", searchColor],
+      [".document-shortcuts", "Editor shortcuts", "#f0dae8", shortcutsColor],
     ]) {
       await openOptions();
       await pickerButton(page).click();
       await overlay(page).waitFor();
-      await target.click({ position: { x: 2, y: 2 } });
+      await active.locator(selector).click({ position: { x: 2, y: 2 } });
       await heading(page, title).waitFor();
       await hex(page, title + " background").fill(value);
       assert.equal(await background(options.locator(".preview-picked-element")), expected);
       await button(options, "Done").click();
-      assert.equal(await background(target), expected);
+      await options.waitFor({ state: "hidden" });
+      await page.waitForFunction(({ selector, expected }) => {
+        const target = document.querySelector(`.text-window:not([hidden]) ${selector}`);
+        return target && getComputedStyle(target).backgroundColor === expected;
+      }, { selector, expected });
     }
     assert.equal(await background(header), "rgb(32, 51, 84)");
     assert.equal(await background(status), statusColor);
