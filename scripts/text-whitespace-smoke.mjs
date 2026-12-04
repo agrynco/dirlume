@@ -5,7 +5,8 @@ import { chromium } from "playwright-core";
 const original = "a\tlet value = 1;  \t\n" + "\tIndented line  \n".repeat(100);
 const browser = await chromium.launch({ channel: "chrome" });
 try {
-  const page = await browser.newPage({ viewport: { width: 1100, height: 700 }, colorScheme: "light" });
+  const userAgent = process.env.DIRLUME_TEST_PLATFORM === "macos" ? "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)" : undefined;
+  const page = await browser.newPage({ viewport: { width: 1100, height: 700 }, colorScheme: "light", userAgent });
   page.setDefaultTimeout(8000);
   await page.route("http://dirlume.test/**", (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -47,6 +48,10 @@ try {
     };
   }, original);
   await page.goto("http://dirlume.test/");
+  const mac = await page.evaluate(() => navigator.userAgent.includes("Macintosh"));
+  const defaultWhitespaceLabel = mac ? "⌘⇧8" : "Ctrl+Shift+8";
+  const customWhitespaceLabel = mac ? "⌃⇧F8" : "Ctrl+Shift+F8";
+  const defaultWhitespaceKey = mac ? "Meta+Shift+8" : "Control+Shift+8";
   const pane = page.locator("#left-files");
   const document = page.locator(".text-window:not([hidden])");
   const content = document.locator(".cm-content");
@@ -61,7 +66,7 @@ try {
   const toggle = async (before) => {
     const checkbox = await action("Display", "Show whitespace", true);
     assert.equal(await checkbox.getAttribute("aria-checked"), String(before));
-    assert.equal(await checkbox.locator("kbd").textContent(), "Ctrl+Shift+8");
+    assert.equal(await checkbox.locator("kbd").textContent(), defaultWhitespaceLabel);
     assert.equal(await checkbox.locator(".main-menu-action-check").count(), before ? 1 : 0);
     await checkbox.press("Enter");
   };
@@ -128,9 +133,9 @@ try {
   await checkMenuIcons();
   await toggle(false);
   await waitMarkers();
-  await content.press("Control+Shift+8");
+  await content.press(defaultWhitespaceKey);
   await content.locator(".cm-highlightTab").first().waitFor({ state: "detached" });
-  await content.press("Control+Shift+8");
+  await content.press(defaultWhitespaceKey);
   await waitMarkers();
   await checkTabStop(4);
   const firstLine = content.locator(".cm-line").first();
@@ -148,9 +153,9 @@ try {
   await content.locator("xpath=self::*[@contenteditable='true']").waitFor();
   await page.setViewportSize({ width: 640, height: 700 });
   await checkMenuIcons();
-  await content.press("Control+Shift+8");
+  await content.press(defaultWhitespaceKey);
   await content.locator(".cm-highlightTab").first().waitFor({ state: "detached" });
-  await content.press("Control+Shift+8");
+  await content.press(defaultWhitespaceKey);
   await waitMarkers();
   await page.setViewportSize({ width: 1100, height: 700 });
   await checkTabStop(2);
@@ -200,9 +205,9 @@ try {
   await checkTabStop(8);
   await waitMarkers();
   await checkMenuIcons();
-  await content.press("Control+Shift+8");
+  await content.press(defaultWhitespaceKey);
   await content.locator(".cm-highlightTab").first().waitFor({ state: "detached" });
-  await content.press("Control+Shift+8");
+  await content.press(defaultWhitespaceKey);
   await waitMarkers();
   await content.getByText("page two", { exact: false }).first().waitFor();
   await checkTabStop(8);
@@ -215,7 +220,6 @@ try {
   await openFile("sample.rs");
   await checkTabStop(8);
   await waitMarkers();
-  const mac = await page.evaluate(() => navigator.userAgent.includes("Macintosh"));
   const modifier = mac ? "Meta" : "Control";
   const textLines = () => content.locator(".cm-line").allTextContents();
   const editorFocused = () => content.evaluate((element) => window.document.activeElement === element);
@@ -255,9 +259,9 @@ try {
     await content.locator("xpath=self::*[@contenteditable='true']").waitFor();
     if (name === "large.txt") {
       await checkMenuIcons();
-      await content.press("Control+Shift+8");
+      await content.press(defaultWhitespaceKey);
       await content.locator(".cm-highlightTab").first().waitFor({ state: "detached" });
-      await content.press("Control+Shift+8");
+      await content.press(defaultWhitespaceKey);
       await waitMarkers();
     }
     const before = (await textLines())[0];
@@ -296,18 +300,18 @@ try {
     await button(options, "Done").click();
   }
   await changeWhitespaceBinding(async (options) => {
-    await button(options, "Change Ctrl+Shift+8 for Show whitespace").click();
-    await options.getByRole("textbox", { name: "New shortcut to replace Ctrl+Shift+8 for Show whitespace", exact: true })
+    await button(options, `Change ${defaultWhitespaceLabel} for Show whitespace`).click();
+    await options.getByRole("textbox", { name: `New shortcut to replace ${defaultWhitespaceLabel} for Show whitespace`, exact: true })
       .press("Control+Shift+F8");
   });
   let whitespace = await action("Display", "Show whitespace", true);
-  assert.equal(await whitespace.locator("kbd").textContent(), "Ctrl+Shift+F8");
+  assert.equal(await whitespace.locator("kbd").textContent(), customWhitespaceLabel);
   await page.keyboard.press("Escape");
-  await content.press("Control+Shift+8");
+  await content.press(defaultWhitespaceKey);
   await waitMarkers();
   await content.press("Control+Shift+F8");
   await content.locator(".cm-highlightTab").first().waitFor({ state: "detached" });
-  await changeWhitespaceBinding((options) => button(options, "Remove Ctrl+Shift+F8 from Show whitespace").click());
+  await changeWhitespaceBinding((options) => button(options, `Remove ${customWhitespaceLabel} from Show whitespace`).click());
   whitespace = await action("Display", "Show whitespace", true);
   assert.equal(await whitespace.locator("kbd").count(), 0);
   await page.keyboard.press("Escape");
