@@ -851,14 +851,14 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
     </> : <>{navigationTools}{viewingMode}{documentTools}</>}
     {showViewerToolbar && !editSurface && <div className="viewer-actions" role="group" aria-label={t("Viewer toolbar")}>
       {(markdownViewer || sourceVisible) && <Button type="button" shortcut={searchAction.shortcut} aria-expanded={searchOpen} onClick={searchAction.run}>
-        <Search aria-hidden="true" />{t(searchAction.label)}
+        <Search aria-hidden="true" /><span className="viewer-compact-label">{t(searchAction.label)}</span>
       </Button>}
       {!editing && <>
         <Button shortcut={hexAction.shortcut} aria-pressed={hex} disabled={hexAction.disabled} onClick={hexAction.run}>{t(hexAction.label)}</Button>
         <ViewerEncodingButton value={encodingSelection} onClick={openEncoding} />
       </>}
       <Button type="button" shortcut={bookmarksAction.shortcut} onClick={bookmarksAction.run}>
-        <Bookmark aria-hidden="true" />{t(bookmarksAction.label)}
+        <Bookmark aria-hidden="true" /><span className="viewer-compact-label">{t(bookmarksAction.label)}</span>
       </Button>
     </div>}
   </div>;
