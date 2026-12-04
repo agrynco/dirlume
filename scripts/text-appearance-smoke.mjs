@@ -4,6 +4,7 @@ import { chromium } from "playwright-core";
 import { testDocumentHeaders } from "./appearance-picker-smoke.mjs";
 import { openMainMenu } from "./menu-header-smoke.mjs";
 import { openSourcePicker, pickSource } from "./pane-source-smoke-helpers.mjs";
+import { installTerminalOutputFixture } from "./terminal-smoke-helpers.mjs";
 
 const legacy = {
   id: "legacy", base: "light", name: "Legacy light",
@@ -19,6 +20,7 @@ try {
     const path = new URL(route.request().url()).pathname;
     return route.fulfill({ path: resolve("dist", path === "/" ? "index.html" : "." + path) });
   });
+  await installTerminalOutputFixture(page);
   await page.addInitScript((legacy) => {
     const key = "dirlume.preferences.v1";
     if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({
@@ -75,7 +77,13 @@ try {
         if (command === "ssh_profiles") return [{ id: "ssh", label: "SSH fixture", host: "fixture", port: 22 }];
         if (command === "connect_ssh") return { kind: "connected", id: 17, address: "fixture", origin: "sftp://fixture",
           segments: ["home"], listing: { entries, omitted: 0, elevated: false } };
-        if (command === "open_terminal") { window.openedTerminals.push(args.request); return false; }
+        if (command === "open_terminal") {
+          window.openedTerminals.push(args.request);
+          window.terminalOutputFixture.open(args.request, args.output);
+          return false;
+        }
+        if (command === "read_ssh_terminal") return window.terminalOutputFixture.read(args.id);
+        if (command === "close_terminal") return window.terminalOutputFixture.close(args.id);
         return null;
       },
     };

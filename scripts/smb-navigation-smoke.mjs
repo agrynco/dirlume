@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { pasteTerminal } from "./terminal-smoke-helpers.mjs";
+import { installTerminalOutputFixture, pasteTerminal } from "./terminal-smoke-helpers.mjs";
 import { resolve } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { chromium } from "playwright-core";
@@ -20,6 +20,7 @@ export async function testSmbNavigation() {
       const path = new URL(route.request().url()).pathname;
       return route.fulfill({ path: resolve("dist", path === "/" ? "index.html" : "." + path) });
     });
+    await installTerminalOutputFixture(page);
     await page.addInitScript(({ root, documents, projects }) => {
       const home = "C:\\test";
       localStorage.setItem("dirlume.command-history", JSON.stringify([
@@ -78,18 +79,21 @@ export async function testSmbNavigation() {
               }
               window.sshTerminalStarts++;
               window.terminalWrites = [];
+              const emit = window.terminalOutputFixture.open(args.request, args.output);
               window.sshPrompt = (path, environment) => {
                 const encode = (value) => btoa(String.fromCharCode(...new TextEncoder().encode(value)));
                 const encodedEnvironment = environment ? ":" + encode(environment) : "";
-                args.output.onmessage({ event: "data", data: encode(`\x1b]2;${promptToken}:0:${encode(path)}:::bash:${encode("/fixture/bin:/usr/bin")}${encodedEnvironment}\x07`) });
+                emit({ event: "data", data: encode(`\x1b]2;${promptToken}:0:${encode(path)}:::bash:${encode("/fixture/bin:/usr/bin")}${encodedEnvironment}\x07`) });
               };
-              window.sshOutput = (data) => args.output.onmessage({ event: "data", data: btoa(data) });
+              window.sshOutput = (data) => emit({ event: "data", data: btoa(data) });
               return true;
             }
+            case "read_ssh_terminal":
+              return window.terminalOutputFixture.read(args.id);
             case "close_terminal":
               window.localTerminalCloses.push(args.id);
               localShells.delete(args.id);
-              return null;
+              return window.terminalOutputFixture.close(args.id);
             case "write_terminal": {
               const shell = localShells.get(args.id);
               if (!shell) {

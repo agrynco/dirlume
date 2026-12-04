@@ -7,7 +7,7 @@ import { pasteTerminal } from "./terminal-smoke-helpers.mjs";
 
 export async function testRetainedTerminalDirectory(page, root) {
   const left = join(root, "terminal left");
-  const right = join(root, "terminal right");
+  const right = join(root, "terminal right ’ [folder]");
   const terminal = page.getByRole("region", { name: "Terminal", exact: true });
   const toggle = page.getByRole("button", { name: "Toggle terminal", exact: true });
   const input = terminal.locator(".xterm-helper-textarea");
@@ -64,8 +64,31 @@ export async function testRetainedTerminalDirectory(page, root) {
   await files("left").focus();
   await toggle.click();
   await expectDirectory("left", left);
-  await input.pressSequentially("$dirlumeSmokeSession = 370");
+  const establishHistory = "$dirlumeHistoryBefore = @(Get-History).Count; $dirlumeSmokeSession = 370";
+  await input.pressSequentially(establishHistory);
   await input.press("Enter");
+  await page.waitForFunction((command) => JSON.parse(localStorage.getItem("dirlume.command-history") ?? "[]")
+    .some(({ text }) => text === command), establishHistory);
+  await waitForIdle(left);
+  const appHistory = () => page.evaluate(() => localStorage.getItem("dirlume.command-history"));
+  const beforeHistory = await appHistory();
+  const completedLines = () => terminal.locator(".xterm-rows > div").evaluateAll((rows) =>
+    rows.map((row) => row.textContent.trim()).filter(Boolean).slice(0, -1));
+  const before = await completedLines();
+  for (const side of ["right", "left", "right"]) await files(side).focus();
+  await expectDirectory("right", right);
+  assert.deepEqual(await completedLines(), before);
+  await terminal.locator(".terminal-surface").evaluate((surface, directory) =>
+    window.__TAURI_INTERNALS__.invoke("follow_terminal_directory", { id: Number(surface.dataset.terminalSession), directory }),
+  join(root, "missing-directory-test"));
+  const failed = page.getByRole("alert").filter({ hasText: "missing-directory-test" });
+  await failed.waitFor();
+  await expectDirectory("right", right);
+  assert.equal(await appHistory(), beforeHistory);
+  assert.deepEqual(await completedLines(), before);
+  await input.pressSequentially("Write-Output ('automatic-location-history:' + (@(Get-History).Count - $dirlumeHistoryBefore))");
+  await input.press("Enter");
+  await waitForOutput("automatic-location-history:1");
   await files("right").focus();
   await expectDirectory("right", right);
   await submitProbe("right", right, "visible");
@@ -94,7 +117,7 @@ export async function testRetainedTerminalDirectory(page, root) {
   await openFolder("left", previousLeft);
   await openFolder("right", previousRight);
   await files("left").focus();
-  console.log("Verified retained PowerShell directory synchronization across resizing, one result per command, and canceled drafts.");
+  console.log("Verified quiet PowerShell directory following, failed changes, rapid switching, one result per command, and canceled drafts.");
 }
 
 async function testBrowserTerminalDirectory() {
@@ -215,7 +238,13 @@ async function testQuietSshDirectory(browser) {
     let waitingForPassword = false;
     const fixture = window.sshDirectoryFixture = { writes: [], finish: null };
     const encode = (text) => btoa(Array.from(new TextEncoder().encode(text), (byte) => String.fromCharCode(byte)).join(""));
-    const print = (text) => terminal.output.onmessage({ event: "data", data: encode(text) });
+    const print = (text) => {
+      const message = { event: "data", data: encode(text) };
+      if (terminal.read) {
+        terminal.read(message);
+        terminal.read = null;
+      } else terminal.output.push(message);
+    };
     const marker = (value) => "\x1b]2;" + terminal.token + ":" + value + "\x07";
     const shellPrompt = () => path + " $ " + marker("bash-input");
     const prompt = () => print(fixture.plainPrompt ? "plain $ " : marker("0:" + encode(path) + ":::bash::") + shellPrompt());
@@ -235,9 +264,13 @@ async function testQuietSshDirectory(browser) {
         if (command === "open_terminal") {
           if (!args.request.ssh) return false;
           if (args.request.ssh.connection !== 17) throw new Error("Expected the remote shell.");
-          terminal = { token: args.request.promptToken, id: args.request.id, output: args.output };
+          terminal = { token: args.request.promptToken, id: args.request.id, output: [], read: null };
           print(marker("init"));
           return true;
+        }
+        if (command === "read_ssh_terminal") {
+          if (args.id !== terminal.id || terminal.read) throw new Error("Unexpected concurrent SSH terminal read.");
+          return terminal.output.shift() ?? new Promise((resolve) => { terminal.read = resolve; });
         }
         if (command !== "write_terminal") return null;
         if (args.id !== terminal.id) throw new Error("Wrong terminal session.");

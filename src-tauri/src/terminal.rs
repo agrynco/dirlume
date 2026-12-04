@@ -28,6 +28,8 @@ $global:DirlumeTracksSubmissions = [bool]$dirlumeReadLine
 $global:DirlumeInsertModeKey = ''
 $global:DirlumeSelectionAvailable = ''
 $global:DirlumeSelectionCount = 0
+$global:DirlumeDirectoryCapability = ''
+$global:DirlumeDirectoryResult = ''
 if ($dirlumeReadLine) {
     $insertBinding = Get-PSReadLineKeyHandler -Bound | Where-Object Key -eq 'Insert' | Select-Object -First 1
     if (!$insertBinding) {
@@ -53,6 +55,40 @@ if ($dirlumeReadLine) {
                 [Console]::Title = '{0}:selection:{1}:{2}' -f $env:DIRLUME_PROMPT_TOKEN, $global:DirlumeSelectionCount, $encoded
             }
             $global:DirlumeSelectionAvailable = 'selection'
+        } catch {}
+    }
+    if ($env:DIRLUME_DIRECTORY_REQUEST -and [Microsoft.PowerShell.PSConsoleReadLine].GetMethod('InvokePrompt')) {
+        try {
+            $directoryHandler = {
+                if (![IO.File]::Exists($env:DIRLUME_DIRECTORY_REQUEST)) { return }
+                try {
+                    $target = [IO.File]::ReadAllText($env:DIRLUME_DIRECTORY_REQUEST)
+                    [IO.File]::Delete($env:DIRLUME_DIRECTORY_REQUEST)
+                    $line = ''
+                    $cursor = [int]0
+                    [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$line, [ref]$cursor)
+                    if ($line.Length) { $global:DirlumeDirectoryResult = 'deferred' }
+                    else { Microsoft.PowerShell.Management\Set-Location -LiteralPath $target -ErrorAction Stop }
+                } catch {
+                    $global:DirlumeDirectoryResult = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($_.Exception.Message))
+                }
+                $encoding = [Console]::OutputEncoding
+                try {
+                    # PSReadLine writes the new prompt through the console's current code page.
+                    if ($encoding.CodePage -ne 65001) { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) }
+                    [Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt()
+                } finally {
+                    if ($encoding.CodePage -ne 65001) { [Console]::OutputEncoding = $encoding }
+                }
+            }
+            $binding = @{ Chord = 'Ctrl+Alt+Shift+F11'; ScriptBlock = $directoryHandler; ErrorAction = 'Stop' }
+            if ((Get-PSReadLineOption).EditMode -eq 'Vi') {
+                Set-PSReadLineKeyHandler @binding -ViMode Insert
+                Set-PSReadLineKeyHandler @binding -ViMode Command
+            } else {
+                Set-PSReadLineKeyHandler @binding
+            }
+            $global:DirlumeDirectoryCapability = 'directory'
         } catch {}
     }
 }
@@ -162,7 +198,8 @@ function global:prompt {
     }
     $settingsBytes = [Text.Encoding]::UTF8.GetBytes((Microsoft.PowerShell.Utility\ConvertTo-Json $settings -Compress))
     $settingsMarker = if ($settingsBytes.Length -le 12288) { [Convert]::ToBase64String($settingsBytes) }
-    [Console]::Title = '{0}:{1}:{2}:{3}:{4}:{5}:{6}::{7}:{8}' -f $env:DIRLUME_PROMPT_TOKEN, $global:DirlumePromptCount, $path, $global:DirlumeCommandCount, $global:DirlumeLatestCommand, $editor, $settingsMarker, $global:DirlumeInsertModeKey, $global:DirlumeSelectionAvailable
+    [Console]::Title = '{0}:{1}:{2}:{3}:{4}:{5}:{6}::{7}:{8}:{9}:{10}' -f $env:DIRLUME_PROMPT_TOKEN, $global:DirlumePromptCount, $path, $global:DirlumeCommandCount, $global:DirlumeLatestCommand, $editor, $settingsMarker, $global:DirlumeInsertModeKey, $global:DirlumeSelectionAvailable, $global:DirlumeDirectoryCapability, $global:DirlumeDirectoryResult
+    $global:DirlumeDirectoryResult = ''
     $text
 }
 "#;
@@ -342,6 +379,8 @@ struct Terminal {
     master: Option<Box<dyn MasterPty + Send>>,
     writer: Box<dyn Write + Send>,
     child: Box<dyn ChildKiller + Send + Sync>,
+    #[cfg(windows)]
+    directory_requests: Option<tempfile::TempDir>,
     #[cfg(unix)]
     _zsh_startup: Option<tempfile::TempDir>,
 }
@@ -431,10 +470,18 @@ fn create(request: OpenTerminal, output: Channel<Output>) -> Result<(Arc<Mutex<T
     let cwd = local::absolute(&request.directory).map_err(message)?;
     let shell = shell_program();
     #[cfg(windows)]
+    let directory_requests = tempfile::tempdir().ok();
+    #[cfg(windows)]
     let mut command = {
         let mut command = CommandBuilder::new(&shell);
         crate::windows_environment::apply(&mut command, request.refresh_environment)
             .map_err(message)?;
+        if let Some(requests) = &directory_requests {
+            command.env(
+                "DIRLUME_DIRECTORY_REQUEST",
+                requests.path().join("directory"),
+            );
+        }
         // Pass the bootstrap as one argument through the Windows command line.
         let startup = STANDARD.encode(
             POWERSHELL_PROMPT
@@ -465,6 +512,8 @@ fn create(request: OpenTerminal, output: Channel<Output>) -> Result<(Arc<Mutex<T
         size(request.rows, request.cols),
         output,
         None,
+        #[cfg(windows)]
+        directory_requests,
         #[cfg(unix)]
         zsh_startup,
     )?;
@@ -482,6 +531,7 @@ fn start_pty(
     dimensions: PtySize,
     output: Channel<Output>,
     menu_label: Option<String>,
+    #[cfg(windows)] directory_requests: Option<tempfile::TempDir>,
     #[cfg(unix)] zsh_startup: Option<tempfile::TempDir>,
 ) -> Result<Arc<Mutex<Terminal>>> {
     let pair = native_pty_system().openpty(dimensions).map_err(message)?;
@@ -493,6 +543,8 @@ fn start_pty(
         master: Some(pair.master),
         writer,
         child: child.clone_killer(),
+        #[cfg(windows)]
+        directory_requests,
         #[cfg(unix)]
         _zsh_startup: zsh_startup,
     }));
@@ -606,7 +658,6 @@ pub async fn open_terminal(
                 &request.prompt_token,
                 dimensions.rows,
                 dimensions.cols,
-                output,
             )?;
             Ok((SharedTerminal::Ssh(Arc::new(terminal)), true))
         } else if let Some((run, personal)) = user_menu {
@@ -616,6 +667,8 @@ pub async fn open_terminal(
                 size(request.rows, request.cols),
                 output,
                 Some(label),
+                #[cfg(windows)]
+                None,
                 #[cfg(unix)]
                 None,
             )?;
@@ -628,6 +681,14 @@ pub async fn open_terminal(
     .await?;
     state.0.lock().map_err(message)?.insert(id, terminal);
     Ok(tracks_prompt)
+}
+
+#[tauri::command]
+pub async fn read_ssh_terminal(id: u32, state: State<'_, Terminals>) -> Result<Output> {
+    // A pending read owns only the receiver, so closing the terminal can abort the producer.
+    let output = state.remote(id)?.output();
+    let event = output.lock().await.recv().await;
+    Ok(event.unwrap_or(Output::Disconnected))
 }
 
 #[tauri::command]
@@ -645,6 +706,42 @@ pub async fn write_terminal(id: u32, data: String, state: State<'_, Terminals>) 
         SharedTerminal::Ssh(terminal) => terminal.write(data),
     })
     .await
+}
+
+#[tauri::command]
+pub async fn follow_terminal_directory(
+    id: u32,
+    directory: String,
+    state: State<'_, Terminals>,
+) -> Result<()> {
+    #[cfg(windows)]
+    {
+        let SharedTerminal::Local(terminal) = state.get(id)? else {
+            return Err("This terminal is not a local PowerShell session.".into());
+        };
+        blocking(move || {
+            let directory = local::absolute(&directory).map_err(message)?;
+            let mut terminal = terminal.lock().map_err(message)?;
+            let requests = terminal
+                .directory_requests
+                .as_ref()
+                .ok_or("This terminal cannot change directories automatically.")?;
+            std::fs::write(
+                requests.path().join("directory"),
+                local::display_path(directory).map_err(message)?,
+            )
+            .map_err(message)?;
+            // Ctrl+Alt+Shift+F11 invokes the PSReadLine handler without accepting the input line.
+            terminal.writer.write_all(b"\x1b[23;8~").map_err(message)?;
+            terminal.writer.flush().map_err(message)
+        })
+        .await
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (id, directory, state);
+        Err("This terminal is not a local PowerShell session.".into())
+    }
 }
 
 #[tauri::command]
@@ -697,6 +794,8 @@ pub(crate) fn run_menu_fixture(command: CommandBuilder) -> (u32, String) {
         size(24, 80),
         output,
         Some("Fixture".into()),
+        #[cfg(windows)]
+        None,
         #[cfg(unix)]
         None,
     )

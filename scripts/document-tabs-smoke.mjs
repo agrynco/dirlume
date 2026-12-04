@@ -468,14 +468,15 @@ async function testTabCloseMenu(page) {
     const sizing = await target.evaluate((element) => {
       const bounds = element.getBoundingClientRect();
       const controls = [...element.querySelectorAll('[role="menuitem"]')];
-      const icons = controls.map((button) => button.querySelector('svg[aria-hidden="true"]')?.getBoundingClientRect().left);
+      const icons = controls.map((button) => button.querySelector('.menu-entry-icon[aria-hidden="true"]')?.getBoundingClientRect().left);
       const widest = Math.max(...controls.map((button) => {
         const style = getComputedStyle(button);
-        const text = [...button.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
+        const icon = button.querySelector(".menu-entry-icon");
+        const text = button.querySelector(".menu-entry-label");
         const range = element.ownerDocument.createRange();
-        range.selectNode(text);
-        return range.getBoundingClientRect().width + button.querySelector("svg").getBoundingClientRect().width +
-          [style.columnGap, style.paddingInlineStart, style.paddingInlineEnd, style.borderInlineStartWidth, style.borderInlineEndWidth]
+        range.selectNodeContents(text);
+        return range.getBoundingClientRect().width + icon.getBoundingClientRect().width +
+          [getComputedStyle(icon).marginInlineEnd, style.paddingInlineStart, style.paddingInlineEnd, style.borderInlineStartWidth, style.borderInlineEndWidth]
             .reduce((width, value) => width + Number.parseFloat(value), 0);
       }));
       const style = getComputedStyle(element);
@@ -579,6 +580,7 @@ async function testTabCloseMenu(page) {
 }
 
 async function testDeletingOpenDocuments(page) {
+  const markModifier = await page.evaluate(() => /Macintosh/.test(navigator.userAgent) ? "Meta" : "Control");
   const pane = page.locator("#left-files");
   const bar = page.getByRole("navigation", { name: "Open documents", exact: true });
   const filesTab = bar.getByRole("button", { name: "Files", exact: true });
@@ -608,7 +610,10 @@ async function testDeletingOpenDocuments(page) {
   await editor("remove-draft.txt").getByText("Modified", { exact: true }).waitFor();
   await show("keep-failed.txt", "F3");
   await filesTab.click();
-  for (const name of ["remove-draft.txt", "keep-failed.txt"]) await row(name).click({ modifiers: ["Control"] });
+  for (const name of ["remove-draft.txt", "keep-failed.txt"]) {
+    await row(name).click({ modifiers: [markModifier] });
+    await row(name).and(pane.getByRole("option", { selected: true })).waitFor();
+  }
   await pane.press("Shift+Delete");
   const permanent = dialog("Delete permanently");
   await permanent.getByText("This action cannot be undone.", { exact: true }).waitFor();

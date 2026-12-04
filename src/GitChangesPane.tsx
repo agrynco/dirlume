@@ -75,8 +75,8 @@ type ChangeAction = {
 };
 
 function MenuAction({ label, Icon, bindings, run, destructive }: ChangeAction) {
-  return <ContextMenuAction bindings={bindings} className={destructive ? "negative" : undefined} onClick={run}>
-    <Icon aria-hidden="true" /><span>{label}</span>
+  return <ContextMenuAction bindings={bindings} icon={<Icon />} className={destructive ? "negative" : undefined} onClick={run}>
+    {label}
   </ContextMenuAction>;
 }
 

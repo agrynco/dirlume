@@ -650,39 +650,39 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
             reorderedTabFocus.current = menu.anchor;
             reorder(menu.tab.id, { strip: menuStrip, tab: neighbor.id, position });
             setMenu(undefined);
-          }}><Icon aria-hidden="true" />{t(position === "before" ? "Move Tab Left" : "Move Tab Right")}</ContextMenuAction>;
+          }} icon={<Icon />}>{t(position === "before" ? "Move Tab Left" : "Move Tab Right")}</ContextMenuAction>;
         })}
         {!menuChild && (Object.keys(splitLabels) as Edge[]).map((edge) => {
           const Icon = splitIcons[edge];
           return <ContextMenuAction key={edge} disabled={!canSplit(menu.tab.id, groupOf(menu.tab.id))}
-            onClick={() => { move(menu.tab.id, { group: groupOf(menu.tab.id), edge }); setMenu(undefined); }}>
-            <Icon aria-hidden="true" />{t(splitLabels[edge])}
+            onClick={() => { move(menu.tab.id, { group: groupOf(menu.tab.id), edge }); setMenu(undefined); }} icon={<Icon />}>
+            {t(splitLabels[edge])}
           </ContextMenuAction>;
         })}
-        {!menuChild && split && <ContextMenuAction onClick={() => { move(menu.tab.id, { group: other(groupOf(menu.tab.id)) }); setMenu(undefined); }}>
-          <MoveRight aria-hidden="true" />{t("Move to Other Group")}
+        {!menuChild && split && <ContextMenuAction onClick={() => { move(menu.tab.id, { group: other(groupOf(menu.tab.id)) }); setMenu(undefined); }} icon={<MoveRight />}>
+          {t("Move to Other Group")}
         </ContextMenuAction>}
-        {!menuChild && split && <ContextMenuAction onClick={() => { toggleMaximize(groupOf(menu.tab.id)); setMenu(undefined); }}>
-          {maximized === groupOf(menu.tab.id) ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
+        {!menuChild && split && <ContextMenuAction icon={maximized === groupOf(menu.tab.id) ? <Minimize2 /> : <Maximize2 />}
+          onClick={() => { toggleMaximize(groupOf(menu.tab.id)); setMenu(undefined); }}>
           {t(maximized === groupOf(menu.tab.id) ? "Restore Group" : "Maximize Group")}
         </ContextMenuAction>}
-        {menuChild ? <ContextMenuAction onClick={() => { setMenu(undefined); move(menu.tab.id, { group: active === null ? 0 : groupOf(active) }); }}>
-          <MoveRight aria-hidden="true" />{t("Move to Main Window")}
-        </ContextMenuAction> : <ContextMenuAction onClick={() => { setMenu(undefined); void detach(menu.tab); }}>
-          <SquareArrowOutUpRight aria-hidden="true" />{t("Move to New Window")}
+        {menuChild ? <ContextMenuAction onClick={() => { setMenu(undefined); move(menu.tab.id, { group: active === null ? 0 : groupOf(active) }); }} icon={<MoveRight />}>
+          {t("Move to Main Window")}
+        </ContextMenuAction> : <ContextMenuAction onClick={() => { setMenu(undefined); void detach(menu.tab); }} icon={<SquareArrowOutUpRight />}>
+          {t("Move to New Window")}
         </ContextMenuAction>}
         <div role="separator" className="main-menu-separator" />
-        {reveal && <ContextMenuAction onClick={() => { captureLayout(); setMenu(undefined); reveal(); }}>
-          <FolderOpen aria-hidden="true" />{t("Show in Files")}
+        {reveal && <ContextMenuAction onClick={() => { captureLayout(); setMenu(undefined); reveal(); }} icon={<FolderOpen />}>
+          {t("Show in Files")}
         </ContextMenuAction>}
-        <ContextMenuAction onClick={() => { setMenu(undefined); closeTab(menu.tab.id); }}><X aria-hidden="true" />{t("Close")}</ContextMenuAction>
-        <ContextMenuAction onClick={() => { setMenu(undefined); closeTabs(windowTabs.map(({ id }) => id)); }}>
-          <CopyX aria-hidden="true" />{t("Close All")}
+        <ContextMenuAction onClick={() => { setMenu(undefined); closeTab(menu.tab.id); }} icon={<X />}>{t("Close")}</ContextMenuAction>
+        <ContextMenuAction onClick={() => { setMenu(undefined); closeTabs(windowTabs.map(({ id }) => id)); }} icon={<CopyX />}>
+          {t("Close All")}
         </ContextMenuAction>
         <ContextMenuAction disabled={windowTabs.length <= 1} onClick={() => {
           setMenu(undefined);
           closeTabs(windowTabs.filter(({ id }) => id !== menu.tab.id).map(({ id }) => id));
-        }}><SquareX aria-hidden="true" />{t("Close Others")}</ContextMenuAction>
+        }} icon={<SquareX />}>{t("Close Others")}</ContextMenuAction>
       </FileContextMenu>}
     </>;
   }

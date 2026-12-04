@@ -1,19 +1,16 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ChevronRight } from "lucide-react";
-import { Button } from "./Button";
+import { MenuEntry, MenuSurface } from "./Menu";
 import { helpIsOpen } from "./contextHelp";
 import type { HelpTopic } from "./helpTopics";
 import { t } from "./i18n";
 import { showShortcuts } from "./preferences";
 
-export function ContextMenuAction({ bindings = [], children, ...props }: ComponentProps<typeof Button> & {
+export function ContextMenuAction({ bindings = [], ...props }: ComponentProps<typeof MenuEntry> & {
   bindings?: readonly string[];
 }) {
   const hint = showShortcuts(bindings);
-  return <Button type="button" role="menuitem" {...props} shortcut={hint} aria-keyshortcuts={bindings.join(" ") || undefined}>
-    {children}{hint && <kbd className="context-menu-shortcut" aria-hidden="true">{hint}</kbd>}
-  </Button>;
+  return <MenuEntry {...props} shortcut={hint} aria-keyshortcuts={bindings.join(" ") || undefined} />;
 }
 
 function menuItems(menu: HTMLDivElement) {
@@ -76,7 +73,7 @@ export function FileContextMenu({ x, y, label = "File actions", helpTopic = "ope
     };
   }, [container]);
 
-  return createPortal(<div ref={ref} className={"file-column-menu" + (className ? " " + className : "")} role="menu" tabIndex={-1} data-help-topic={helpTopic} aria-label={t(label)}
+  return createPortal(<MenuSurface ref={ref} className={"file-column-menu" + (className ? " " + className : "")} tabIndex={-1} data-help-topic={helpTopic} aria-label={t(label)}
     onContextMenu={(event) => event.preventDefault()}
     onBlur={(event) => { if (!helpIsOpen(event.currentTarget.ownerDocument) && !event.currentTarget.contains(event.relatedTarget)) onClose(); }}
     onKeyDown={(event) => {
@@ -88,7 +85,7 @@ export function FileContextMenu({ x, y, label = "File actions", helpTopic = "ope
         return;
       }
       moveMenuFocus(event);
-    }}>{children}</div>, container);
+    }}>{children}</MenuSurface>, container);
 }
 
 export function FileContextSubmenu({ label, icon, children }: { label: string; icon?: ReactNode; children: ReactNode }) {
@@ -127,20 +124,20 @@ export function FileContextSubmenu({ label, icon, children }: { label: string; i
     }
   }
 
-  return <div role="none" onPointerLeave={() => {
+  return <div role="none" data-menu-branch onPointerLeave={() => {
     if (!submenu.current?.contains(document.activeElement)) setOpen(false);
   }} onBlur={(event) => {
     if (!helpIsOpen() && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
   }}>
-    <Button ref={trigger} className="file-submenu-trigger" role="menuitem" aria-haspopup="menu" aria-expanded={open}
+    <MenuEntry ref={trigger} icon={icon} submenu aria-haspopup="menu" aria-expanded={open}
       onPointerEnter={(event) => { if (event.pointerType === "mouse") setOpen(true); }}
       onClick={openAndFocus} onKeyDown={(event) => {
         if (event.key !== "ArrowRight") return;
         event.preventDefault();
         event.stopPropagation();
         openAndFocus();
-      }}>{icon}{label}<ChevronRight aria-hidden="true" /></Button>
-    {open && <div ref={submenu} className="file-column-menu file-menu-submenu" role="menu" aria-label={label} tabIndex={-1}
+      }}>{label}</MenuEntry>
+    {open && <MenuSurface ref={submenu} className="file-column-menu file-menu-submenu" aria-label={label} tabIndex={-1}
       onKeyDown={(event) => {
         if (event.key === "ArrowLeft" || event.key === "Escape") {
           event.preventDefault();
@@ -148,6 +145,6 @@ export function FileContextSubmenu({ label, icon, children }: { label: string; i
           trigger.current?.focus({ preventScroll: true });
           setOpen(false);
         } else moveMenuFocus(event);
-      }}>{children}</div>}
+      }}>{children}</MenuSurface>}
   </div>;
 }

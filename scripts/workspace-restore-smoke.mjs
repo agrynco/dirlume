@@ -22,7 +22,7 @@ try {
       }
       const entry = (name) => ({ name, directory: false, link: false, hidden: false, size: 10, modified: null });
       const listing = { entries: [entry("note.md"), entry("second.txt")], omitted: 0 };
-      window.workspaceFixture = { shells: [], writes: [], peerRequests: [], sshRequests: [] };
+      window.workspaceFixture = { shells: [], writes: [], peerRequests: [], sshRequests: [], documentReads: [] };
       const state = window.workspaceFixture;
       window.__TAURI_INTERNALS__ = {
         metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
@@ -33,9 +33,16 @@ try {
             case "list_directory":
               if (args.path.endsWith("/missing")) throw "Folder removed.";
               return { ...listing, path: args.path, parent: null };
-            case "read_text": return { text: args.name === "note.md" ? "# Saved workspace preview\n" : "Original content", encoding: "utf8" };
+            case "local_document_present":
+              if (args.name === "unavailable.txt") throw "Permission denied.";
+              return !args.name.startsWith("missing-");
+            case "read_text":
+              state.documentReads.push(args.name);
+              if (args.name === "unavailable.txt") throw "Permission denied.";
+              return { text: args.name === "note.md" ? "# Saved workspace preview\n" : "Original content", encoding: "utf8" };
             case "file_icons": return [];
             case "open_terminal": state.shells.push(args.request); return true;
+            case "read_ssh_terminal": return new Promise(() => {});
             case "write_terminal": state.writes.push(args.data); return null;
             case "connect_lan_group_peer":
               state.peerRequests.push([args.peer, args.segments]);
@@ -84,6 +91,11 @@ try {
         ];
         value.activeDocument = 2;
         value.documentLayout = { locations: { 1: 0, 2: 1 }, selected: { 0: 1, 1: 2 }, edge: "bottom", size: 60, maximized: null, detached: [] };
+      }
+      if (options.savedDocuments) {
+        value.documents = options.savedDocuments.map(({ id, name, editing }) => ({ id, editing, file: { place: location("/left"), name } }));
+        value.activeDocument = options.activeDocument;
+        value.documentLayout = options.documentLayout;
       }
       sessionStorage.setItem("peer-offline", options.offline ? "yes" : "no");
       sessionStorage.setItem("next-workspace-fixture", JSON.stringify(value));
@@ -139,6 +151,35 @@ try {
     assert.equal(await dock.getAttribute("aria-valuenow"), "60");
     assert.equal(await button(page, "View second.txt").getAttribute("aria-pressed"), "true");
 
+    const documentTabs = page.getByRole("navigation", { name: "Open documents", exact: true });
+    const savedViewer = { id: 1, name: "note.md", editing: false };
+    const savedEditor = { id: 2, name: "second.txt", editing: true };
+    const missingViewer = { id: 3, name: "missing-viewer.txt", editing: false };
+    const missingEditor = { id: 4, name: "missing-editor.txt", editing: true };
+    const unavailable = { id: 5, name: "unavailable.txt", editing: true };
+    for (const missingActive of [missingViewer, missingEditor]) {
+      await setSession({ savedDocuments: [savedViewer, savedEditor, missingViewer, missingEditor, unavailable], activeDocument: missingActive.id,
+        documentLayout: { locations: { 1: 0, 2: 1, 3: 0, 4: 0, 5: 0 }, selected: { 0: missingActive.id, 1: 2 },
+          edge: "bottom", size: 60, maximized: 0, detached: [], order: [4, 2, 1, 3, 5] } });
+      await page.reload();
+      await page.getByRole("button", { name: "Edit second.txt", exact: true, pressed: true }).waitFor();
+      await page.getByRole("button", { name: "View note.md", exact: true }).waitFor();
+      await page.getByRole("button", { name: "Edit unavailable.txt", exact: true }).waitFor();
+      assert.equal(await page.getByRole("button", { name: /missing-(viewer|editor)\.txt/ }).count(), 0);
+      assert.ok((await page.evaluate(() => window.workspaceFixture.documentReads)).every((name) => !name.startsWith("missing-")));
+      await page.waitForFunction((key) => {
+        const state = JSON.parse(localStorage.getItem(key));
+        return state.documents.length === 3 && state.activeDocument === 2 &&
+          state.documentLayout.order.every((id) => id !== 3 && id !== 4);
+      }, workspaceKey);
+    }
+    await setSession({ savedDocuments: [missingViewer, missingEditor], activeDocument: missingEditor.id });
+    await page.reload();
+    await left.waitFor();
+    assert.equal(await documentTabs.count(), 0);
+    await path("left", "/left");
+    await page.waitForFunction((key) => JSON.parse(localStorage.getItem(key)).documents.length === 0, workspaceKey);
+
     const remote = { kind: "lan", peer: "paired:fixture", address: "Fixture laptop", segments: ["Files", "project"] };
     await setSession({ remote, missing: true, offline: true });
     await page.reload();
@@ -157,7 +198,7 @@ try {
     await page.waitForFunction(() => document.querySelector("#left-path")?.dataset.path === "/work");
     await path("right", "/right");
     await page.close();
-    console.log(`Verified restored workspace layout, fresh Terminal, Quick View, Git Changes, document groups and saved LAN/SFTP folders for ${platform}.`);
+    console.log(`Verified workspace restore, missing and inaccessible document tabs, layout, and saved LAN/SFTP folders for ${platform}.`);
   }
 } finally {
   await browser.close();
