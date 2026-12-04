@@ -115,10 +115,66 @@ try {
     assert.ok(bottom <= 2, "The Viewer reading area should fill the space below the toolbar");
   };
 
+  await showDocument("sample.rs", "F3");
+  const viewerActions = documentWindow.getByRole("group", { name: "Viewer toolbar", exact: true });
+  const viewerOptions = exactButton(documentWindow, "Viewer options");
+  const toolbarSetting = options.getByRole("checkbox", { name: "Show Viewer toolbar", exact: true });
+  for (const [colorScheme, width] of [["light", 1100], ["dark", 425]]) {
+    await page.emulateMedia({ colorScheme });
+    await page.setViewportSize({ width, height: 670 });
+    await viewerActions.waitFor();
+    for (const name of ["Search", "Hex", "Encoding", "File bookmarks"]) await exactButton(viewerActions, name).waitFor();
+    assert.equal(await style(viewerActions, "border-top-style"), "solid");
+    assert.ok(await viewerActions.evaluate((group) => {
+      const bounds = group.getBoundingClientRect();
+      return bounds.right <= innerWidth && [...group.querySelectorAll("button")].every((button) =>
+        button.getBoundingClientRect().right <= bounds.right && button.getBoundingClientRect().left >= bounds.left &&
+        getComputedStyle(button).borderTopColor === "rgba(0, 0, 0, 0)");
+    }));
+    await exactButton(viewerActions, "Search").press("Tab");
+    assert.ok(await exactButton(viewerActions, "Hex").evaluate((button) => button.matches(":focus-visible")));
+  }
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.setViewportSize({ width: 1100, height: 770 });
+  await viewerOptions.click();
+  assert.equal(await toolbarSetting.isChecked(), true);
+  await toolbarSetting.uncheck();
+  await done();
+  await viewerActions.waitFor({ state: "hidden" });
+  assert.equal(await documentWindow.locator(".text-toolbar:visible").count(), 0);
+  await invokeDocumentMenu("Navigate", "Search");
+  await documentWindow.getByRole("searchbox", { name: "Search text" }).waitFor();
+  await exactButton(documentWindow, "Close search").click();
+  await invokeDocumentMenu("Navigate", "Encoding");
+  const encodingDialog = page.getByRole("dialog", { name: "Encoding", exact: true });
+  await exactButton(encodingDialog, "Cancel").click();
+  await invokeDocumentMenu("Navigate", "File bookmarks");
+  await exactButton(page.getByRole("dialog", { name: "File bookmarks", exact: true }), "Close").last().click();
+  await invokeDocumentMenu("Navigate", "Hex");
+  await documentWindow.locator(".hex-view").waitFor();
+  await documentWindow.press("F4");
+  await documentWindow.locator(".hex-view").waitFor({ state: "hidden" });
+  await page.reload();
+  await documentWindow.waitFor();
+  assert.equal((await preferences()).showViewerToolbar, false);
+  assert.equal(await viewerActions.count(), 0);
+  await closeDocument();
+
   await showDocument("large.txt", "F3");
   const largeSurface = documentWindow.locator(".cm-content");
   await largeSurface.getByText("Beginning", { exact: true }).waitFor();
   await largeSurface.getByText("Middle", { exact: true }).waitFor();
+  assert.equal(await viewerActions.count(), 0);
+  await invokeDocumentMenu("Navigate", "Search");
+  await documentWindow.getByRole("searchbox", { name: "Search text" }).waitFor();
+  await exactButton(documentWindow, "Close search").click();
+  await invokeDocumentMenu("Navigate", "Encoding");
+  await exactButton(encodingDialog, "Cancel").click();
+  await exactButton(documentWindow, "Options").click();
+  await toolbarSetting.check();
+  await done();
+  await viewerActions.waitFor();
+  console.log("Verified the shared Viewer toolbar, persistent visibility, keyboard focus, and menu access in whole-file and paged text.");
   const mount = documentWindow.locator(".cm-scroller");
   const key = await page.evaluate(() => navigator.userAgent.includes("Macintosh")) ? "Meta" : "Control";
   await mount.press(`${key}+f`);

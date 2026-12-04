@@ -391,6 +391,7 @@ export interface Preferences {
   shellCheckEnabled: boolean;
   roslynChecksEnabled: boolean;
   viewerContentWidth?: number;
+  showViewerToolbar: boolean;
   viewerMarkdownContentWidth?: number | "full";
   mermaidScale?: number;
   terminalResizeRows: number;
@@ -656,6 +657,7 @@ export const preferenceDefinitions: { [K in keyof Preferences]-?: PreferenceDefi
   remoteScriptRoutes: { group: "terminal", portable: false, read: readRemoteScriptRoutes },
   terminalResizeRows: { group: "terminal", portable: true, read: (value) => readInteger(value, 1, maxTerminalResizeRows) ?? 1 },
   viewerContentWidth: { group: "viewer", portable: true, read: (value) => readInteger(value, minViewerContentWidth, maxViewerContentWidth) },
+  showViewerToolbar: { group: "viewer", portable: true, read: (value) => value !== false },
   textTabWidth: { group: "viewer", portable: true, read: (value) => readInteger(value, 1, maxTextTabWidth) ?? defaultTextTabWidth },
   showTextWhitespace: { group: "viewer", portable: true, read: (value) => value === true },
   shellCheckEnabled: { group: "viewer", portable: false, read: (value) => value === true },
