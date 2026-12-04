@@ -166,7 +166,7 @@ jobs:
       - name: Verify terminal directory synchronization
         if: github.event.action != 'closed'
         run: node scripts/terminal-directory-smoke.mjs
-      - name: Verify terminal web links
+      - name: Verify terminal web links and SSH announcements
         if: github.event.action != 'closed'
         run: node scripts/terminal-links-smoke.mjs
       - name: Verify transfer estimates
