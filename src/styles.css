@@ -388,17 +388,25 @@ button:focus-visible { outline-color: var(--button-highlight); }
 .main-menu[hidden] { visibility: hidden; }
 .topbar[data-menu-position="left"] .main-menu { justify-content: flex-start; }
 .topbar[data-menu-position="right"] .main-menu { justify-content: flex-end; }
+.topbar[data-menu-position="left"] .main-menu:not([hidden])::before,
+.topbar[data-menu-position="right"] .main-menu:not([hidden])::after {
+  content: ""; flex: none; inline-size: 1px; block-size: 1em; margin-inline: 4px;
+  background: var(--line);
+}
 .main-menu-group { position: relative; }
 .main-menu-group > button { padding-inline: 7px; }
 .main-menu-group > button[aria-expanded="true"] { background: var(--hover); color: var(--accent); }
-.topbar .main-menu-strip, .viewer-actions {
+.viewer-actions {
   padding: 2px; border: 1px solid var(--line); border-radius: var(--radius);
   background: var(--raised);
 }
 .topbar .main-menu-group > button {
   min-height: 25px; padding-inline: 10px; border-radius: max(2px, calc(var(--radius) - 3px));
 }
-.topbar .main-menu-group > button[aria-expanded="true"] { background: var(--button-selected); color: var(--button-highlight); }
+.topbar .main-menu-group > button[aria-expanded="true"] {
+  background: transparent; color: inherit;
+  text-decoration: underline solid var(--accent) 2px; text-underline-offset: 5px; text-decoration-skip-ink: none;
+}
 .menu-surface:where(:not([hidden])), .menu-surface > [data-menu-branch]:where(:not([hidden])) {
   --menu-columns: auto minmax(0, 1fr) max-content auto;
   display: grid; grid-template-columns: var(--menu-columns); min-inline-size: 0;

@@ -60,6 +60,43 @@ async function selectWindowSettings(page) {
 
 const menuPreference = (options) => options.getByRole("checkbox", { name: "Always show the main menu", exact: true });
 
+async function assertTitlebarMenu(titleMenu, position, visible) {
+  const layout = await titleMenu.evaluate((menu) => {
+    const strip = menu.firstElementChild;
+    const barBounds = menu.getBoundingClientRect();
+    const stripBounds = strip.getBoundingClientRect();
+    const style = getComputedStyle(strip);
+    const before = getComputedStyle(menu, "::before");
+    const after = getComputedStyle(menu, "::after");
+    return {
+      border: style.borderTopWidth,
+      background: style.backgroundColor,
+      left: stripBounds.left - barBounds.left,
+      right: barBounds.right - stripBounds.right,
+      separators: [before, after].map((side) => side.content === "none" ? null : {
+        width: Number.parseFloat(side.width),
+        space: Number.parseFloat(side.width) + Number.parseFloat(side.marginLeft) + Number.parseFloat(side.marginRight),
+        color: side.backgroundColor,
+      }),
+      line: getComputedStyle(menu.parentElement).borderBottomColor,
+    };
+  });
+  assert.equal(layout.border, "0px");
+  assert.equal(layout.background, "rgba(0, 0, 0, 0)");
+  const [before, after] = layout.separators;
+  assert.equal(Boolean(before), visible && position === "left");
+  assert.equal(Boolean(after), visible && position === "right");
+  if (!visible) return;
+  const separator = before ?? after;
+  if (separator) {
+    assert.equal(separator.width, 1);
+    assert.equal(separator.color, layout.line);
+    assert.ok(Math.abs(layout[position] - separator.space) <= 1, position);
+  } else {
+    assert.ok(Math.abs(layout.left - layout.right) <= 1, position);
+  }
+}
+
 async function checkMenuPreference(page) {
   const bar = mainMenu(page);
   const titleMenu = page.locator(".topbar > .main-menu");
@@ -101,12 +138,7 @@ async function checkMenuPreference(page) {
     await alignment.selectOption(position);
     await options.getByRole("button", { name: "Apply", exact: true }).click();
     await page.locator(`.topbar[data-menu-position="${position}"]`).waitFor();
-    const gaps = await titleMenu.evaluate((node) => {
-      const bar = node.getBoundingClientRect();
-      const strip = node.firstElementChild.getBoundingClientRect();
-      return { left: strip.left - bar.left, right: bar.right - strip.right };
-    });
-    assert.ok(Math.abs(position === "center" ? gaps.left - gaps.right : gaps[position]) <= 1, position);
+    await assertTitlebarMenu(titleMenu, position, true);
   }
   await preference.uncheck();
   assert.ok(await titleMenu.isVisible());
@@ -126,6 +158,45 @@ async function checkMenuPreference(page) {
   await options.getByRole("button", { name: "Done", exact: true }).click();
   await page.reload();
   await titleMenu.waitFor({ state: "hidden" });
+}
+
+async function checkClassicTitlebar(page) {
+  const sage = { id: "sage", name: "Sage Contrast fixture", base: "light", colors: {
+    "titlebar-bg": "#cad9ce", "dialog-bg": "#e2eae2", accent: "#125743", line: "#678576",
+  } };
+  const titleMenu = page.locator(".topbar > .main-menu");
+  const bar = mainMenu(page);
+  const list = page.getByRole("listbox", { name: "left files", exact: true });
+  for (const theme of ["light", "dark"]) {
+    for (const position of ["left", "center", "right"]) {
+      await page.evaluate(({ theme, sage, position }) => {
+        localStorage.setItem("dirlume.preferences.v1", JSON.stringify({ theme, schemes: [sage],
+          activeScheme: theme === "light" ? sage.id : null, mainMenuAlignment: position, showMainMenu: false }));
+      }, { theme, sage, position });
+      await page.reload();
+      await page.locator(`html[data-theme="${theme}"] .topbar[data-menu-position="${position}"] .main-menu[hidden]`).waitFor({ state: "attached" });
+      await assertTitlebarMenu(titleMenu, position, false);
+      await list.focus();
+      await page.keyboard.press("F9");
+      await bar.waitFor();
+      await assertTitlebarMenu(titleMenu, position, true);
+
+      const commands = bar.getByRole("menuitem", { name: "Commands", exact: true });
+      await commands.click();
+      await bar.getByRole("menu", { name: "Commands", exact: true }).waitFor();
+      assert.deepEqual(await commands.evaluate((button) => {
+        const style = getComputedStyle(button);
+        return [style.textDecorationLine, style.textDecorationThickness, style.backgroundColor];
+      }), ["underline", "2px", "rgba(0, 0, 0, 0)"]);
+      const help = bar.getByRole("menuitem", { name: "Help", exact: true });
+      assert.equal(await help.evaluate((button) => getComputedStyle(button).textDecorationLine), "none");
+      await page.keyboard.press("Escape");
+      await titleMenu.waitFor({ state: "hidden" });
+      await assertTitlebarMenu(titleMenu, position, false);
+      assert.ok(await list.evaluate((node) => node === document.activeElement));
+    }
+  }
+  console.log("Verified the integrated menu and temporary reveal for left, center and right alignment in Sage Contrast and Dark.");
 }
 
 export async function testHeaderMenus(page, windows = false) {
@@ -586,6 +657,7 @@ export async function testBrowserHeader(userAgent) {
     await page.getByRole("listbox", { name: "left files", exact: true }).waitFor();
     await checkMenuBindings(page);
     await checkCommandTranslations(page);
+    await checkClassicTitlebar(page);
     const nested = await browser.newPage();
     nested.setDefaultTimeout(8000);
     nested.on("pageerror", (error) => console.error(error));
