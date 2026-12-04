@@ -3835,7 +3835,9 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   function focusTerminalInput() {
     requestAnimationFrame(() => {
       const input = document.querySelector<HTMLTextAreaElement>(".terminal-card:not([hidden]) .xterm-helper-textarea");
-      input?.focus({ preventScroll: true });
+      if (!input) return;
+      input.focus({ preventScroll: true });
+      setTerminalInputFocused(document.hasFocus() && document.activeElement === input);
       if (input && document.activeElement === input) setTerminalInputFocused(document.hasFocus());
     });
   }
@@ -3921,10 +3923,13 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   }, []);
 
   function collapseTerminal() {
+    const retainInput = terminal && activeDocument === null && !processPanels[active] &&
+      isTerminalInput(document.activeElement);
     setFileOpensVisible(false);
     setTerminalShare(0);
     setPanelsHidden(false);
     if (!terminalKey) requestAnimationFrame(() => focus(terminalReturnSide.current));
+    else if (retainInput) focusTerminalInput();
   }
 
   function returnFromTerminal() {
