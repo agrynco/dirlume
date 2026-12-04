@@ -381,7 +381,7 @@ async ({ upgraded, reject, portable, replacementFailure, checkClipboard, checkSc
       await record("the independent Options window");
       document.querySelector('.topbar button[aria-label="Options"]').click();
       await invoke("updater_fixture_options_window");
-      await openMenuItem("Commands", "Check for updates");
+      await openMenuItem("Help", "Check for updates");
       await waitFor("the up-to-date message", () => [...document.querySelectorAll("dialog[open] p")].some((text) => text.textContent === "Dirlume is up to date."));
       await record("the shared alert colors");
       checkAlertColors();
@@ -414,7 +414,7 @@ async ({ upgraded, reject, portable, replacementFailure, checkClipboard, checkSc
     await closeDialog(offer, "Later");
     const installed = await invoke("installed_release");
     await reopenHighlights(installed.version, installed.highlights);
-    await openMenuItem("Commands", "Check for updates");
+    await openMenuItem("Help", "Check for updates");
     const manualOffer = await waitFor("the manual update offer", () => currentDialog("Update available"));
     verifyNotes(manualOffer, version, highlights);
     const install = dialogButton(manualOffer, "Install and restart");

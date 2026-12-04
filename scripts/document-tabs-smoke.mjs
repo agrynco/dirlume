@@ -252,11 +252,15 @@ async function testBottomStrip(page) {
   async function open(part, name) {
     if (await filesTab.isVisible()) await filesTab.click();
     await page.bringToFront();
-    const address = await editPaneAddress(page, "left");
-    await address.fill(`${root}${separator}${part}`);
-    await address.press("Enter");
+    const path = `${root}${separator}${part}`;
+    const breadcrumb = page.locator("#left-path");
+    if (await breadcrumb.getAttribute("data-path") !== path) {
+      const address = await editPaneAddress(page, "left");
+      await address.fill(path);
+      await address.press("Enter");
+      await page.waitForFunction((path) => document.getElementById("left-path")?.dataset.path === path, path);
+    }
     const list = page.locator("#left-files");
-    await page.waitForFunction((path) => document.getElementById("left-path")?.dataset.path === path, `${root}${separator}${part}`);
     await list.locator(`[data-tooltip=${JSON.stringify(name)}]`).click();
     await list.press("F3");
     await page.locator(`.text-window:not([hidden])[aria-label=${JSON.stringify(name)}]`).waitFor();
