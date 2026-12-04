@@ -470,7 +470,7 @@ export async function testSyntaxMenu(userAgent) {
       const withinWindow = box.left >= 4 && box.right <= innerWidth - 4;
       const aligned = hints.every((hint) => Math.abs(hint.right - hints[0].right) <= 1);
       const hasOverlap = [...element.querySelectorAll("button")].some((row) => {
-        const label = row.querySelector(".main-menu-action-label");
+        const label = row.querySelector(".menu-entry-label");
         const hint = row.querySelector("kbd");
         return label && hint && label.getBoundingClientRect().right > hint.getBoundingClientRect().left;
       });

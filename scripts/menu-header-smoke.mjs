@@ -184,35 +184,55 @@ export async function testHeaderMenus(page, windows = false) {
     (windows ? ", including Windows title bar maximize and restore." : "."));
 }
 
+async function checkShortcutColumn(menu, requireFlush = false) {
+  const layout = await menu.evaluate((surface) => {
+    const bounds = surface.getBoundingClientRect();
+    const hints = [...surface.querySelectorAll(".menu-entry-shortcut")].map((hint) => hint.getBoundingClientRect());
+    const right = hints[0]?.right ?? bounds.right;
+    return {
+      count: hints.length, trailing: bounds.right - right,
+      aligned: hints.every((hint) => Math.abs(hint.right - right) < 1),
+      fits: bounds.left >= 0 && bounds.right <= innerWidth + 1 && bounds.top >= 0 && bounds.bottom <= innerHeight + 1,
+      separates: [...surface.querySelectorAll(".menu-entry")].every((row) => {
+        const label = row.querySelector(".menu-entry-label");
+        const hint = row.querySelector(".menu-entry-shortcut");
+        return !hint || label.getBoundingClientRect().right <= hint.getBoundingClientRect().left + 1;
+      }),
+      scrollbar: surface.offsetWidth - surface.clientWidth,
+    };
+  });
+  assert.ok(layout.count > 0 && layout.aligned && layout.fits && layout.separates, JSON.stringify(layout));
+  if (requireFlush) assert.ok(layout.trailing <= 16 + layout.scrollbar, JSON.stringify(layout));
+}
+
 export async function testCommandIcons(page, native = false) {
   const files = page.getByRole("listbox", { name: "left files", exact: true });
   await files.focus();
   const commands = await openMainMenu(page, "Commands");
   const rows = await commands.locator("[data-menu-item]").evaluateAll((items) => items.map((item) => {
-    const icon = item.querySelector(".main-menu-action-icon");
+    const icon = item.querySelector(".menu-entry-icon");
     return {
-      hidden: icon?.getAttribute("aria-hidden"), focusable: icon?.getAttribute("focusable"),
+      hidden: icon?.getAttribute("aria-hidden"),
       iconX: icon?.getBoundingClientRect().left,
       iconRight: icon?.getBoundingClientRect().right,
-      labelX: item.querySelector(".main-menu-action-label")?.getBoundingClientRect().left,
-      shortcutX: item.querySelector("kbd")?.getBoundingClientRect().left,
+      labelX: item.querySelector(".menu-entry-label")?.getBoundingClientRect().left,
       fits: item.scrollWidth <= item.clientWidth,
     };
   }));
   assert.equal(await commands.getByRole("menuitem", { name: "Connect", exact: true }).count(), 0);
-  assert.ok(rows.every((row) => row.hidden === "true" && row.focusable === "false" && row.fits), JSON.stringify(rows));
+  assert.ok(rows.every((row) => row.hidden === "true" && row.fits), JSON.stringify(rows));
   assert.equal(new Set(rows.map(({ iconX }) => iconX)).size, 1);
   assert.equal(new Set(rows.map(({ labelX }) => labelX)).size, 1);
-  assert.equal(new Set(rows.map(({ shortcutX }) => shortcutX).filter((x) => x !== undefined)).size, 1);
-  assert.ok(rows.every(({ iconRight, labelX }) => labelX - iconRight >= 12),
+  assert.ok(rows.every(({ iconRight, labelX }) => labelX - iconRight >= 4),
     JSON.stringify(rows[0]));
-  assert.deepEqual(await commands.locator(".main-menu-action-label").allTextContents(),
+  assert.deepEqual(await commands.locator(".menu-entry-label").allTextContents(),
     ["Find files", "Folder shortcuts", "File bookmarks", "Quick View", "Toggle terminal", "Tools"]);
   const toolsTrigger = commands.getByRole("menuitem", { name: "Tools", exact: true });
   const tools = mainMenu(page).getByRole("menu", { name: "Tools", exact: true });
   await toolsTrigger.press("ArrowRight");
   await tools.waitFor();
-  assert.deepEqual(await tools.locator(".main-menu-action-label").allTextContents(), [
+  await checkShortcutColumn(tools, true);
+  assert.deepEqual(await tools.locator(".menu-entry-label").allTextContents(), [
     "Git View", "Git Changes", "Compare files", "Analyze space", "Environment variables", "Command history", "User Menu",
     ...(native ? ["MCP server"] : []),
   ]);
@@ -237,7 +257,7 @@ export async function testCommandIcons(page, native = false) {
   const moved = ["Copy full path", "Copy item names", "File operation history", "Undo file operation", "Redo file operation"];
   for (const name of [...moved, "User Menu", ...(native ? ["Check for updates", "MCP server"] : [])]) {
     await search.fill(name);
-    await commands.getByRole("menuitem", { name, exact: true }).locator(".main-menu-action-icon").waitFor();
+    await commands.getByRole("menuitem", { name, exact: true }).locator(".menu-entry-icon").waitFor();
     assert.equal(await tools.isVisible(), false);
   }
   const git = commands.getByRole("menuitemradio", { name: "Git View", exact: true });
@@ -255,16 +275,16 @@ export async function testCommandIcons(page, native = false) {
   await variables.locator(".environment-list").focus();
   await openCommandTools(page);
   assert.equal(await environment.getAttribute("aria-checked"), "true");
-  assert.equal(await environment.locator(".main-menu-action-icon").count(), 1);
-  assert.equal(await environment.locator(".main-menu-action-check").getAttribute("aria-hidden"), "true");
+  assert.equal(await environment.locator(".menu-entry-icon").count(), 1);
+  assert.equal(await environment.locator(".menu-entry-check").getAttribute("aria-hidden"), "true");
   const disabledGit = tools.getByRole("menuitemradio", { name: "Git View", exact: true });
   assert.equal(await disabledGit.getAttribute("aria-disabled"), "true");
   assert.ok(await disabledGit.evaluate((item) => {
     const style = getComputedStyle(item);
-    const icon = item.querySelector(".main-menu-action-icon");
-    const label = item.querySelector(".main-menu-action-label");
+    const icon = item.querySelector(".menu-entry-icon");
+    const label = item.querySelector(".menu-entry-label");
     return Number(style.opacity) < 1 && style.color === getComputedStyle(icon).color &&
-      label.getBoundingClientRect().left - icon.getBoundingClientRect().right >= 12;
+      label.getBoundingClientRect().left - icon.getBoundingClientRect().right >= 4;
   }));
   await disabledGit.press("Enter");
   assert.ok(await commands.isVisible());
@@ -273,13 +293,14 @@ export async function testCommandIcons(page, native = false) {
   assert.equal(await commands.isVisible(), false);
   await page.waitForFunction(() => document.activeElement?.id === "left-files");
   const fileMenu = await openMainMenu(page, "Files");
+  await checkShortcutColumn(fileMenu, true);
   for (const name of moved) await fileMenu.getByRole("menuitem", { name, exact: true }).waitFor();
   if (native) {
     const helpMenu = await openMainMenu(page, "Help");
     await helpMenu.getByRole("menuitem", { name: "Check for updates", exact: true }).waitFor();
   }
   const other = await openMainMenu(page, "Options");
-  assert.equal(await other.locator(".main-menu-action-icon").count(), 0);
+  assert.equal(await other.locator(".menu-entry-icon").count(), 0);
   await page.keyboard.press("Escape");
 }
 
@@ -487,6 +508,7 @@ async function checkNestedMenu(page) {
 }
 
 async function checkCommandTranslations(page) {
+  await page.setViewportSize({ width: 530, height: 600 });
   for (const [language, commandsName, toolsName, searchName, commandName] of [
     ["uk", "Команди", "Інструменти", "Знайти команду", "Порівняти файли"],
     ["ru", "Команды", "Инструменты", "Найти команду", "Сравнить файлы"],
@@ -494,7 +516,9 @@ async function checkCommandTranslations(page) {
     await page.evaluate((language) => {
       const key = "dirlume.preferences.v1";
       const preferences = JSON.parse(localStorage.getItem(key) ?? "{}");
-      localStorage.setItem(key, JSON.stringify({ ...preferences, language }));
+      localStorage.setItem(key, JSON.stringify({ ...preferences, language, bindingDefaults: 9,
+        activeShortcutScheme: "menu-layout", shortcutSchemes: [{ id: "menu-layout", name: "Menu layout",
+          bindings: { compare: ["Ctrl+Alt+Shift+Backspace"] } }] }));
     }, language);
     await page.reload();
     const bar = page.getByRole("menubar").filter({ has: page.getByRole("menuitem", { name: commandsName, exact: true }) });
@@ -502,7 +526,10 @@ async function checkCommandTranslations(page) {
     const commands = bar.getByRole("menu", { name: commandsName, exact: true });
     await commands.getByRole("menuitem", { name: toolsName, exact: true }).click();
     const tools = bar.getByRole("menu", { name: toolsName, exact: true });
-    await tools.getByRole("menuitem", { name: commandName, exact: true }).waitFor();
+    const compare = tools.getByRole("menuitem", { name: commandName, exact: true });
+    await compare.waitFor();
+    assert.match(await compare.locator("kbd").textContent(), /Backspace|⌫/);
+    await checkShortcutColumn(tools, true);
     await page.keyboard.press("Escape");
     await bar.getByRole("searchbox", { name: searchName, exact: true }).fill(commandName.toLocaleLowerCase());
     await commands.getByRole("menuitem", { name: commandName, exact: true }).waitFor();

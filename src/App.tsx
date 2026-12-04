@@ -1,6 +1,7 @@
 import { workspaceResources, type Resource } from "./workspaceResources";
 import appIcon from "../src-tauri/icons/128x128.png";
 import { Button } from "./Button";
+import { MenuEntry } from "./Menu";
 import { DocumentTabSurface, useDocumentTabs } from "./DocumentTabs";
 import { WindowControls } from "./WindowControls";
 import { WindowResizeMarker } from "./ResizeGrip";
@@ -5708,30 +5709,30 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             {entry?.collection && <>
               {single && <ContextMenuAction bindings={shortcuts.open} onClick={() => { setFileMenu(null); open(side, entry); }}>{t("Open")}</ContextMenuAction>}
               {single && entry.collection.kind === "reference" && <>
-                <Button role="menuitem" onClick={() => {
+                <MenuEntry onClick={() => {
                   setFileMenu(null);
                   if (entry.collection?.kind === "reference") void openCollectionOriginal(side, entry.collection, "reveal");
-                }}>{t("Open original location")}</Button>
+                }}>{t("Open original location")}</MenuEntry>
                 {!entry.collection.directory && <>
-                  <ContextMenuAction bindings={shortcuts.view} onClick={() => { setFileMenu(null); perform("view"); }}><Eye aria-hidden="true" />{t("View")}</ContextMenuAction>
-                  <ContextMenuAction bindings={shortcuts.edit} onClick={() => { setFileMenu(null); perform("edit"); }}><Pencil aria-hidden="true" />{t("Edit")}</ContextMenuAction>
+                  <ContextMenuAction bindings={shortcuts.view} onClick={() => { setFileMenu(null); perform("view"); }} icon={<Eye />}>{t("View")}</ContextMenuAction>
+                  <ContextMenuAction bindings={shortcuts.edit} onClick={() => { setFileMenu(null); perform("edit"); }} icon={<Pencil />}>{t("Edit")}</ContextMenuAction>
                 </>}
               </>}
-              <Button role="menuitem" onClick={() => { setFileMenu(null); transfer("copy", side, entry, useMarks); }}>
-                <Copy aria-hidden="true" />{actionLabel("Copy")}
-              </Button>
-              {toCollection && <Button role="menuitem" onClick={() => { setFileMenu(null); transfer("move", side, entry, useMarks); }}>
-                <ArrowLeftRight aria-hidden="true" />{actionLabel("Move")}
-              </Button>}
-              {single && <Button role="menuitem" onClick={() => { setFileMenu(null); perform("rename"); }}>
-                <TextCursorInput aria-hidden="true" />{t("Rename")}
-              </Button>}
-              <Button role="menuitem" onClick={() => { setFileMenu(null); deleteSelection(side, "delete", entry, useMarks); }}>
-                <Trash2 aria-hidden="true" />{actionLabel("Delete")}
-              </Button>
+              <MenuEntry onClick={() => { setFileMenu(null); transfer("copy", side, entry, useMarks); }} icon={<Copy />}>
+                {actionLabel("Copy")}
+              </MenuEntry>
+              {toCollection && <MenuEntry onClick={() => { setFileMenu(null); transfer("move", side, entry, useMarks); }} icon={<ArrowLeftRight />}>
+                {actionLabel("Move")}
+              </MenuEntry>}
+              {single && <MenuEntry onClick={() => { setFileMenu(null); perform("rename"); }} icon={<TextCursorInput />}>
+                {t("Rename")}
+              </MenuEntry>}
+              <MenuEntry onClick={() => { setFileMenu(null); deleteSelection(side, "delete", entry, useMarks); }} icon={<Trash2 />}>
+                {actionLabel("Delete")}
+              </MenuEntry>
             </>}
-            <ContextMenuAction bindings={shortcuts.mkdir} onClick={() => { setFileMenu(null); perform("mkdir"); }}>
-              <FolderPlus aria-hidden="true" />{t(state.place.folders.length ? "New folder" : "New collection")}
+            <ContextMenuAction bindings={shortcuts.mkdir} onClick={() => { setFileMenu(null); perform("mkdir"); }} icon={<FolderPlus />}>
+              {t(state.place.folders.length ? "New folder" : "New collection")}
             </ContextMenuAction>
           </>}
           {state.place?.kind === "connections" && (() => {
@@ -5742,10 +5743,10 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
                 <ContextMenuAction bindings={shortcuts.open} onClick={() => { setFileMenu(null); open(side, entry); }}>{t("Open")}</ContextMenuAction>
                 <ContextMenuAction bindings={shortcuts[connectionCommands[source][1]]} onClick={() => { setFileMenu(null); editConnection(side, source, entry.connection); }}>
                   {t("Edit connection")}</ContextMenuAction>
-                <Button role="menuitem" onClick={() => {
+                <MenuEntry onClick={() => {
                   setFileMenu(null);
                   setModal({ kind: "removeConnection", side, profile: entry.connection! });
-                }}>{t("Remove connection")}</Button>
+                }}>{t("Remove connection")}</MenuEntry>
               </>}
             </>;
           })()}
@@ -5753,19 +5754,19 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             setFileMenu(null);
             open(side, entry);
           }}>{t("Open")}</ContextMenuAction>}
-          {state.search && item && single && <Button role="menuitem" onClick={() => {
+          {state.search && item && single && <MenuEntry onClick={() => {
             setFileMenu(null);
             revealResult(side, item.place, item.entry.name);
-          }}>{t("Open original location")}</Button>}
+          }}>{t("Open original location")}</MenuEntry>}
           {item && entry && <>
             {single && (item.entry.directory || scriptSource || scriptFile && item.place.kind === "ssh") && <ContextMenuAction bindings={shortcuts.open} onClick={() => {
               setFileMenu(null);
               open(side, entry);
             }}>{t("Open")}</ContextMenuAction>}
-            {single && scriptSource && <Button role="menuitem" onClick={() => {
+            {single && scriptSource && <MenuEntry onClick={() => {
               setFileMenu(null);
               setModal({ kind: "remoteScript", side, place: item.place, name: item.entry.name });
-            }}>{t("Configure remote terminal")}</Button>}
+            }}>{t("Configure remote terminal")}</MenuEntry>}
             {driveLink && <ContextMenuAction bindings={driveEditor ? shortcuts.edit : shortcuts.open} onClick={() => {
               setFileMenu(null);
               openGoogleDriveLink(driveLink);
@@ -5773,12 +5774,12 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             {document && <ContextMenuAction bindings={shortcuts.view} onClick={() => {
               setFileMenu(null);
               openDocument(document, false, { fromPane: side });
-            }}><Eye aria-hidden="true" />{t("View")}</ContextMenuAction>}
+            }} icon={<Eye />}>{t("View")}</ContextMenuAction>}
             {document && !driveEditor && (imageType(document.name) ? canEditImage(document) : writableTextPlace(document.place, document.extension)) &&
               <ContextMenuAction bindings={shortcuts.edit} onClick={() => {
                 setFileMenu(null);
                 openDocument(document, true, { fromPane: side });
-              }}><Pencil aria-hidden="true" />{t("Edit")}</ContextMenuAction>}
+              }} icon={<Pencil />}>{t("Edit")}</ContextMenuAction>}
             <ContextMenuAction bindings={shortcuts.copy} disabled={!toCollection && item.place.kind === "kswitcher" && (!item.place.path || item.entry.link) ||
                 item.place.kind === "googleDrive" && !!target.search}
               onClick={() => {
@@ -5786,38 +5787,37 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
                 const items = transferItems(side, entry, useMarks);
                 if (toCollection) collectFileItems(side, items);
                 else openTransfer("copy", item.place, items, target.search ? null : treeFolder(opposite(side)) ?? target.place, false, side);
-              }}><Copy aria-hidden="true" />{actionLabel("Copy")}</ContextMenuAction>
+              }} icon={<Copy />}>{actionLabel("Copy")}</ContextMenuAction>
             {canRemove && !toCollection && !(item.entry.link && (item.place.kind === "kswitcher" || item.place.kind === "archive")) &&
               <ContextMenuAction bindings={shortcuts.move} onClick={() => {
                 setFileMenu(null);
                 transfer("move", side, entry, useMarks);
-              }}><ArrowLeftRight aria-hidden="true" />{actionLabel("Move")}</ContextMenuAction>}
+              }} icon={<ArrowLeftRight />}>{actionLabel("Move")}</ContextMenuAction>}
             {canChange && single && !state.search && canRenameItem(item.place, item.entry) &&
-              <ContextMenuAction bindings={shortcuts.rename} onClick={() => { setFileMenu(null); perform("rename"); }}><TextCursorInput aria-hidden="true" />{t("Rename")}</ContextMenuAction>}
+              <ContextMenuAction bindings={shortcuts.rename} onClick={() => { setFileMenu(null); perform("rename"); }} icon={<TextCursorInput />}>{t("Rename")}</ContextMenuAction>}
             {canRemove && trash && <ContextMenuAction bindings={shortcuts.recycle} onClick={() => {
               setFileMenu(null);
               deleteSelection(side, "recycle", entry, useMarks);
-            }}><Trash2 aria-hidden="true" />{actionLabel(trash)}</ContextMenuAction>}
+            }} icon={<Trash2 />}>{actionLabel(trash)}</ContextMenuAction>}
             {canRemove && <ContextMenuAction bindings={trash ? shortcuts.delete : [...shortcuts.recycle, ...shortcuts.delete]} onClick={() => {
               setFileMenu(null);
               deleteSelection(side, "delete", entry, useMarks);
-            }}><Trash2 aria-hidden="true" />{actionLabel("Delete permanently")}</ContextMenuAction>}
+            }} icon={<Trash2 />}>{actionLabel("Delete permanently")}</ContextMenuAction>}
             {item.place.kind === "local" && <ContextMenuAction bindings={shortcuts.copyClipboard} onClick={() => {
               setFileMenu(null);
               void copyClipboard(side, entry, useMarks);
-            }}><ClipboardCopy aria-hidden="true" />{actionLabel("Copy files to clipboard")}</ContextMenuAction>}
-            {single && windowsClient && item.place.kind === "local" && <Button role="menuitem" onClick={() => {
+            }} icon={<ClipboardCopy />}>{actionLabel("Copy files to clipboard")}</ContextMenuAction>}
+            {single && windowsClient && item.place.kind === "local" && <MenuEntry icon={<span className="file-menu-icon locking-process-icon"><Search /><LockKeyhole /></span>} onClick={() => {
               setFileMenu(null);
               showLockingProcesses(side, item);
-            }}><span className="file-menu-icon locking-process-icon" aria-hidden="true"><Search /><LockKeyhole /></span>
-              {t("Find locking processes")}</Button>}
+            }}>{t("Find locking processes")}</MenuEntry>}
           </>}
           {!entry && !busy && !state.loading && !state.search && canCreateIn(state.place) && state.place.kind !== "local" && <>
             <ContextMenuAction bindings={shortcuts.mkdir} onClick={() => { setFileMenu(null); perform("mkdir"); }}>{t("New folder")}</ContextMenuAction>
             <ContextMenuAction bindings={shortcuts.newFile} onClick={() => { setFileMenu(null); perform("newFile"); }}>{t("New file")}</ContextMenuAction>
           </>}
           {state.place?.kind === "local" && !state.search && <>
-            <ContextMenuAction bindings={shortcuts.pasteClipboard} onClick={() => { setFileMenu(null); void pasteClipboard(side); }}><ClipboardPaste aria-hidden="true" />{t("Paste files")}</ContextMenuAction>
+            <ContextMenuAction bindings={shortcuts.pasteClipboard} onClick={() => { setFileMenu(null); void pasteClipboard(side); }} icon={<ClipboardPaste />}>{t("Paste files")}</ContextMenuAction>
             {!entry && <ContextMenuAction bindings={shortcuts.mkdir} onClick={() => {
               setFileMenu(null);
               const place = state.place;
@@ -5827,22 +5827,22 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           {(canReviewGit || single && (git || paneGit)) && <>
             <div role="separator" className="main-menu-separator" />
             <FileContextSubmenu label="Git" icon={<GitBranch aria-hidden="true" />}>
-              {canReviewGit && <ContextMenuAction bindings={shortcuts.gitChanges} onClick={() => openGitChanges(side, entry ?? null)}>
-                <FileDiff aria-hidden="true" />{t("Git Changes")}
+              {canReviewGit && <ContextMenuAction bindings={shortcuts.gitChanges} onClick={() => openGitChanges(side, entry ?? null)} icon={<FileDiff />}>
+                {t("Git Changes")}
               </ContextMenuAction>}
-              {(paneGit || git?.hasHistory) && <Button role="menuitem" onClick={() => paneGit ? inspectGitPane("history") : openGitFile("history")}><FileClock aria-hidden="true" />{t("Show history")}</Button>}
-              {git?.hasBlame && <Button role="menuitem" onClick={() => openGitFile("blame")}><Search aria-hidden="true" />{t("Show blame")}</Button>}
-              {paneGit && <Button role="menuitem" onClick={() => inspectGitPane("compare")}><GitCompareArrows aria-hidden="true" />{t("Compare with HEAD")}</Button>}
-              {git?.head && <Button role="menuitem" onClick={() => openGitFile("compare")}><GitCompareArrows aria-hidden="true" />{t("Compare with revision…")}</Button>}
-              {(paneGit || git?.hasDiff) && <Button role="menuitem" onClick={showGitFileDiff}><FileDiff aria-hidden="true" />{t("Show diff")}</Button>}
+              {(paneGit || git?.hasHistory) && <MenuEntry onClick={() => paneGit ? inspectGitPane("history") : openGitFile("history")} icon={<FileClock />}>{t("Show history")}</MenuEntry>}
+              {git?.hasBlame && <MenuEntry onClick={() => openGitFile("blame")} icon={<Search />}>{t("Show blame")}</MenuEntry>}
+              {paneGit && <MenuEntry onClick={() => inspectGitPane("compare")} icon={<GitCompareArrows />}>{t("Compare with HEAD")}</MenuEntry>}
+              {git?.head && <MenuEntry onClick={() => openGitFile("compare")} icon={<GitCompareArrows />}>{t("Compare with revision…")}</MenuEntry>}
+              {(paneGit || git?.hasDiff) && <MenuEntry onClick={showGitFileDiff} icon={<FileDiff />}>{t("Show diff")}</MenuEntry>}
             </FileContextSubmenu>
           </>}
-          {single && usesWindowsMenu && <Button role="menuitem" onClick={() => {
+          {single && usesWindowsMenu && <MenuEntry icon={<span className="file-menu-icon windows-context-icon" />} onClick={() => {
             if (item.place.kind !== "local") return;
             setFileMenu(null);
             void api.windowsItemMenu(item.place.path, item.entry.name).catch((error) => setStatus({ text: describeError(error), error: true }));
-          }}><span className="file-menu-icon windows-context-icon" aria-hidden="true" />{t("Windows context menu…")}</Button>}
-          <ContextMenuAction bindings={shortcuts.refresh} onClick={() => { setFileMenu(null); refresh(side, true); focus(side); }}><RefreshCw aria-hidden="true" />{t("Refresh")}</ContextMenuAction>
+          }}>{t("Windows context menu…")}</MenuEntry>}
+          <ContextMenuAction bindings={shortcuts.refresh} onClick={() => { setFileMenu(null); refresh(side, true); focus(side); }} icon={<RefreshCw />}>{t("Refresh")}</ContextMenuAction>
         </FileContextMenu>;
       })()}
       {modal?.kind === "smb" && (

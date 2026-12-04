@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { ArrowLeft, ChevronDown, ChevronRight, File, Folder, HardDrive, LoaderCircle } from "lucide-react";
 import { AddressBreadcrumbs } from "./AddressField";
 import { Button } from "./Button";
+import { MenuEntry } from "./Menu";
 import { api, describeError, smbHost, watchDirectory, windowsClient } from "./api";
 import { ContextMenuAction, FileContextMenu } from "./FileContextMenu";
 import { errorText, locale, t } from "./i18n";
@@ -629,7 +630,7 @@ export default function SpaceAnalyzer({ ref, side, place, currentFolder, navigat
       <Button disabled={result.phase === "error"} onClick={() => void reveal()}>{t("Show in other pane")}</Button>
     </footer>
     {menu && <FileContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} onReturn={returnFromMenu}>
-      {menu.kind === "chart" && <Button role="menuitem" onClick={() => runMenuAction("reveal")}>{t("Show in other pane")}</Button>}
+      {menu.kind === "chart" && <MenuEntry onClick={() => runMenuAction("reveal")}>{t("Show in other pane")}</MenuEntry>}
       {place.kind === "local" && operationsAvailable && <>
         <ContextMenuAction bindings={shortcuts.copy} onClick={() => runMenuAction("copy")}>{t("Copy")}</ContextMenuAction>
         <ContextMenuAction bindings={shortcuts.move} onClick={() => runMenuAction("move")}>{t("Rename or move")}</ContextMenuAction>
