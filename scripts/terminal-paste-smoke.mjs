@@ -91,7 +91,37 @@ export async function testNativeTerminalMenu(page) {
   await input.pressSequentially("Write-Output 'selection first' 'selection second'");
   await input.press("Enter");
   await checkTerminalMenu(page, terminal, false, { native: true });
+  await testPowerShellPromptCopy(page, terminal, input);
   await terminal.getByRole("button", { name: "Close terminal", exact: true }).click();
+}
+
+async function testPowerShellPromptCopy(page, terminal, input) {
+  const draft = "C:\\Fixture Path\\report.txt";
+  const surface = terminal.locator(".terminal-surface");
+  const menu = page.getByRole("menu", { name: "Terminal actions", exact: true });
+  const copy = menu.getByRole("menuitem", { name: "Copy", exact: true });
+  const clipboard = (expected) => page.waitForFunction(async (value) =>
+    await window.__TAURI_INTERNALS__.invoke("clipboard_text") === value, expected);
+  const history = () => page.evaluate(() => localStorage.getItem("dirlume.command-history"));
+
+  await input.pressSequentially(draft);
+  await page.waitForFunction((value) => document.querySelector(".terminal-card:not([hidden]) .xterm-accessibility-tree")
+    ?.textContent.includes(value), draft);
+  const before = await history();
+  await input.press("Shift+Home");
+  await surface.click({ button: "right" });
+  await copy.click();
+  await clipboard(draft);
+  await input.press("End");
+  for (let index = 0; index < 4; index++) await input.press("Shift+ArrowLeft");
+  await input.press("Control+Shift+c");
+  await clipboard(".txt");
+  await input.press("End");
+  await surface.click({ button: "right" });
+  assert.equal(await copy.isDisabled(), true);
+  await page.keyboard.press("Escape");
+  assert.equal(await history(), before);
+  await input.press("Escape");
 }
 
 export async function testTerminalPaste() {
