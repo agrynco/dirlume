@@ -26,6 +26,8 @@ Microsoft.PowerShell.Core\Import-Module -Name PSReadLine -ErrorAction SilentlyCo
 $dirlumeReadLine = Get-Item Function:PSConsoleHostReadLine -ErrorAction SilentlyContinue
 $global:DirlumeTracksSubmissions = [bool]$dirlumeReadLine
 $global:DirlumeInsertModeKey = ''
+$global:DirlumeSelectionAvailable = ''
+$global:DirlumeSelectionCount = 0
 if ($dirlumeReadLine) {
     $insertBinding = Get-PSReadLineKeyHandler -Bound | Where-Object Key -eq 'Insert' | Select-Object -First 1
     if (!$insertBinding) {
@@ -36,6 +38,23 @@ if ($dirlumeReadLine) {
         }
     }
     if ($insertBinding.Function -match '^(Toggle)?OverwriteMode$') { $global:DirlumeInsertModeKey = 'overwrite' }
+    if ([Microsoft.PowerShell.PSConsoleReadLine].GetMethod('GetSelectionState')) {
+        try {
+            Set-PSReadLineKeyHandler -Chord 'Ctrl+Alt+Shift+F12' -ErrorAction Stop -ScriptBlock {
+                $start = [int]0
+                $length = [int]0
+                $text = ''
+                $cursor = [int]0
+                [Microsoft.PowerShell.PSConsoleReadLine]::GetSelectionState([ref]$start, [ref]$length)
+                [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$text, [ref]$cursor)
+                $selection = if ($start -ge 0 -and $length -gt 0) { $text.Substring($start, $length) } else { '' }
+                $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($selection))
+                $global:DirlumeSelectionCount++
+                [Console]::Title = '{0}:selection:{1}:{2}' -f $env:DIRLUME_PROMPT_TOKEN, $global:DirlumeSelectionCount, $encoded
+            }
+            $global:DirlumeSelectionAvailable = 'selection'
+        } catch {}
+    }
 }
 function global:Send-DirlumeCommand([string]$line) {
     if ($line.Trim()) {
@@ -143,7 +162,7 @@ function global:prompt {
     }
     $settingsBytes = [Text.Encoding]::UTF8.GetBytes((Microsoft.PowerShell.Utility\ConvertTo-Json $settings -Compress))
     $settingsMarker = if ($settingsBytes.Length -le 12288) { [Convert]::ToBase64String($settingsBytes) }
-    [Console]::Title = '{0}:{1}:{2}:{3}:{4}:{5}:{6}::{7}' -f $env:DIRLUME_PROMPT_TOKEN, $global:DirlumePromptCount, $path, $global:DirlumeCommandCount, $global:DirlumeLatestCommand, $editor, $settingsMarker, $global:DirlumeInsertModeKey
+    [Console]::Title = '{0}:{1}:{2}:{3}:{4}:{5}:{6}::{7}:{8}' -f $env:DIRLUME_PROMPT_TOKEN, $global:DirlumePromptCount, $path, $global:DirlumeCommandCount, $global:DirlumeLatestCommand, $editor, $settingsMarker, $global:DirlumeInsertModeKey, $global:DirlumeSelectionAvailable
     $text
 }
 "#;

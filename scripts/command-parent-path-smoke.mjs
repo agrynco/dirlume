@@ -36,6 +36,10 @@ async function fixture(browser, userAgent, directory, parent, bindings, terminal
       const editor = request.ssh || !navigator.userAgent.includes("Windows") ? "bash" : "powershell";
       output.onmessage({ event: "data", data: encode(`\x1b]2;${request.promptToken}:0:${encode(request.directory)}:::${editor}:::overwrite\x07fixture> `) });
     };
+    window.fileOpenFixture.resumePrompt = () => {
+      window.fileOpenFixture.holdPrompt = false;
+      for (const session of sessions.values()) showPrompt(session);
+    };
     window.__TAURI_INTERNALS__ = {
       transformCallback: () => 1,
       invoke: async (command, args) => {
@@ -63,7 +67,7 @@ async function fixture(browser, userAgent, directory, parent, bindings, terminal
         }
         if (command === "write_terminal") {
           window.fileOpenFixture.shellWrites.push(args);
-          if (args.data.endsWith("\r") || args.data === "\x03") showPrompt(sessions.get(args.id));
+          if (!window.fileOpenFixture.holdPrompt && (args.data.endsWith("\r") || args.data === "\x03")) showPrompt(sessions.get(args.id));
         }
         if (command === "open_archive") return { id: 3, path: args.path, parent: directory, writable: false, canAdd: false,
           listing: { entries: [], omitted: 0 } };
@@ -160,6 +164,56 @@ async function checkCommandFocus(page) {
   }
 }
 
+async function checkPromptSearch(page, searchKey = "Alt+o", insertKey = "Control+Enter", seed = "o") {
+  const command = commandLine(page);
+  const waitForWrite = (expected) => page.waitForFunction((expected) =>
+    window.fileOpenFixture.shellWrites.at(-1)?.data === expected, expected);
+  const name = "Звіт дня.txt";
+  for (const side of ["left", "right"]) {
+    const search = pane(page, side).getByRole("textbox", { name: "Quick search", exact: true });
+    await row(page, side, "..").click();
+    const beforeEmpty = await writes(page);
+    await command.press(insertKey);
+    assert.deepEqual(await writes(page), beforeEmpty);
+    await row(page, side, "ordinary.txt").click();
+    if (searchKey !== "Alt+o") {
+      await list(page, side).press("Alt+o");
+      assert.equal(await search.isVisible(), false);
+      await list(page, side).press(searchKey);
+      assert.equal(await search.inputValue(), seed);
+      await search.press("Escape");
+      await list(page, side).press(insertKey);
+      await waitForWrite("ordinary.txt");
+    }
+    await command.press("Control+c");
+    await command.press(insertKey);
+    await waitForWrite("ordinary.txt");
+    await command.press("Control+c");
+    await command.pressSequentially("echo  now");
+    for (let index = 0; index < 4; index++) await command.press("ArrowLeft");
+    const before = await writes(page);
+    await command.press(searchKey);
+    assert.equal(await search.inputValue(), seed);
+    await search.fill("Звіт");
+    await row(page, side, name).and(list(page, side).locator('[data-current="true"]')).waitFor();
+    await search.press("Escape");
+    assert.equal(await focused(command), true);
+    assert.deepEqual(await writes(page), before);
+    await command.press(insertKey);
+    await waitForWrite(`'${name}'`);
+    assert.deepEqual((await writes(page)).slice(before.length), [`'${name}'`]);
+    assert.equal(await focused(command), true);
+    await page.evaluate(() => { window.fileOpenFixture.holdPrompt = true; });
+    await command.press("Enter");
+    await waitForWrite("\r");
+    await command.press(searchKey);
+    assert.equal(await search.isVisible(), false);
+    await command.press(insertKey);
+    assert.ok(!(await writes(page)).slice(before.length + 2).includes(`'${name}'`));
+    await page.evaluate(() => window.fileOpenFixture.resumePrompt());
+  }
+}
+
 async function checkOpenFeedback(page, directory, parent, separator) {
   const name = "Звіт дня.txt";
   const target = directory + separator + name;
@@ -217,6 +271,7 @@ try {
     const quote = (path) => path.includes(" ") ? `'${path}'` : path;
     const separator = userAgent === windows ? "\\" : "/";
     if (userAgent === windows || userAgent === linux) await checkCommandFocus(page);
+    if (userAgent === linux || userAgent === windows && !directory.includes(" ")) await checkPromptSearch(page);
     for (const side of ["left", "right"]) await expectPath(page, side, "..", shortcut, inserted, directory);
     await expectPath(page, "left", "ordinary.txt", shortcut, quote(directory + separator + "ordinary.txt"), directory);
     await expectPath(page, "right", "subfolder", shortcut, quote(directory + separator + "subfolder"), directory);
@@ -243,7 +298,9 @@ try {
 
   const page = await fixture(browser, windows, "C:\\fixture", "C:\\", {
     commandPath: ["Ctrl+Shift+P"], openInSystem: ["Ctrl+Shift+F9"], open: ["Ctrl+Alt+F9"], returnToFilePane: ["Alt+F1"],
+    quickSearch: ["Ctrl+Alt+Q"], commandName: ["Ctrl+Shift+I"],
   });
+  await checkPromptSearch(page, "Control+Alt+q", "Control+Shift+i", "");
   await row(page, "right", "ordinary.txt").click();
   await page.waitForFunction(() =>
     document.querySelector(".terminal-card:not([hidden]) .xterm-accessibility-tree")?.textContent.includes("fixture>"));
@@ -273,7 +330,16 @@ try {
   await expectSystemOpen(page, "right", "ordinary.txt", "Control+Alt+F9", "C:\\fixture", { kind: "open", name: "ordinary.txt" });
   await page.close();
 
-  const disabled = await fixture(browser, windows, "C:\\fixture", "C:\\", { commandPath: [], openInSystem: [], open: [], returnToFilePane: [] });
+  const disabled = await fixture(browser, windows, "C:\\fixture", "C:\\", {
+    commandPath: [], openInSystem: [], open: [], returnToFilePane: [], quickSearch: [], commandName: [],
+  });
+  await row(disabled, "left", "ordinary.txt").click();
+  await list(disabled, "left").press("Alt+o");
+  await list(disabled, "left").press("Control+Enter");
+  await commandLine(disabled).press("Alt+o");
+  await commandLine(disabled).press("Control+Enter");
+  assert.equal(await disabled.getByRole("textbox", { name: "Quick search", exact: true }).isVisible(), false);
+  assert.ok(!(await writes(disabled)).includes("ordinary.txt"));
   await commandLine(disabled).pressSequentially("clear me");
   await commandLine(disabled).press("Escape");
   await disabled.waitForFunction(() => window.fileOpenFixture.shellWrites.at(-1)?.data === "\x7f".repeat(8));
@@ -292,6 +358,7 @@ try {
   await disabled.waitForFunction(() => window.fixtureOpens.length === 1);
   console.log("Verified current and selected paths, Enter navigation, terminal path insertion, focus, and configurable shortcuts.");
   console.log("Verified typing from List and Tree, Escape for suggestions and drafts, retained selection, Quick search, and configurable focus return.");
+  console.log("Verified Quick search and exact filename insertion from idle PowerShell and Bash prompts, including configurable shortcuts and busy programs.");
   console.log("Verified system opener destinations in both panes, archive handling, and shortcut scope.");
   console.log("Verified pending and failed opens, cross-pane deduplication, retained paths, reduced motion, and session-only Terminal history with an unavailable shell.");
 } finally {

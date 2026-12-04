@@ -1,0 +1,10 @@
+{
+  "version": "0.1.75",
+  "highlights": [
+    "Use the file context menu or action bar without inline buttons taking up space in file rows.",
+    "See which file pane is active by its current row, with the same border and header colors in both panes.",
+    "Close one, all, or other document tabs in the same window from the tab context menu.",
+    "Find items from the terminal prompt and insert the selected name at the caret.",
+    "Copy text selected with the keyboard at the PowerShell prompt from the terminal menu or shortcut."
+  ]
+}

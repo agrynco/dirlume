@@ -538,7 +538,7 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
   border-radius: 9px;
 }
 .pane :is(.icon-button, .pane-title svg, .remote-name, .pane-filter, .file-columns, .file-name svg, .file-size, .file-date, .file-time, .pane-empty, .pane-footer) { color: var(--panel-muted); }
-.pane.active { border-color: var(--pane-frame, var(--accent)); }
+.pane.active:not(.file-pane) { border-color: var(--pane-frame, var(--accent)); }
 [data-theme="classic-blue"] .file-columns button { color: #ffff00; }
 .pane-heading {
   display: flex;
@@ -552,7 +552,7 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 }
 .pane-title { gap: 8px; min-width: 0; }
 .pane-title svg { color: var(--muted); }
-.pane.active .pane-title svg { color: var(--accent); }
+.pane.active:not(.file-pane) .pane-title svg { color: var(--accent); }
 .pane-title h2 { font-size: 1.08em; margin: 0; font-weight: 650; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .pane-tools { gap: 2px; }
 .pane-view-toolbar {
@@ -890,28 +890,6 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .file-row:hover { background: var(--hover); }
 .file-row:is([data-current="true"], .marked) { background: var(--panel-inactive-selection); }
 .file-row[data-current="true"] { border-color: var(--line); }
-.pane[data-row-actions] :is(.file-column-grid, .file-list-grid) {
-  --row-action-min: calc(1.6em + 2px);
-  --row-action-max: calc(6.4em + 2px);
-}
-.file-row-actions {
-  grid-column: -2 / -1; display: flex; justify-content: flex-end; min-width: 0;
-  container: row-actions / inline-size;
-}
-.file-row-actions button {
-  width: 1.6em; min-height: 0; height: 1.45em; padding: 0; border-color: var(--line);
-  background: var(--panel-header); color: var(--panel-ink);
-}
-.file-row-actions button + button { margin-inline-start: -1px; }
-.file-row-actions button svg { width: .95em; height: .95em; }
-.file-row-actions button:hover { background: var(--hover); border-color: var(--accent); z-index: 1; }
-.pane[data-row-actions="compact"] :is(.file-column-grid, .file-list-grid) { --row-action-max: var(--row-action-min); }
-@container row-actions (width < 6.4em) {
-  .file-row-actions button:not(:last-child) { display: none; }
-}
-@container (max-width: 400px) {
-  .pane[data-row-actions] :is(.file-column-grid, .file-list-grid) { --row-action-max: var(--row-action-min); }
-}
 .pane.active .file-row:is([data-current="true"], .marked) { color: var(--panel-selected-ink); background: var(--panel-selection); }
 .pane.active .file-row[data-current="true"], .file-row.marked { box-shadow: inset 2px 0 var(--accent); }
 .file-row[data-file-color="file-source"] { --entry-color: var(--file-source); }
@@ -3006,7 +2984,6 @@ button.color-swatch {
 .pane[data-layout="twin"] .drive-bar button[aria-pressed="true"] svg { color: var(--accent); }
 .pane[data-layout="twin"] .navigation { padding: 0 4px 4px; }
 .pane[data-layout="twin"] .address .editable-dropdown { min-height: 26px; border-radius: 2px; }
-.pane[data-layout="twin"].active .address .editable-dropdown:not(:focus-within) { border-color: color-mix(in srgb, var(--accent) 50%, transparent); background: color-mix(in srgb, var(--accent) 20%, var(--panel-bg)); }
 .pane[data-layout="twin"] .file-columns { padding-inline: 2px; }
 .pane[data-layout="twin"] .file-columns button { border-radius: 0; color: var(--panel-ink); font: .86em/1.45 var(--ui-font); letter-spacing: 0; text-transform: none; }
 .pane[data-layout="twin"] .file-column + .file-column { border-inline-start: 1px solid var(--line); }
@@ -3064,7 +3041,6 @@ button.color-swatch {
 .app[data-layout="classic"] .topbar { min-height: 34px; padding-block: 0; }
 .app[data-layout="classic"] .workspace { grid-template-columns: minmax(0, var(--left-pane-width, 50fr)) 4px minmax(0, var(--right-pane-width, 50fr)); padding: 4px 4px 2px; }
 .pane[data-layout="classic"] { border: 2px solid var(--line); border-radius: 5px; }
-.pane[data-layout="classic"].active { border-color: var(--accent); }
 .pane[data-layout="classic"] .pane-heading { gap: 6px; padding: 3px 4px 2px; border-radius: 3px 3px 0 0; }
 .pane[data-layout="classic"] .drive-bar button { border-radius: 3px; }
 .pane[data-layout="classic"] .pane-title { display: none; }
@@ -3072,7 +3048,6 @@ button.color-swatch {
 .pane[data-layout="classic"] .navigation > .icon-button { display: none; }
 .pane[data-layout="classic"] .address .editable-dropdown { min-height: 24px; border-radius: 999px; background: transparent; }
 .pane[data-layout="classic"] .address input { text-align: center; }
-.pane[data-layout="classic"].active .address .editable-dropdown:not(:focus-within) { color: var(--on-accent); background: var(--accent-fill); border-color: var(--accent-fill); }
 .pane[data-layout="classic"] .file-columns button { justify-content: center; color: var(--accent); font: .88em/1.45 var(--panel-font); letter-spacing: 0; text-transform: none; }
 .pane[data-layout="classic"] .file-columns .col-modified button { padding-inline-start: 4px; }
 .pane[data-layout="classic"] .file-list { padding: 0 2px; }
@@ -3409,7 +3384,7 @@ button.color-swatch {
   background: var(--card-fill);
   box-shadow: var(--card-shadow);
 }
-[data-look="modern"] .pane.active {
+[data-look="modern"] .pane.active:not(.file-pane) {
   border-color: color-mix(in srgb, var(--accent) 52%, transparent);
   box-shadow: var(--card-shadow), 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent),
     0 0 26px color-mix(in srgb, var(--glow, var(--accent)) 14%, transparent);
@@ -3434,10 +3409,6 @@ button.color-swatch {
 [data-look="modern"] .pane .navigation > .icon-button { width: 30px; height: 30px; border-radius: 8px; }
 [data-look="modern"] .pane :is(.address-breadcrumbs, .address input) {
   min-height: 34px; border-radius: 10px; border-color: var(--line);
-  background: color-mix(in srgb, var(--panel-bg) 70%, var(--canvas));
-}
-[data-look="modern"] .pane.active :is(.address-breadcrumbs, .address input:not(:focus)) {
-  border-color: color-mix(in srgb, var(--accent) 38%, var(--line));
   background: color-mix(in srgb, var(--panel-bg) 70%, var(--canvas));
 }
 [data-look="modern"] .pane .address-breadcrumbs { font-family: var(--ui-font); }
@@ -3501,10 +3472,10 @@ button.color-swatch {
   box-shadow: 0 0 12px color-mix(in srgb, var(--glow) 25%, transparent);
 }
 /* Lavender keeps the selection soft and the cards flat. */
-[data-theme="lavender"] .pane.active { box-shadow: var(--card-shadow), 0 0 0 1px color-mix(in srgb, var(--accent) 14%, transparent); }
+[data-theme="lavender"] .pane.active:not(.file-pane) { box-shadow: var(--card-shadow), 0 0 0 1px color-mix(in srgb, var(--accent) 14%, transparent); }
 [data-theme="lavender"] .pane.active .file-row[data-current="true"] { border-color: color-mix(in srgb, var(--accent) 28%, transparent); box-shadow: none; }
 /* Sunrise keeps the cards flat and the selection a soft peach. */
-[data-theme="sunrise"] .pane.active { box-shadow: var(--card-shadow), 0 0 0 1px color-mix(in srgb, var(--glow) 22%, transparent); }
+[data-theme="sunrise"] .pane.active:not(.file-pane) { box-shadow: var(--card-shadow), 0 0 0 1px color-mix(in srgb, var(--glow) 22%, transparent); }
 [data-theme="sunrise"] .pane.active .file-row[data-current="true"] { border-color: color-mix(in srgb, var(--glow) 40%, transparent); box-shadow: none; }
 .pane.active[data-layout] .file-row.marked[data-current="true"], .preview-file-current-marked {
   background: var(--panel-current-marked-bg);
@@ -3515,7 +3486,6 @@ button.color-swatch {
 .preview-file-current-marked { color: var(--panel-selected-ink); }
 .preview-file-current-marked svg { color: var(--panel-marked); }
 .pane.file-pane .pane-heading { flex-wrap: wrap; gap: 3px 6px; padding: 4px 6px 3px; }
-.file-pane.active .pane-heading { box-shadow: inset 0 2px var(--accent); }
 .file-pane .local-heading .pane-title {
   position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
 }

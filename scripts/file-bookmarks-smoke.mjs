@@ -6,7 +6,9 @@ import { openMainMenu } from "./menu-header-smoke.mjs";
 const browser = await chromium.launch({ channel: "chrome" });
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
 try {
-  const page = await browser.newPage({ viewport: { width: 1060, height: 710 } });
+  const userAgent = process.env.DIRLUME_TEST_PLATFORM === "macos" ? "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)" : undefined;
+  const page = await browser.newPage({ viewport: { width: 1060, height: 710 }, userAgent });
+  if (userAgent) await page.addInitScript(() => Object.defineProperty(navigator, "platform", { value: "MacIntel" }));
   page.setDefaultTimeout(8000);
   await page.route("http://dirlume.test/**", (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -400,7 +402,7 @@ try {
   await source.press(defaultModifier + "+Shift+k");
   await checkLines([2]);
   assert.equal(await editor.locator(".cm-file-bookmarks .cm-line-bookmarked").count(), 1);
-  await source.press("Control+s");
+  await source.press(defaultModifier + "+s");
   await page.waitForFunction((name) => window.bookmarkFixture[name] === "First\nKeep me\nLast", edited);
   await button(editor, "Close document").click();
   await commands();
