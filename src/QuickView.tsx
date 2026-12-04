@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, Maximize, RotateCcw, RotateCw, ScanEye, ZoomIn, ZoomOut } from "lucide-react";
-import { describeError, readPlaceBytes, readPlacePreviewImage, readPlacePreviewText, type BytePage, type NamedFile } from "./api";
+import { api, describeError, readPlaceBytes, readPlacePreviewImage, readPlacePreviewText, type BytePage, type NamedFile } from "./api";
 import { BinaryPreview, looksBinary } from "./BinaryPreview";
 import { ImageViewport, imageType, useImageViewport } from "./ImageViewport";
 import { Button } from "./Button";
@@ -11,6 +11,7 @@ import { isMarkdownFile } from "./markdown";
 import { ReadOnlyMarkdown } from "./MarkdownPreview";
 import { detectLanguage } from "./syntaxCatalog";
 import type { Side } from "./panes";
+import type { EnvironmentSelection } from "./EnvironmentPane";
 
 type PreviewContent = { kind: "image"; url: string } | { kind: "text"; text: string } |
   { kind: "binary"; page: BytePage } | { kind: "error"; message: string; denied: boolean };
@@ -158,11 +159,27 @@ function PreviewFile({ file, source, light, markdownSize, mermaidScale, onFocusF
   </Suspense>;
 }
 
-export default function QuickView({ side, file, fileKey, name, message, source, light, markdownSize, mermaidScale, onFocusFiles,
+function VariablePreview({ scope, name, revision }: EnvironmentSelection & { revision: number }) {
+  const [text, setText] = useState<{ value: string | null; error?: string }>();
+  useEffect(() => {
+    let disposed = false;
+    void api.environmentValue(scope, name).then((value) => {
+      if (!disposed) setText({ value: value?.value ?? null });
+    }, () => {
+      if (!disposed) setText({ value: null, error: "Could not read the environment variable." });
+    });
+    return () => { disposed = true; };
+  }, [scope, name, revision]);
+  if (text?.value != null) return <pre className="quick-view-environment">{text.value}</pre>;
+  return <p className="pane-empty" role="status">{t(text ? text.error ?? "The variable is no longer available." : "Loading environment variable…")}</p>;
+}
+
+export default function QuickView({ side, file, fileKey, name, message, source, light, markdownSize, mermaidScale, onFocusFiles, environment,
   onPrevious, onNext, previousShortcut, nextShortcut }: {
   side: Side;
   file: NamedFile | null;
   fileKey: string;
+  environment?: { selection: EnvironmentSelection | null; revision: number };
   name?: string;
   message: string;
   source: boolean;
@@ -182,14 +199,17 @@ export default function QuickView({ side, file, fileKey, name, message, source, 
         <h2>{t("Quick View")}</h2>
       </div>
       {name && <span className="quick-view-name" data-tooltip={name}>{name}</span>}
-      <div className="quick-view-navigation">
+      {!environment && <div className="quick-view-navigation">
         <Button className="icon-button" aria-label={t("Previous File")} shortcut={previousShortcut}
           disabled={!onPrevious} onClick={onPrevious}><ArrowLeft /></Button>
         <Button className="icon-button" aria-label={t("Next File")} shortcut={nextShortcut}
           disabled={!onNext} onClick={onNext}><ArrowRight /></Button>
-      </div>
+      </div>}
     </header>
-    {file ? <PreviewFile key={fileKey} file={file} source={source} light={light} markdownSize={markdownSize}
+    {environment ? environment.selection ?
+      <VariablePreview key={JSON.stringify([environment.selection, environment.revision])} {...environment.selection} revision={environment.revision} /> :
+      <p className="pane-empty" role="status">{t("Select an environment variable to preview.")}</p> :
+      file ? <PreviewFile key={fileKey} file={file} source={source} light={light} markdownSize={markdownSize}
       mermaidScale={mermaidScale} onFocusFiles={onFocusFiles} /> :
       <p className="pane-empty" role="status">{message}</p>}
   </section>;

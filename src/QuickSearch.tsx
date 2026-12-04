@@ -5,12 +5,12 @@ import type { Side } from "./panes";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 
-export function useQuickSearch(side: Side, enabled = true) {
+export function useQuickSearch(side: Side, enabled = true, paneId = `${side}-pane`) {
   const [query, setQuery] = useState<string | null>(null);
   const returnFocus = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
     if (!enabled) return;
-    const pane = document.getElementById(`${side}-pane`);
+    const pane = document.getElementById(paneId);
     const open = (event: Event) => {
       const { seed, focus } = (event as CustomEvent<{ seed: string; focus?: () => void }>).detail;
       returnFocus.current = focus;
@@ -18,7 +18,7 @@ export function useQuickSearch(side: Side, enabled = true) {
     };
     pane?.addEventListener("dirlume-quick-search", open);
     return () => pane?.removeEventListener("dirlume-quick-search", open);
-  }, [enabled, side]);
+  }, [enabled, paneId]);
   return [query, setQuery, returnFocus.current] as const;
 }
 

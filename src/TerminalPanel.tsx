@@ -27,6 +27,21 @@ const windowsStartupTimeout = 15_000;
 const sshDirectoryKey = "\x1b[999~";
 const directoryTimeout = 8_000;
 const insertModeKey = "\x1b[2~";
+const terminalAnnouncementLimit = 4096;
+
+function limitTerminalAnnouncements(terminal: Terminal) {
+  const region = terminal.element?.querySelector(".xterm-accessibility .live-region");
+  if (!region) return;
+
+  // xterm limits announcements by line feeds. Full-screen redraws can use only cursor movement.
+  const observer = new MutationObserver(() => {
+    const text = region.textContent ?? "";
+    if (text.length <= terminalAnnouncementLimit) return;
+    region.textContent = text.slice(-terminalAnnouncementLimit).replace(/^[\uDC00-\uDFFF]/u, "");
+  });
+  observer.observe(region, { childList: true, characterData: true, subtree: true });
+  return observer;
+}
 
 function isWebLink(text: string) {
   if (!/^https?:\/\/[^/\\?#\s]/i.test(text) || /[\p{Cc}\s\\]|%(?![\da-f]{2})/iu.test(text)) return false;
@@ -172,6 +187,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     term.loadAddon(fitAddon);
     term.loadAddon(new WebLinksAddon(activateLink, { hover: hoverLink, leave: hideLinkTooltip }));
     term.open(surface);
+    const announcementObserver = session.kind === "ssh" ? limitTerminalAnnouncements(term) : undefined;
     const bashHighlight = session.kind === "ssh" ? createTerminalCommandHighlight(term) : undefined;
 
     function trackLinkDrag(event: MouseEvent) {
@@ -1055,6 +1071,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       titles.forEach((title) => title.dispose());
       resize.disconnect();
       output.onmessage = () => {};
+      announcementObserver?.disconnect();
       term.dispose();
       closeSession();
     };

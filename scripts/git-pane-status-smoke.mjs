@@ -261,7 +261,7 @@ async function verifyEnvironmentSwitch(page) {
         await command.click();
       }
       const environment = page.locator(".environment-" + side);
-      await button(environment, "Dirlume process environment").waitFor();
+      await environment.getByRole("option", { name: "Dirlume process environment", exact: true }).waitFor();
       await review.waitFor({ state: "hidden" });
       await page.waitForFunction((side) => document.activeElement?.id === side + "-environment", side);
       assert.ok(await row.isVisible());

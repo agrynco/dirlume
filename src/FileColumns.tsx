@@ -114,7 +114,7 @@ export function panelColumnTracks(columns: PanelColumn[], status = false) {
   }).join(" ");
 }
 
-export function FileColumns({ container, groups, columns, tracks, samples, statusSamples, visibility, sort, onSort, onVisibility }: {
+export function FileColumns({ container, groups, columns, tracks, samples, statusSamples, visibility, sort, onSort, onVisibility, labels }: {
   container: Ref<HTMLDivElement>;
   groups: PanelColumn[][];
   columns: PanelColumn[];
@@ -125,6 +125,7 @@ export function FileColumns({ container, groups, columns, tracks, samples, statu
   sort: PaneState["sort"];
   onSort: (column: SortColumn) => void;
   onVisibility: (column: string, visible: boolean) => void;
+  labels?: Partial<Record<PanelField, string>>;
 }) {
   const nameColumn = useRef<HTMLDivElement>(null);
   const widthProbes = useRef<HTMLDivElement>(null);
@@ -165,7 +166,7 @@ export function FileColumns({ container, groups, columns, tracks, samples, statu
     };
   }, [samples]);
 
-  const choices = [...new Map(columns.map(({ field }) => [fieldClass[field], friendlyLabel(field)]))]
+  const choices = [...new Map(columns.map(({ field }) => [fieldClass[field], labels?.[field] ?? friendlyLabel(field)]))]
     .map(([key, label]) => {
       const checked = key === "name" || visibility[key] !== false;
       return { key, label, checked, disabled: key === "name", toggle: () => onVisibility(key, !checked) };
@@ -176,7 +177,7 @@ export function FileColumns({ container, groups, columns, tracks, samples, statu
       {groups.map((group, groupIndex) => <div key={groupIndex} className="file-column-group" style={columnGroupTrack(groups, groupIndex)}>
         {group.map(({ field }, index) => {
           const key = sorts[field];
-          const label = friendlyLabel(field);
+          const label = labels?.[field] ?? friendlyLabel(field);
           return <div key={index} ref={groupIndex === 0 && isNameField(field) ? nameColumn : undefined} className={`file-column col-${fieldClass[field]}`}>
             {key ? <Button type="button" onClick={() => onSort(key)} tooltip={t("Sort by {0}", t(label).toLocaleLowerCase())}>
               <span>{t(label)}</span>{sort.column === key && (sort.asc ? <ArrowUp /> : <ArrowDown />)}
@@ -187,7 +188,7 @@ export function FileColumns({ container, groups, columns, tracks, samples, statu
     </div>
     <div ref={widthProbes} className="file-column-probes" aria-hidden="true">
       {panelColumnFields.map((field) => <div key={field} data-column={field}>
-        <button type="button" tabIndex={-1}><span>{t(friendlyLabel(field))}</span><ArrowUp /></button>
+        <button type="button" tabIndex={-1}><span>{t(labels?.[field] ?? friendlyLabel(field))}</span><ArrowUp /></button>
         {field === "owner" || isNameField(field)
           ? samples[field] && <span data-text-field={field} className={`file-column-probe-value probe-${field}`}>0</span>
           : samples[field]?.map((label) => <span key={label} className="file-column-probe-value">{label}</span>)}

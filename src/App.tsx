@@ -26,7 +26,7 @@ import { api, connectFtpLocation, describeError, documentPath, folderLabel, isFi
 import { extensionApi, googleDriveSignInRequired, retiredKSwitcherLan, smbLocation, uncParts, type AdministratorWorkspace, type ConnectionSource, type ExtensionChoice, type ExtensionConnection, type FileLocation, type GoogleDrivePlace, type SavedConnection, type SshHostVerification } from "./api";
 import { connectExtension, extensionDisconnected, extensionEntry, extensionRowKey } from "./panes";
 import type { ExtensionLinkAction } from "./ExtensionViewerWindow";
-import { isLanGroupPlace, isWritableServerPlace, supportsFileTree, type TreePlace, type WritableServerPlace } from "./api";
+import { isFileLocation, isFilePlace, isLanGroupPlace, isWritableServerPlace, supportsFileTree, type TreePlace, type WritableServerPlace } from "./api";
 import type { GitFileContext, GitFileLaunch } from "./api";
 import { GitCommitDiff, GitPaneInspection, gitDiffTitle, type GitCommitDiffTarget, type GitDiffTarget, type GitPaneTarget } from "./GitPaneInspection";
 import { openGitInspection, type GitInspectionTarget } from "./gitInspection";
@@ -38,7 +38,7 @@ import { useSudoFolderScan } from "./useSudoFolderScan";
 import type { SpaceAnalyzerHandle, SpaceNavigation } from "./SpaceAnalyzer";
 import { useFilePaneTree, usePaneTreeRevision } from "./filePaneTree";
 import { usePaneFolderSizes } from "./paneFolderSizes";
-import type { EnvironmentMode } from "./EnvironmentPane";
+import type { EnvironmentMode, EnvironmentPaneBindings, EnvironmentSelection } from "./EnvironmentPane";
 import { textEncodingLabels, type AppUpdate, type InstalledRelease, type TerminalCommand, type TerminalSession, type TextEncoding, type UpdateProgress } from "./api";
 import { Dialog, readDialogSize } from "./Dialog";
 import { ReleaseNotes } from "./ReleaseNotes";
@@ -131,6 +131,7 @@ const QuickView = lazy(() => import("./QuickView"));
 const SpaceAnalyzer = lazy(() => import("./SpaceAnalyzer"));
 const GitView = lazy(() => import("./GitView"));
 const EnvironmentPane = lazy(() => import("./EnvironmentPane"));
+const ignoreVirtualPane = () => {};
 const previousTerminalHeights = [28, 28, 38, 48, 58];
 const noCommands: TerminalCommand[] = [];
 
@@ -453,6 +454,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   const [gitRefresh, setGitRefresh] = useState(0);
   const [swappedPanes, setSwappedPanes] = useState(false);
   const [environmentPanels, setEnvironmentPanels] = useState<Record<Side, EnvironmentMode | null>>(startup?.views?.environment ?? { left: null, right: null });
+  const [environmentSelections, setEnvironmentSelections] = useState<Record<Side, EnvironmentSelection | null>>({ left: null, right: null });
   const [environmentRevision, setEnvironmentRevision] = useState(0);
   const [recentPanes, setRecentPanes] = useState(startup?.views?.recent ?? { left: false, right: false });
   const [recentLocations, setRecentLocations] = useState(readRecentLocations);
@@ -1703,11 +1705,16 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     }
   }
 
-  function paneSources(side: Side, overlay = false) {
+  function environmentPaneCovered(side: Side) {
+    return side === previewSide || !!analysisPanes[side] || !!diskPanes[side];
+  }
+
+  function paneSources(side: Side, placement: "files" | "environment" | "overlay" = "files") {
     const place = otherPaneFolder(side);
     const otherPaneLocation = place && (isFileServer(place) || place.kind === "server"
       ? `${place.address} › ${placePath(place)}` : placePath(place));
-    return <PaneSources side={side} overlay={overlay} open={sourceMenu?.side === side && (overlay || !paneCovered(side))}
+    const covered = placement === "files" ? paneCovered(side) : placement === "environment" ? environmentPaneCovered(side) : false;
+    return <PaneSources side={side} overlay={placement === "overlay"} open={sourceMenu?.side === side && !covered}
       locations={locations} userFolders={preferences.showUserFolders ? userFolders : undefined}
       otherPaneLocation={otherPaneLocation ?? undefined}
       shortcuts={shortcuts} initialRemote={sourceMenu?.side === side && sourceMenu.remote}
@@ -1785,8 +1792,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     const current = () => request.current[side] === ticket && latest.current[side].place === original;
     const resolve = (password?: string) => resolveCollectionReference(reference, (place) => {
       if ("id" in place && place.kind !== "googleDrive") temporary.push(place);
-    }, password, [connected.current.left, connected.current.right, panes.left.place, panes.right.place]
-      .flatMap((place) => place && place.kind !== "connections" && place.kind !== "smbRoot" && place.kind !== "collection" ? [place] : []));
+    }, password, [connected.current.left, connected.current.right, panes.left.place, panes.right.place].filter(isFilePlace));
     const show = ({ place, entry, listing }: Awaited<ReturnType<typeof resolve>>) => {
       if (!current()) { temporary.forEach(disconnect); return; }
       if (action === "reveal") {
@@ -2459,7 +2465,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     if (mode && !environmentPanels[side] && pendingListings.current[side] && !cancelLoading(side)) {
       invalidateListing(side);
     }
-    setQuickViewSource(null);
+    if (!mode || quickViewSource !== side || !environmentPanels[side]) setQuickViewSource(null);
     if (mode) {
       setRecentPanes((current) => ({ ...current, [side]: false }));
     }
@@ -2688,13 +2694,13 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       return;
     }
     const { place, addressTrail } = panes[side];
-    const from = place?.kind === "collection" ? null : place?.kind === "connections" ? place.from : place;
+    const from = place?.kind === "connections" ? place.from : isFileLocation(place) ? place : null;
     showProcesses(side, false);
     if (place?.kind === "connections" && place.source === source) refresh(side);
     else {
       const descendant = previousPath(place, addressTrail).at(-1);
       const trail = from && place?.kind !== "connections" && connectionSource(from) === source
-        ? descendant?.kind !== "collection" ? descendant ?? from : from : undefined;
+        ? isFileLocation(descendant) ? descendant : from : undefined;
       void load(side, { kind: "connections", source, from, trail });
     }
   }
@@ -3404,11 +3410,9 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       target: target && (archiveDestination || kswitcherDestination || serverDestination || target.kind === "local" || target.kind === "googleDrive" || isFileServer(target)) ? placePath(target) : "",
       remoteDestination, serverDestination, archiveDestination, kswitcherDestination, kswitcherBroker,
       googleDriveDestination: target?.kind === "googleDrive" ? target : undefined,
-      moveTarget: kind === "move" && target && target.kind !== "connections" && target.kind !== "smbRoot" &&
-        target.kind !== "collection" ? target : undefined,
+      moveTarget: kind === "move" && isFilePlace(target) ? target : undefined,
       connectedPlaces: kind === "move" ? [source, target, connected.current.left, connected.current.right,
-        panes.left.place, panes.right.place].flatMap((place) =>
-        place && place.kind !== "connections" && place.kind !== "smbRoot" && place.kind !== "collection" ? [place] : []) : undefined,
+        panes.left.place, panes.right.place].filter(isFilePlace) : undefined,
     } });
   }
 
@@ -3554,7 +3558,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   function transfer(kind: "copy" | "move", side = active, selected = current, useMarks = true) {
     const state = panes[side];
     const source = state.place;
-    if (!source || source.kind === "smbRoot" || source.kind === "connections" || !selected || state.loading) {
+    if ((!isFilePlace(source) && source?.kind !== "collection") || !selected || state.loading) {
       setStatus({ text: "Select a file or folder in the active pane." });
       return;
     }
@@ -3583,8 +3587,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   function startDrag(side: Side, entry: Entry, event: PointerEvent) {
     if (!event.isPrimary || event.button !== 0 || event.pointerType === "touch") return;
     const state = panes[side];
-    if (!state.place || state.place.kind === "smbRoot" || state.place.kind === "connections" ||
-        state.place.kind === "collection" || state.loading || modal) return;
+    if (!isFilePlace(state.place) || state.loading || modal) return;
     const items = transferItems(side, entry, state.marked.includes(entry.name));
     if (!items.length) return;
     drag.current = { side, source: state.place, items, pointer: event.pointerId,
@@ -4343,8 +4346,13 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     }
     const bookmark = folderGroupCommand(command);
     const folderShortcutCommand = !!bookmark || command === "folderShortcuts" || command === "addFolderShortcut";
+    if (environmentActive && ["open", "view", "edit", "newFile", "copy", "parent", "back", "forward", "refresh"].includes(command)) {
+      document.getElementById(active + "-environment-pane")?.dispatchEvent(new CustomEvent("dirlume-environment-command", { detail: command }));
+      return;
+    }
     if ((environmentActive || recentActive) &&
         !["switchPane", "menu", "help", "settings", "close", "shrinkLeft", "growLeft"].includes(command) &&
+        !(environmentActive && command === "quickView") &&
         !((recentActive || collectionActive) && folderShortcutCommand)) return;
     if (command === "gitView") {
       if (!canToggleGitView) return;
@@ -4575,7 +4583,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       case "lockingProcesses": if (current) showLockingProcesses(active, currentItem); break;
       case "pasteClipboard": void pasteClipboard(active); break;
       case "search":
-        if (pane.place && pane.place.kind !== "smbRoot" && pane.place.kind !== "connections" && pane.place.kind !== "collection" && !pane.loading) {
+        if (isFilePlace(pane.place) && !pane.loading) {
           setModal({ kind: "search", side: active, place: pane.place });
         }
         break;
@@ -4758,6 +4766,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       const tabThroughRecent = recentActive && event.key === "Tab" && !event.altKey && !event.ctrlKey && !event.metaKey;
       if (command && (["environmentVariables", "menu", "help", "close", "shrinkLeft", "growLeft", "leftLocations", "rightLocations"].includes(command) ||
           recentActive && fromList && (folderGroupCommand(command) || command === "folderShortcuts" || command === "addFolderShortcut") ||
+          environmentActive && command === "quickView" && (fromList || !!target.closest(".quick-view")) ||
           command === "switchPane" && fromList && !tabThroughRecent)) {
         event.preventDefault();
         if (!event.repeat) perform(command);
@@ -4938,17 +4947,19 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   const systemFolderPath = systemFolder?.kind === "local" && !smbHost(systemFolder) ? systemFolder.path : null;
   const canOpenInSystem = filesAvailable && (systemFolderPath !== null || !!currentItem && currentItem.place.kind !== "googleDrive" &&
     currentItem.place.kind !== "extension" && !currentItem.entry.directory);
-  const canToggleQuickView = panesAvailable && !showingEnvironment && !recentPanes.left && !recentPanes.right &&
+  const canToggleQuickView = panesAvailable && !recentPanes.left && !recentPanes.right &&
     !collectionPanes.left && !collectionPanes.right && !gitView && !gitChanges && !showingAnalysis &&
-    (quickViewSource !== null || filesAvailable && !!pane.place && !catalog && pane.place.kind !== "smbRoot");
+    (quickViewSource !== null || environmentActive || filesAvailable && !!pane.place && !catalog && pane.place.kind !== "smbRoot");
   const canToggleGitView = panesAvailable && !gitChanges && !showingEnvironment && !recentPanes.left && !recentPanes.right &&
     (!!gitView || filesAvailable && gitViewSource?.kind === "local" && !showingAnalysis && !busy && !panes[opposite(active)].loading);
-  const previewFile = quickViewSource && (filesAvailable || gitChangesActive) ? fileFor(quickViewSource) : null;
+  const environmentPreview = quickViewSource ? environmentPanels[quickViewSource] : null;
+  const previewVariable = environmentPreview && quickViewSource ? environmentSelections[quickViewSource] : null;
+  const previewFile = quickViewSource && !environmentPreview && (filesAvailable || gitChangesActive) ? fileFor(quickViewSource) : null;
   const previousPreview = adjacentQuickViewFile(-1);
   const nextPreview = adjacentQuickViewFile(1);
   const previewItem = gitChangesActive && quickViewSource ? paneItem(panes[quickViewSource],
     entries[quickViewSource][paneCursorIndex(panes[quickViewSource], entries[quickViewSource])]) : currentItem;
-  const previewName = previewItem?.entry.name ?? current?.name;
+  const previewName = environmentPreview ? previewVariable?.name : previewItem?.entry.name ?? current?.name;
   const previewKey = previewFile ? JSON.stringify([
     previewFile.place.kind, "id" in previewFile.place ? previewFile.place.id : null, placePath(previewFile.place),
     previewFile.name, previewItem?.entry.size, previewItem?.entry.modified,
@@ -5084,6 +5095,108 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       <div className={terminalKey ? "pane-empty" : "pane-empty terminal-empty"} role="status">{t(terminalKey ? "Opening terminal…" : "Choose a local or SSH folder to open a terminal.")}</div>
     </section> : null;
 
+  function renderFilePane(side: Side, bindings?: EnvironmentPaneBindings) {
+    return <Pane key={swappedPanes ? opposite(side) : side} side={side}
+      active={active === side && (!!bindings || !environmentPanels[side])}
+      covered={bindings ? environmentPaneCovered(side) : paneCovered(side)}
+      layout={preferences.layout} showHidden={preferences.hidden} rightClickSelection={preferences.rightClickSelection}
+      pane={paneSizes[side] ? { ...panes[side], backgroundSizes: paneSizes[side] } : panes[side]}
+      entries={entries[side]} fileTypes={fileTypes} locations={locations} addressPlace={treeFolder(side)}
+      gitListing={gitPanes[side]?.listing} gitUnavailable={!!gitPanes[side]?.unavailable}
+      fileView={trees[side].enabled ? "tree" : "list"} onFileView={(view) => void setFilePaneView(side, view)}
+      onTreeBranch={(entry) => toggleTreeBranch(side, entry)} folderSizes={folderSizes[side]}
+      onFolderSizes={() => {
+        const place = panes[side].place;
+        if (place?.kind === "googleDrive") {
+          measure(side, place, lists[side].filter(({ googleDrive }) => googleDrive?.directory));
+        } else {
+          setFolderSizesEnabled((before) => ({ ...before, [side]: !before[side] }));
+        }
+      }}
+      preserveScroll={showingGit || side === gitChangesSide || !!environmentPanels[side] || !!analysisPanes[side] || !!diskPanes[side]}
+      onAnalyze={(place) => openSpaceAnalyzer(side, place)} spaceDisabled={showingEnvironment}
+      modeId={preferences.selectedPanelModes[side]} mode={preferences.panelModes[preferences.selectedPanelModes[side]]}
+      sortAvailable={!sorts[side].pending && sorts[side].canSort(sortMode(panes[side].sort.column))} sortPending={sorts[side].pending}
+      onGroupLayout={(rows, capacity) => {
+        rowsPerGroup.current[side] = rows;
+        groupPageSize.current[side] = capacity;
+      }}
+      onPage={(capacity, direction) => moveGroupPage(side, capacity, direction)}
+      rename={rowRename?.side === side && !panes[side].search &&
+        (rowRename.treeKey ? trees[side].enabled : sameRenameLocation(panes[side].place, rowRename.place))
+        ? { name: rowRename.name, rowKey: rowRename.treeKey ?? rowRename.name,
+          onCancel: () => closeRowRename(side), onSave: (name) => submitRowRename(rowRename, name) } : undefined}
+      activate={() => setActive(side)} onRow={(entry, range, mark) => selectRow(side, entry, range, mark)}
+      onRightClickMark={(names, mark) => setRightClickMarks(side, names, mark)}
+      onQuickMatch={(name) => updatePane(side, (pane) => pane.selected === name ? pane : { ...pane, selected: name })}
+      fileOpenFeedback={<FileOpenFeedback attempts={fileOpens.notices.filter((attempt) => attempt.side === side)} onDismiss={fileOpens.dismiss} />}
+      onOpen={(entry) => open(side, entry)} onPath={(path) => {
+        const place = panes[side].place;
+        showProcesses(side, false);
+        if (isFileServer(place)) {
+          if (!path.startsWith("/")) {
+            setStatus({ text: place.kind === "ssh" ? "Enter an absolute SSH path starting with /." :
+              "Enter an absolute FTP path starting with /.", error: true });
+            return;
+          }
+          const destination = { ...place, segments: path.split("/").filter(Boolean) };
+          if (trees[side].enabled) void navigateTree(side, destination, true);
+          else void load(side, destination);
+        } else if (trees[side].enabled) void navigateTree(side, filesystemPlace(path), true);
+        else void load(side, filesystemPlace(path));
+      }}
+      onLocalLocation={(location) => openPaneSource(side, location)}
+      onPathAncestor={(place) => {
+        showProcesses(side, false);
+        if (trees[side].enabled && supportsFileTree(place)) void navigateTree(side, place, true);
+        else void load(side, place);
+      }}
+      onOpenConnections={(source) => openConnections(side, source)}
+      onAddConnection={(source) => editConnection(side, source)}
+      onReconnectGoogleDrive={() => { void reconnectGoogleDrive(side); }}
+      onCreateCollection={() => {
+        const place = panes[side].place;
+        if (place?.kind === "collection") setModal({ kind: "mkdir", side, place });
+      }}
+      onCopyPath={copyPath}
+      onHistory={(offset) => history(side, offset)} onParent={parentAction(side)} onRefresh={() => refresh(side, true)}
+      onRetryWorkspaceLocation={failedRemote.current[side] || failedFtp.current[side] ? () => retryWorkspaceLocation(side) : undefined}
+      onDismissError={() => {
+        updatePane(side, (pane) => ({ ...pane, error: "", elevationPath: undefined, deniedSshListing: undefined }));
+        requestAnimationFrame(() => focus(side));
+      }} onRetryWithSudo={() => {
+        const target = panes[side].deniedSshListing;
+        if (target) setModal({ kind: "sudoBrowse", side, target });
+      }}
+      onCancelFolderOperation={() => {
+        if (cancelFolderOperation(side)) requestAnimationFrame(() => focus(side));
+      }} cancelFolderShortcut={shortcuts.cancelMeasure}
+      onCloseResults={() => closeResults(side)}
+      onStartDrag={(entry, event) => startDrag(side, entry, event)} dropTarget={dropTarget === side}
+      processView={processPanels[side]} onProcesses={(visible) => showProcesses(side, visible)}
+      processContextMenuShortcut={shortcuts.processContextMenu}
+      fileContextMenuShortcut={shortcuts.fileContextMenu}
+      onShowExecutable={(path) => revealProcessExecutable(side, path)}
+      onProcessFeedback={(text, error) => setStatus({ text, error })}
+      onContext={(x, y, entry, held) => contextActions(side, x, y, entry, held)}
+      onRevealResult={(entry) => {
+        const item = paneItem(panes[side], entry);
+        if (item) revealResult(side, item.place, item.entry.name);
+      }}
+      onFilter={(filter) => updatePane(side, (pane) => ({ ...pane, filter }))} onSort={(column) => sort(side, column, true)}
+      sourceMenu={paneSources(side)} fontSize={preferences.viewFontSizes[side]} {...(bindings && {
+        addressPlace: undefined, rename: undefined, gitListing: undefined, gitUnavailable: false, locations: [],
+        fileView: "list", processView: null, dropTarget: false, preserveScroll: false,
+        folderSizes: { ...folderSizes[side], active: false, branchActive: false, scanning: false, support: false, error: undefined },
+        fileOpenFeedback: null, onGroupLayout: ignoreVirtualPane, onPage: ignoreVirtualPane,
+        sortAvailable: true, sortPending: false,
+        onStartDrag: ignoreVirtualPane, onPath: ignoreVirtualPane, onLocalLocation: ignoreVirtualPane,
+        onRetryWorkspaceLocation: undefined, onAnalyze: undefined,
+        sourceMenu: paneSources(side, "environment"),
+        ...bindings,
+      } as const)} />;
+  }
+
   return (
     <ElevationContext value={{ open: openAdministrator, administrator }}>
     <div data-font-zoom="ui" className={`app${terminalVisible ? " has-terminal" : ""}${panelsHidden ? " panels-hidden" : ""}${activeDocument !== null ? " document-active" : ""}`}
@@ -5143,96 +5256,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       </header>
       <main className="workspace" hidden={panelsHidden} data-git-changes-side={gitChangesSide ?? undefined}
         style={{ "--left-pane-width": `${split}fr`, "--right-pane-width": `${100 - split}fr` } as CSSProperties}>
-        {(["left", "right"] as const).map((side) => (
-          <Pane key={swappedPanes ? opposite(side) : side} side={side}
-            active={active === side} covered={paneCovered(side)}
-            layout={preferences.layout} showHidden={preferences.hidden} rightClickSelection={preferences.rightClickSelection}
-            pane={paneSizes[side] ? { ...panes[side], backgroundSizes: paneSizes[side] } : panes[side]}
-            entries={entries[side]} fileTypes={fileTypes} locations={locations} addressPlace={treeFolder(side)}
-            gitListing={gitPanes[side]?.listing} gitUnavailable={!!gitPanes[side]?.unavailable}
-            fileView={trees[side].enabled ? "tree" : "list"} onFileView={(view) => void setFilePaneView(side, view)}
-            onTreeBranch={(entry) => toggleTreeBranch(side, entry)} folderSizes={folderSizes[side]}
-            onFolderSizes={() => {
-              const place = panes[side].place;
-              if (place?.kind === "googleDrive") {
-                measure(side, place, lists[side].filter(({ googleDrive }) => googleDrive?.directory));
-              } else {
-                setFolderSizesEnabled((before) => ({ ...before, [side]: !before[side] }));
-              }
-            }}
-            preserveScroll={showingGit || side === gitChangesSide || !!environmentPanels[side] || !!analysisPanes[side] || !!diskPanes[side]}
-            onAnalyze={(place) => openSpaceAnalyzer(side, place)} spaceDisabled={showingEnvironment}
-            modeId={preferences.selectedPanelModes[side]} mode={preferences.panelModes[preferences.selectedPanelModes[side]]}
-            sortAvailable={!sorts[side].pending && sorts[side].canSort(sortMode(panes[side].sort.column))} sortPending={sorts[side].pending}
-            onGroupLayout={(rows, capacity) => {
-              rowsPerGroup.current[side] = rows;
-              groupPageSize.current[side] = capacity;
-            }}
-            onPage={(capacity, direction) => moveGroupPage(side, capacity, direction)}
-            rename={rowRename?.side === side && !panes[side].search &&
-              (rowRename.treeKey ? trees[side].enabled : sameRenameLocation(panes[side].place, rowRename.place))
-              ? { name: rowRename.name, rowKey: rowRename.treeKey ?? rowRename.name,
-                onCancel: () => closeRowRename(side), onSave: (name) => submitRowRename(rowRename, name) } : undefined}
-            activate={() => setActive(side)} onRow={(entry, range, mark) => selectRow(side, entry, range, mark)}
-            onRightClickMark={(names, mark) => setRightClickMarks(side, names, mark)}
-            onQuickMatch={(name) => updatePane(side, (pane) => pane.selected === name ? pane : { ...pane, selected: name })}
-            fileOpenFeedback={<FileOpenFeedback attempts={fileOpens.notices.filter((attempt) => attempt.side === side)} onDismiss={fileOpens.dismiss} />}
-            onOpen={(entry) => open(side, entry)} onPath={(path) => {
-              const place = panes[side].place;
-              showProcesses(side, false);
-              if (isFileServer(place)) {
-                if (!path.startsWith("/")) {
-                  setStatus({ text: place.kind === "ssh" ? "Enter an absolute SSH path starting with /." :
-                    "Enter an absolute FTP path starting with /.", error: true });
-                  return;
-                }
-                const destination = { ...place, segments: path.split("/").filter(Boolean) };
-                if (trees[side].enabled) void navigateTree(side, destination, true);
-                else void load(side, destination);
-              } else if (trees[side].enabled) void navigateTree(side, filesystemPlace(path), true);
-              else void load(side, filesystemPlace(path));
-            }}
-            onLocalLocation={(location) => openPaneSource(side, location)}
-            onPathAncestor={(place) => {
-              showProcesses(side, false);
-              if (trees[side].enabled && supportsFileTree(place)) void navigateTree(side, place, true);
-              else void load(side, place);
-            }}
-            onOpenConnections={(source) => openConnections(side, source)}
-            onAddConnection={(source) => editConnection(side, source)}
-            onReconnectGoogleDrive={() => { void reconnectGoogleDrive(side); }}
-            onCreateCollection={() => {
-              const place = panes[side].place;
-              if (place?.kind === "collection") setModal({ kind: "mkdir", side, place });
-            }}
-            onCopyPath={copyPath}
-            onHistory={(offset) => history(side, offset)} onParent={parentAction(side)} onRefresh={() => refresh(side, true)}
-            onRetryWorkspaceLocation={failedRemote.current[side] || failedFtp.current[side] ? () => retryWorkspaceLocation(side) : undefined}
-            onDismissError={() => {
-              updatePane(side, (pane) => ({ ...pane, error: "", elevationPath: undefined, deniedSshListing: undefined }));
-              requestAnimationFrame(() => focus(side));
-            }} onRetryWithSudo={() => {
-              const target = panes[side].deniedSshListing;
-              if (target) setModal({ kind: "sudoBrowse", side, target });
-            }}
-            onCancelFolderOperation={() => {
-              if (cancelFolderOperation(side)) requestAnimationFrame(() => focus(side));
-            }} cancelFolderShortcut={shortcuts.cancelMeasure}
-            onCloseResults={() => closeResults(side)}
-            onStartDrag={(entry, event) => startDrag(side, entry, event)} dropTarget={dropTarget === side}
-            processView={processPanels[side]} onProcesses={(visible) => showProcesses(side, visible)}
-            processContextMenuShortcut={shortcuts.processContextMenu}
-            fileContextMenuShortcut={shortcuts.fileContextMenu}
-            onShowExecutable={(path) => revealProcessExecutable(side, path)}
-            onProcessFeedback={(text, error) => setStatus({ text, error })}
-            onContext={(x, y, entry, held) => contextActions(side, x, y, entry, held)}
-            onRevealResult={(entry) => {
-              const item = paneItem(panes[side], entry);
-              if (item) revealResult(side, item.place, item.entry.name);
-            }}
-            onFilter={(filter) => updatePane(side, (pane) => ({ ...pane, filter }))} onSort={(column) => sort(side, column, true)}
-            sourceMenu={paneSources(side)} fontSize={preferences.viewFontSizes[side]} />
-        ))}
+        {(["left", "right"] as const).map((side) => renderFilePane(side))}
         {(["left", "right"] as const).map((side) => recentPanes[side] &&
           <RecentLocationsPane key={swappedPanes ? opposite(side) : side} side={side} active={active === side}
             locations={recentLocations} sourceMenu={paneSources(side)} error={panes[side].error} loading={panes[side].loading}
@@ -5250,9 +5274,10 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
           return mode && <Suspense key={swappedPanes ? opposite(side) : side} fallback={<section className={"pane environment-pane environment-" + side} data-pane-side={side}>
             <p className="pane-empty" role="status">{t("Loading environment variables…")}</p>
           </section>}>
-            <EnvironmentPane side={side} active={active === side} mode={mode} oppositeMode={environmentPanels[opposite(side)]}
+            <EnvironmentPane side={side} mode={mode} oppositeMode={environmentPanels[opposite(side)]}
               shortcuts={shortcuts} revision={environmentRevision} onMode={(mode) => showEnvironment(side, mode)}
-              onClose={() => showEnvironment(side, null)} onFocus={() => setActive(side)}
+              onClose={() => showEnvironment(side, null)} renderPane={(bindings) => renderFilePane(side, bindings)}
+              onSelection={(selection) => setEnvironmentSelections((before) => ({ ...before, [side]: selection }))}
               onChanged={() => setEnvironmentRevision((revision) => revision + 1)} />
           </Suspense>;
         })}
@@ -5305,10 +5330,11 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
           <p className="pane-empty" role="status">{t("Loading preview…")}</p>
         </section>}>
           <QuickView side={previewSide} file={previewFile} fileKey={previewKey} name={previewName}
+            environment={environmentPreview ? { selection: previewVariable, revision: environmentRevision } : undefined}
             message={previewMessage} source={quickViewSourceText} light={isLightTheme(theme)} markdownSize={preferences.viewFontSizes.markdown}
             mermaidScale={preferences.mermaidScale} onFocusFiles={() => focus(active)}
-            onPrevious={previousPreview && (() => navigateQuickView(previousPreview))}
-            onNext={nextPreview && (() => navigateQuickView(nextPreview))}
+            onPrevious={!environmentPreview && previousPreview ? () => navigateQuickView(previousPreview) : undefined}
+            onNext={!environmentPreview && nextPreview ? () => navigateQuickView(nextPreview) : undefined}
             previousShortcut={keyLabel("quickViewPrevious")} nextShortcut={keyLabel("quickViewNext")} />
         </Suspense>}
         {panesAvailable && gitChanges && gitChangesSide && <GitChangesPane key={JSON.stringify(gitChanges)}
@@ -5320,7 +5346,8 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
           onGitChanged={fileLocationsChanged}
           onInspect={(target) => target.action === "diff" ? openGitDiff(gitChangesSide, { ...target, action: "diff" }) :
             setModal({ kind: "gitPane", side: gitChangesSide, target })} />}
-        {sourceMenu && paneCovered(sourceMenu.side) && paneSources(sourceMenu.side, true)}
+        {sourceMenu && paneCovered(sourceMenu.side) &&
+          (!environmentPanels[sourceMenu.side] || environmentPaneCovered(sourceMenu.side)) && paneSources(sourceMenu.side, "overlay")}
         {terminalShown && !panelsHidden && <div className="terminal-divider" role="separator" data-help-topic="workspace"
           aria-label={t("Resize terminal")} aria-orientation="horizontal" aria-valuenow={Math.round(terminalShare)} tabIndex={0}
           onPointerDown={(event) => {
@@ -5513,6 +5540,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
         {terminalFocusHint}
         <span className="statusbar-location">{pane.place?.kind === "collection" ? t("Collections") :
           pane.place?.kind === "connections" ? t("Saved connections") : pane.place?.kind === "archive" ? t(pane.place.address) :
+          pane.place?.kind === "environment" ? folderLabel(pane.place) :
           pane.place && pane.place.kind !== "local" && pane.place.kind !== "smbRoot" ? pane.place.address :
             smbHost(pane.place) ?? t("Local file system")}</span>
         <WindowResizeMarker />
