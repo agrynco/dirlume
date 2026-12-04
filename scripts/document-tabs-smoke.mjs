@@ -255,8 +255,7 @@ async function testBottomStrip(page) {
     const breadcrumb = page.locator("#left-path");
     if (await breadcrumb.getAttribute("data-path") !== path) {
       const edit = breadcrumb.getByRole("button", { name: "Edit left path", exact: true });
-      await edit.focus();
-      await edit.click();
+      await edit.press("Enter");
       const address = page.getByRole("combobox", { name: "left path", exact: true });
       await address.fill(path);
       await address.press("Enter");
@@ -275,6 +274,36 @@ async function testBottomStrip(page) {
   await open(folder("two"), longName);
   const last = bar.getByRole("button", { name: `View ${longName}`, exact: true });
   assert.equal(await last.locator(".document-tab-folder").count(), 0);
+  const rightPath = await page.locator("#right-path").getAttribute("data-path");
+  const tabMenu = page.getByRole("menu", { name: "Document tab actions", exact: true });
+  await filesTab.click();
+  const left = page.locator("#left-pane");
+  await left.getByRole("button", { name: "Filter folder", exact: true }).click();
+  const filter = left.getByLabel("Filter left folder", { exact: true });
+  await filter.fill("unmatched fixture filter");
+  await left.locator('[data-tooltip="context.md"]').waitFor({ state: "hidden" });
+  for (const [part, keyboard] of [["two", false], ["one", true]]) {
+    if (keyboard) await contextTab(part).press("Shift+F10");
+    else await contextTab(part).click({ button: "right" });
+    const reveal = tabMenu.getByRole("menuitem", { name: "Show in Files", exact: true });
+    assert.equal(await reveal.locator("svg").count(), 1);
+    if (keyboard) await reveal.press("Enter");
+    else await reveal.click();
+    await page.waitForFunction((path) => document.getElementById("left-path")?.dataset.path === path &&
+      document.activeElement?.id === "left-files" &&
+      document.getElementById(document.activeElement.getAttribute("aria-activedescendant"))?.dataset.tooltip === "context.md",
+      `${root}${separator}${folder(part)}`);
+    assert.equal(await page.locator("#right-path").getAttribute("data-path"), rightPath);
+    assert.equal(await contextTab(part).count(), 1);
+  }
+  assert.equal(await filter.inputValue(), "");
+  await page.evaluate(() => { window.documentDeletionFixture.omit = "context.md"; });
+  await contextTab("two").press("Shift+F10");
+  await tabMenu.getByRole("menuitem", { name: "Show in Files", exact: true }).click();
+  await page.getByText("Item no longer found: context.md", { exact: true }).waitFor();
+  await page.waitForFunction(() => document.activeElement?.classList.contains("document-files-tab"));
+  await page.evaluate(() => { window.documentDeletionFixture.omit = undefined; });
+  await last.click();
   const inactive = contextTab("one").locator("..");
   const inactiveClose = inactive.getByRole("button", { name: "Close tab context.md", exact: true });
   const contour = (tab) => tab.locator(".document-tab-contour");
@@ -549,6 +578,75 @@ async function testTabCloseMenu(page) {
   console.log("Verified the compact tab menu, icons, window-scoped close actions, and cancellation of unsaved draft batches.");
 }
 
+async function testDeletingOpenDocuments(page) {
+  const pane = page.locator("#left-files");
+  const bar = page.getByRole("navigation", { name: "Open documents", exact: true });
+  const filesTab = bar.getByRole("button", { name: "Files", exact: true });
+  const tab = (name) => bar.getByRole("button", { name: new RegExp(`^(?:Edit|View) ${name.replace(".", "\\.")}$`) });
+  const row = (name) => pane.locator(`[data-tooltip=${JSON.stringify(name)}]`);
+  const button = (parent, name) => parent.getByRole("button", { name, exact: true });
+  const dialog = (name) => page.getByRole("dialog", { name, exact: true });
+  const editor = (name) => page.locator(`.text-window[data-editing=true][aria-label=${JSON.stringify(name)}]`);
+  async function show(name, key) {
+    if (await filesTab.isVisible()) await filesTab.click();
+    await row(name).click();
+    await pane.press(key);
+    await tab(name).waitFor();
+  }
+
+  await show("trash-open.txt", "F3");
+  await filesTab.click();
+  await row("trash-open.txt").click();
+  await pane.press("F8");
+  await dialog("Move to Trash").getByText("The open document tab will close.", { exact: true }).waitFor();
+  await button(dialog("Move to Trash"), "Move to Trash").click();
+  await tab("trash-open.txt").waitFor({ state: "detached" });
+  assert.equal(await page.evaluate(() => window.documentDeletionFixture.requests.at(-1).permanent), false);
+
+  await show("remove-draft.txt", "F4");
+  await editor("remove-draft.txt").locator(".cm-content").fill("Keep my draft on cancel");
+  await editor("remove-draft.txt").getByText("Modified", { exact: true }).waitFor();
+  await show("keep-failed.txt", "F3");
+  await filesTab.click();
+  for (const name of ["remove-draft.txt", "keep-failed.txt"]) await row(name).click({ modifiers: ["Control"] });
+  await pane.press("Shift+Delete");
+  const permanent = dialog("Delete permanently");
+  await permanent.getByText("This action cannot be undone.", { exact: true }).waitFor();
+  await permanent.getByText("The selected items will be deleted directly.", { exact: true }).waitFor();
+  await permanent.getByText("The affected document tabs will close.", { exact: true }).waitFor();
+  await permanent.getByText("Confirming will discard unsaved edits in the affected tabs.", { exact: true }).waitFor();
+  await button(permanent, "Cancel").click();
+  assert.equal(await page.evaluate(() => window.documentDeletionFixture.requests.length), 1);
+  await tab("remove-draft.txt").click();
+  await editor("remove-draft.txt").getByText("Keep my draft on cancel").waitFor();
+  await filesTab.click();
+  await row("remove-draft.txt").click();
+  await pane.press("Shift+Delete");
+  await button(permanent, "Delete permanently").click();
+  const results = dialog("Deletion results");
+  await results.getByText("1 failed", { exact: true }).waitFor();
+  await button(results, "Done").click();
+  await tab("remove-draft.txt").waitFor({ state: "detached" });
+  await tab("keep-failed.txt").waitFor();
+
+  await show("external-clean.txt", "F3");
+  await show("external-draft.txt", "F4");
+  await editor("external-draft.txt").locator(".cm-content").fill("Draft to recover");
+  await editor("external-draft.txt").getByText("Modified", { exact: true }).waitFor();
+  await page.evaluate(() => window.documentDeletionFixture.block("external-clean.txt"));
+  await page.waitForFunction(() => window.documentDeletionFixture.blockedProbe);
+  await tab("external-clean.txt").waitFor();
+  await page.evaluate(() => window.documentDeletionFixture.remove(["external-clean.txt", "external-draft.txt"]));
+  await tab("external-clean.txt").waitFor({ state: "detached" });
+  const draft = editor("external-draft.txt");
+  await draft.getByText("This file was deleted. Save a copy to keep your edits.", { exact: true }).waitFor();
+  await button(draft, "Save a copy").click();
+  await button(dialog("Save a copy"), "Save a copy").click();
+  await tab("external-draft-recovered.txt").waitFor();
+  assert.equal(await page.evaluate(() => window.documentDeletionFixture.recovered), "Draft to recover");
+  console.log("Verified document warnings, cancel, Trash, partial deletion, external removal, access errors, and draft recovery.");
+}
+
 export async function testBrowser(userAgent) {
   const browser = await chromium.launch({ channel: "chrome" });
   try {
@@ -561,13 +659,51 @@ export async function testBrowser(userAgent) {
     await page.addInitScript((files) => {
       window.fixtureDocumentWrites = 0;
       const path = /Windows/.test(navigator.userAgent) ? "C:\\fixture" : "/fixture";
-      const entries = Object.entries(files).map(([name, text]) => ({ name, size: text.length, directory: false,
-        hidden: false, link: false, modified: null }));
+      const removed = new Set();
+      const blocked = new Set();
+      const watches = new Map();
+      const notify = () => watches.forEach((changes) => changes.onmessage());
+      window.documentDeletionFixture = {
+        requests: [],
+        block(name) { blocked.add(name); notify(); },
+        remove(names) { names.forEach((name) => { removed.add(name); blocked.delete(name); }); notify(); },
+      };
       window.__TAURI_INTERNALS__ = {
         transformCallback: () => 1,
         invoke: async (command, args) => {
           if (command === "locations") return [{ label: "Home", path }];
-          if (command === "list_directory") return { path: args.path, parent: null, entries, omitted: 0 };
+          if (command === "list_directory") {
+            const entries = Object.entries(files).filter(([name]) => !removed.has(name) && name !== window.documentDeletionFixture.omit).map(([name, text]) =>
+              ({ name, size: text.length, directory: false, hidden: false, link: false, modified: null }));
+            return { path: args.path, parent: null, entries, omitted: 0 };
+          }
+          if (command === "watch_directory") watches.set(args.id, args.changes);
+          if (command === "unwatch_directory") watches.delete(args.id);
+          if (command === "local_document_present") {
+            if (blocked.has(args.name)) {
+              window.documentDeletionFixture.blockedProbe = true;
+              throw new Error("Permission denied");
+            }
+            return !removed.has(args.name);
+          }
+          if (command === "delete_selection") {
+            window.documentDeletionFixture.requests.push(args);
+            const paths = args.relativePaths ?? args.names.map((name) => [name]);
+            const removedPaths = paths.filter(([name]) => name !== "keep-failed.txt");
+            for (const segments of removedPaths) {
+              removed.add(segments[0]);
+              args.onProgress.onmessage({ phase: "removed", segments });
+            }
+            const failed = paths.length - removedPaths.length;
+            return { cancelled: false, removedPaths, availableAfter: null,
+              selection: { files: paths.length, folders: 0, bytes: 0, availableBefore: null, incomplete: false },
+              counts: { completed: removedPaths.length, failed, skipped: 0, unprocessed: 0 },
+              failures: failed ? [{ path: "keep-failed.txt", message: "Fixture denied deletion" }] : [] };
+          }
+          if (command === "save_text_as") {
+            window.documentDeletionFixture.recovered = args.text;
+            files[args.path.split(/[/\\\\]/).at(-1)] = args.text;
+          }
           if (command === "read_text") return { text: files[args.name], encoding: "utf8" };
           if (command === "read_bytes") {
             const data = Array.from(new TextEncoder().encode(files[args.name] ?? ""));
@@ -578,7 +714,9 @@ export async function testBrowser(userAgent) {
           return null;
         },
       };
-    }, { ...files, "context.md": guide, [longName]: guide, ...Object.fromEntries(reorderNames.map((name) => [name, name])) });
+    }, { ...files, "context.md": guide, [longName]: guide,
+      ...Object.fromEntries([...reorderNames, "trash-open.txt", "remove-draft.txt", "keep-failed.txt",
+        "external-clean.txt", "external-draft.txt"].map((name) => [name, name])) });
     await page.goto("http://dirlume.test/");
     await testDocumentTabs(page);
     await testBottomStrip(page);
@@ -614,6 +752,13 @@ export async function testBrowser(userAgent) {
     await page.reload();
     await testTabReordering(page);
     await testTabCloseMenu(page);
+    await page.evaluate(() => {
+      localStorage.removeItem("dirlume.preferences.v1");
+      localStorage.removeItem("dirlume.workspace.v1");
+    });
+    await page.setViewportSize({ width: 1280, height: 850 });
+    await page.reload();
+    await testDeletingOpenDocuments(page);
   } finally {
     await browser.close();
   }

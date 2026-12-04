@@ -183,7 +183,7 @@ export async function testTerminalPaste() {
       const input = terminal.locator(".xterm-helper-textarea");
       const surface = terminal.locator(".terminal-surface");
       const status = page.locator(".statusbar");
-      const paneHint = status.getByRole("status").filter({ hasText: "File shortcuts paused. Click a file pane to use them." });
+      const paneHint = status.getByRole("status").filter({ hasText: "File shortcuts at an idle prompt. Keys go to the shell while a command runs." });
       const terminalOnlyHint = status.getByRole("status").filter({ hasText: "File shortcuts paused. Use the Terminal button to return to files." });
       const actions = page.getByRole("navigation", { name: "File actions", exact: true });
       const terminalButton = actions.getByRole("button", { name: "Terminal", exact: true });

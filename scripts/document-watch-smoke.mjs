@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { editPaneAddress } from "./pane-address-smoke.mjs";
 
@@ -76,8 +76,19 @@ export async function testDocumentWatch(page, root) {
   await viewer.press("F6");
   await editor.waitFor();
   assert.equal(await changed.isVisible(), false, "Dirlume's own save opened an external-change prompt.");
-  await editor.press("F10");
-  await editor.waitFor({ state: "hidden" });
+  await input.fill("Recover this unsaved draft");
+  await editor.getByText("Modified", { exact: true }).waitFor();
+  await unlink(file);
+  await editor.getByText("This file was deleted. Save a copy to keep your edits.", { exact: true }).waitFor();
+  await editor.getByRole("button", { name: "Save a copy", exact: true }).click();
+  const saveCopy = page.getByRole("dialog", { name: "Save a copy", exact: true });
+  await saveCopy.getByRole("button", { name: "Save a copy", exact: true }).click();
+  const recovered = "watch-recovered.txt";
+  const recoveredEditor = page.getByRole("region", { name: recovered, exact: true });
+  await recoveredEditor.getByText("Recover this unsaved draft", { exact: true }).waitFor();
+  assert.equal(await readFile(join(directory, recovered), "utf8"), "Recover this unsaved draft");
+  await unlink(join(directory, recovered));
+  await recoveredEditor.waitFor({ state: "detached" });
   await page.getByRole("navigation", { name: "Open documents", exact: true })
     .getByRole("button", { name: new RegExp(`^(Edit|View) ${name}$`) }).waitFor({ state: "hidden" });
   const restored = await editPaneAddress(page);
@@ -85,5 +96,5 @@ export async function testDocumentWatch(page, root) {
   await restored.press("Enter");
   await page.waitForFunction((path) => document.getElementById("left-path")?.dataset.path === path &&
     document.getElementById("left-files")?.getAttribute("aria-busy") === "false", previousDirectory);
-  console.log("Verified automatic text and hex refresh, both external write types, draft retention, reload, and save conflict protection.");
+  console.log("Verified external writes, reload and conflict protection, draft recovery after deletion, and closing clean deleted tabs.");
 }

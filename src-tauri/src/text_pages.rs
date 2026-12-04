@@ -312,6 +312,20 @@ pub(crate) async fn save_text_pages(
 }
 
 #[tauri::command]
+pub(crate) async fn save_text_pages_copy(
+    id: u32,
+    path: String,
+    state: State<'_, Documents>,
+) -> AppResult<()> {
+    let session = state.get(id)?;
+    desktop::blocking_for("save_text_pages_copy", move || {
+        let mut document = session.lock().map_err(message)?;
+        desktop::write_text_copy(&path, |file| document.pages.write_to(file))
+    })
+    .await
+}
+
+#[tauri::command]
 pub(crate) fn close_text_pages(id: u32, state: State<'_, Documents>) -> AppResult<()> {
     state.sessions.lock().map_err(message)?.remove(&id);
     Ok(())
@@ -1156,6 +1170,16 @@ mod tests {
         assert_eq!(document.save(None).unwrap_err(), CHANGED);
         let mut file = File::open(&path).unwrap();
         assert_eq!(read_range(&mut file, 0..7).unwrap(), b"outside");
+        drop(file);
+
+        fs::remove_file(&path).unwrap();
+        let recovered = directory.path().join("recovered.txt");
+        let recovered_path = recovered.to_str().unwrap();
+        desktop::write_text_copy(recovered_path, |file| document.pages.write_to(file)).unwrap();
+        let mut file = File::open(&recovered).unwrap();
+        assert_eq!(read_range(&mut file, 0..15).unwrap(), b"would overwrite");
+        assert!(desktop::write_text_copy(recovered_path, |file| file.write_all(b"no")).is_err());
+        assert_eq!(read_range(&mut file, 0..15).unwrap(), b"would overwrite");
     }
 
     #[test]

@@ -1759,7 +1759,7 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .encoding-picker > .dialog-error { margin: 0; }
 .dialog:has(> .encoding-picker) > .dialog-footer { flex: none; }
 kbd { background: var(--raised); border-radius: 3px; color: var(--muted); padding: 0 4px; font: .78em/1.55 var(--mono); }
-.statusbar { justify-content: space-between; gap: 12px; padding: 0 12px; font-size: .88em; color: var(--muted); background: var(--surface); border-top: 1px solid var(--line); }
+.statusbar { justify-content: space-between; gap: 12px; min-width: 0; padding: 0 12px; font-size: .88em; color: var(--muted); background: var(--surface); border-top: 1px solid var(--line); }
 .statusbar-message, .statusbar-location { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .statusbar-location { flex: none; }
 .statusbar:has(.terminal-shortcut-hint) .statusbar-location { flex: 0 1 auto; }

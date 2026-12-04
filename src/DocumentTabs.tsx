@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Window as NativeWindow } from "@tauri-apps/api/window";
-import { CopyX, Eye, FolderTree, Maximize2, Minimize2, MoveLeft, MoveRight, PanelBottomClose, PanelLeftClose,
+import { CopyX, Eye, FolderOpen, FolderTree, Maximize2, Minimize2, MoveLeft, MoveRight, PanelBottomClose, PanelLeftClose,
   PanelRightClose, PanelTopClose, Pencil, SquareArrowOutUpRight, SquareX, X } from "lucide-react";
 import { documentPath, windowsClient, type NamedFile } from "./api";
 import { Button } from "./Button";
@@ -598,7 +598,7 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
     {resize}
   </div>;
 
-  function render(children: ReactNode) {
+  function render(children: ReactNode, showFile: (file: NamedFile) => (() => void) | undefined) {
     const splitView = split && maximized === null;
     const docking = preview && "group" in preview ? preview : undefined;
     const menuStrip = menu?.strip;
@@ -606,6 +606,7 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
     const menuIndex = menuTabs.findIndex(({ id }) => id === menu?.tab.id);
     const menuChild = menu && detached[menu.tab.id];
     const windowTabs = menuChild && menu ? [menu.tab] : local;
+    const reveal = menu ? showFile(menu.tab.file) : undefined;
     return <>
       <div className="document-workspace" ref={workspace} hidden={active === null}
         data-document-split={splitView ? horizontal ? "horizontal" : "vertical" : undefined}
@@ -671,6 +672,9 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
           <SquareArrowOutUpRight aria-hidden="true" />{t("Move to New Window")}
         </ContextMenuAction>}
         <div role="separator" className="main-menu-separator" />
+        {reveal && <ContextMenuAction onClick={() => { captureLayout(); setMenu(undefined); reveal(); }}>
+          <FolderOpen aria-hidden="true" />{t("Show in Files")}
+        </ContextMenuAction>}
         <ContextMenuAction onClick={() => { setMenu(undefined); closeTab(menu.tab.id); }}><X aria-hidden="true" />{t("Close")}</ContextMenuAction>
         <ContextMenuAction onClick={() => { setMenu(undefined); closeTabs(windowTabs.map(({ id }) => id)); }}>
           <CopyX aria-hidden="true" />{t("Close All")}
