@@ -839,7 +839,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     }
     function readSelection(receive: (value: string) => void) {
       const selection = term.getSelection();
-      if (selection || !atPrompt || !promptSelectionSupported || closed || stopped) {
+      if (selection || !atPrompt || !draft || !promptSelectionSupported || closed || stopped) {
         receive(selection);
         return;
       }

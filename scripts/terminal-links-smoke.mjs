@@ -154,7 +154,8 @@ async function testBrowserTerminalLinks() {
         await page.addInitScript(({ output, windows }) => {
           const path = windows ? "C:\\fixture" : "/fixture";
           const file = { name: "fixture.txt", directory: false, hidden: false, link: false, size: 7, modified: null };
-          window.terminalLinks = { requests: [], copies: [], ssh: false, fail: false };
+          window.terminalLinks = { requests: [], copies: [], ssh: false, fail: false, selectionRequests: 0 };
+          let powershell;
           window.__TAURI_INTERNALS__ = {
             transformCallback: () => 1,
             invoke: async (command, args) => {
@@ -167,8 +168,17 @@ async function testBrowserTerminalLinks() {
                 segments: ["home"], listing: { entries: [file], omitted: 0, elevated: false } };
               if (command === "open_terminal") {
                 window.terminalLinks.ssh = Boolean(args.request.ssh);
-                args.output.onmessage({ event: "data", data: btoa(output) });
-                return false;
+                powershell = windows && !args.request.ssh ? args : null;
+                const prompt = powershell
+                  ? `\x1b]2;${args.request.promptToken}:1:${btoa(path)}:::powershell:::overwrite:selection\x07`
+                  : "";
+                args.output.onmessage({ event: "data", data: btoa(output + prompt) });
+                return Boolean(powershell);
+              }
+              if (command === "write_terminal" && powershell && args.data === "\x1b[24;8~") {
+                const sequence = ++window.terminalLinks.selectionRequests;
+                const title = `\x1b]2;${powershell.request.promptToken}:selection:${sequence}:\x07`;
+                powershell.output.onmessage({ event: "data", data: btoa(title) });
               }
               if (command === "open_web_link") {
                 window.terminalLinks.requests.push(args.href);
@@ -192,7 +202,9 @@ async function testBrowserTerminalLinks() {
         await checkLinks(page, terminal, { mac: platform.startsWith("Macintosh") }).catch((error) => {
           throw new Error(`Terminal links failed with ${platform} in a ${ssh ? "SSH" : "local"} session.`, { cause: error });
         });
-        assert.equal(await page.evaluate(() => window.terminalLinks.ssh), ssh);
+        const state = await page.evaluate(() => window.terminalLinks);
+        assert.equal(state.ssh, ssh);
+        assert.equal(state.selectionRequests, 0, "Opening a link menu at an empty prompt does not query PSReadLine");
         await page.close();
       }
     }
