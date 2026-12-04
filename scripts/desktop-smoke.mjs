@@ -564,6 +564,11 @@ try {
     await up.click();
     await pane.getByRole("heading", { name: parse(temp).base, exact: true }).waitFor({ state: "attached" });
     await list.locator('[data-current="true"][data-tooltip="empty"]').waitFor();
+    await navigate(side, emptyFolder);
+    await list.press("Control+PageUp");
+    await list.locator('[data-current="true"][data-tooltip="empty"]').waitFor();
+    assert.equal(await panePath(side), temp);
+    assert.equal(await panePath(otherSide), otherPath);
     const column = pane.getByRole("button", { name: /^Name/ });
     await column.click();
     await pane.getByRole("button", { name: "Filter folder", exact: true }).click();
