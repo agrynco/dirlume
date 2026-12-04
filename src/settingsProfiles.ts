@@ -21,7 +21,7 @@ export const builtInProfiles: readonly SettingsProfile[] = [
   { id: "dirlume", name: builtInProfileNames.dirlume, values: defaults },
   { id: "far", name: builtInProfileNames.far, values: {
     ...defaults, theme: "classic-blue", layout: "classic", selectedPanelModes: { left: "brief", right: "brief" },
-    rightClickSelection: true, bindings: assignShortcut(defaults.bindings, "parent", "Ctrl+PageUp"),
+    rightClickSelection: true,
   } },
   { id: "total", name: builtInProfileNames.total, values: {
     ...defaults, theme: "light", layout: "classic", selectedPanelModes: { left: "full", right: "full" },
