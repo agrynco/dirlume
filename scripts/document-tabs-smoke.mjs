@@ -251,6 +251,7 @@ async function testBottomStrip(page) {
   const filesTab = bar.getByRole("button", { name: "Files", exact: true });
   async function open(part, name) {
     if (await filesTab.isVisible()) await filesTab.click();
+    await page.bringToFront();
     const address = await editPaneAddress(page, "left");
     await address.fill(`${root}${separator}${part}`);
     await address.press("Enter");
