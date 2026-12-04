@@ -249,8 +249,11 @@ async function testBottomStrip(page) {
   const bar = page.getByRole("navigation", { name: "Open documents" });
   const filesTab = bar.getByRole("button", { name: "Files", exact: true });
   async function open(part, name) {
-    if (await filesTab.isVisible()) await filesTab.click();
     await page.bringToFront();
+    if (await filesTab.isVisible()) {
+      await filesTab.click();
+      await page.waitForFunction(() => document.activeElement?.matches(".workspace .file-list"));
+    }
     const path = `${root}${separator}${part}`;
     const breadcrumb = page.locator("#left-path");
     if (await breadcrumb.getAttribute("data-path") !== path) {
