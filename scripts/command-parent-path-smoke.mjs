@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
+import { installTerminalOutputFixture } from "./terminal-smoke-helpers.mjs";
 
 const windows = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)";
 const linux = "Mozilla/5.0 (X11; Linux x86_64)";
@@ -19,6 +20,7 @@ async function fixture(browser, userAgent, directory, parent, bindings, terminal
     const path = new URL(route.request().url()).pathname;
     return route.fulfill({ path: resolve("dist", path === "/" ? "index.html" : "." + path) });
   });
+  await installTerminalOutputFixture(page);
   await page.addInitScript(({ directory, parent, bindings, terminalUnavailable }) => {
     if (bindings) localStorage.setItem("dirlume.preferences.v1", JSON.stringify({ bindingDefaults: 9,
       activeShortcutScheme: "fixture", shortcutSchemes: [{ id: "fixture", name: "Fixture keys", bindings }] }));
@@ -31,10 +33,10 @@ async function fixture(browser, userAgent, directory, parent, bindings, terminal
     window.fixtureOpens = [];
     window.fileOpenFixture = { delay: false, pending: new Map(), shellWrites: [] };
     const sessions = new Map();
-    const showPrompt = ({ request, output }) => {
+    const showPrompt = ({ request, emit }) => {
       const encode = (value) => btoa(String.fromCharCode(...new TextEncoder().encode(value)));
       const editor = request.ssh || !navigator.userAgent.includes("Windows") ? "bash" : "powershell";
-      output.onmessage({ event: "data", data: encode(`\x1b]2;${request.promptToken}:0:${encode(request.directory)}:::${editor}:::overwrite\x07fixture> `) });
+      emit({ event: "data", data: encode(`\x1b]2;${request.promptToken}:0:${encode(request.directory)}:::${editor}:::overwrite\x07fixture> `) });
     };
     window.fileOpenFixture.resumePrompt = () => {
       window.fileOpenFixture.holdPrompt = false;
@@ -62,9 +64,15 @@ async function fixture(browser, userAgent, directory, parent, bindings, terminal
         }
         if (command === "open_terminal") {
           if (terminalUnavailable) throw "Shell is unavailable in the fixture.";
-          sessions.set(args.request.id, args);
-          showPrompt(args);
+          const session = { request: args.request, emit: window.terminalOutputFixture.open(args.request, args.output) };
+          sessions.set(args.request.id, session);
+          showPrompt(session);
           return true;
+        }
+        if (command === "read_ssh_terminal") return window.terminalOutputFixture.read(args.id);
+        if (command === "close_terminal") {
+          sessions.delete(args.id);
+          return window.terminalOutputFixture.close(args.id);
         }
         if (command === "write_terminal") {
           window.fileOpenFixture.shellWrites.push(args);

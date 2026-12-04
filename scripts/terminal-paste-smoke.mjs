@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { openSourceSubmenu, sourcePicker } from "./pane-source-smoke-helpers.mjs";
+import { installTerminalOutputFixture } from "./terminal-smoke-helpers.mjs";
 
 async function checkTerminalMenu(page, terminal, mac, { native = false, copyKey = mac ? "Meta+c" : "Control+Shift+c" } = {}) {
   const input = terminal.locator(".xterm-helper-textarea");
@@ -135,6 +136,7 @@ export async function testTerminalPaste() {
         const path = new URL(route.request().url()).pathname;
         return route.fulfill({ path: resolve("dist", path === "/" ? "index.html" : "." + path) });
       });
+      await installTerminalOutputFixture(page);
       await page.addInitScript(() => {
         const path = "/fixture";
         const file = { name: "fixture.txt", directory: false, link: false, hidden: false, size: 7, modified: null };
@@ -152,9 +154,12 @@ export async function testTerminalPaste() {
             if (command === "open_terminal") {
               if (args.request.ssh) window.terminalPaste.remoteTerminal = true;
               const scrollback = Array.from({ length: 60 }, (_, index) => `retained scrollback ${index + 1}\r\n`).join("");
-              args.output.onmessage({ event: "data", data: btoa(scrollback + "selection first\r\nselection second\r\n") });
+              const emit = window.terminalOutputFixture.open(args.request, args.output);
+              emit({ event: "data", data: btoa(scrollback + "selection first\r\nselection second\r\n") });
               return false;
             }
+            if (command === "read_ssh_terminal") return window.terminalOutputFixture.read(args.id);
+            if (command === "close_terminal") return window.terminalOutputFixture.close(args.id);
             if (command === "copy_path") { window.terminalPaste.copies.push(args.path); return null; }
             if (command === "clipboard_text") {
               if (window.terminalPaste.clipboardError) throw new Error("Fixture clipboard unavailable.");

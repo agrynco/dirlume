@@ -4,6 +4,7 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
+import { installTerminalOutputFixture } from "./terminal-smoke-helpers.mjs";
 
 const linux = "Mozilla/5.0 (X11; Linux x86_64)";
 const windows = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)";
@@ -21,6 +22,7 @@ async function fixture(userAgent, open) {
     const path = new URL(route.request().url()).pathname;
     return route.fulfill({ path: resolve("dist", path === "/" ? "index.html" : "." + path) });
   });
+  await installTerminalOutputFixture(page);
   await page.addInitScript(({ folder, script, ordinary, open }) => {
     if (open) localStorage.setItem("dirlume.preferences.v1", JSON.stringify({ bindingDefaults: 12, activeShortcutScheme: "fixture",
       shortcutSchemes: [{ id: "fixture", name: "Fixture", bindings: { open } }] }));
@@ -52,9 +54,11 @@ async function fixture(userAgent, open) {
         if (command === "open_terminal") {
           fixture.shellOpens.push(args.request.directory);
           if (args.request.ssh) fixture.sshTerminals.push(args.request.ssh);
-          fixture.output = args.output;
+          fixture.emitOutput = window.terminalOutputFixture.open(args.request, args.output);
           return false;
         }
+        if (command === "read_ssh_terminal") return window.terminalOutputFixture.read(args.id);
+        if (command === "close_terminal") return window.terminalOutputFixture.close(args.id);
         if (command === "write_terminal") fixture.shellWrites.push(args.data);
         return null;
       },
@@ -114,7 +118,7 @@ try {
     const run = spawnSync("sh", ["-c", requests[0].trimEnd()], { encoding: "utf8" });
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stdout.trimEnd(), `dirlume-launch:${directory}:./${script}`);
-    await page.evaluate((output) => window.scriptFixture.output.onmessage({ event: "data", data: btoa(output.replaceAll("\n", "\r\n")) }), run.stdout);
+    await page.evaluate((output) => window.scriptFixture.emitOutput({ event: "data", data: btoa(output.replaceAll("\n", "\r\n")) }), run.stdout);
     await terminal.locator(".xterm-accessibility-tree").getByText(/dirlume-launch/).first().waitFor();
   }
   await page.close();

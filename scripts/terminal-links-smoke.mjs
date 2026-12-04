@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { pasteTerminal } from "./terminal-smoke-helpers.mjs";
+import { installTerminalOutputFixture, pasteTerminal } from "./terminal-smoke-helpers.mjs";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 
@@ -151,6 +151,7 @@ async function testBrowserTerminalLinks() {
           const path = new URL(route.request().url()).pathname;
           return route.fulfill({ path: resolve("dist", path === "/" ? "index.html" : "." + path) });
         });
+        await installTerminalOutputFixture(page);
         await page.addInitScript(({ output, windows }) => {
           const path = windows ? "C:\\fixture" : "/fixture";
           const file = { name: "fixture.txt", directory: false, hidden: false, link: false, size: 7, modified: null };
@@ -172,9 +173,12 @@ async function testBrowserTerminalLinks() {
                 const prompt = powershell
                   ? `\x1b]2;${args.request.promptToken}:1:${btoa(path)}:::powershell:::overwrite:selection\x07`
                   : "";
-                args.output.onmessage({ event: "data", data: btoa(output + prompt) });
+                const emit = window.terminalOutputFixture.open(args.request, args.output);
+                emit({ event: "data", data: btoa(output + prompt) });
                 return Boolean(powershell);
               }
+              if (command === "read_ssh_terminal") return window.terminalOutputFixture.read(args.id);
+              if (command === "close_terminal") return window.terminalOutputFixture.close(args.id);
               if (command === "write_terminal" && powershell && args.data === "\x1b[24;8~") {
                 const sequence = ++window.terminalLinks.selectionRequests;
                 const title = `\x1b]2;${powershell.request.promptToken}:selection:${sequence}:\x07`;

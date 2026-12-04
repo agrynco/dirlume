@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { openCommandTools } from "./menu-header-smoke.mjs";
 import { openSourcePicker, pickSource } from "./pane-source-smoke-helpers.mjs";
+import { installTerminalOutputFixture } from "./terminal-smoke-helpers.mjs";
 
 const browser = await chromium.launch({ channel: "chrome" });
 try {
@@ -15,6 +16,7 @@ try {
     const path = new URL(route.request().url()).pathname;
     return route.fulfill({ path: resolve("dist", path === "/" ? "index.html" : "." + path) });
   });
+  await installTerminalOutputFixture(page);
   await page.addInitScript(() => {
     const folder = /Windows/.test(navigator.userAgent) ? "C:\\fixture" : "/fixture";
     const path = (name) => `${folder}${folder.startsWith("C:") ? "\\" : "/"}${name}`;
@@ -84,12 +86,15 @@ try {
           const { id, directory, ssh, promptToken } = args.request;
           const windows = !ssh && folder.startsWith("C:");
           const cwd = ssh ? "/" + ssh.segments.join("/") : directory;
-          const prompt = () => args.output.onmessage({ event: "data", data: btoa(
+          const emit = window.terminalOutputFixture.open(args.request, args.output);
+          const prompt = () => emit({ event: "data", data: btoa(
             `\x1b]2;${promptToken}:1:${btoa(cwd)}:::${windows ? "powershell" : "bash"}:\x07`) });
           state.terminals.push({ id, directory: cwd, ssh: ssh?.connection, prompt });
           queueMicrotask(prompt);
           return true;
         }
+        if (command === "read_ssh_terminal") return window.terminalOutputFixture.read(args.id);
+        if (command === "close_terminal") return window.terminalOutputFixture.close(args.id);
         if (command === "write_terminal") {
           state.writes.push(args);
           if (args.data.endsWith("\r")) state.terminals.find(({ id }) => id === args.id)?.prompt();
