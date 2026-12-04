@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
-import { openMainMenu } from "./menu-header-smoke.mjs";
+import { openCommandTools } from "./menu-header-smoke.mjs";
 import { checkResizeMarker, closeToolWindow, openOptionsWindow, settingsArchiveAction } from "./tool-window-smoke.mjs";
 
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
@@ -70,7 +70,7 @@ export async function testNativeOptionalStatusBar(page) {
   await button(page, "Restore window").click();
   await checkResizeMarker(fileGrip);
   await page.getByRole("listbox", { name: "left files", exact: true }).focus();
-  const commands = await openMainMenu(page, "Commands");
+  const commands = await openCommandTools(page);
   await commands.getByRole("menuitemradio", { name: "Environment variables", exact: true }).click();
   await checkResizeMarker(resizeMarker(page, ".app"));
   await button(page, "Back to files").click();
@@ -233,7 +233,7 @@ async function testStatusBar() {
       await hint.waitFor({ state: "hidden" });
       await page.waitForFunction(() => document.activeElement?.matches("[id$='-files']"));
       await list.focus();
-      const commands = await openMainMenu(page, "Commands");
+      const commands = await openCommandTools(page);
       await commands.getByRole("menuitemradio", { name: "Environment variables", exact: true }).click();
       await checkResizeMarker(resizeMarker(page, ".app"));
       await button(page, "Back to files").click();

@@ -27,6 +27,14 @@ export async function openMainMenu(page, name) {
   return dropdown;
 }
 
+export async function openCommandTools(page) {
+  const commands = await openMainMenu(page, "Commands");
+  const tools = mainMenu(page).getByRole("menu", { name: "Tools", exact: true });
+  if (!await tools.isVisible()) await commands.getByRole("menuitem", { name: "Tools", exact: true }).click();
+  await tools.waitFor();
+  return tools;
+}
+
 export function blankMenuHeaderPoint(menubar) {
   return menubar.evaluate((bar) => {
     const bounds = bar.getBoundingClientRect();
@@ -192,49 +200,84 @@ export async function testCommandIcons(page, native = false) {
     };
   }));
   assert.equal(await commands.getByRole("menuitem", { name: "Connect", exact: true }).count(), 0);
-  assert.ok(rows.every((row) => row.hidden === "true" && row.focusable === "false" && row.fits));
+  assert.ok(rows.every((row) => row.hidden === "true" && row.focusable === "false" && row.fits), JSON.stringify(rows));
   assert.equal(new Set(rows.map(({ iconX }) => iconX)).size, 1);
   assert.equal(new Set(rows.map(({ labelX }) => labelX)).size, 1);
   assert.equal(new Set(rows.map(({ shortcutX }) => shortcutX).filter((x) => x !== undefined)).size, 1);
   assert.ok(rows.every(({ iconRight, labelX }) => labelX - iconRight >= 12),
     JSON.stringify(rows[0]));
-  await commands.getByRole("menuitem", { name: "File bookmarks", exact: true }).locator(".main-menu-action-icon").waitFor();
-  for (const name of ["User Menu", "File operation history", "Undo file operation", "Redo file operation"]) {
-    await commands.getByRole("menuitem", { name, exact: true }).locator(".main-menu-action-icon").waitFor();
+  assert.deepEqual(await commands.locator(".main-menu-action-label").allTextContents(),
+    ["Find files", "Folder shortcuts", "File bookmarks", "Quick View", "Toggle terminal", "Tools"]);
+  const toolsTrigger = commands.getByRole("menuitem", { name: "Tools", exact: true });
+  const tools = mainMenu(page).getByRole("menu", { name: "Tools", exact: true });
+  await toolsTrigger.press("ArrowRight");
+  await tools.waitFor();
+  assert.deepEqual(await tools.locator(".main-menu-action-label").allTextContents(), [
+    "Git View", "Git Changes", "Compare files", "Analyze space", "Environment variables", "Command history", "User Menu",
+    ...(native ? ["MCP server"] : []),
+  ]);
+  assert.ok(await tools.evaluate((element) => {
+    const bounds = element.getBoundingClientRect();
+    const parent = element.previousElementSibling.getBoundingClientRect();
+    return bounds.left >= 0 && bounds.right <= innerWidth + 1 &&
+      bounds.top >= 0 && bounds.bottom <= innerHeight + 1 &&
+      (bounds.right <= parent.left + 1 || bounds.left >= parent.right - 1);
+  }));
+  assert.ok(await tools.locator("[data-submenu-item='0']").evaluate((element) => element === document.activeElement));
+  await page.keyboard.press("ArrowDown");
+  assert.ok(await tools.locator("[data-submenu-item='1']").evaluate((element) => element === document.activeElement));
+  for (const key of ["ArrowLeft", "Escape"]) {
+    await page.keyboard.press(key);
+    await tools.waitFor({ state: "hidden" });
+    assert.ok(await toolsTrigger.evaluate((element) => element === document.activeElement));
+    if (key === "ArrowLeft") await page.keyboard.press("Enter");
   }
-  if (native) {
-    await commands.getByRole("menuitem", { name: "MCP server", exact: true }).locator(".main-menu-action-icon").waitFor();
-    await commands.getByRole("menuitem", { name: "Check for updates", exact: true }).locator(".main-menu-action-icon").waitFor();
+  const bar = mainMenu(page);
+  const search = bar.getByRole("searchbox", { name: "Find a command", exact: true });
+  const moved = ["Copy full path", "Copy item names", "File operation history", "Undo file operation", "Redo file operation"];
+  for (const name of [...moved, "User Menu", ...(native ? ["Check for updates", "MCP server"] : [])]) {
+    await search.fill(name);
+    await commands.getByRole("menuitem", { name, exact: true }).locator(".main-menu-action-icon").waitFor();
+    assert.equal(await tools.isVisible(), false);
   }
   const git = commands.getByRole("menuitemradio", { name: "Git View", exact: true });
-  const search = mainMenu(page).getByRole("searchbox", { name: "Find a command", exact: true });
+  await search.fill("git changes");
+  await commands.getByRole("menuitemradio", { name: "Git Changes", exact: true }).waitFor();
   await search.fill("git view");
   await page.keyboard.press("ArrowDown");
   assert.ok(await git.evaluate((item) => item.matches(":focus-visible")));
   await search.fill("");
-  const environment = commands.getByRole("menuitemradio", { name: "Environment variables", exact: true });
+  await openCommandTools(page);
+  const environment = tools.getByRole("menuitemradio", { name: "Environment variables", exact: true });
   await environment.press("Enter");
   await commands.waitFor({ state: "hidden" });
   const variables = page.getByRole("region", { name: "Environment variables", exact: true });
   await variables.locator(".environment-list").focus();
-  await openMainMenu(page, "Commands");
+  await openCommandTools(page);
   assert.equal(await environment.getAttribute("aria-checked"), "true");
   assert.equal(await environment.locator(".main-menu-action-icon").count(), 1);
   assert.equal(await environment.locator(".main-menu-action-check").getAttribute("aria-hidden"), "true");
-  assert.equal(await git.getAttribute("aria-disabled"), "true");
-  assert.ok(await git.evaluate((item) => {
+  const disabledGit = tools.getByRole("menuitemradio", { name: "Git View", exact: true });
+  assert.equal(await disabledGit.getAttribute("aria-disabled"), "true");
+  assert.ok(await disabledGit.evaluate((item) => {
     const style = getComputedStyle(item);
     const icon = item.querySelector(".main-menu-action-icon");
     const label = item.querySelector(".main-menu-action-label");
     return Number(style.opacity) < 1 && style.color === getComputedStyle(icon).color &&
       label.getBoundingClientRect().left - icon.getBoundingClientRect().right >= 12;
   }));
-  await git.press("Enter");
+  await disabledGit.press("Enter");
   assert.ok(await commands.isVisible());
   await environment.click();
   await files.waitFor();
   assert.equal(await commands.isVisible(), false);
   await page.waitForFunction(() => document.activeElement?.id === "left-files");
+  const fileMenu = await openMainMenu(page, "Files");
+  for (const name of moved) await fileMenu.getByRole("menuitem", { name, exact: true }).waitFor();
+  if (native) {
+    const helpMenu = await openMainMenu(page, "Help");
+    await helpMenu.getByRole("menuitem", { name: "Check for updates", exact: true }).waitFor();
+  }
   const other = await openMainMenu(page, "Options");
   assert.equal(await other.locator(".main-menu-action-icon").count(), 0);
   await page.keyboard.press("Escape");
@@ -386,7 +429,13 @@ async function checkMenuBindings(page) {
   await page.keyboard.press(searchKey);
   await commandSearch.waitFor();
   assert.equal(await bar.locator(".main-menu-search kbd").textContent(), customSearch);
-  await commandSearch.press("Escape");
+  const toolsTrigger = bar.getByRole("menuitem", { name: "Tools", exact: true });
+  const tools = await openCommandTools(page);
+  await page.keyboard.press("Escape");
+  await tools.waitFor({ state: "hidden" });
+  assert.ok(await toolsTrigger.evaluate((item) => item === document.activeElement));
+  await page.keyboard.press("Escape");
+  await bar.waitFor({ state: "hidden" });
   assert.ok(await listFocused());
   await openBindings();
   await button(options, `Remove ${customSearch} from Open command search`).click();
@@ -437,6 +486,30 @@ async function checkNestedMenu(page) {
   await bar.waitFor({ state: "hidden" });
 }
 
+async function checkCommandTranslations(page) {
+  for (const [language, commandsName, toolsName, searchName, commandName] of [
+    ["uk", "Команди", "Інструменти", "Знайти команду", "Порівняти файли"],
+    ["ru", "Команды", "Инструменты", "Найти команду", "Сравнить файлы"],
+  ]) {
+    await page.evaluate((language) => {
+      const key = "dirlume.preferences.v1";
+      const preferences = JSON.parse(localStorage.getItem(key) ?? "{}");
+      localStorage.setItem(key, JSON.stringify({ ...preferences, language }));
+    }, language);
+    await page.reload();
+    const bar = page.getByRole("menubar").filter({ has: page.getByRole("menuitem", { name: commandsName, exact: true }) });
+    await bar.getByRole("menuitem", { name: commandsName, exact: true }).click();
+    const commands = bar.getByRole("menu", { name: commandsName, exact: true });
+    await commands.getByRole("menuitem", { name: toolsName, exact: true }).click();
+    const tools = bar.getByRole("menu", { name: toolsName, exact: true });
+    await tools.getByRole("menuitem", { name: commandName, exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    await bar.getByRole("searchbox", { name: searchName, exact: true }).fill(commandName.toLocaleLowerCase());
+    await commands.getByRole("menuitem", { name: commandName, exact: true }).waitFor();
+    assert.equal(await tools.isVisible(), false);
+  }
+}
+
 export async function testBrowserHeader(userAgent) {
   const browser = await chromium.launch({ channel: "chrome" });
   try {
@@ -485,11 +558,12 @@ export async function testBrowserHeader(userAgent) {
     await page.keyboard.press("Escape");
     await page.getByRole("listbox", { name: "left files", exact: true }).waitFor();
     await checkMenuBindings(page);
+    await checkCommandTranslations(page);
     const nested = await browser.newPage();
     nested.setDefaultTimeout(8000);
     nested.on("pageerror", (error) => console.error(error));
     await checkNestedMenu(nested);
-    console.log("Verified remapping, disabling, and nested menu dismissal and activation.");
+    console.log("Verified remapping, disabling, nested menu dismissal and activation, and localized command search.");
   } finally {
     await browser.close();
   }

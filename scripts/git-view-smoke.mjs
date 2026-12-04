@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
-import { openMainMenu } from "./menu-header-smoke.mjs";
+import { openCommandTools, openMainMenu } from "./menu-header-smoke.mjs";
 import { openSourcePicker, pickSource } from "./pane-source-smoke-helpers.mjs";
 
 const browser = await chromium.launch({ channel: "chrome" });
@@ -650,6 +650,7 @@ try {
   await button(page, "Swap panes").click();
   await branches.and(page.locator(".git-pane-left")).waitFor();
   const commands = await openMainMenu(page, "Commands");
+  await page.getByRole("searchbox", { name: "Find a command", exact: true }).fill("Swap panes");
   await commands.getByRole("menuitem", { name: "Swap panes", exact: true }).click();
   await branches.and(page.locator(".git-pane-right")).waitFor();
   assert.equal(await page.evaluate(() => window.gitEvents.length), 1);
@@ -1514,7 +1515,7 @@ try {
     await repoList.getByRole("option", { name: /^note\.txt/ }).click();
     for (const openGit of [
       () => git.click(),
-      async () => (await openMainMenu(page, "Commands")).getByRole("menuitemradio", { name: "Git View", exact: true }).click(),
+      async () => (await openCommandTools(page)).getByRole("menuitemradio", { name: "Git View", exact: true }).click(),
       () => repoList.press(gitShortcut),
     ]) {
       await openGit();
@@ -1531,7 +1532,7 @@ try {
   await pickSource(await openSourcePicker(page, "right"), "Desktop");
   await right.getByRole("option", { name: /^repo ł/ }).click();
   assert.equal(await git.isDisabled(), true);
-  const outsideCommands = await openMainMenu(page, "Commands");
+  const outsideCommands = await openCommandTools(page);
   assert.equal(await outsideCommands.getByRole("menuitemradio", { name: "Git View", exact: true }).isDisabled(), true);
   await page.keyboard.press("Escape");
   await right.press(gitShortcut);

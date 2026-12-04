@@ -32,7 +32,7 @@ export interface MenuAction {
 }
 
 type MenuItem = MenuAction | (Omit<MenuAction, "run"> & { items: MenuAction[] });
-export type MenuGroup = { label: string; items: MenuItem[]; search?: { shortcut: string } };
+export type MenuGroup = { label: string; items: MenuItem[]; search?: { shortcut: string; actions?: MenuAction[] } };
 export type MainMenuHandle = { open: () => void; search: () => void };
 
 function menuItemContent({ label, shortcut, checked, translated, Icon }: MenuItem) {
@@ -66,8 +66,10 @@ export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByD
   const [query, setQuery] = useState("");
   const openGroup = expanded === null ? undefined : groups[expanded];
   const filterWords = query.trim().toLocaleLowerCase().split(/\s+/u).filter(Boolean);
-  const visibleActions = openGroup?.items.filter(({ label, translated }) => !openGroup.search ||
-    filterWords.every((word) => (translated ? label : t(label)).toLocaleLowerCase().includes(word))) ?? [];
+  const visibleActions = openGroup?.search && filterWords.length
+    ? (openGroup.search.actions ?? openGroup.items).filter(({ label, translated }) =>
+        filterWords.every((word) => (translated ? label : t(label)).toLocaleLowerCase().includes(word)))
+    : openGroup?.items ?? [];
 
   function close(restore: boolean) {
     setExpanded(null);
@@ -123,6 +125,7 @@ export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByD
     }
   }, [expanded, cursor, submenu]);
 
+  const cascading = submenu !== null && !!openGroup?.search?.actions;
   useLayoutEffect(() => {
     const menu = bar.current?.querySelector<HTMLElement>(".main-menu-dropdown");
     const view = menu?.ownerDocument.defaultView;
@@ -136,7 +139,7 @@ export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByD
     place();
     view.addEventListener("resize", place);
     return () => view.removeEventListener("resize", place);
-  }, [expanded]);
+  }, [expanded, cascading]);
 
   const submenuItem = submenu ? visibleActions[submenu.item] : undefined;
   const submenuIndex = submenu?.item;
@@ -144,24 +147,36 @@ export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByD
     if (submenuIndex === undefined) return;
     const trigger = bar.current?.querySelector<HTMLElement>(`[data-menu-item="${submenuIndex}"]`);
     const popup = bar.current?.querySelector<HTMLElement>(".main-menu-submenu");
-    const dropdown = trigger?.closest(".main-menu-dropdown");
+    const dropdown = trigger?.closest<HTMLElement>(".main-menu-dropdown");
     const group = popup?.parentElement;
     const view = popup?.ownerDocument.defaultView;
     if (!trigger || !popup || !dropdown || !group || !view) return;
     const place = () => {
       const parent = dropdown.getBoundingClientRect();
       const container = group.getBoundingClientRect();
-      const top = trigger.getBoundingClientRect().top;
+      const height = popup.scrollHeight + popup.offsetHeight - popup.clientHeight;
+      const top = Math.max(8, Math.min(trigger.getBoundingClientRect().top, view.innerHeight - height - 8));
       const width = popup.getBoundingClientRect().width;
-      const side = parent.right + width <= view.innerWidth - 8 ? parent.right : parent.left - width;
-      popup.style.left = `${Math.max(8, side) - container.left}px`;
+      const edge = view.innerWidth - 8;
+      const left = Math.max(8, Math.min(container.left, edge - parent.width));
+      const right = edge - left - parent.width;
+      const openRight = right >= width || (left - 8 < width && right >= left - 8);
+      const alongside = openRight ? Math.min(left, edge - parent.width - width) : Math.max(left, 8 + width);
+      const parentLeft = cascading ? alongside : parent.left;
+      if (cascading) dropdown.style.insetInlineStart = `${parentLeft - container.left}px`;
+      const side = openRight ? parentLeft + parent.width : parentLeft - width;
+      popup.style.left = `${Math.max(8, Math.min(side, edge - width)) - container.left}px`;
       popup.style.top = `${top - container.top}px`;
       popup.style.maxHeight = `${Math.max(0, view.innerHeight - top - 8)}px`;
     };
     place();
     view.addEventListener("resize", place);
-    return () => view.removeEventListener("resize", place);
-  }, [expanded, submenuIndex]);
+    dropdown.addEventListener("scroll", place);
+    return () => {
+      view.removeEventListener("resize", place);
+      dropdown.removeEventListener("scroll", place);
+    };
+  }, [expanded, submenuIndex, cascading]);
 
   useEffect(() => {
     if (!visible || (!hiddenByDefault && expanded === null)) return;
@@ -189,7 +204,7 @@ export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByD
       } else if (key === "ArrowDown" || key === "ArrowUp") {
         if (visibleActions.length) setCursor(key === "ArrowUp" ? visibleActions.length - 1 : 0);
       } else return;
-    } else if (key === "Escape" && hiddenByDefault) {
+    } else if (key === "Escape" && hiddenByDefault && !openGroup?.search) {
       close(true);
     } else if (submenu && submenuItem && "items" in submenuItem) {
       if (key === "Escape" || key === "ArrowLeft") setSubmenu(null);
@@ -265,14 +280,15 @@ export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByD
           <Button type="button" role="menuitem" data-menu-group={index} tabIndex={active === index ? 0 : -1}
             shortcut={search?.shortcut ?? shortcut} aria-haspopup="menu" aria-expanded={shown} onFocus={() => setActive(index)}
             onClick={() => { if (shown) close(true); else open(index); }}>{t(label)}</Button>
-          {shown && <div className="main-menu-dropdown" data-searchable={!!search || undefined} data-tauri-drag-region="false"
+          {shown && <div className="main-menu-dropdown" data-searchable={!!search || undefined}
+            data-cascading={cascading || undefined} data-tauri-drag-region="false"
             role={search ? undefined : "menu"} aria-label={search ? undefined : t(label)}
             data-fit-content={fitContent && !search || undefined}
             data-action-icons={!search && items.some(({ Icon }) => Icon) || undefined}>
             {search ? <>
               <label className="main-menu-search"><Search aria-hidden="true" />
                 <input type="search" aria-label={t("Find a command")} placeholder={`${t("Find a command")}…`} value={query}
-                  onChange={(event) => { setQuery(event.target.value); setCursor(-1); }} />
+                  onChange={(event) => { setQuery(event.target.value); setCursor(-1); setSubmenu(null); }} />
                 {search.shortcut && <kbd aria-hidden="true">{search.shortcut}</kbd>}
               </label>
               {!visibleActions.length && <div className="main-menu-empty" role="status">{t("No matching commands.")}</div>}
@@ -281,12 +297,14 @@ export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByD
           </div>}
           {shown && submenuItem && "items" in submenuItem && (
             <div className="main-menu-dropdown main-menu-submenu" role="menu" aria-label={t(submenuItem.label)}
-              data-fit-content={fitContent || undefined}
+              data-fit-content={fitContent || undefined} data-cascading={cascading || undefined}
               data-tauri-drag-region="false" data-action-icons={submenuItem.items.some(({ Icon }) => Icon) || undefined}>
               {submenuItem.items.map((action, item) => (
                 <Button key={action.id ?? action.label} type="button" tabIndex={-1} data-submenu-item={item}
                   role={action.checked === undefined ? "menuitem" : action.checkbox ? "menuitemcheckbox" : "menuitemradio"}
-                  aria-checked={action.checked} aria-disabled={action.disabled || undefined} shortcut={action.shortcut} onClick={() => {
+                  aria-checked={action.checked} aria-disabled={action.disabled || undefined} shortcut={action.shortcut}
+                  onFocus={() => setSubmenu((current) => current && current.cursor !== item ? { ...current, cursor: item } : current)}
+                  onClick={() => {
                     if (action.disabled) return;
                     close(true);
                     action.run();
