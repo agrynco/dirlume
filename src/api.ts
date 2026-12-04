@@ -1325,6 +1325,7 @@ export const api = {
   completeSshCommand: (id: number, segments: string[], line: string, caret: number) =>
     invoke<CommandCompletion>("complete_ssh_command", { id, segments, line, caret }),
   writeTerminal: (id: number, data: string) => invoke<void>("write_terminal", { id, data }),
+  readSshTerminal: (id: number) => invoke<TerminalOutput>("read_ssh_terminal", { id }),
   followTerminalDirectory: (id: number, directory: string) => invoke<void>("follow_terminal_directory", { id, directory }),
   resizeTerminal: (id: number, rows: number, cols: number) => invoke<void>("resize_terminal", { id, rows, cols }),
   closeTerminal: (id: number) => invoke<void>("close_terminal", { id }),

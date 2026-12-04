@@ -59,8 +59,15 @@ async function fixture(browser, refresh) {
     };
     state.terminals = new Map();
     state.activeTerminal = () => state.terminals.get(Number(document.querySelector(".terminal-card:not([hidden]) [data-terminal-session]")?.dataset.terminalSession));
-    function showTerminalPrompt({ output, request, directory }) {
-      output.onmessage({ event: "data", data: btoa(`\x1b]2;${request.promptToken}:0:${btoa(directory)}:::bash:${btoa("/usr/bin")}::overwrite\x07fixture> `) });
+    state.emitTerminalOutput = (terminal, message) => {
+      if (terminal.read) {
+        terminal.read(message);
+        terminal.read = null;
+      } else terminal.output.push(message);
+    };
+    function showTerminalPrompt(terminal) {
+      const { request, directory } = terminal;
+      state.emitTerminalOutput(terminal, { event: "data", data: btoa(`\x1b]2;${request.promptToken}:0:${btoa(directory)}:::bash:${btoa("/usr/bin")}::overwrite\x07fixture> `) });
     }
     const entriesFor = async (path) => window.sftpFixture
       ? (await window.sftpFixture("list", path)).map(entry) : remote[path].slice();
@@ -149,16 +156,24 @@ async function fixture(browser, refresh) {
           return listing;
         }
         if (command === "open_terminal") {
-          const terminal = { id: args.request.id, connection: args.request.ssh?.connection, output: args.output, request: args.request, directory: args.request.directory };
+          const terminal = { id: args.request.id, connection: args.request.ssh?.connection, output: [], read: null, request: args.request, directory: args.request.directory };
           state.terminals.set(terminal.id, terminal);
           if (state.testCompletion && terminal.connection !== undefined) { showTerminalPrompt(terminal); return true; }
           return false;
+        }
+        if (command === "read_ssh_terminal") {
+          const terminal = state.terminals.get(args.id);
+          if (terminal.read) throw new Error("Unexpected concurrent SSH terminal read.");
+          return terminal.output.shift() ?? new Promise((resolve) => { terminal.read = resolve; });
         }
         if (command === "write_terminal" && state.testCompletion && state.terminals.has(args.id)) {
           if (args.data.endsWith("\r")) showTerminalPrompt(state.terminals.get(args.id));
           return null;
         }
         if (command === "close_terminal") {
+          const terminal = state.terminals.get(args.id);
+          terminal?.read?.({ event: "disconnected" });
+          if (terminal) terminal.read = null;
           state.closedTerminals.push(args.id);
           return null;
         }
@@ -344,7 +359,7 @@ async function startSshTerminal(page, side) {
 async function closeSshTerminal(page, event) {
   const id = await page.evaluate((event) => {
     const terminal = window.sshFixture.activeTerminal();
-    terminal.output.onmessage({ event });
+    window.sshFixture.emitTerminalOutput(terminal, { event });
     return terminal.id;
   }, event);
   await page.waitForFunction((id) => window.sshFixture.closedTerminals.includes(id), id);

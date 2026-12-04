@@ -658,7 +658,6 @@ pub async fn open_terminal(
                 &request.prompt_token,
                 dimensions.rows,
                 dimensions.cols,
-                output,
             )?;
             Ok((SharedTerminal::Ssh(Arc::new(terminal)), true))
         } else if let Some((run, personal)) = user_menu {
@@ -682,6 +681,14 @@ pub async fn open_terminal(
     .await?;
     state.0.lock().map_err(message)?.insert(id, terminal);
     Ok(tracks_prompt)
+}
+
+#[tauri::command]
+pub async fn read_ssh_terminal(id: u32, state: State<'_, Terminals>) -> Result<Output> {
+    // A pending read owns only the receiver, so closing the terminal can abort the producer.
+    let output = state.remote(id)?.output();
+    let event = output.lock().await.recv().await;
+    Ok(event.unwrap_or(Output::Disconnected))
 }
 
 #[tauri::command]

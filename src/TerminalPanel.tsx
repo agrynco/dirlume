@@ -716,7 +716,8 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     }
     const titles = [0, 2].map((code) => term.parser.registerOscHandler(code, prompt));
     moveTo.current = (path) => { nextDirectory = path; synchronize(); };
-    output.onmessage = (message) => {
+    const decodeOutput = (data: string) => Uint8Array.from(atob(data), (byte) => byte.charCodeAt(0));
+    function receiveOutput(message: TerminalOutput) {
       if (stopped || closed) return;
       if (message.event === "finished") {
         const result = message.code === 0 ? t("Completed") : t("Command exited with code {0}.", message.code);
@@ -731,9 +732,31 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
         if (!windows) term.writeln("\r\n" + reason);
         if (menuRun) { setRunStatus(reason); runFinished.current?.(); }
       } else {
-        term.write(Uint8Array.from(atob(message.data), (byte) => byte.charCodeAt(0)));
+        term.write(decodeOutput(message.data));
       }
-    };
+    }
+    let finishOutputWrite: (() => void) | undefined;
+    async function readSshOutput() {
+      try {
+        while (!stopped && !closed) {
+          const message = await api.readSshTerminal(session.id);
+          if (stopped || closed) return;
+          if (message.event !== "data") {
+            receiveOutput(message);
+            return;
+          }
+          // Request the next packet only after xterm parses this one.
+          await new Promise<void>((resolve) => {
+            finishOutputWrite = resolve;
+            term.write(decodeOutput(message.data), resolve);
+          });
+          finishOutputWrite = undefined;
+        }
+      } catch {
+        receiveOutput({ event: "disconnected" });
+      }
+    }
+    if (!remote) output.onmessage = receiveOutput;
     const opening = api.openTerminal(session, promptToken, term.rows, term.cols, output);
     if (menuRun) stopRun.current = () => {
       if (closed || stopped) return;
@@ -752,6 +775,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     }
     void opening.then((tracked) => {
       if (closed || stopped) return;
+      if (remote) void readSshOutput();
       opened = true;
       tracksPrompt = tracked;
       if (!tracked || atPrompt) clearTimeout(startupTimer);
@@ -1005,6 +1029,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     resize.observe(surface);
     return () => {
       stopped = true;
+      finishOutputWrite?.();
       finishSelection("");
       clearTimeout(startupTimer);
       if (quietDirectory) clearTimeout(quietDirectory.timer);

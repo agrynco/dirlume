@@ -42,6 +42,7 @@ try {
               return { text: args.name === "note.md" ? "# Saved workspace preview\n" : "Original content", encoding: "utf8" };
             case "file_icons": return [];
             case "open_terminal": state.shells.push(args.request); return true;
+            case "read_ssh_terminal": return new Promise(() => {});
             case "write_terminal": state.writes.push(args.data); return null;
             case "connect_lan_group_peer":
               state.peerRequests.push([args.peer, args.segments]);
