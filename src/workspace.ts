@@ -1,4 +1,4 @@
-import type { CollectionPlace, ExtensionPlace, FtpPlace, GitFileLaunch, Listing, NamedFile, Place } from "./api";
+import { api, smbHost, type CollectionPlace, type ExtensionPlace, type FtpPlace, type GitFileLaunch, type Listing, type NamedFile, type Place } from "./api";
 import { reportFrontendError } from "./diagnostics";
 import { readFileSort } from "./fileSort";
 import { applyListing, closeSearchResults, emptyPane, type PaneState, type Side } from "./panes";
@@ -34,7 +34,7 @@ type SavedPane = Pick<PaneState, "selected" | "marked" | "filter" | "sort" | "po
   remote?: SavedRemoteLocation;
 };
 
-interface Workspace {
+export interface Workspace {
   panels: Record<Side, SavedPane>;
   active: Side;
   split: number;
@@ -107,7 +107,7 @@ export function validExtensionLocation(value: unknown): value is SavedExtensionL
       !!folder.id && folder.id.length <= 4096 && typeof folder.name === "string" && folder.name.length <= 512);
 }
 
-export function readWorkspace(): Workspace | null {
+function readWorkspace(): Workspace | null {
   try {
     const value = JSON.parse(localStorage.getItem(storageKey) ?? "null") as Workspace | null;
     if (!value || !value.panels?.left || !value.panels.right || !Array.isArray(value.documents)) return null;
@@ -144,6 +144,42 @@ export function readWorkspace(): Workspace | null {
     reportFrontendError("load_workspace", error);
     return null;
   }
+}
+
+export async function restoreWorkspace(): Promise<Workspace | null> {
+  const workspace = readWorkspace();
+  if (!workspace?.documents.length) return workspace;
+  const missing = new Set<number>();
+  const checks = workspace.documents.flatMap(({ id, file }) =>
+    isLocal(file.place) && !smbHost(file.place) ? [api.localDocumentPresent(file.place.path, file.name).then((present) => {
+      if (present === false) missing.add(id);
+    }).catch(() => {})] : []);
+  // An unavailable volume should neither hold up startup nor cause a tab to be dropped.
+  let deadline: number | undefined;
+  await Promise.race([
+    Promise.all(checks),
+    new Promise<void>((resolve) => { deadline = window.setTimeout(resolve, 1500); }),
+  ]);
+  window.clearTimeout(deadline);
+  if (!missing.size) return workspace;
+
+  const documents = workspace.documents.filter(({ id }) => !missing.has(id));
+  const ids = new Set(documents.map(({ id }) => id));
+  const saved = workspace.documentLayout;
+  const order = saved && Array.isArray(saved.order) ? saved.order.filter((id) => ids.has(id)) : undefined;
+  const activeDocument = workspace.activeDocument !== null && missing.has(workspace.activeDocument)
+    ? order?.[0] ?? documents[0]?.id ?? null : workspace.activeDocument;
+  const documentLayout: DocumentLayout | undefined = saved && {
+    ...saved, order,
+    locations: Object.fromEntries(documents.map(({ id }) => [id, saved.locations?.[id] === 1 ? 1 : 0] as const)),
+    selected: Object.fromEntries(([0, 1] as const).flatMap((group) => {
+      const id = saved.selected?.[group];
+      return id !== undefined && ids.has(id) ? [[group, id]] : [];
+    })),
+    maximized: activeDocument !== null && (saved.locations?.[activeDocument] ?? 0) === saved.maximized ? saved.maximized : null,
+    detached: Array.isArray(saved.detached) ? saved.detached.filter((id) => ids.has(id)) : [],
+  };
+  return { ...workspace, documents, activeDocument, documentLayout };
 }
 
 export function restorePane(saved?: SavedPane): PaneState {

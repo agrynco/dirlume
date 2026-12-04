@@ -116,7 +116,7 @@ import { acceptWindowsPreferences, commandNames, commands, commandScope, driveSo
   compactShortcut, preferenceKey, preferenceSnapshot, quickSearchSeed, readPreferences, shortcutBindings, showShortcut, type Command, type Preferences, type SpaceAnalyzerView } from "./preferences";
 import { countText, errorText, setLanguage, t } from "./i18n";
 import { Message } from "./Message";
-import { readWorkspace, restorePane, restoreWorkspaceListing, saveWorkspace, type DocumentWindow, type SavedFtpLocation, type SavedRemoteLocation, type WorkspaceViews } from "./workspace";
+import { restorePane, restoreWorkspaceListing, saveWorkspace, type DocumentWindow, type SavedFtpLocation, type SavedRemoteLocation, type Workspace, type WorkspaceViews } from "./workspace";
 import type { EditorJump } from "./editorAnalysis";
 import type { EditorTarget } from "./editorProject";
 import { resizeViewFont } from "./viewFonts";
@@ -390,16 +390,16 @@ async function connectWorkspaceRemote(location: SavedRemoteLocation, signal: Abo
   return { place: { ...connection, kind: "server", segments, profileId: profile.id }, listing };
 }
 
-export default function App({ initialPreferences, portableUpdateError, windowsSettingsError, administrator,
+export default function App({ initialPreferences, initialWorkspace: startup, portableUpdateError, windowsSettingsError, administrator,
   administratorWorkspace, administratorWorkspaceUnavailable }: {
   initialPreferences: Preferences;
+  initialWorkspace: Workspace | null;
   portableUpdateError?: string | null;
   windowsSettingsError?: string | null;
   administrator?: boolean;
   administratorWorkspace?: AdministratorWorkspace | null;
   administratorWorkspaceUnavailable?: boolean;
 }) {
-  const [startup] = useState(() => administratorWorkspace ? null : readWorkspace());
   const [ready, setReady] = useState(false);
   const [panes, setPanes] = useState(() => ({
     left: { ...restorePane(startup?.panels.left), loading: true },
