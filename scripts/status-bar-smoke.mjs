@@ -26,10 +26,12 @@ async function checkTerminalHint(page, statusShown) {
   const list = page.getByRole("listbox", { name: "left files", exact: true });
   await list.focus();
   await hint.waitFor({ state: "hidden" });
-  const height = (await output.boundingBox()).height;
+  const { width, height } = await output.boundingBox();
   await input.focus();
   await hint.waitFor();
-  assert.equal((await output.boundingBox()).height, height);
+  const bounds = await output.boundingBox();
+  assert.equal(bounds.width, width);
+  assert.equal(bounds.height, height);
   assert.equal(await page.locator(".terminal-shortcut-hint").count(), 1);
   assert.equal(await hint.locator("strong").evaluate((node) => getComputedStyle(node).fontWeight), "600");
   assert.equal(await hint.getAttribute("data-tooltip"), "File shortcuts at an idle prompt. Keys go to the shell while a command runs.");
