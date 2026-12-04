@@ -25,7 +25,7 @@ const terminalReport = /^\x1b(?:\[(?:[IO]|\??[\d;]+[Rcnt])|\][\s\S]*(?:\x07|\x1b
 const macClient = /Macintosh/.test(navigator.userAgent);
 const windowsStartupTimeout = 15_000;
 const sshDirectoryKey = "\x1b[999~";
-const sshDirectoryTimeout = 8_000;
+const directoryTimeout = 8_000;
 const insertModeKey = "\x1b[2~";
 
 function isWebLink(text: string) {
@@ -554,6 +554,20 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       }
       reportCommand(decode(encoded));
     }
+
+    function recoverPowerShellDirectory(error: string) {
+      if (!quietDirectory || closed || stopped) return;
+      const { deferredInput, timer } = quietDirectory;
+      clearTimeout(timer);
+      quietDirectory = null;
+      followingPane = false;
+      atPrompt = true;
+      editable = editorSupported ? { text: "", caret: 0 } : null;
+      reportError.current(error);
+      for (const input of deferredInput) send(input);
+      if (!runQueuedCommand()) synchronize();
+    }
+
     function synchronize() {
       if (!opened || !atPrompt || draft || closed || stopped) return;
       if (nextDirectory === null) return;
@@ -570,14 +584,25 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
         hideSuggestions();
         const timer = window.setTimeout(() => {
           if (!quietDirectory) return;
+          if (windows) {
+            recoverPowerShellDirectory(t("Could not synchronize the PowerShell directory."));
+            return;
+          }
           quietDirectorySupported = false;
           quietDirectory.phase = "prompt";
           // The shell-side read also has a deadline. Cancel any pending input and request a fresh prompt.
           writeTerminal("\x03\r");
           reportError.current(t("Could not synchronize the SSH terminal directory."));
-        }, sshDirectoryTimeout);
-        quietDirectory = { path: next, phase: "request", deferredInput: [], timer };
-        writeTerminal(sshDirectoryKey);
+        }, directoryTimeout);
+        quietDirectory = { path: next, phase: windows ? "prompt" : "request", deferredInput: [], timer };
+        if (windows) {
+          const request = quietDirectory;
+          queued = queued.then(async () => {
+            if (quietDirectory === request && !closed && !stopped) await api.followTerminalDirectory(session.id, next);
+          }).catch((error: unknown) => {
+            if (quietDirectory === request) recoverPowerShellDirectory(errorText(describeError(error)));
+          });
+        } else writeTerminal(sshDirectoryKey);
       }
     }
     function prompt(title: string) {
@@ -624,6 +649,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       const previousDirectory = currentDirectory;
       const previousSearchPath = sshSearchPath;
       const previousEnvironmentMarker = environmentMarker;
+      let directoryDeferred = false;
       try {
         const kind = title.slice(promptPrefix.length, separator);
         if (kind === "selection" && windows) {
@@ -637,12 +663,17 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
           else recordMarker(path);
           return true;
         }
-        const [directory, sequence, encoded, editor, searchPath, unixEnvironment, modeKey, selection] = path.split(":");
+        const [directory, sequence, encoded, editor, searchPath, unixEnvironment, modeKey, selection, quiet, directoryResult] = path.split(":");
         if (encoded) recordMarker(encoded, sequence);
         currentDirectory = directory ? decode(directory) : null;
         editorSupported = windows ? editor === "powershell" : editor === "bash" || editor === "zsh";
         insertModeSupported = editorSupported && modeKey === "overwrite";
         promptSelectionSupported = windows && editorSupported && selection === "selection";
+        if (windows) {
+          quietDirectorySupported = quiet === "directory";
+          directoryDeferred = directoryResult === "deferred";
+          if (directoryResult && !directoryDeferred) reportError.current(decode(directoryResult));
+        }
         if (!insertModeSupported) overwrite = false;
         sshSearchPath = remote && searchPath !== undefined ? decode(searchPath) : null;
         environmentMarker = (windows ? searchPath : unixEnvironment) || "";
@@ -660,6 +691,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
         return true;
       }
       const deferredInput = quietDirectory?.deferredInput;
+      if (directoryDeferred && quietDirectory) nextDirectory ??= quietDirectory.path;
       if (quietDirectory) clearTimeout(quietDirectory.timer);
       quietDirectory = null;
       reachedPrompt = true;
@@ -668,9 +700,9 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
         menuInFlight = false;
         runFinished.current?.();
       }
-      draft = false;
+      draft = directoryDeferred;
       hideSuggestions();
-      editable = editorSupported ? { text: "", caret: 0 } : null;
+      editable = editorSupported && !directoryDeferred ? { text: "", caret: 0 } : null;
       snippetTicket = "";
       syncSnippetInput();
       if (!followingPane && nextDirectory === null && currentDirectory && currentDirectory !== previousDirectory) {
