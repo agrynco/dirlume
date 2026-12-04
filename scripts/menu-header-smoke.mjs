@@ -271,8 +271,8 @@ export async function testCommandIcons(page, native = false) {
   const environment = tools.getByRole("menuitemradio", { name: "Environment variables", exact: true });
   await environment.press("Enter");
   await commands.waitFor({ state: "hidden" });
-  const variables = page.getByRole("region", { name: "Environment variables", exact: true });
-  await variables.locator(".environment-list").focus();
+  const variables = page.getByRole("listbox", { name: "Environment variables", exact: true });
+  await variables.focus();
   await openCommandTools(page);
   assert.equal(await environment.getAttribute("aria-checked"), "true");
   assert.equal(await environment.locator(".menu-entry-icon").count(), 1);

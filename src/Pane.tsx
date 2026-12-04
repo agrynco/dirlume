@@ -55,7 +55,7 @@ function paneSpaceTarget(place: Place | null): { key: string; read: () => Promis
   return null;
 }
 
-interface PaneProps {
+export interface PaneProps {
   side: Side;
   active: boolean;
   covered?: boolean;
@@ -105,6 +105,7 @@ interface PaneProps {
   onFilter: (filter: string) => void;
   onSort: (column: SortColumn) => void;
   sourceMenu: ReactNode;
+  extraTools?: ReactNode;
   fontSize?: number;
   onCloseResults: () => void;
   onRevealResult: (entry: Entry) => void;
@@ -168,14 +169,19 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
   onStartDrag, dropTarget, processView, onProcesses, processContextMenuShortcut, fileContextMenuShortcut, onShowExecutable, onProcessFeedback,
   onContext, onCancelFolderOperation, cancelFolderShortcut,
   onPathAncestor, onOpenConnections, onAddConnection, onReconnectGoogleDrive, onCreateCollection, onCopyPath, onDismissError, onRetryWorkspaceLocation, onRetryWithSudo, onAnalyze, spaceDisabled,
-  gitListing, gitUnavailable }: PaneProps) {
+  gitListing, gitUnavailable, extraTools }: PaneProps) {
   const section = useRef<HTMLElement>(null);
   const path = pane.place ? placeAddress(pane.place) : "";
+  const environmentPlace = pane.place?.kind === "environment" ? pane.place : null;
+  const environment = environmentPlace !== null;
+  const paneId = `${side}${environment ? "-environment" : ""}-pane`;
+  const listId = environment ? `${side}-environment` : `${side}-files`;
+  const rowId = (index: number) => `${side}${environment ? "-environment" : ""}-file-${index}`;
   const catalog = pane.place?.kind === "connections";
   const netbox = pane.place?.kind === "connections" && pane.place.source === "netbox";
   const driveCatalog = pane.place?.kind === "connections" && pane.place.source === "googleDrive";
   const [filterOpen, setFilterOpen] = useState(false);
-  const [quickSearch, setQuickSearch, returnSearchFocus] = useQuickSearch(side, !processView);
+  const [quickSearch, setQuickSearch, returnSearchFocus] = useQuickSearch(side, !processView, paneId);
   const searchNeedle = !catalog && active && quickSearch ? quickSearchFold(quickSearch) : "";
   const list = useRef<HTMLDivElement>(null);
   const markedSet = new Set(pane.marked);
@@ -192,9 +198,13 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
     owners: readColumnLayout(side, "owners"), links: readColumnLayout(side, "links"),
     alternativeFull: readColumnLayout(side, "alternativeFull"),
   }));
-  const layoutMode = catalog ? "full" : modeId;
-  const visibility = modeVisibility[layoutMode];
-  const definition = catalog ? defaultPanelModes.full : mode;
+  const layoutMode = catalog || environment ? "full" : modeId;
+  const [environmentVisibility, setEnvironmentVisibility] = useState<Record<string, boolean>>({});
+  const visibility = environment ? environmentVisibility : modeVisibility[layoutMode];
+  const definition: PanelMode = environment ? { ...defaultPanelModes.full, status: [], list: [
+    { field: "name", width: "0" },
+    ...(environmentPlace?.scope ? [{ field: "owner", width: "0" } as const] : []),
+  ] } : catalog ? defaultPanelModes.full : mode;
   const tree = !catalog && fileView === "tree";
   const sourceColumns = definition.list.filter(({ field }) => field !== "git" || gitListing);
   const withGit = gitListing && !sourceColumns.some(({ field }) => field === "git") ? sourceColumns.flatMap((column) =>
@@ -238,7 +248,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
     return { group, first, last, indices };
   });
   const indices = renderedGroups.flatMap(({ indices }) => indices);
-  const statusColumns = catalog ? [] : mode.status.filter(({ field }) => field !== "git");
+  const statusColumns = catalog || environment ? [] : mode.status.filter(({ field }) => field !== "git");
   const displayedColumns = [...columns, ...statusColumns];
   const displayedFields = displayedColumns.map(({ field }) => field);
   const autoNameCount = columns.filter(({ field, width }) => width === "0" && isNameField(field)).length;
@@ -352,14 +362,14 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
     }
   }, [selected, path, active, virtual, matches, viewport.rowHeight, rowsPerGroup, processView, preserveScroll, paged, rightClick.selecting]);
   useEffect(() => {
-    const target = document.getElementById(`${side}-pane`);
+    const target = document.getElementById(paneId);
     const show = () => {
       setFilterOpen(true);
       requestAnimationFrame(() => filterField.current?.focus());
     };
     target?.addEventListener("dirlume-filter", show);
     return () => target?.removeEventListener("dirlume-filter", show);
-  }, [side]);
+  }, [paneId]);
 
   const title = processView ? t("Processes") : search ? t("Search results") : pane.place ? folderLabel(pane.place) : t(side === "left" ? "Left pane" : "Right pane");
   const cancelKey = cancelFolderShortcut[0] === "Escape" ? "Esc" : showShortcut(cancelFolderShortcut[0]);
@@ -370,7 +380,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
     : t(search ? "Searching…" : "Opening folder…");
   const measuringLabel = t("Calculating folder sizes…");
   const host = smbHost(pane.place);
-  const isRemote = host || (pane.place && pane.place.kind !== "local" && pane.place.kind !== "collection");
+  const isRemote = host || (pane.place && pane.place.kind !== "local" && pane.place.kind !== "collection" && !environment);
   const folderItems = entries.filter(({ name }) => name !== "..");
   const folders = folderItems.reduce((count, entry) => count + Number(entry.directory), 0);
   const marked = entries.filter(({ name }) => markedSet.has(name));
@@ -386,7 +396,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
   const missing = "—";
   const searchName = (entry: Entry) => matches?.get(entry.name)?.entry.name ?? entry.tree?.segments.at(-1) ?? entryLabel(entry);
   function namePrefix(entry: Entry, original: string) {
-    return !entry.collection && !entry.googleDrive && entry.connection?.kind !== "googleDrive" &&
+    return !environment && !entry.collection && !entry.googleDrive && entry.connection?.kind !== "googleDrive" &&
       !entry.tree && original !== entry.name ? entry.name.slice(0, -original.length).normalize("NFC") : "";
   }
 
@@ -417,13 +427,14 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
       }
       case "date": return entry.modified === null ? missing : dateLabel(entry.modified) ?? formatDate(entry.modified, "date");
       case "time": return entry.modified === null ? missing : timeLabel(entry.modified) ?? formatDate(entry.modified, "time");
-      case "owner": return entry.owner || details?.owner || missing;
+      case "owner": return entry.owner || details?.owner || (environment ? "" : missing);
       case "links": {
         const links = entry.directory || entry.link ? null : entry.hardLinks ?? details?.hardLinks;
         return links == null ? missing : links.toLocaleString(locale());
       }
       default: {
         const original = searchName(entry);
+        if (environment) return original;
         const display = displayPanelName(original, entry.directory, definition);
         return (listing ? namePrefix(entry, original) : "") + display;
       }
@@ -452,7 +463,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
   function renderName(entry: Entry, field: PanelField, listing: boolean) {
     const text = itemValue(entry, field, listing);
     if (listing && rename?.rowKey === entry.name) return <InlineRenameField {...rename} />;
-    const dot = (entry.directory ? definition.alignFolders : definition.alignFiles) ? text.lastIndexOf(".") : -1;
+    const dot = !environment && (entry.directory ? definition.alignFolders : definition.alignFiles) ? text.lastIndexOf(".") : -1;
     const aligned = field !== "rightName" && dot > text.lastIndexOf("/") + 1 && dot < text.length - 1;
     let ranges: ReturnType<typeof quickSearchRanges> = [];
     if (listing && searchNeedle && entry.name !== "..") {
@@ -488,7 +499,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
   const driveView = pane.place?.kind === "googleDrive" && !pane.loading;
   const treeView = !pane.search && !pane.loading && supportsFileTree(pane.place);
   const showPlaces = !processView && !search && locations.length > 0;
-  const viewControls = !catalog && !processView && !search && pane.place && <div className="pane-view-toolbar" data-help-topic="paneViews">
+  const viewControls = !catalog && !environment && !processView && !search && pane.place && <div className="pane-view-toolbar" data-help-topic="paneViews">
       <div className="pane-view-modes" role="group" aria-label={t("File pane view")}>
           <Button type="button" aria-pressed={!tree} disabled={!treeView} onClick={() => onFileView("list")}>
             <List aria-hidden="true" /><span className="pane-tool-label">{t("List")}</span>
@@ -512,10 +523,11 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
         {folderSizes.error && <span className="pane-size-scan" role="status" data-tooltip={errorText(folderSizes.error)}>{t("Partial results")}</span>}
       </div>;
   return (
-    <section ref={section} id={`${side}-pane`} style={viewFontStyle(fontSize)} inert={covered} data-font-zoom={side}
-      data-panel-mode={catalog || processView ? undefined : modeId}
-      data-help-topic={processView ? "processes" : search ? "search" : catalog ? "remote" : "files"}
-      data-drop-pane={side} data-pane-side={side} data-layout={layout} className={`pane file-pane${active ? " active" : ""}${dropTarget ? " drop-target" : ""}`}
+    <section ref={section} id={paneId} style={viewFontStyle(fontSize)} inert={covered} data-font-zoom={side}
+      data-panel-mode={catalog || processView || environment ? undefined : modeId}
+      data-help-topic={environment ? "environment" : processView ? "processes" : search ? "search" : catalog ? "remote" : "files"}
+      data-drop-pane={environment ? undefined : side} data-pane-side={side} data-layout={layout}
+      className={`pane file-pane${environment ? ` environment-pane environment-${side}` : ""}${active ? " active" : ""}${dropTarget ? " drop-target" : ""}`}
       aria-label={t(side === "left" ? "left pane" : "right pane")}
       onPointerDown={activate} onFocus={activate}>
       <header className={`pane-heading${(showPlaces || catalog || localFolder && !host) && !processView && !search ? " local-heading" : ""}`}>
@@ -531,13 +543,14 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
           {processView ? <Activity /> : search ? <Search /> : isRemote ? <Server /> : <Folder />}
           <h2 data-tooltip={pane.search?.query.mask ?? title}>{title}</h2>
           {!processView && pane.place && pane.place.kind !== "connections" && pane.place.kind !== "local" &&
-            pane.place.kind !== "smbRoot" && pane.place.kind !== "collection" && <span className="remote-name"
+            pane.place.kind !== "smbRoot" && pane.place.kind !== "collection" && pane.place.kind !== "environment" && <span className="remote-name"
             data-tooltip={pane.place.kind === "archive" ? t(pane.place.address) : pane.place.address}>
             {pane.place.kind === "googleDrive" || pane.place.kind === "extension" ? pane.place.address : pane.place.kind === "archive" ? t(pane.place.address) : t("Remote")}</span>}
           {!processView && host && <span className="remote-name" data-tooltip={path}>SMB · {host}</span>}
         </div>
         {viewControls}
         <div className="pane-tools">
+          {extraTools}
           {processView && <Button className="icon-button" aria-label={t("Close processes")}
             onClick={() => onProcesses(false)}><X /></Button>}
           {search && !processView && <>
@@ -567,7 +580,8 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
         <Button className="icon-button" aria-label={t("Back")} disabled={!processView && !search && pane.position <= 0} onClick={() => onHistory(-1)}><ArrowLeft /></Button>
         <Button className="icon-button" aria-label={t("Forward")} disabled={pane.position + 1 >= pane.history.length} onClick={() => onHistory(1)}><ArrowRight /></Button>
         <Button className="icon-button" aria-label={t("Parent folder")} disabled={!onParent} onClick={onParent}><ArrowUp /></Button>
-        <AddressField key={pane.addressRevision} side={side} place={addressPlace ?? pane.place} trail={pane.addressTrail} showHidden={showHidden}
+        <AddressField key={pane.addressRevision} side={side} id={environment ? `${side}-environment-path` : undefined}
+          place={addressPlace ?? pane.place} trail={pane.addressTrail} showHidden={showHidden}
           onNavigate={onPath} onNavigateAncestor={onPathAncestor} onOpenConnections={onOpenConnections}
           onCopy={onCopyPath} focusFiles={() => list.current?.focus()} />
         {!processView && (gitListing || gitUnavailable) && <div className="pane-git-branch" data-help-topic="gitView">
@@ -606,19 +620,24 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
           <div className="file-column"><span className="file-column-label">{t(driveCatalog ? "Status" : "Host")}</span></div>
         </div>
       </div> : <FileColumns container={columnHeader} groups={groups} columns={withGit} tracks={tracks} samples={widthSamples} statusSamples={statusSamples}
+        labels={environmentPlace?.scope ? { name: "Variable name", owner: "Definition source" } : undefined}
         visibility={visibility} sort={sortAvailable ? pane.sort : { ...pane.sort, column: "name", asc: true }} onSort={onSort}
         onVisibility={(column, visible) => {
           const next = { ...visibility, [column]: visible };
-          setModeVisibility((before) => ({ ...before, [layoutMode]: next }));
-          saveColumnLayout(side, layoutMode, next);
+          if (environment) setEnvironmentVisibility((before) => ({ ...before, [column]: visible }));
+          else {
+            setModeVisibility((before) => ({ ...before, [layoutMode]: next }));
+            saveColumnLayout(side, layoutMode, next);
+          }
         }} />}
       {rightClick.spinner && createPortal(<span className="right-selection-hold" role="status"
         aria-label={t("Release to open the context menu")} style={{
           left: Math.min(window.innerWidth - 22, rightClick.spinner.x + 12),
           top: Math.min(window.innerHeight - 22, rightClick.spinner.y + 12),
         }}><LoaderCircle className="spin" aria-hidden="true" /></span>, document.body)}
-      <div id={`${side}-files`} ref={list} className={virtual ? "file-list virtual-file-list" : "file-list"} data-paged={paged || undefined}
-        role={tree ? "tree" : "listbox"} data-help-return data-file-view={fileView} aria-label={t(side === "left" ? "left files" : "right files")}
+      <div id={listId} ref={list} className={virtual ? "file-list virtual-file-list" : "file-list"} data-paged={paged || undefined}
+        role={tree ? "tree" : "listbox"} data-help-return data-file-view={fileView}
+        aria-label={environment ? title : t(side === "left" ? "left files" : "right files")}
         {...rightClick.events}
         onKeyDown={(event) => {
           if (event.target !== event.currentTarget || event.key !== "ContextMenu" &&
@@ -648,7 +667,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
           setViewport((previous) => ({ ...previous, top }));
         }}
         aria-multiselectable={!catalog} aria-busy={pane.loading}
-        aria-activedescendant={selected >= 0 ? `${side}-file-${selected}` : undefined} tabIndex={0}>
+        aria-activedescendant={selected >= 0 ? rowId(selected) : undefined} tabIndex={0}>
         {virtual && <div ref={rowProbe} className="file-row-probe" aria-hidden="true" />}
         {entries.length > 0 && <div className="file-list-grid" style={{ gridTemplateColumns: tracks }} role="presentation">
           {renderedGroups.map(({ group, first, last, indices }, groupIndex) => <div key={groupIndex} className="file-row-group"
@@ -674,7 +693,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
               ? t("Folder contents may be out of date. {0}", errorText(entry.tree.error)) : errorText(entry.tree.error));
             return <Fragment key={entry.name}>
               {gap > 0 && <div className="file-row-spacer" aria-hidden="true" style={{ height: gap * viewport.rowHeight }} />}
-              <div id={`${side}-file-${index}`} className={`file-row${marked ? " marked" : ""}`}
+              <div id={rowId(index)} className={`file-row${marked ? " marked" : ""}`}
                 data-alternate-row={index % 2 ? true : undefined}
                 role={tree ? "treeitem" : "option"} aria-setsize={virtual && !tree ? entries.length : undefined}
                 aria-posinset={virtual && !tree ? index + 1 : undefined}
@@ -690,7 +709,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
                 aria-selected={markedSet.size ? marked : index === selected} data-current={index === selected}
                 data-tooltip={entry.collection && entry.description ? entryLabel(entry) + " · " + entry.description : entryLabel(entry)}
                 data-entry-index={index}
-                data-help-topic={catalog || search ? undefined : "paneSelection"}
+                data-help-topic={environment ? "environment" : catalog || search ? undefined : "paneSelection"}
                 onClick={(event) => { onRow(entry, event.shiftKey, event.ctrlKey || event.metaKey); list.current?.focus({ preventScroll: true }); }}
                 onContextMenu={(event) => {
                   event.preventDefault();
@@ -741,7 +760,8 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
                       {gitChanges.map((change) => <span key={change.group} data-git-group={change.group}>{gitChangeMarker(change)}</span>)}
                     </Button>}
                   </span> :
-                  <span key={slot} className={`file-metadata file-${fieldClass[field] === "modified" ? "date" : fieldClass[field]}`}>
+                  <span key={slot} className={`file-metadata file-${fieldClass[field] === "modified" ? "date" : fieldClass[field]}`}
+                    data-tooltip={environment && field === "owner" ? entry.owner ?? undefined : undefined}>
                     {(field === "bytes" || field === "size") && measuring ?
                       <LoaderCircle className="spin" aria-label={t("Measuring folder")} /> : itemValue(entry, field)}
                   </span>)}
@@ -766,7 +786,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
           </div>
         )}
       </div>
-      {quickSearch !== null && <QuickSearch side={side} query={quickSearch} current={pane.selected} fileNames={!catalog}
+      {quickSearch !== null && <QuickSearch side={side} query={quickSearch} current={pane.selected} fileNames={!catalog && !environment}
         items={folderItems.map((entry) => ({ id: entry.name, name: searchName(entry) }))}
         onChange={setQuickSearch} onMatch={onQuickMatch}
         onAccept={(name) => { const entry = entries.find((item) => item.name === name); if (entry) onOpen(entry); }}
@@ -822,7 +842,8 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
                     <><Folder />{folders.toLocaleString(locale())}<File />{(folderItems.length - folders).toLocaleString(locale())}</>}
                 </span>
               </span>
-              {marked.length > 0 ? <span className="pane-marked">{t("{0} marked · {1}{2}", marked.length, complete ? "" : "≥ ", formatSize(markedBytes))}</span> :
+              {marked.length > 0 ? <span className="pane-marked">{environment ? t("{0} marked", marked.length) :
+                t("{0} marked · {1}{2}", marked.length, complete ? "" : "≥ ", formatSize(markedBytes))}</span> :
                 <span className="pane-note">{sortPending ? t("Loading sort metadata…") : search ? pane.search?.incomplete ? t("Partial results") : "" :
                   pane.omitted ? t("{0} unavailable", pane.omitted) : ""}</span>}
             </div>

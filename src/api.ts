@@ -18,6 +18,7 @@ export interface Entry extends Partial<PanelMetadata> {
   googleDrive?: GoogleDriveItem;
   extension?: ExtensionNode;
   description?: string | null;
+  environmentName?: string;
   allocationId?: string;
   tree?: {
     parent: TreePlace;
@@ -223,7 +224,8 @@ export const retiredKSwitcherLan = "KSwitcher LAN file access was retired. Pair 
 async function rejectRetiredKSwitcher(): Promise<never> { throw new Error(retiredKSwitcherLan); }
 export type ConnectionLocation = { kind: "connections"; source: ConnectionSource; from: FileLocation | null; trail?: FileLocation };
 export type CollectionPlace = { kind: "collection"; folders: { id: string; name: string }[] };
-export type PaneFolder = FileLocation | CollectionPlace;
+export type EnvironmentPlace = { kind: "environment"; scope: EnvironmentScope | null };
+export type PaneFolder = FileLocation | CollectionPlace | EnvironmentPlace;
 export type Place = PaneFolder | ConnectionLocation;
 export type SavedConnection =
   | GoogleDriveProfile
@@ -236,6 +238,12 @@ export type SavedConnection =
 export type RemotePlace = Exclude<FileLocation, { kind: "local" | "smbRoot" | "archive" }>;
 export type SmbPlace = Extract<Place, { kind: "local" | "smbRoot" }>;
 export type FilePlace = Exclude<FileLocation, { kind: "smbRoot" }>;
+export function isFileLocation(place: Place | null | undefined): place is FileLocation {
+  return !!place && place.kind !== "connections" && place.kind !== "collection" && place.kind !== "environment";
+}
+export function isFilePlace(place: Place | null | undefined): place is FilePlace {
+  return isFileLocation(place) && place.kind !== "smbRoot";
+}
 export type FtpPlace = Extract<Place, { kind: "ftp" }>;
 export type SshPlace = Extract<Place, { kind: "ssh" }>;
 export type FileServerPlace = FtpPlace | SshPlace;
@@ -256,7 +264,7 @@ export function isFileServer(place: Place | null | undefined): place is FileServ
   return place?.kind === "ftp" || place?.kind === "ssh";
 }
 export function supportsFileTree(place: Place | null | undefined): place is TreePlace {
-  return !!place && place.kind !== "connections" && place.kind !== "smbRoot" && place.kind !== "extension" &&
+  return !!place && place.kind !== "connections" && place.kind !== "smbRoot" && place.kind !== "extension" && place.kind !== "environment" &&
     (place.kind !== "kswitcher" || !!place.path) && (!isLanGroupPlace(place) || !!place.segments.length);
 }
 export type ArchivePlace = Extract<Place, { kind: "archive" }>;
@@ -772,6 +780,7 @@ export interface GitWorkingDiff {
 }
 
 export type EnvironmentScope = "user" | "system" | "process";
+export const environmentScopeNames = { user: "User variables", system: "System variables", process: "Dirlume process environment" } as const;
 export type EnvironmentKind = "literal" | "expandable";
 export interface EnvironmentRow {
   name: string;
@@ -1374,6 +1383,7 @@ export const api = {
 };
 
 export function placePath(place: Place) {
+  if (place.kind === "environment") return place.scope ? `${t("Environment variables")}/${t(environmentScopeNames[place.scope])}` : t("Environment variables");
   if (place.kind === "collection") return [t("Collections"), ...place.folders.map(({ name }) => name)].join("/");
   if (place.kind === "googleDrive") return [t("My Drive"), ...place.folders.map(({ name }) => name)].join("/");
   if (place.kind === "extension") return [place.address, ...place.folders.map(({ name }) => name)].join("/");
@@ -1540,6 +1550,7 @@ export function isLockError(error: string) {
 }
 
 export function folderLabel(place: Place) {
+  if (place.kind === "environment") return t(place.scope ? environmentScopeNames[place.scope] : "Environment variables");
   if (place.kind === "collection") return place.folders.at(-1)?.name ?? t("Collections");
   if (place.kind === "googleDrive") return place.folders.at(-1)?.name ?? t("My Drive");
   if (place.kind === "extension") return place.folders.at(-1)?.name ?? place.address;

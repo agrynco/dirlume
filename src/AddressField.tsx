@@ -235,8 +235,9 @@ export function AddressBreadcrumbs({ place: shown, path, label, trail, onNavigat
   </nav>;
 }
 
-export function AddressField({ side, place: shown, trail, showHidden, onNavigate, onNavigateAncestor, onOpenConnections, onCopy, focusFiles }: {
+export function AddressField({ side, id, place: shown, trail, showHidden, onNavigate, onNavigateAncestor, onOpenConnections, onCopy, focusFiles }: {
   side: Side;
+  id?: string;
   place: Place | null;
   trail?: PaneFolder;
   showHidden: boolean;
@@ -286,7 +287,7 @@ export function AddressField({ side, place: shown, trail, showHidden, onNavigate
     if (editing) root.current?.querySelector("input")?.focus({ preventScroll: true });
   }, [editing]);
 
-  return <div className="address" ref={root} id={side + "-path"} data-path={path} data-help-topic={catalog ? "paneSources" : "paneAddress"} onBlur={(event) => {
+  return <div className="address" ref={root} id={id ?? side + "-path"} data-path={path} data-help-topic={catalog ? "paneSources" : "paneAddress"} onBlur={(event) => {
     if (helpIsOpen() || event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
     if (editing && !browsing.current) {
       setEditing(false);
