@@ -322,7 +322,7 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
     </Button>}
     {showViewerToolbar && !editSurface && (!hex || hasViewerModes) && <div className="viewer-actions" role="group" aria-label={t("Viewer toolbar")}>
       {!hex && <Button type="button" shortcut={searchShortcut} aria-expanded={searchOpen} onClick={openSearch}>
-        <Search aria-hidden="true" />{t("Search")}
+        <Search aria-hidden="true" /><span className="viewer-compact-label">{t("Search")}</span>
       </Button>}
       {hasViewerModes && <>
         <Button type="button" shortcut={hexShortcut} aria-pressed={hex} onClick={toggleHex}>{t("Hex")}</Button>
