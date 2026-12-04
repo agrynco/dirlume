@@ -522,6 +522,26 @@ pub(crate) fn selected(directory: &str, name: &str) -> io::Result<PathBuf> {
     Ok(local::absolute(directory)?.join(local::name_component(name)?))
 }
 
+#[tauri::command]
+async fn local_document_present(directory: String, name: String) -> Result<bool> {
+    blocking(move || {
+        let path = selected(&directory, &name).map_err(message)?;
+        match fs::metadata(path) {
+            Ok(metadata) => Ok(metadata.is_file()),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                ) =>
+            {
+                Ok(false)
+            }
+            Err(error) => Err(message(error)),
+        }
+    })
+    .await
+}
+
 #[derive(serde::Deserialize)]
 struct PanelMetadataRequest {
     directory: String,
@@ -5122,29 +5142,32 @@ pub(crate) fn publish_local_replacement(
 
 #[tauri::command]
 async fn save_text_as(path: String, encoding: Encoding, text: String) -> Result<()> {
-    blocking(move || {
-        let path = local::absolute(&path).map_err(message)?;
-        let name = path
-            .file_name()
-            .and_then(|name| name.to_str())
-            .ok_or("Enter a file name.")?;
-        local::name_component(name).map_err(message)?;
-        let directory = path.parent().ok_or("Choose a parent folder.")?;
-        let mut staged = tempfile::NamedTempFile::new_in(directory).map_err(message)?;
-        staged
-            .write_all(&encode_text(encoding, &text))
-            .map_err(message)?;
-        staged.as_file().sync_all().map_err(message)?;
-        staged.persist_noclobber(path).map_err(|error| {
-            if error.error.kind() == io::ErrorKind::AlreadyExists {
-                "A file already exists at that path. Choose a new file name.".to_owned()
-            } else {
-                message(error.error)
-            }
-        })?;
-        Ok(())
-    })
-    .await
+    blocking(move || write_text_copy(&path, |file| file.write_all(&encode_text(encoding, &text))))
+        .await
+}
+
+pub(crate) fn write_text_copy(
+    path: &str,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> Result<()> {
+    let path = local::absolute(path).map_err(message)?;
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("Enter a file name.")?;
+    local::name_component(name).map_err(message)?;
+    let directory = path.parent().ok_or("Choose a parent folder.")?;
+    let mut staged = tempfile::NamedTempFile::new_in(directory).map_err(message)?;
+    write(staged.as_file_mut()).map_err(message)?;
+    staged.as_file().sync_all().map_err(message)?;
+    staged.persist_noclobber(path).map_err(|error| {
+        if error.error.kind() == io::ErrorKind::AlreadyExists {
+            "A file already exists at that path. Choose a new file name.".to_owned()
+        } else {
+            message(error.error)
+        }
+    })?;
+    Ok(())
 }
 
 pub fn run() {
@@ -5557,6 +5580,7 @@ pub fn run() {
         read_ssh_bytes,
         save_ssh_text,
         read_text,
+        local_document_present,
         crate::text_pages::open_local_text_pages,
         crate::text_pages::open_diagnostic_text,
         crate::text_pages::read_diagnostic_entries,
@@ -5583,6 +5607,7 @@ pub fn run() {
         read_bytes,
         read_server_bytes,
         save_text,
+        crate::text_pages::save_text_pages_copy,
         save_text_as,
         begin_transfer,
         crate::file_history::file_operation_history,

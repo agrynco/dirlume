@@ -12,6 +12,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { api, describeError, documentPath, isPermissionError, openPlaceTextPages, readPlaceBytes, readPlacePreviewBytes, readPlaceText, savePlaceText, textEncodingLabels, watchDirectory, writableTextPlace, type BytePage, type NamedFile, type TextDocument, type TextPages } from "./api";
 import { BinaryPreview, looksBinary } from "./BinaryPreview";
 import { Dialog } from "./Dialog";
+import { DeletedDocumentNotice } from "./DeletedDocumentNotice";
 import { DialogDisclosure, DialogIconButton } from "./DialogActions";
 import { LogViewer } from "./DiagnosticLog";
 import { SudoDialog } from "./SudoDialog";
@@ -146,8 +147,10 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
   onOptions, onCopyPath, onSwitchMode, position, canGoBack, canGoForward, onNavigate, onOpenDocument, onDirtyChange, onSaved, onClose, onCloseCanceled,
   fileBookmarks, draftLineBookmarks, bookmarkJump, onBookmark, onUpdateLineBookmarks, onResetLineBookmarks,
   onFileBookmarks, openPaged, encodingSelection, onEncodingChange, initialBinary,
-  editorNavigation }: {
+  editorNavigation, missingFromDisk, onSavedCopy }: {
   file: NamedFile;
+  missingFromDisk?: boolean;
+  onSavedCopy?: (path: string) => void;
   editing: boolean;
   active: boolean;
   theme: BaseTheme;
@@ -622,7 +625,7 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
   }
 
   async function save(sudoPassword?: string) {
-    if (!document || !dirty) return;
+    if (!document || !dirty || missingFromDisk) return;
     await write(restoreLineEndings(document.text, text, preferredLineEnding(file)), sudoPassword);
   }
 
@@ -734,7 +737,7 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
   const key = (command: Command) => showShortcut(shortcuts[command][0]);
   const action = (label: string, Icon: LucideIcon, command: Command, run: () => void, disabled = false): Action =>
     ({ label, Icon, command, run, disabled, shortcut: key(command) });
-  const saveAction = action("Save", Save, "saveText", () => void save(), !dirty || !writable || saving);
+  const saveAction = action("Save", Save, "saveText", () => void save(), !dirty || !writable || saving || missingFromDisk);
   const closeAction = action("Close", X, "closeText", close, saving);
   closeAction.shortcut ||= key("cancelText");
   const navigate = (direction: "back" | "forward") => onNavigate(direction, markdownScroll.current?.scrollTop ?? 0);
@@ -978,7 +981,12 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
         </Button>
         <Button type="button" className="icon-button" aria-label={t("Close search")} onClick={closeSearch}><X aria-hidden="true" /></Button>
       </form>}
-      {(error || (readError && !hex)) && <div className="pane-error">
+      {missingFromDisk && editing && document && <DeletedDocumentNotice file={file} busy={saving}
+        onSave={async (destination) => {
+          await api.saveTextAs(destination, document.encoding, restoreLineEndings(document.text, text, preferredLineEnding(file)));
+          onSavedCopy?.(destination);
+        }} />}
+      {(error || (readError && !hex && !missingFromDisk)) && <div className="pane-error">
         <span role="alert">{errorText(error || readError)}</span>
         {file.place.kind === "ssh" && !saving && !viewingDraft && (deniedWrite !== null && (!editing || dirty)
           ? <Button type="button" onClick={() => setSudoAction("save")}>{t("Save with sudo…")}</Button>
@@ -1060,7 +1068,7 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
           <Button type="button" className="alert-confirm" onClick={onClose}>{t("Discard changes")}</Button>
         </footer>
       </Dialog>, owner.body)}
-      {active && externalChange && !confirm && !saving && <Dialog title={t("File changed on disk")} tone="warning" onClose={keepEditing}
+      {active && externalChange && !missingFromDisk && !confirm && !saving && <Dialog title={t("File changed on disk")} tone="warning" onClose={keepEditing}
         footer={<>
           <Button type="button" data-initial-focus disabled={reloadingDisk} onClick={keepEditing}>{t("Keep editing")}</Button>
           <Button type="button" className="alert-confirm" disabled={reloadingDisk} onClick={() => void reloadFromDisk()}>{t("Reload from disk")}</Button>
