@@ -410,7 +410,7 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
     }}>
     <header className="document-heading viewer-controls">
       <div className="document-menu">
-        <MainMenu label="Document menu" fitContent groups={groups} />
+        <MainMenu label="Document menu" groups={groups} />
         <Button type="button" onClick={() => onOptions()}>
           <Settings2 aria-hidden="true" /><span className="viewer-compact-label">{t("Options")}</span>
         </Button>

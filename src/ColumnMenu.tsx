@@ -1,7 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type MouseEvent } from "react";
 import { createPortal } from "react-dom";
-import { Check } from "lucide-react";
-import { Button } from "./Button";
+import { MenuEntry, MenuSurface } from "./Menu";
 import { helpIsOpen } from "./contextHelp";
 import { t } from "./i18n";
 
@@ -58,7 +57,7 @@ export function ColumnMenu({ anchor, choices, fallback, onClose }: {
   }, [onClose]);
 
   return createPortal(
-    <div className="file-column-menu" ref={menu} role="menu" data-help-topic="paneColumns" aria-label={t("Columns")}
+    <MenuSurface className="file-column-menu" ref={menu} data-help-topic="paneColumns" aria-label={t("Columns")}
       onContextMenu={(event) => { event.preventDefault(); event.stopPropagation(); }}
       onBlur={(event) => { if (!helpIsOpen() && !event.currentTarget.contains(event.relatedTarget)) onClose(); }}
       onKeyDown={(event) => {
@@ -79,8 +78,6 @@ export function ColumnMenu({ anchor, choices, fallback, onClose }: {
         options[next]?.focus();
       }}>
       {choices.map(({ key, label, checked, disabled, toggle }) =>
-        <Button type="button" key={key} role="menuitemcheckbox" aria-checked={checked} disabled={disabled} onClick={toggle}>
-          <span className="file-column-check" aria-hidden="true">{checked && <Check />}</span>{t(label)}
-        </Button>)}
-    </div>, document.body);
+        <MenuEntry key={key} role="menuitemcheckbox" checked={checked} disabled={disabled} onClick={toggle}>{t(label)}</MenuEntry>)}
+    </MenuSurface>, document.body);
 }

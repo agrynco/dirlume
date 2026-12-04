@@ -1,5 +1,6 @@
 import { countText, errorText, locale, t } from "./i18n";
 import { Button } from "./Button";
+import { MenuEntry } from "./Menu";
 import { ColumnMenu, columnMenuBindings, type ColumnMenuAnchor } from "./ColumnMenu";
 import { ColumnResizeHandle, clampColumnWidth } from "./ColumnResizeHandle";
 import { QuickSearch, useQuickSearch } from "./QuickSearch";
@@ -424,15 +425,15 @@ export function ProcessBrowser({ side, lockingPath, menuShortcut, onShowExecutab
         <div className="process-menu-heading" role="presentation">
           <strong>{menuProcess.name || t("Process")}</strong><span>PID {menuProcess.pid}</span>
         </div>
-        <Button type="button" role="menuitem" onClick={() => { focusTable(); setRowMenu(null); setProperties(menuProcess); }}>{t("Properties")}</Button>
-        {!lockingPath && <Button type="button" role="menuitem" disabled={!menuProcess.executable}
-          onClick={() => { if (menuProcess.executable) showExecutable(menuProcess.executable); }}>{t("Show in other pane")}</Button>}
-        <Button type="button" role="menuitem" onClick={() => copyProcessValue(String(menuProcess.pid), "PID copied to the clipboard.")}>{t("Copy PID")}</Button>
-        <Button type="button" role="menuitem" disabled={!menuProcess.executable}
-          onClick={() => { if (menuProcess.executable) copyProcessValue(menuProcess.executable, "Path copied to the clipboard."); }}>{t("Copy executable path")}</Button>
+        <MenuEntry onClick={() => { focusTable(); setRowMenu(null); setProperties(menuProcess); }}>{t("Properties")}</MenuEntry>
+        {!lockingPath && <MenuEntry disabled={!menuProcess.executable}
+          onClick={() => { if (menuProcess.executable) showExecutable(menuProcess.executable); }}>{t("Show in other pane")}</MenuEntry>}
+        <MenuEntry onClick={() => copyProcessValue(String(menuProcess.pid), "PID copied to the clipboard.")}>{t("Copy PID")}</MenuEntry>
+        <MenuEntry disabled={!menuProcess.executable}
+          onClick={() => { if (menuProcess.executable) copyProcessValue(menuProcess.executable, "Path copied to the clipboard."); }}>{t("Copy executable path")}</MenuEntry>
         <div role="separator" className="main-menu-separator" />
-        <Button type="button" role="menuitem" disabled={!menuProcess.canTerminate}
-          onClick={() => { focusTable(); setRowMenu(null); setEnding([menuProcess]); }}>{t("End process…")}</Button>
+        <MenuEntry disabled={!menuProcess.canTerminate}
+          onClick={() => { focusTable(); setRowMenu(null); setEnding([menuProcess]); }}>{t("End process…")}</MenuEntry>
       </FileContextMenu>}
       {partial && <p role="status" className="pane-error">{t("Only some files could be checked.")}</p>}
       {error && <p role="alert" className="pane-error">{errorText(error)}</p>}

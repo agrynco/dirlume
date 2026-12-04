@@ -933,17 +933,17 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
             copyText(selectionMenu.text);
             setSelectionMenu(null);
             returnToSelection(selectionMenu.range);
-          }}><Copy aria-hidden="true" />{t("Copy")}</ContextMenuAction>
+          }} icon={<Copy />}>{t("Copy")}</ContextMenuAction>
           <ContextMenuAction bindings={shortcuts.bookmarkLine} onClick={() => {
             setSelectionMenu(null);
             returnToSelection(selectionMenu.range);
             saveMarkdownBookmark(selectionMenu.anchor);
-          }}><Bookmark aria-hidden="true" />{t("Bookmark selection")}</ContextMenuAction>
+          }} icon={<Bookmark />}>{t("Bookmark selection")}</ContextMenuAction>
         </FileContextMenu>}
       <header className={`document-heading viewer-controls${markdownReader ? " markdown-viewer-header" : ""}`}>
         <div className="document-menu">
           <MainMenu key={sourceVisible ? "source" : markdownViewer ? "markdown" : "other"}
-            groups={menuGroups} label="Document menu" fitContent />
+            groups={menuGroups} label="Document menu" />
           <Button type="button" aria-label={t(editSurface ? "Editor options" : "Viewer options")}
             onClick={() => onOptions(editSurface ? "editor" : "viewer")}>
             <Settings2 aria-hidden="true" /><span className="viewer-compact-label">{t("Options")}</span>

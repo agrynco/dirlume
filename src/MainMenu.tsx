@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent, type Ref } from "react";
-import { BookOpen, Bug, Check, ChevronRight, CodeXml, Coffee, Package, Search, X, type LucideIcon } from "lucide-react";
+import { BookOpen, Bug, CodeXml, Coffee, Package, Search, X, type LucideIcon } from "lucide-react";
 import { Button } from "./Button";
+import { MenuEntry, MenuSurface } from "./Menu";
 import { helpIsOpen } from "./contextHelp";
 import { Dialog } from "./Dialog";
 import { api, describeError } from "./api";
@@ -35,25 +36,12 @@ type MenuItem = MenuAction | (Omit<MenuAction, "run"> & { items: MenuAction[] })
 export type MenuGroup = { label: string; items: MenuItem[]; search?: { shortcut: string; actions?: MenuAction[] } };
 export type MainMenuHandle = { open: () => void; search: () => void };
 
-function menuItemContent({ label, shortcut, checked, translated, Icon }: MenuItem) {
-  const legacyChoice = !Icon && checked !== undefined;
-  return <>
-    {Icon && <Icon className="main-menu-action-icon" aria-hidden="true" focusable="false" />}
-    <span className={Icon ? "main-menu-action-label" : legacyChoice ? "main-menu-choice" : undefined}>
-      {legacyChoice && <span aria-hidden="true">{checked && <Check />}</span>}
-      {translated ? label : t(label)}
-    </span>{shortcut && <kbd aria-hidden="true">{shortcut}</kbd>}
-    {Icon && checked && <Check className="main-menu-action-check" aria-hidden="true" focusable="false" />}
-  </>;
-}
-
-export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByDefault = false, fitContent = false }: {
+export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByDefault = false }: {
   groups: MenuGroup[];
   shortcut?: string;
   ref?: Ref<MainMenuHandle>;
   label?: string;
   hiddenByDefault?: boolean;
-  fitContent?: boolean;
 }) {
   const bar = useRef<HTMLElement>(null);
   const priorFocus = useRef<HTMLElement | null>(null);
@@ -131,14 +119,16 @@ export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByD
     const view = menu?.ownerDocument.defaultView;
     if (!menu || !view) return;
     const place = () => {
-      menu.style.insetInlineStart = "0px";
+      if (!cascading) menu.style.insetInlineStart = "0px";
       const bounds = menu.getBoundingClientRect();
       menu.style.maxHeight = `${Math.max(0, view.innerHeight - bounds.top - 8)}px`;
-      menu.style.insetInlineStart = `${Math.min(0, view.innerWidth - bounds.right - 8)}px`;
+      if (!cascading) menu.style.insetInlineStart = `${Math.min(0, view.innerWidth - bounds.right - 8)}px`;
     };
     place();
+    const observer = new ResizeObserver(place);
+    observer.observe(menu);
     view.addEventListener("resize", place);
-    return () => view.removeEventListener("resize", place);
+    return () => { observer.disconnect(); view.removeEventListener("resize", place); };
   }, [expanded, cascading]);
 
   const submenuItem = submenu ? visibleActions[submenu.item] : undefined;
@@ -248,17 +238,17 @@ export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByD
       }}
       onBlur={(event) => { if (!helpIsOpen() && !event.currentTarget.contains(event.relatedTarget)) close(false); }}
       onKeyDown={keyDown}>
-      <div className="main-menu-strip" role="none">{groups.map(({ label, items, search }, index) => {
+      <div className="main-menu-strip" role="none">{groups.map(({ label, search }, index) => {
         const shown = expanded === index;
         const actions = shown && visibleActions.map((action, item) => {
-          const { label, shortcut, disabled, separatorBefore, checked, checkbox, id } = action;
+          const { label, shortcut, disabled, separatorBefore, checked, checkbox, id, Icon, translated } = action;
           const nested = "items" in action;
           return <Fragment key={id ?? label}>
             {action.section && action.section !== visibleActions[item - 1]?.section &&
               <div className="main-menu-section" role="presentation">{t(action.section)}</div>}
             {separatorBefore && <div className="main-menu-separator" role="separator" />}
-            <Button type="button" role={checked === undefined ? "menuitem" : checkbox ? "menuitemcheckbox" : "menuitemradio"}
-              aria-checked={checked} tabIndex={-1} data-menu-item={item}
+            <MenuEntry role={checked === undefined ? "menuitem" : checkbox ? "menuitemcheckbox" : "menuitemradio"}
+              checked={checked} icon={Icon && <Icon />} submenu={nested} tabIndex={-1} data-menu-item={item}
               aria-disabled={disabled || undefined} shortcut={shortcut} aria-haspopup={nested ? "menu" : undefined}
               aria-expanded={nested ? submenu?.item === item : undefined}
               onFocus={() => { setCursor(item); if (submenu && submenu.item !== item) setSubmenu(null); }}
@@ -271,20 +261,17 @@ export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByD
                   action.run();
                 }
               }}>
-              {menuItemContent(action)}
-              {nested && <ChevronRight className="main-menu-submenu-arrow" aria-hidden="true" focusable="false" />}
-            </Button>
+              {translated ? label : t(label)}
+            </MenuEntry>
           </Fragment>;
         });
+        const Dropdown = search ? "div" : MenuSurface;
         return <div key={label} className="main-menu-group" role="none">
           <Button type="button" role="menuitem" data-menu-group={index} tabIndex={active === index ? 0 : -1}
             shortcut={search?.shortcut ?? shortcut} aria-haspopup="menu" aria-expanded={shown} onFocus={() => setActive(index)}
             onClick={() => { if (shown) close(true); else open(index); }}>{t(label)}</Button>
-          {shown && <div className="main-menu-dropdown" data-searchable={!!search || undefined}
-            data-cascading={cascading || undefined} data-tauri-drag-region="false"
-            role={search ? undefined : "menu"} aria-label={search ? undefined : t(label)}
-            data-fit-content={fitContent && !search || undefined}
-            data-action-icons={!search && items.some(({ Icon }) => Icon) || undefined}>
+          {shown && <Dropdown className="main-menu-dropdown" data-searchable={!!search || undefined}
+            data-cascading={cascading || undefined} data-tauri-drag-region="false" aria-label={search ? undefined : t(label)}>
             {search ? <>
               <label className="main-menu-search"><Search aria-hidden="true" />
                 <input type="search" aria-label={t("Find a command")} placeholder={`${t("Find a command")}…`} value={query}
@@ -292,25 +279,24 @@ export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByD
                 {search.shortcut && <kbd aria-hidden="true">{search.shortcut}</kbd>}
               </label>
               {!visibleActions.length && <div className="main-menu-empty" role="status">{t("No matching commands.")}</div>}
-              <div className="main-menu-results" role="menu" aria-label={t(label)} data-action-icons>{actions}</div>
+              <MenuSurface className="main-menu-results" aria-label={t(label)}>{actions}</MenuSurface>
             </> : actions}
-          </div>}
+          </Dropdown>}
           {shown && submenuItem && "items" in submenuItem && (
-            <div className="main-menu-dropdown main-menu-submenu" role="menu" aria-label={t(submenuItem.label)}
-              data-fit-content={fitContent || undefined} data-cascading={cascading || undefined}
-              data-tauri-drag-region="false" data-action-icons={submenuItem.items.some(({ Icon }) => Icon) || undefined}>
-              {submenuItem.items.map((action, item) => (
-                <Button key={action.id ?? action.label} type="button" tabIndex={-1} data-submenu-item={item}
-                  role={action.checked === undefined ? "menuitem" : action.checkbox ? "menuitemcheckbox" : "menuitemradio"}
-                  aria-checked={action.checked} aria-disabled={action.disabled || undefined} shortcut={action.shortcut}
+            <MenuSurface className="main-menu-dropdown main-menu-submenu" aria-label={t(submenuItem.label)}
+              data-cascading={cascading || undefined} data-tauri-drag-region="false">
+              {submenuItem.items.map(({ Icon, checked, checkbox, disabled, id, label, run, shortcut, translated }, item) => (
+                <MenuEntry key={id ?? label} tabIndex={-1} data-submenu-item={item}
+                  role={checked === undefined ? "menuitem" : checkbox ? "menuitemcheckbox" : "menuitemradio"}
+                  icon={Icon && <Icon />} checked={checked} aria-disabled={disabled || undefined} shortcut={shortcut}
                   onFocus={() => setSubmenu((current) => current && current.cursor !== item ? { ...current, cursor: item } : current)}
                   onClick={() => {
-                    if (action.disabled) return;
+                    if (disabled) return;
                     close(true);
-                    action.run();
-                  }}>{menuItemContent(action)}</Button>
+                    run();
+                  }}>{translated ? label : t(label)}</MenuEntry>
               ))}
-            </div>
+            </MenuSurface>
           )}
         </div>;
       })}</div>

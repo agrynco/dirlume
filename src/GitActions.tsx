@@ -1,6 +1,7 @@
-import { createContext, useContext, useEffect, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useEffect, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { Button } from "./Button";
+import { MenuEntry } from "./Menu";
 import { FileContextMenu } from "./FileContextMenu";
 import { t } from "./i18n";
 import { bindingMatches, eventShortcut } from "./preferences";
@@ -53,14 +54,14 @@ export function GitActionMenuProvider({ children, shortcut, revision }: {
       container={menu.anchor.closest("dialog") ?? undefined} onClose={dismiss} onReturn={returnFocus}>
       {menu.target && <div className="process-menu-heading" role="presentation"><strong>{menu.target}</strong></div>}
       {[...ordinary, ...destructive].map(({ label, icon: Icon, disabled, pressed, run, destructive }, index) =>
-        <div key={label} role="presentation">
+        <Fragment key={label}>
           {index === ordinary.length && ordinary.length > 0 && <div role="separator" className="main-menu-separator" />}
-          <Button type="button" role={pressed === undefined ? "menuitem" : "menuitemcheckbox"} aria-checked={pressed}
+          <MenuEntry role={pressed === undefined ? "menuitem" : "menuitemcheckbox"} checked={pressed} icon={<Icon />}
             disabled={disabled} className={destructive ? "negative" : undefined}
             onClick={() => { dismiss(); returnFocus(); run(); }}>
-            <Icon aria-hidden="true" />{t(label)}
-          </Button>
-        </div>)}
+            {t(label)}
+          </MenuEntry>
+        </Fragment>)}
     </FileContextMenu>}
   </GitMenu.Provider>;
 }

@@ -273,9 +273,9 @@ try {
     }
     for (const action of [deleteMenu, copyMenu]) {
       const appearance = await action.evaluate((node) => {
-        const text = [...node.childNodes].find((child) => child.nodeType === Node.TEXT_NODE);
+        const text = node.querySelector(".menu-entry-label");
         const label = document.createRange();
-        label.selectNode(text);
+        label.selectNodeContents(text);
         const shortcut = node.querySelector("kbd").getBoundingClientRect();
         return { lines: label.getClientRects().length,
           gap: shortcut.left - label.getBoundingClientRect().right,
@@ -383,7 +383,7 @@ try {
   assert.equal(await translatedCopy.locator("kbd").textContent(), "Ctrl+Alt+Shift+Insert");
   assert.equal(await translatedCopy.evaluate((button) => {
     const label = document.createRange();
-    label.selectNode([...button.childNodes].find((child) => child.nodeType === Node.TEXT_NODE));
+    label.selectNodeContents(button.querySelector(".menu-entry-label"));
     return label.getClientRects().length;
   }), 1);
   assert.equal(await localizedMenu.locator(".windows-context-icon").count(), 0);

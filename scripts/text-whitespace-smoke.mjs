@@ -67,7 +67,7 @@ try {
     const checkbox = await action("Display", "Show whitespace", true);
     assert.equal(await checkbox.getAttribute("aria-checked"), String(before));
     assert.equal(await checkbox.locator("kbd").textContent(), defaultWhitespaceLabel);
-    assert.equal(await checkbox.locator(".main-menu-action-check").count(), before ? 1 : 0);
+    assert.equal(await checkbox.locator(".menu-entry-check").count(), before ? 1 : 0);
     await checkbox.press("Enter");
   };
   async function checkMenuIcons() {
@@ -78,8 +78,8 @@ try {
       assert.ok(await items.evaluateAll((rows) => {
         const left = rows[0].querySelector("svg")?.getBoundingClientRect().left;
         return rows.every((row) => {
-          const icon = row.querySelector(".main-menu-action-icon[aria-hidden=true]");
-          const label = row.querySelector(".main-menu-action-label");
+          const icon = row.querySelector(".menu-entry-icon[aria-hidden=true]");
+          const label = row.querySelector(".menu-entry-label");
           return icon && label && icon.getBoundingClientRect().left === left && icon.getBoundingClientRect().right < label.getBoundingClientRect().left;
         });
       }));
