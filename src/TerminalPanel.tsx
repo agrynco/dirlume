@@ -74,7 +74,7 @@ function terminalAppearance(compact: boolean): ITerminalOptions {
 export default function TerminalPanel({ session, directory, directoryRequest, visible, compact, theme, scheme, fontSize, pendingCommands, watchEnvironment,
   history, copyShortcut, pasteShortcut, pasteOnRightClick, onClipboardError, onTerminalError, onDisconnected,
   onCommandsQueued, rowHeight, onCommandSubmitted, onDirectoryChange, focusRequested, focusHint, onFileOpens,
-  returnShortcut, onReturnToPane, onDraftSubmitted, onRestart, onRunFinished, onClose }: {
+  returnShortcut, onReturnToPane, onPromptKey, onDraftSubmitted, onRestart, onRunFinished, onClose }: {
   session: TerminalSession;
   directory: string | null;
   directoryRequest?: number;
@@ -101,6 +101,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
   onFileOpens: () => void;
   returnShortcut: readonly string[];
   onReturnToPane?: () => void;
+  onPromptKey?: (event: KeyboardEvent, focus: () => void) => boolean;
   onDraftSubmitted?: () => void;
   onRestart?: () => void;
   onRunFinished?: () => void;
@@ -118,8 +119,8 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
   const stopRun = useRef<(() => void) | null>(null);
   const runFinished = useRef(onRunFinished);
   runFinished.current = onRunFinished;
-  const draftActions = useRef({ returnShortcut, onReturnToPane, onDraftSubmitted });
-  draftActions.current = { returnShortcut, onReturnToPane, onDraftSubmitted };
+  const draftActions = useRef({ returnShortcut, onReturnToPane, onPromptKey, onDraftSubmitted });
+  draftActions.current = { returnShortcut, onReturnToPane, onPromptKey, onDraftSubmitted };
   const [menu, setMenu] = useState<{ x: number; y: number; selection: string; href: string | null } | null>(null);
   const suggestionId = useId();
   const [popup, setPopup] = useState<{ options: CommandSuggestion[]; selected: number; style: CSSProperties } | null>(null);
@@ -821,6 +822,12 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     }
     term.attachCustomKeyEventHandler((event) => {
       if (event.type !== "keydown" || event.isComposing) return true;
+      if (atPrompt && !closed && !stopped && clipboard.current.visible && term.buffer.active.type === "normal" &&
+          draftActions.current.onPromptKey?.(event, () => { if (!closed && !stopped && clipboard.current.visible) term.focus(); })) {
+        event.preventDefault();
+        event.stopPropagation();
+        return false;
+      }
       if (options.length && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
           selected = moveSuggestion(event.key, selected, options.length);

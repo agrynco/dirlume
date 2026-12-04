@@ -4632,7 +4632,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       const seed = quickSearchSeed(native, shortcuts.quickSearch);
       if (seed !== null) {
         event.preventDefault();
-        document.getElementById(active + "-pane")?.dispatchEvent(new CustomEvent("dirlume-quick-search", { detail: seed }));
+        openPaneQuickSearch(seed);
       } else if (!command && terminalPlace && filesAvailable && !catalog && target.id === active + "-files" &&
           !native.ctrlKey && !native.altKey && !native.metaKey && Array.from(native.key).length === 1 && !/[\p{Cc}\p{Cf}]/u.test(native.key)) {
         event.preventDefault();
@@ -4666,6 +4666,24 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         !folderGroupCommand(command) && !commandPanelMode(command) && !command.startsWith("sort"))) {
       perform(command);
     }
+  }
+
+  function openPaneQuickSearch(seed: string, focus?: () => void) {
+    document.getElementById(active + "-pane")?.dispatchEvent(new CustomEvent("dirlume-quick-search", { detail: { seed, focus } }));
+  }
+
+  function terminalPromptKey(event: globalThis.KeyboardEvent, focus: () => void) {
+    if (modal || helpTopic || !filesAvailable || panelsHidden || !pane.place || catalog ||
+        event.getModifierState("AltGraph")) return false;
+    if (bindingMatches(shortcuts.commandName, eventShortcut(event))) {
+      if (!currentItem || (currentItem.place.kind !== "local" && currentItem.place.kind !== "ssh")) return false;
+      if (!event.repeat) perform("commandName");
+      return true;
+    }
+    const seed = quickSearchSeed(event, shortcuts.quickSearch);
+    if (seed === null) return false;
+    if (!event.repeat) openPaneQuickSearch(seed, focus);
+    return true;
   }
 
   function keyLabel(command: Command) {
@@ -5254,6 +5272,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
               ? () => openTerminal(true, terminalPlace, session.id) : undefined}
             onFileOpens={showFileOpens}
             returnShortcut={shortcuts.returnToFilePane} onReturnToPane={returnFromTerminal}
+            onPromptKey={key === terminalKey ? terminalPromptKey : undefined}
             onDraftSubmitted={compactTerminal ? () => setTerminalShare(terminalHeight) : undefined}
             onRunFinished={fileLocationsChanged}
             onClose={() => {
