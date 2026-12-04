@@ -11,17 +11,13 @@ const suggestions = ["UTF-8", "UTF-16LE", "UTF-16BE", "UTF-32LE", "UTF-32BE", "A
   "KOI8-R", "KOI8-U", "MacRoman", "MacCyrillic", "Shift_JIS", "EUC-JP", "ISO-2022-JP", "GB2312", "GBK", "GB18030", "Big5", "EUC-KR",
 ];
 
-export function ViewerEncoding({ value = "", onChange }: { value?: string; onChange: (encoding: string) => void }) {
-  const [open, setOpen] = useState(false);
-  return <>
-    <Button type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}>
+export function ViewerEncodingButton({ value = "", onClick }: { value?: string; onClick: () => void }) {
+  return <Button type="button" aria-haspopup="dialog" onClick={onClick}>
       {t("Encoding")}{value && ` · ${value}`}
-    </Button>
-    {open && <EncodingDialog value={value} onChange={onChange} onClose={() => setOpen(false)} />}
-  </>;
+  </Button>;
 }
 
-function EncodingDialog({ value, onChange, onClose }: { value: string; onChange: (encoding: string) => void; onClose: () => void }) {
+export function EncodingDialog({ value = "", onChange, onClose }: { value?: string; onChange: (encoding: string) => void; onClose: () => void }) {
   const id = useId();
   const [selection, setSelection] = useState(value);
   const [filter, setFilter] = useState("");

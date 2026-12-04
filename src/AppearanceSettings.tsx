@@ -325,6 +325,10 @@ export function AppearanceSettings({ section, preferences, onChange, fontGroup, 
           <SettingSearchLabel label="Enable Roslyn diagnostics" /></label>
       </fieldset>}
       {!selection && fontGroup === "viewer" && <>
+        <label className="setting"><SettingSearchLabel label="Show Viewer toolbar" />
+          <input type="checkbox" checked={preferences.showViewerToolbar}
+            onChange={(event) => onChange({ ...preferences, showViewerToolbar: event.target.checked })} />
+        </label>
         <fieldset className="view-font-group reading-area-settings">
           <legend><SettingSearchLabel label="Reading area" /></legend>
           <label className="setting"><SettingSearchLabel label="Max width (px)" aliases={["Maximum content width (px)", "Full width"]} />

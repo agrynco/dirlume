@@ -5200,6 +5200,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             onUpdateLineBookmarks={(path, change) => updateBookmarkDraft(id, path, change)} onResetLineBookmarks={() => clearBookmarkDraft(id)}
             onFileBookmarks={showFileBookmarks}
             viewerContentWidth={preferences.viewerContentWidth} viewerMarkdownContentWidth={preferences.viewerMarkdownContentWidth}
+            showViewerToolbar={preferences.showViewerToolbar}
             mermaidScale={preferences.mermaidScale}
             colors={scheme?.colors}
             shortcuts={shortcuts}

@@ -1,0 +1,7 @@
+{
+  "version": "0.1.78",
+  "highlights": [
+    "Viewer and Editor menus fit their commands and align keyboard shortcuts on the right.",
+    "Text Viewer actions share one toolbar. Hide it in Options while keeping the actions available in the document menu."
+  ]
+}

@@ -37,7 +37,7 @@ try {
       schemes: [local, { ...evening, base: "graphite" }],
       kswitcher: "Fixture installation folder",
       viewerContentWidth: 630, viewerMarkdownContentWidth: "full", mermaidScale: 150,
-      textTabWidth: 8, showTextWhitespace: true,
+      textTabWidth: 8, showTextWhitespace: true, showViewerToolbar: false,
       activeShortcutScheme: "custom-keys", bindingDefaults: 7,
       shortcutSchemes: [{ id: "custom-keys", name: "My keys", bindings: { newFile: ["Ctrl+Alt+N"] } }],
     }));
@@ -277,6 +277,7 @@ try {
   assert.equal(settingsFile.groups.filePanels.hideActionButtonIcons, true);
   assert.deepEqual(settingsFile.groups.viewer, {
     viewerContentWidth: 630, viewerMarkdownContentWidth: "full", mermaidScale: 150, textTabWidth: 8, showTextWhitespace: true,
+    showViewerToolbar: false,
   });
   await button(options, "Main File Panels").click();
   await visibility.uncheck();
@@ -456,6 +457,7 @@ try {
     delete saved.mermaidScale;
     delete saved.textTabWidth;
     delete saved.showTextWhitespace;
+    delete saved.showViewerToolbar;
     localStorage.setItem(key, JSON.stringify({ ...saved, schemes: [], shortcutSchemes: [], activeShortcutScheme: null }));
   });
   await page.reload();
@@ -474,6 +476,7 @@ try {
   assert.equal((await readPreferences()).mermaidScale, undefined);
   assert.equal((await readPreferences()).textTabWidth, 4);
   assert.equal((await readPreferences()).showTextWhitespace, false);
+  assert.equal((await readPreferences()).showViewerToolbar, true);
   await startImport(archive({ shortcuts: settingsFile.groups.shortcuts, viewer: settingsFile.groups.viewer }, []));
   await button(importDialog, "Import").click();
   const restored = await readPreferences();
@@ -484,6 +487,7 @@ try {
   assert.equal(restored.mermaidScale, 150);
   assert.equal(restored.textTabWidth, 8);
   assert.equal(restored.showTextWhitespace, true);
+  assert.equal(restored.showViewerToolbar, false);
   const localBefore = restored.schemes.find(({ id }) => id === local.id);
   const openManagement = async () => {
     const search = options.getByRole("searchbox", { name: "Search settings" });
