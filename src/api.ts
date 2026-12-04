@@ -1280,6 +1280,7 @@ export const api = {
   editTextPage: (id: number, index: number, text: string) => invoke<boolean>("edit_text_page", { id, index, text }),
   replaceTextRange: (id: number, from: TextPoint, to: TextPoint, text: string) => invoke<boolean>("replace_text_range", { id, from, to, text }),
   saveTextPages: (id: number, sudoPassword?: string) => invoke<TextPages>("save_text_pages", { id, sudoPassword }),
+  saveTextPagesCopy: (id: number, path: string) => invoke<void>("save_text_pages_copy", { id, path }),
   closeTextPages: (id: number) => invoke<void>("close_text_pages", { id }),
   resolveTextLink: (directory: string, destination: string) =>
     invoke<{ directory: string; name: string }>("resolve_text_link", { directory, destination }),
@@ -1294,6 +1295,7 @@ export const api = {
     invoke<void>("save_text", { directory, name, original, text }),
   saveTextAs: (path: string, encoding: TextEncoding, text: string) =>
     invoke<void>("save_text_as", { path, encoding, text }),
+  localDocumentPresent: (directory: string, name: string) => invoke<boolean>("local_document_present", { directory, name }),
   openImageEdit: (directory: string, name: string) =>
     invoke<Size & { id: string; canReplace: boolean }>("open_image_edit", { directory, name }),
   readImageEdit: (id: string) => invoke<ArrayBuffer>("read_image_edit", { id }),

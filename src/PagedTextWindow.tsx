@@ -8,6 +8,7 @@ import { api, describeError, documentPath, isPermissionError, textEncodingLabels
 import { Button } from "./Button";
 import CodeSurface, { runStructureCommand } from "./CodeSurface";
 import { Dialog } from "./Dialog";
+import { DeletedDocumentNotice } from "./DeletedDocumentNotice";
 import { HexViewer } from "./HexViewer";
 import { errorText, locale, t } from "./i18n";
 import { Message } from "./Message";
@@ -36,9 +37,12 @@ type ViewPosition = DocumentSelection & { top?: VisiblePosition; replay?: Editor
 
 export function PagedTextWindow({ initial, file, active, editing, viewingDraft = false, shortcuts, fontSize,
   textTabWidth, showTextWhitespace, onToggleTextWhitespace, showViewerToolbar,
-  onOptions, onCopyPath, onSwitchMode, onDirtyChange, onSaved, onClose, onCloseCanceled, onEncodingChange, logSource = false }: {
+  onOptions, onCopyPath, onSwitchMode, onDirtyChange, onSaved, onClose, onCloseCanceled, onEncodingChange,
+  missingFromDisk, onSavedCopy, logSource = false }: {
   initial: TextPages;
   file: NamedFile;
+  missingFromDisk?: boolean;
+  onSavedCopy?: (path: string) => void;
   active: boolean;
   editing: boolean;
   viewingDraft?: boolean;
@@ -250,7 +254,7 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
   }
 
   async function save(sudoPassword?: string) {
-    if (!editSurface || !writable || !dirty) return;
+    if (!editSurface || !writable || !dirty || missingFromDisk) return;
     await perform(async () => {
       const { head } = selection();
       await rememberCurrentEdit();
@@ -315,7 +319,8 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
     {!logSource && <Button type="button" shortcut={showShortcut(shortcuts.switchDocumentMode[0])} onClick={switchMode} disabled={busy || !writable}>
       {t(editSurface ? "Open in Viewer" : "Open in Editor")}
     </Button>}
-    {!logSource && editSurface && <Button type="button" shortcut={showShortcut(shortcuts.saveText[0])} onClick={() => void save()} disabled={busy || !writable || !dirty}>{t("Save")}</Button>}
+    {!logSource && editSurface && <Button type="button" shortcut={showShortcut(shortcuts.saveText[0])} onClick={() => void save()}
+      disabled={busy || !writable || !dirty || missingFromDisk}>{t("Save")}</Button>}
     {!hex && <Button type="button" aria-label={t("Syntax")} onClick={() => setSyntaxOpen(true)}>
       {syntax === "auto" ? t("Automatic ({0})", syntaxInfo?.detected ?? t("Plain text")) :
         t(syntax === "plain" ? "Plain text" : syntax)}
@@ -444,6 +449,11 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
         <X aria-hidden="true" />
       </Button>
     </form>}
+    {missingFromDisk && editing && <DeletedDocumentNotice file={file} busy={busy} onSave={async (path) => {
+      await rememberCurrentEdit();
+      await api.saveTextPagesCopy(info.id, path);
+      onSavedCopy?.(path);
+    }} />}
     {error && <div className="pane-error"><span role="alert">{errorText(error)}</span>
       {file.place.kind === "ssh" && editSurface && dirty && isPermissionError(error) &&
         <Button type="button" onClick={() => setSudo(true)}>{t("Save with sudo…")}</Button>}
