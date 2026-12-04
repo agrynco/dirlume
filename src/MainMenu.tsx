@@ -47,12 +47,13 @@ function menuItemContent({ label, shortcut, checked, translated, Icon }: MenuIte
   </>;
 }
 
-export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByDefault = false }: {
+export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByDefault = false, fitContent = false }: {
   groups: MenuGroup[];
   shortcut?: string;
   ref?: Ref<MainMenuHandle>;
   label?: string;
   hiddenByDefault?: boolean;
+  fitContent?: boolean;
 }) {
   const bar = useRef<HTMLElement>(null);
   const priorFocus = useRef<HTMLElement | null>(null);
@@ -124,16 +125,17 @@ export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByD
 
   useLayoutEffect(() => {
     const menu = bar.current?.querySelector<HTMLElement>(".main-menu-dropdown");
-    if (!menu) return;
+    const view = menu?.ownerDocument.defaultView;
+    if (!menu || !view) return;
     const place = () => {
       menu.style.insetInlineStart = "0px";
       const bounds = menu.getBoundingClientRect();
-      menu.style.maxHeight = `${Math.max(0, window.innerHeight - bounds.top - 8)}px`;
-      menu.style.insetInlineStart = `${Math.min(0, window.innerWidth - bounds.right - 8)}px`;
+      menu.style.maxHeight = `${Math.max(0, view.innerHeight - bounds.top - 8)}px`;
+      menu.style.insetInlineStart = `${Math.min(0, view.innerWidth - bounds.right - 8)}px`;
     };
     place();
-    window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
+    view.addEventListener("resize", place);
+    return () => view.removeEventListener("resize", place);
   }, [expanded]);
 
   const submenuItem = submenu ? visibleActions[submenu.item] : undefined;
@@ -144,20 +146,21 @@ export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByD
     const popup = bar.current?.querySelector<HTMLElement>(".main-menu-submenu");
     const dropdown = trigger?.closest(".main-menu-dropdown");
     const group = popup?.parentElement;
-    if (!trigger || !popup || !dropdown || !group) return;
+    const view = popup?.ownerDocument.defaultView;
+    if (!trigger || !popup || !dropdown || !group || !view) return;
     const place = () => {
       const parent = dropdown.getBoundingClientRect();
       const container = group.getBoundingClientRect();
       const top = trigger.getBoundingClientRect().top;
       const width = popup.getBoundingClientRect().width;
-      const side = parent.right + width <= window.innerWidth - 8 ? parent.right : parent.left - width;
+      const side = parent.right + width <= view.innerWidth - 8 ? parent.right : parent.left - width;
       popup.style.left = `${Math.max(8, side) - container.left}px`;
       popup.style.top = `${top - container.top}px`;
-      popup.style.maxHeight = `${Math.max(0, window.innerHeight - top - 8)}px`;
+      popup.style.maxHeight = `${Math.max(0, view.innerHeight - top - 8)}px`;
     };
     place();
-    window.addEventListener("resize", place);
-    return () => window.removeEventListener("resize", place);
+    view.addEventListener("resize", place);
+    return () => view.removeEventListener("resize", place);
   }, [expanded, submenuIndex]);
 
   useEffect(() => {
@@ -264,6 +267,7 @@ export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByD
             onClick={() => { if (shown) close(true); else open(index); }}>{t(label)}</Button>
           {shown && <div className="main-menu-dropdown" data-searchable={!!search || undefined} data-tauri-drag-region="false"
             role={search ? undefined : "menu"} aria-label={search ? undefined : t(label)}
+            data-fit-content={fitContent && !search || undefined}
             data-action-icons={!search && items.some(({ Icon }) => Icon) || undefined}>
             {search ? <>
               <label className="main-menu-search"><Search aria-hidden="true" />
@@ -277,6 +281,7 @@ export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByD
           </div>}
           {shown && submenuItem && "items" in submenuItem && (
             <div className="main-menu-dropdown main-menu-submenu" role="menu" aria-label={t(submenuItem.label)}
+              data-fit-content={fitContent || undefined}
               data-tauri-drag-region="false" data-action-icons={submenuItem.items.some(({ Icon }) => Icon) || undefined}>
               {submenuItem.items.map((action, item) => (
                 <Button key={action.id ?? action.label} type="button" tabIndex={-1} data-submenu-item={item}

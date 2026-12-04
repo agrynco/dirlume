@@ -426,6 +426,25 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 :is(.main-menu-dropdown, .main-menu-results)[data-action-icons] kbd { grid-column: 5; }
 .main-menu-action-check { grid-column: 6; justify-self: end; width: 13px; height: 13px; }
 :is(.main-menu-dropdown, .main-menu-results)[data-action-icons] .main-menu-submenu-arrow { grid-column: 7; justify-self: center; width: 12px; }
+.main-menu-dropdown[data-fit-content] {
+  --menu-icon-size: 0px;
+  --menu-command-columns: 9px var(--menu-icon-size) minmax(0, 1fr) max-content max-content max-content 9px;
+  grid-template-columns: var(--menu-command-columns);
+  min-width: 0;
+}
+.main-menu-dropdown[data-fit-content][data-action-icons] { --menu-icon-size: 23px; }
+.main-menu-dropdown[data-fit-content] > :is(button, .main-menu-separator, .main-menu-section) { grid-column: 1 / -1; }
+.main-menu-dropdown[data-fit-content] > button {
+  display: grid; grid-template-columns: var(--menu-command-columns); grid-template-columns: subgrid;
+  align-items: center; gap: 0; padding-inline: 0;
+}
+.main-menu-dropdown[data-fit-content] > button > span { grid-column: 3; padding-inline-end: 0; overflow-wrap: anywhere; }
+.main-menu-dropdown[data-fit-content] kbd {
+  grid-column: 4; justify-self: end; margin-inline-start: 14px;
+  max-inline-size: 50vw; text-align: end; white-space: normal; overflow-wrap: anywhere;
+}
+.main-menu-dropdown[data-fit-content] .main-menu-action-check { grid-column: 5; margin-inline-start: 8px; }
+.main-menu-dropdown[data-fit-content] .main-menu-submenu-arrow { grid-column: 6; margin-inline-start: 8px; }
 .main-menu-dropdown[data-searchable] { width: min(25rem, calc(100vw - 16px)); align-content: start; }
 .main-menu-results { display: grid; }
 .main-menu-search {

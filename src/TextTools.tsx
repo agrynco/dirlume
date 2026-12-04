@@ -929,7 +929,7 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
       <header className={`document-heading viewer-controls${markdownReader ? " markdown-viewer-header" : ""}`}>
         <div className="document-menu">
           <MainMenu key={sourceVisible ? "source" : markdownViewer ? "markdown" : "other"}
-            groups={menuGroups} label="Document menu" />
+            groups={menuGroups} label="Document menu" fitContent />
           <Button type="button" aria-label={t(editSurface ? "Editor options" : "Viewer options")}
             onClick={() => onOptions(editSurface ? "editor" : "viewer")}>
             <Settings2 aria-hidden="true" /><span className="viewer-compact-label">{t("Options")}</span>
