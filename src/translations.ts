@@ -1033,6 +1033,8 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Copy full path": ["Копіювати повний шлях", "Копировать полный путь"],
   "Paste files": ["Вставити файли", "Вставить файлы"],
   "Close": ["Закрити", "Закрыть"],
+  "Close All": ["Закрити всі", "Закрыть все"],
+  "Close Others": ["Закрити інші", "Закрыть остальные"],
   "Extensions": ["Розширення", "Расширения"],
   "No extensions installed.": ["Розширення не встановлено.", "Расширения не установлены."],
   "Add connection…": ["Додати підключення…", "Добавить подключение…"],

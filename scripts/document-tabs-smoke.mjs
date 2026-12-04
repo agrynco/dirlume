@@ -372,6 +372,132 @@ export async function testTabReordering(page, folder, navigate) {
   console.log("Verified tab insertion, cancellation, draft retention, keyboard reordering, and independent group order.");
 }
 
+async function testTabCloseMenu(page) {
+  const [first, second, draft, detached] = reorderNames;
+  const strip = page.getByRole("navigation", { name: "Open documents", exact: true });
+  const group = (number) => page.getByRole("navigation", { name: `Document group ${number}`, exact: true });
+  const tab = (parent, name, editing = false) => parent.getByRole("button", { name: `${editing ? "Edit" : "View"} ${name}`, exact: true });
+  const files = page.locator("#left-files");
+  const surface = page.locator(".text-window[data-editing=true]:not([hidden]) .cm-content");
+  const confirmation = page.getByRole("dialog", { name: "Unsaved changes", exact: true });
+  const menu = page.getByRole("menu", { name: "Document tab actions", exact: true });
+  const action = (name) => menu.getByRole("menuitem", { name, exact: true });
+  async function open(name, editing = false) {
+    const show = strip.getByRole("button", { name: "Files", exact: true });
+    if (await show.isVisible()) await show.click();
+    await files.locator(`[data-tooltip="${name}"]`).click();
+    await files.press(editing ? "F4" : "F3");
+  }
+  async function openMenu(target, keyboard = true) {
+    if (keyboard) await target.press("Shift+F10");
+    else await target.click({ button: "right" });
+    await menu.waitFor();
+  }
+  async function checkMenuLayout(target = menu) {
+    const sizing = await target.evaluate((element) => {
+      const bounds = element.getBoundingClientRect();
+      const controls = [...element.querySelectorAll('[role="menuitem"]')];
+      const icons = controls.map((button) => button.querySelector('svg[aria-hidden="true"]')?.getBoundingClientRect().left);
+      const widest = Math.max(...controls.map((button) => {
+        const style = getComputedStyle(button);
+        const text = [...button.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
+        const range = element.ownerDocument.createRange();
+        range.selectNode(text);
+        return range.getBoundingClientRect().width + button.querySelector("svg").getBoundingClientRect().width +
+          [style.columnGap, style.paddingInlineStart, style.paddingInlineEnd, style.borderInlineStartWidth, style.borderInlineEndWidth]
+            .reduce((width, value) => width + Number.parseFloat(value), 0);
+      }));
+      const style = getComputedStyle(element);
+      const menuPadding = Number.parseFloat(style.paddingInlineStart) + Number.parseFloat(style.paddingInlineEnd) +
+        Number.parseFloat(style.borderInlineStartWidth) + Number.parseFloat(style.borderInlineEndWidth);
+      return { sameIconColumn: icons.every((left) => left !== undefined && left === icons[0]),
+        excess: bounds.width - widest - menuPadding, contained: bounds.left >= 4 && bounds.right <= innerWidth - 4 + 1 };
+    });
+    assert.ok(sizing.sameIconColumn && sizing.contained && sizing.excess <= 2, JSON.stringify(sizing));
+  }
+
+  await page.evaluate(() => localStorage.removeItem("dirlume.workspace.v1"));
+  await page.reload();
+  await open(draft, true);
+  await surface.fill("Unsaved tab-menu draft");
+  await open(first);
+  await open(second);
+  await openMenu(tab(strip, first), false);
+  await checkMenuLayout();
+  await action("Close").click();
+  await tab(strip, first).waitFor({ state: "detached" });
+  assert.equal(await tab(strip, second).getAttribute("aria-pressed"), "true");
+
+  await open(first);
+  await open(detached);
+  await openMenu(tab(strip, detached));
+  const [popup] = await Promise.all([page.waitForEvent("popup"), action("Move to New Window").click()]);
+  await popup.getByRole("button", { name: "Move to Main Window", exact: true }).waitFor();
+  await page.bringToFront();
+  await openMenu(tab(strip, second));
+  await action("Split Right").click();
+  await group(2).waitFor();
+  await openMenu(tab(group(1), draft, true));
+  await action("Close").click();
+  await confirmation.getByText(draft, { exact: true }).waitFor();
+  await confirmation.getByRole("button", { name: "Keep editing", exact: true }).click();
+  assert.equal(await surface.textContent(), "Unsaved tab-menu draft");
+
+  await page.setViewportSize({ width: 420, height: 640 });
+  await openMenu(tab(group(2), second), false);
+  await checkMenuLayout();
+  await action("Close Others").click();
+  await confirmation.getByText(draft, { exact: true }).waitFor();
+  await page.keyboard.press("Escape");
+  await confirmation.waitFor({ state: "hidden" });
+  await tab(group(1), first).waitFor();
+  await tab(group(2), second).waitFor();
+  await openMenu(tab(group(2), second));
+  await action("Close Others").click();
+  await confirmation.getByRole("button", { name: "Discard changes", exact: true }).click();
+  await tab(strip, second).waitFor();
+  assert.equal(await tab(strip, first).count(), 0);
+  assert.equal(await tab(strip, draft, true).count(), 0);
+  await openMenu(tab(strip, second));
+  assert.equal(await action("Close Others").isDisabled(), true);
+  await page.keyboard.press("Escape");
+
+  await page.setViewportSize({ width: 1150, height: 780 });
+  await open(draft, true);
+  await surface.fill("Second draft");
+  await open(first);
+  await openMenu(tab(strip, first));
+  await action("Split Right").click();
+  const splitFirst = tab(page.locator(".document-workspace"), first);
+  await openMenu(splitFirst);
+  await action("Close All").click();
+  await confirmation.getByText(draft, { exact: true }).waitFor();
+  await confirmation.getByRole("button", { name: "Keep editing", exact: true }).click();
+  assert.equal(await surface.textContent(), "Second draft");
+  await splitFirst.waitFor();
+  await openMenu(splitFirst);
+  await action("Close All").click();
+  await confirmation.getByRole("button", { name: "Discard changes", exact: true }).click();
+  await page.waitForFunction(() => document.activeElement?.id === "left-files");
+  assert.ok(!popup.isClosed());
+  await tab(popup, detached).press("Shift+F10");
+  const popupMenu = popup.getByRole("menu", { name: "Document tab actions", exact: true });
+  assert.equal(await popupMenu.getByRole("menuitem", { name: "Close Others", exact: true }).isDisabled(), true);
+  await Promise.all([popup.waitForEvent("close"), popupMenu.getByRole("menuitem", { name: "Close All", exact: true }).click()]);
+
+  await page.setViewportSize({ width: 365, height: 600 });
+  await page.evaluate(() => localStorage.setItem("dirlume.preferences.v1", JSON.stringify({ language: "uk" })));
+  await page.reload();
+  await open(first);
+  await page.locator(".document-strip-tab > button").first().press("Shift+F10");
+  const localizedMenu = page.getByRole("menu", { name: "Дії з вкладкою документа", exact: true });
+  assert.equal(await localizedMenu.getByRole("menuitem", { name: "Закрити інші", exact: true }).isDisabled(), true);
+  await checkMenuLayout(localizedMenu);
+  await localizedMenu.getByRole("menuitem", { name: "Закрити", exact: true }).click();
+  await page.waitForFunction(() => document.activeElement?.id === "left-files");
+  console.log("Verified the compact tab menu, icons, window-scoped close actions, and cancellation of unsaved draft batches.");
+}
+
 export async function testBrowser(userAgent) {
   const browser = await chromium.launch({ channel: "chrome" });
   try {
@@ -436,6 +562,7 @@ export async function testBrowser(userAgent) {
     await page.setViewportSize({ width: 1280, height: 850 });
     await page.reload();
     await testTabReordering(page);
+    await testTabCloseMenu(page);
   } finally {
     await browser.close();
   }
