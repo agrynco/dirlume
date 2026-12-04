@@ -678,7 +678,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const tabsByMode = useMemo(() => documents.map((tab) => tab.viewingDraft ? { ...tab, editing: false } : tab), [documents]);
   const documentTabs = useDocumentTabs(tabsByMode, activeDocument, setActiveDocument, shortcuts, () => {
     setStatus({ text: "Could not open the document window.", error: true });
-  }, startup?.documentLayout);
+  }, dirtyDocuments.current, startup?.documentLayout);
   const detachedDocuments = useMemo(() => Object.values(documentTabs.detached).map(({ content }) => content.ownerDocument), [documentTabs.detached]);
   const editingDocument = tabsByMode.find(({ id }) => id === activeDocument)?.editing;
   const usedExtensionSessions = JSON.stringify([...new Set([
@@ -4632,7 +4632,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       const seed = quickSearchSeed(native, shortcuts.quickSearch);
       if (seed !== null) {
         event.preventDefault();
-        document.getElementById(active + "-pane")?.dispatchEvent(new CustomEvent("dirlume-quick-search", { detail: seed }));
+        openPaneQuickSearch(seed);
       } else if (!command && terminalPlace && filesAvailable && !catalog && target.id === active + "-files" &&
           !native.ctrlKey && !native.altKey && !native.metaKey && Array.from(native.key).length === 1 && !/[\p{Cc}\p{Cf}]/u.test(native.key)) {
         event.preventDefault();
@@ -4666,6 +4666,23 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         !folderGroupCommand(command) && !commandPanelMode(command) && !command.startsWith("sort"))) {
       perform(command);
     }
+  }
+
+  function openPaneQuickSearch(seed: string, focus?: () => void) {
+    document.getElementById(active + "-pane")?.dispatchEvent(new CustomEvent("dirlume-quick-search", { detail: { seed, focus } }));
+  }
+
+  function terminalPromptKey(event: globalThis.KeyboardEvent, focus: () => void) {
+    if (modal || helpTopic || !filesAvailable || panelsHidden || !pane.place || catalog ||
+        event.getModifierState("AltGraph")) return false;
+    if (bindingMatches(shortcuts.commandName, eventShortcut(event))) {
+      if (!event.repeat) perform("commandName");
+      return true;
+    }
+    const seed = quickSearchSeed(event, shortcuts.quickSearch);
+    if (seed === null) return false;
+    if (!event.repeat) openPaneQuickSearch(seed, focus);
+    return true;
   }
 
   function keyLabel(command: Command) {
@@ -4797,8 +4814,6 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
 
   const commandWithIcon = (Icon: LucideIcon, command: Command, disabled = false, label?: string) =>
     ({ ...menuCommand(command, disabled, label), Icon });
-  const rowActions = standardFileActions.filter(({ command }) => command === "view" || command === "copy" || command === "edit")
-    .map(({ command, label, Icon, disabled }) => commandWithIcon(Icon, command, disabled, label));
   const commandSearchItems = standardFileActions.filter(({ command }) => command !== "compare" && command !== "mark")
     .map(({ Icon, command, disabled, label }) => ({ ...commandWithIcon(Icon, command, disabled || !filesAvailable || !!catalog, label), section: "File operations" }));
 
@@ -5005,7 +5020,6 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             onShowExecutable={(path) => revealProcessExecutable(side, path)}
             onProcessFeedback={(text, error) => setStatus({ text, error })}
             onContext={(x, y, entry, held) => contextActions(side, x, y, entry, held)}
-            rowActions={side === active && filesAvailable && !catalog && !rowRename ? rowActions : undefined}
             onRevealResult={(entry) => {
               const item = paneItem(panes[side], entry);
               if (item) revealResult(side, item.place, item.entry.name);
@@ -5144,12 +5158,12 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             const editable = file.place.kind === "local" && canEditImage(file);
             const mode = (editing: boolean) => setDocuments((current) => current.map((tab) => tab.id === id
               ? { ...tab, editing, imageEditorOpened: true } : tab));
-            function afterConfirmation(run: () => void) {
+            function afterConfirmation(run: () => void, canceled?: () => void) {
               const editor = imageEditors.current.get(id);
               if (!editor) run();
-              else void editor.confirmClose().then((confirmed) => { if (confirmed) run(); });
+              else void editor.confirmClose().then((confirmed) => { if (confirmed) run(); else canceled?.(); });
             }
-            const close = () => afterConfirmation(() => closeDocument(id));
+            const close = () => afterConfirmation(() => closeDocument(id), () => documentTabs.cancelClose(id));
             return mount(<>
               {!editing && <ImageDocument key={imageRevision} file={file} active={documentActive} shortcuts={shortcuts} revision={imageRevision}
                 previous={candidates[current - 1]} next={candidates[index >= 0 ? current + 1 : current]}
@@ -5226,7 +5240,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
                   ? { ...tab, file: { ...tab.file } } : tab));
               }
               for (const side of ["left", "right"] as const) if (!latest.current[side].sudoListing) refresh(side);
-            }} onClose={() => closeDocument(id)} />
+            }} onClose={() => closeDocument(id)} onCloseCanceled={() => documentTabs.cancelClose(id)} />
           );
         }))}
       <Suspense fallback={terminalPlaceholder}>
@@ -5254,6 +5268,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
               ? () => openTerminal(true, terminalPlace, session.id) : undefined}
             onFileOpens={showFileOpens}
             returnShortcut={shortcuts.returnToFilePane} onReturnToPane={returnFromTerminal}
+            onPromptKey={key === terminalKey ? terminalPromptKey : undefined}
             onDraftSubmitted={compactTerminal ? () => setTerminalShare(terminalHeight) : undefined}
             onRunFinished={fileLocationsChanged}
             onClose={() => {

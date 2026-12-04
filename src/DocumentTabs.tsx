@@ -3,7 +3,8 @@ import { createPortal } from "react-dom";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { Window as NativeWindow } from "@tauri-apps/api/window";
-import { Eye, FolderTree, Maximize2, Minimize2, MoveRight, Pencil, SquareArrowOutUpRight, X } from "lucide-react";
+import { CopyX, Eye, FolderTree, Maximize2, Minimize2, MoveLeft, MoveRight, PanelBottomClose, PanelLeftClose,
+  PanelRightClose, PanelTopClose, Pencil, SquareArrowOutUpRight, SquareX, X } from "lucide-react";
 import { documentPath, windowsClient, type NamedFile } from "./api";
 import { Button } from "./Button";
 import { ContextMenuAction, FileContextMenu } from "./FileContextMenu";
@@ -36,6 +37,7 @@ type Drag = { id: number; pointer: number; x: number; y: number; dragging: boole
 const groups = [0, 1] as const;
 const other = (group: Group): Group => group === 0 ? 1 : 0;
 const splitLabels = { left: "Split Left", right: "Split Right", top: "Split Above", bottom: "Split Below" } as const;
+const splitIcons = { left: PanelLeftClose, right: PanelRightClose, top: PanelTopClose, bottom: PanelBottomClose };
 
 function documentTabLabels(tabs: readonly Tab[]) {
   const labels = tabs.map((tab) => {
@@ -231,7 +233,7 @@ export function DocumentTabSurface({ slot, owner, visible, foreground, id, captu
 }
 
 export function useDocumentTabs(tabs: readonly Tab[], active: number | null, updateActive: (id: number | null) => void,
-  shortcuts: Bindings, fail: () => void, saved?: DocumentLayout) {
+  shortcuts: Bindings, fail: () => void, dirty: ReadonlySet<number>, saved?: DocumentLayout) {
   const workspace = useRef<HTMLDivElement>(null);
   const tabScroll = useRef<HTMLDivElement>(null);
   const captureRef = useRef(new Map<number, () => void>()).current;
@@ -250,6 +252,8 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
   const [preview, setPreview] = useState<DropTarget>();
   const drag = useRef<Drag | null>(null);
   const [menu, setMenu] = useState<{ tab: Tab; strip?: TabStrip; anchor: HTMLButtonElement; x: number; y: number }>();
+  const [closing, setClosing] = useState<readonly number[]>([]);
+  const closeRequested = useRef<number | null>(null);
   const reorderedTabFocus = useRef<HTMLButtonElement | null>(null);
   const groupOf = (id: number): Group => locations[id] ?? 0;
   const ordered = useMemo(() => {
@@ -373,8 +377,43 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
     return split ? (members(groupOf(id)).find((tab) => tab.id !== id) ?? members(other(groupOf(id)))[0])?.id : undefined;
   }
 
+  function closeTabs(ids: readonly number[]) {
+    if (ids.length && !closing.length) setClosing(ids);
+  }
+
+  function cancelClose(id: number) {
+    if (closeRequested.current !== id) return;
+    closeRequested.current = null;
+    setClosing([]);
+  }
+
+  useLayoutEffect(() => {
+    if (!closing.length) return;
+    const id = closing.find((id) => tabs.some((tab) => tab.id === id));
+    if (id === undefined) {
+      closeRequested.current = null;
+      setClosing([]);
+      return;
+    }
+    if (closeRequested.current === id) return;
+    if (dirty.has(id) && !detached[id] && active !== id) {
+      select(id);
+      return;
+    }
+    const target = mount(id)?.querySelector(`[data-document-id="${id}"]`);
+    const button = target?.querySelector<HTMLButtonElement>(".text-window:not([hidden]) [data-close-document]") ??
+      target?.querySelector<HTMLButtonElement>("[data-close-document]");
+    if (!button || button.disabled) {
+      closeRequested.current = null;
+      setClosing([]);
+      return;
+    }
+    closeRequested.current = id;
+    button.click();
+  });
+
   function closeTab(id: number) {
-    mount(id)?.querySelector<HTMLButtonElement>(`[data-document-id="${id}"] .text-window:not([hidden]) [data-close-document]`)?.click();
+    closeTabs([id]);
   }
 
   const requestClose = useEffectEvent(closeTab);
@@ -469,7 +508,7 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
         select(id);
       }} onDoubleClick={() => !child && toggleMaximize(groupOf(id))}
       onContextMenu={(event) => {
-        if (child) return;
+        if (child && strip !== undefined) return;
         event.preventDefault();
         openMenu(event.currentTarget, event.clientX, event.clientY);
       }} onKeyDown={(event) => {
@@ -480,7 +519,7 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
           setPreview(undefined);
           return;
         }
-        if (!child && (bindingMatches(shortcuts.documentTabMenu, eventShortcut(event)) || event.key === "ContextMenu")) {
+        if ((!child || strip === undefined) && (bindingMatches(shortcuts.documentTabMenu, eventShortcut(event)) || event.key === "ContextMenu")) {
           event.preventDefault();
           event.stopPropagation();
           const bounds = event.currentTarget.getBoundingClientRect();
@@ -551,6 +590,8 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
     const menuStrip = menu?.strip;
     const menuTabs = menuStrip === "workspace" ? workspaceTabs : menuStrip === undefined ? [] : members(menuStrip);
     const menuIndex = menuTabs.findIndex(({ id }) => id === menu?.tab.id);
+    const menuChild = menu && detached[menu.tab.id];
+    const windowTabs = menuChild && menu ? [menu.tab] : local;
     return <>
       <div className="document-workspace" ref={workspace} hidden={active === null}
         data-document-split={splitView ? horizontal ? "horizontal" : "vertical" : undefined}
@@ -584,31 +625,52 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
           </>, child.heading)}
         </Fragment>;
       })}
-      {menu && <FileContextMenu x={menu.x} y={menu.y} label="Document tab actions" helpTopic="viewer"
+      {menu && <FileContextMenu x={menu.x} y={menu.y} label="Document tab actions" helpTopic="viewer" className="file-item-menu"
+        container={menu.anchor.ownerDocument.body}
         onClose={() => setMenu(undefined)} onReturn={() => menu.anchor.focus()}>
-        {menuStrip !== undefined && menuTabs.length > 1 && (["before", "after"] as const).map((position) => {
+        {!menuChild && menuStrip !== undefined && menuTabs.length > 1 && (["before", "after"] as const).map((position) => {
           const neighbor = menuTabs[menuIndex + (position === "before" ? -1 : 1)];
+          const Icon = position === "before" ? MoveLeft : MoveRight;
           return <ContextMenuAction key={position} disabled={!neighbor} onClick={() => {
             reorderedTabFocus.current = menu.anchor;
             reorder(menu.tab.id, { strip: menuStrip, tab: neighbor.id, position });
             setMenu(undefined);
-          }}>{t(position === "before" ? "Move Tab Left" : "Move Tab Right")}</ContextMenuAction>;
+          }}><Icon aria-hidden="true" />{t(position === "before" ? "Move Tab Left" : "Move Tab Right")}</ContextMenuAction>;
         })}
-        {Object.entries(splitLabels).map(([edge, label]) => <ContextMenuAction key={edge} disabled={!canSplit(menu.tab.id, groupOf(menu.tab.id))}
-          onClick={() => { move(menu.tab.id, { group: groupOf(menu.tab.id), edge: edge as Edge }); setMenu(undefined); }}>{t(label)}</ContextMenuAction>)}
-        {split && <ContextMenuAction onClick={() => { move(menu.tab.id, { group: other(groupOf(menu.tab.id)) }); setMenu(undefined); }}>
-          <MoveRight />{t("Move to Other Group")}
+        {!menuChild && (Object.keys(splitLabels) as Edge[]).map((edge) => {
+          const Icon = splitIcons[edge];
+          return <ContextMenuAction key={edge} disabled={!canSplit(menu.tab.id, groupOf(menu.tab.id))}
+            onClick={() => { move(menu.tab.id, { group: groupOf(menu.tab.id), edge }); setMenu(undefined); }}>
+            <Icon aria-hidden="true" />{t(splitLabels[edge])}
+          </ContextMenuAction>;
+        })}
+        {!menuChild && split && <ContextMenuAction onClick={() => { move(menu.tab.id, { group: other(groupOf(menu.tab.id)) }); setMenu(undefined); }}>
+          <MoveRight aria-hidden="true" />{t("Move to Other Group")}
         </ContextMenuAction>}
-        {split && <ContextMenuAction onClick={() => { toggleMaximize(groupOf(menu.tab.id)); setMenu(undefined); }}>
-          <Maximize2 />{t(maximized === groupOf(menu.tab.id) ? "Restore Group" : "Maximize Group")}
+        {!menuChild && split && <ContextMenuAction onClick={() => { toggleMaximize(groupOf(menu.tab.id)); setMenu(undefined); }}>
+          {maximized === groupOf(menu.tab.id) ? <Minimize2 aria-hidden="true" /> : <Maximize2 aria-hidden="true" />}
+          {t(maximized === groupOf(menu.tab.id) ? "Restore Group" : "Maximize Group")}
         </ContextMenuAction>}
-        <ContextMenuAction onClick={() => { setMenu(undefined); void detach(menu.tab); }}><SquareArrowOutUpRight />{t("Move to New Window")}</ContextMenuAction>
+        {menuChild ? <ContextMenuAction onClick={() => { setMenu(undefined); move(menu.tab.id, { group: active === null ? 0 : groupOf(active) }); }}>
+          <MoveRight aria-hidden="true" />{t("Move to Main Window")}
+        </ContextMenuAction> : <ContextMenuAction onClick={() => { setMenu(undefined); void detach(menu.tab); }}>
+          <SquareArrowOutUpRight aria-hidden="true" />{t("Move to New Window")}
+        </ContextMenuAction>}
+        <div role="separator" className="main-menu-separator" />
+        <ContextMenuAction onClick={() => { setMenu(undefined); closeTab(menu.tab.id); }}><X aria-hidden="true" />{t("Close")}</ContextMenuAction>
+        <ContextMenuAction onClick={() => { setMenu(undefined); closeTabs(windowTabs.map(({ id }) => id)); }}>
+          <CopyX aria-hidden="true" />{t("Close All")}
+        </ContextMenuAction>
+        <ContextMenuAction disabled={windowTabs.length <= 1} onClick={() => {
+          setMenu(undefined);
+          closeTabs(windowTabs.filter(({ id }) => id !== menu.tab.id).map(({ id }) => id));
+        }}><SquareX aria-hidden="true" />{t("Close Others")}</ContextMenuAction>
       </FileContextMenu>}
     </>;
   }
 
   const layout = useMemo<DocumentLayout>(() => ({ locations, selected, edge, size, maximized, order: ordered.map(({ id }) => id),
     detached: Object.keys(detached).map(Number) }), [locations, selected, edge, size, maximized, ordered, detached]);
-  return { register, select, remove, mount, render, bar, detached, captureRef, layout,
+  return { register, select, remove, mount, render, bar, detached, captureRef, layout, cancelClose,
     local, isVisible: (id: number) => !!detached[id] || active !== null && visible(groupOf(id)) && selectedTab(groupOf(id)) === id };
 }

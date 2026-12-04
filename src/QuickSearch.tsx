@@ -7,14 +7,19 @@ import { Dialog } from "./Dialog";
 
 export function useQuickSearch(side: Side, enabled = true) {
   const [query, setQuery] = useState<string | null>(null);
+  const returnFocus = useRef<(() => void) | undefined>(undefined);
   useEffect(() => {
     if (!enabled) return;
     const pane = document.getElementById(`${side}-pane`);
-    const open = (event: Event) => setQuery((event as CustomEvent<string>).detail);
+    const open = (event: Event) => {
+      const { seed, focus } = (event as CustomEvent<{ seed: string; focus?: () => void }>).detail;
+      returnFocus.current = focus;
+      setQuery(seed);
+    };
     pane?.addEventListener("dirlume-quick-search", open);
     return () => pane?.removeEventListener("dirlume-quick-search", open);
   }, [enabled, side]);
-  return [query, setQuery] as const;
+  return [query, setQuery, returnFocus.current] as const;
 }
 
 type Match = { id: string; name: string };
@@ -69,7 +74,7 @@ export function markedQuickSearchName(text: string, ranges: readonly NameRange[]
   return content;
 }
 
-export function QuickSearch({ side, query, items, current, onChange, onMatch, onAccept, onClose, focusList, fileNames = false }: {
+export function QuickSearch({ side, query, items, current, onChange, onMatch, onAccept, onClose, focusList, returnFocus = focusList, fileNames = false }: {
   side: Side;
   query: string;
   items: Match[];
@@ -79,6 +84,7 @@ export function QuickSearch({ side, query, items, current, onChange, onMatch, on
   onAccept: (id: string) => void;
   onClose: () => void;
   focusList: () => void;
+  returnFocus?: () => void;
   fileNames?: boolean;
 }) {
   const field = useRef<HTMLInputElement>(null);
@@ -113,9 +119,9 @@ export function QuickSearch({ side, query, items, current, onChange, onMatch, on
     if (matches[0] && (currentIndex < 0 || (fileNames && changed && currentIndex !== 0))) onMatch(matches[0].id);
   }, [currentIndex, fileNames, matches, onMatch, query]);
 
-  function closeAndFocus() {
+  function closeAndFocus(focus = returnFocus) {
     onClose();
-    focusList();
+    focus();
   }
 
   return <div className="quick-search" onBlur={(event) => {
@@ -131,7 +137,7 @@ export function QuickSearch({ side, query, items, current, onChange, onMatch, on
           event.stopPropagation();
           const match = matches[Math.max(0, currentIndex)];
           if (event.key === "Enter" && !match) return;
-          closeAndFocus();
+          closeAndFocus(event.key === "Enter" ? focusList : returnFocus);
           if (event.key === "Enter") onAccept(match.id);
         } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
           event.preventDefault();
@@ -167,7 +173,7 @@ export function QuickSearch({ side, query, items, current, onChange, onMatch, on
             <td><Button type="button" dir="auto" aria-label={match.name} data-initial-focus={match.id === current || undefined} onClick={() => {
               onMatch(match.id);
               onClose();
-              requestAnimationFrame(focusList);
+              requestAnimationFrame(returnFocus);
             }}>{markedQuickSearchName(match.name, quickSearchRanges(match.name, needle))}</Button></td>
           </tr>)}
         </tbody>
