@@ -2,7 +2,8 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use std::{sync::Arc, time::Duration};
 
 use russh::{client::Msg, ChannelMsg, ChannelWriteHalf};
-use tauri::{async_runtime, ipc::Channel};
+use tauri::async_runtime;
+use tokio::sync::{mpsc, Mutex};
 
 use super::{quote, AuthenticatedRoute, Connection, Session};
 use crate::{
@@ -15,9 +16,14 @@ pub struct RemoteTerminal {
     client: Arc<AuthenticatedRoute>,
     writer: ChannelWriteHalf<Msg>,
     reader: async_runtime::JoinHandle<()>,
+    output: Arc<Mutex<mpsc::Receiver<Output>>>,
 }
 
 impl RemoteTerminal {
+    pub(crate) fn output(&self) -> Arc<Mutex<mpsc::Receiver<Output>>> {
+        Arc::clone(&self.output)
+    }
+
     pub fn write(&self, data: String) -> Result<()> {
         self.client.1.wait(self.writer.data_bytes(data))
     }
@@ -80,7 +86,6 @@ pub fn open_shell(
     prompt_token: &str,
     rows: u16,
     cols: u16,
-    output: Channel<Output>,
 ) -> Result<RemoteTerminal> {
     let path = Session::absolute(segments)?;
     if prompt_token.is_empty()
@@ -137,6 +142,8 @@ pub fn open_shell(
         }
     })?;
     let (mut reader, writer) = channel.split();
+    // Keep read-ahead bounded while the WebView works through the previous packet.
+    let (send, output) = mpsc::channel(8);
     let reader = async_runtime::spawn(async move {
         let mut exited = false;
         let mut eof = false;
@@ -152,10 +159,11 @@ pub fn open_shell(
             let Some(message) = message else { break };
             match message {
                 ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. } => {
-                    if output
+                    if send
                         .send(Output::Data {
                             data: STANDARD.encode(data),
                         })
+                        .await
                         .is_err()
                     {
                         return;
@@ -173,15 +181,18 @@ pub fn open_shell(
                 _ => {}
             }
         }
-        let _ = output.send(if exited {
-            Output::Closed
-        } else {
-            Output::Disconnected
-        });
+        let _ = send
+            .send(if exited {
+                Output::Closed
+            } else {
+                Output::Disconnected
+            })
+            .await;
     });
     Ok(RemoteTerminal {
         client,
         writer,
         reader,
+        output: Arc::new(Mutex::new(output)),
     })
 }

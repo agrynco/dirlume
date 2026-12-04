@@ -5630,6 +5630,7 @@ pub fn run() {
         crate::completion::complete_ssh_terminal,
         crate::completion::complete_ssh_command,
         terminal::write_terminal,
+        terminal::read_ssh_terminal,
         terminal::follow_terminal_directory,
         terminal::resize_terminal,
         terminal::close_terminal,

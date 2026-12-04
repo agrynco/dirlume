@@ -238,7 +238,13 @@ async function testQuietSshDirectory(browser) {
     let waitingForPassword = false;
     const fixture = window.sshDirectoryFixture = { writes: [], finish: null };
     const encode = (text) => btoa(Array.from(new TextEncoder().encode(text), (byte) => String.fromCharCode(byte)).join(""));
-    const print = (text) => terminal.output.onmessage({ event: "data", data: encode(text) });
+    const print = (text) => {
+      const message = { event: "data", data: encode(text) };
+      if (terminal.read) {
+        terminal.read(message);
+        terminal.read = null;
+      } else terminal.output.push(message);
+    };
     const marker = (value) => "\x1b]2;" + terminal.token + ":" + value + "\x07";
     const shellPrompt = () => path + " $ " + marker("bash-input");
     const prompt = () => print(fixture.plainPrompt ? "plain $ " : marker("0:" + encode(path) + ":::bash::") + shellPrompt());
@@ -258,9 +264,13 @@ async function testQuietSshDirectory(browser) {
         if (command === "open_terminal") {
           if (!args.request.ssh) return false;
           if (args.request.ssh.connection !== 17) throw new Error("Expected the remote shell.");
-          terminal = { token: args.request.promptToken, id: args.request.id, output: args.output };
+          terminal = { token: args.request.promptToken, id: args.request.id, output: [], read: null };
           print(marker("init"));
           return true;
+        }
+        if (command === "read_ssh_terminal") {
+          if (args.id !== terminal.id || terminal.read) throw new Error("Unexpected concurrent SSH terminal read.");
+          return terminal.output.shift() ?? new Promise((resolve) => { terminal.read = resolve; });
         }
         if (command !== "write_terminal") return null;
         if (args.id !== terminal.id) throw new Error("Wrong terminal session.");

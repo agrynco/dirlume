@@ -119,7 +119,14 @@ class Server(paramiko.ServerInterface):
                 else:
                     channel.sendall(ready)
                 while data := channel.recv(4096):
-                    channel.sendall(data)
+                    if data == b"\x07":
+                        channel.sendall(b"\x1b[?1049h")
+                        for frame in range(160):
+                            channel.sendall(b"\x1b[H" + (b"\x1b[38;5;74m" + b"." * 200 + b"\r\n") * 50)
+                            channel.sendall(f"\x1b[0mrefresh {frame:03d}".encode())
+                        channel.sendall(b"\x1b[?1049l\r\nterminal stream complete\r\n")
+                    else:
+                        channel.sendall(data)
             except (EOFError, OSError):
                 pass
 

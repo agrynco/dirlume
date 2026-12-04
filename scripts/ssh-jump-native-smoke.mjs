@@ -103,6 +103,10 @@ export async function testNativeJumpHosts(page, temp, destination, config, resta
     }
     await shell.pressSequentially("jump-shell-echo");
     await rows.getByText("jump-shell-echo", { exact: false }).waitFor();
+    await shell.press("Control+g");
+    await rows.getByText("terminal stream complete", { exact: true }).waitFor();
+    await shell.pressSequentially("input-after-stream");
+    await rows.getByText("input-after-stream", { exact: false }).waitFor();
     await button(terminal, "Close terminal").click();
 
     await list("right").press("Control+Shift+Digit1");
