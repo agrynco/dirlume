@@ -171,6 +171,10 @@ async function checkPromptSearch(page, searchKey = "Alt+o", insertKey = "Control
   const name = "Звіт дня.txt";
   for (const side of ["left", "right"]) {
     const search = pane(page, side).getByRole("textbox", { name: "Quick search", exact: true });
+    await row(page, side, "..").click();
+    const beforeEmpty = await writes(page);
+    await command.press(insertKey);
+    assert.deepEqual(await writes(page), beforeEmpty);
     await row(page, side, "ordinary.txt").click();
     if (searchKey !== "Alt+o") {
       await list(page, side).press("Alt+o");

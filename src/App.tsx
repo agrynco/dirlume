@@ -4676,7 +4676,6 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     if (modal || helpTopic || !filesAvailable || panelsHidden || !pane.place || catalog ||
         event.getModifierState("AltGraph")) return false;
     if (bindingMatches(shortcuts.commandName, eventShortcut(event))) {
-      if (!currentItem || (currentItem.place.kind !== "local" && currentItem.place.kind !== "ssh")) return false;
       if (!event.repeat) perform("commandName");
       return true;
     }
