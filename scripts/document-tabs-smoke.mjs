@@ -255,8 +255,7 @@ async function testBottomStrip(page) {
     const breadcrumb = page.locator("#left-path");
     if (await breadcrumb.getAttribute("data-path") !== path) {
       const edit = breadcrumb.getByRole("button", { name: "Edit left path", exact: true });
-      await edit.focus();
-      await edit.click();
+      await edit.press("Enter");
       const address = page.getByRole("combobox", { name: "left path", exact: true });
       await address.fill(path);
       await address.press("Enter");
