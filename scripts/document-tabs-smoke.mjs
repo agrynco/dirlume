@@ -579,6 +579,7 @@ async function testTabCloseMenu(page) {
 }
 
 async function testDeletingOpenDocuments(page) {
+  const markModifier = await page.evaluate(() => /Macintosh/.test(navigator.userAgent) ? "Meta" : "Control");
   const pane = page.locator("#left-files");
   const bar = page.getByRole("navigation", { name: "Open documents", exact: true });
   const filesTab = bar.getByRole("button", { name: "Files", exact: true });
@@ -608,7 +609,10 @@ async function testDeletingOpenDocuments(page) {
   await editor("remove-draft.txt").getByText("Modified", { exact: true }).waitFor();
   await show("keep-failed.txt", "F3");
   await filesTab.click();
-  for (const name of ["remove-draft.txt", "keep-failed.txt"]) await row(name).click({ modifiers: ["Control"] });
+  for (const name of ["remove-draft.txt", "keep-failed.txt"]) {
+    await row(name).click({ modifiers: [markModifier] });
+    await row(name).and(pane.getByRole("option", { selected: true })).waitFor();
+  }
   await pane.press("Shift+Delete");
   const permanent = dialog("Delete permanently");
   await permanent.getByText("This action cannot be undone.", { exact: true }).waitFor();
