@@ -381,7 +381,7 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
   min-height: 25px; padding-inline: 10px; border-radius: max(2px, calc(var(--radius) - 3px));
 }
 .topbar .main-menu-group > button[aria-expanded="true"] { background: var(--accent-fill); color: var(--on-accent); }
-.menu-surface, .menu-surface > [data-menu-branch] {
+.menu-surface:where(:not([hidden])), .menu-surface > [data-menu-branch]:where(:not([hidden])) {
   --menu-columns: auto minmax(0, 1fr) max-content auto;
   display: grid; grid-template-columns: var(--menu-columns); min-inline-size: 0;
 }
