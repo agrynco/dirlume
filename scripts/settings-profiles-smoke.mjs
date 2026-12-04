@@ -113,7 +113,9 @@ async function testProfiles(browser, userAgent) {
     await query.fill("");
     await choose("Far Manager");
     assert.equal(await activeProfile.inputValue(), "far");
-    assert.ok((await options.locator(".profile-shortcuts").innerText()).includes(parentShortcut));
+    assert.equal(await options.locator(".profile-shortcuts").count(), 0);
+    await shortcuts();
+    await button(options, `Remove ${parentShortcut} from Parent folder`).waitFor();
     assert.equal((await preferences()).layout, "standard");
     await page.keyboard.press("Escape");
     await options.waitFor({ state: "hidden" });
@@ -130,6 +132,7 @@ async function testProfiles(browser, userAgent) {
     await waitTheme("classic-blue");
     assert.equal((await preferences()).rightClickSelection, true);
     assert.deepEqual((await preferences()).selectedPanelModes, { left: "brief", right: "brief" });
+    assert.deepEqual((await preferences()).profileBindings.parent, ["Ctrl+PageUp"]);
     await done();
     assert.match(await editor.innerText(), /draftx/i);
     assert.equal(await path("left"), leftLocation);
