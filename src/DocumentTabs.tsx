@@ -228,7 +228,9 @@ export function DocumentTabSurface({ slot, owner, visible, foreground, id, captu
   useLayoutEffect(() => () => host.remove(), [host]);
   if (!mounted) return null;
   return createPortal(<DocumentOwner.Provider value={owner ?? null}>
-    <div className="document-tab-body" onFocusCapture={activate} onPointerDownCapture={activate}>{children}</div>
+    <div className="document-tab-body"
+      onFocusCapture={(event) => { if (host.contains(event.target)) activate(); }}
+      onPointerDownCapture={(event) => { if (host.contains(event.target as Node)) activate(); }}>{children}</div>
   </DocumentOwner.Provider>, host);
 }
 
@@ -252,7 +254,7 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
   const [preview, setPreview] = useState<DropTarget>();
   const drag = useRef<Drag | null>(null);
   const [menu, setMenu] = useState<{ tab: Tab; strip?: TabStrip; anchor: HTMLButtonElement; x: number; y: number }>();
-  const [closing, setClosing] = useState<readonly number[]>([]);
+  const [closing, setClosing] = useState<{ ids: readonly number[]; keepActive: boolean } | null>(null);
   const closeRequested = useRef<number | null>(null);
   const reorderedTabFocus = useRef<HTMLButtonElement | null>(null);
   const groupOf = (id: number): Group => locations[id] ?? 0;
@@ -377,26 +379,31 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
     return split ? (members(groupOf(id)).find((tab) => tab.id !== id) ?? members(other(groupOf(id)))[0])?.id : undefined;
   }
 
-  function closeTabs(ids: readonly number[]) {
-    if (ids.length && !closing.length) setClosing(ids);
+  function closeTabs(ids: readonly number[], keepActive = false) {
+    if (ids.length && !closing) setClosing({ ids, keepActive });
   }
 
   function cancelClose(id: number) {
     if (closeRequested.current !== id) return;
     closeRequested.current = null;
-    setClosing([]);
+    setClosing(null);
   }
 
   useLayoutEffect(() => {
-    if (!closing.length) return;
-    const id = closing.find((id) => tabs.some((tab) => tab.id === id));
+    if (!closing) return;
+    const id = closing.ids.find((id) => tabs.some((tab) => tab.id === id));
     if (id === undefined) {
       closeRequested.current = null;
-      setClosing([]);
+      setClosing(null);
+      if (closing.keepActive && document.activeElement === document.body) {
+        const activeTab = tabScroll.current?.querySelector<HTMLButtonElement>('.document-strip-tab[data-active] > button[aria-pressed="true"]');
+        const filesTab = tabScroll.current?.parentElement?.querySelector<HTMLButtonElement>(".document-files-tab");
+        (activeTab ?? filesTab)?.focus({ preventScroll: true });
+      }
       return;
     }
     if (closeRequested.current === id) return;
-    if (dirty.has(id) && !detached[id] && active !== id) {
+    if (!closing.keepActive && dirty.has(id) && !detached[id] && active !== id) {
       select(id);
       return;
     }
@@ -405,9 +412,10 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
       target?.querySelector<HTMLButtonElement>("[data-close-document]");
     if (!button || button.disabled) {
       closeRequested.current = null;
-      setClosing([]);
+      setClosing(null);
       return;
     }
+    if (closing.keepActive && dirty.has(id)) detached[id]?.popup.focus();
     closeRequested.current = id;
     button.click();
   });
@@ -574,9 +582,15 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
           {workspaceTabs.map((tab) =>
             <span className="document-strip-tab" data-active={active === tab.id || undefined} key={tab.id}
               data-document-order-id={tab.id} data-document-insert={insertionMark(tab.id, "workspace")}>
+              <span className="document-tab-contour" aria-hidden="true">
+                {(["start", "end"] as const).map((side) => <svg key={side} data-side={side} viewBox="0 0 14 32" preserveAspectRatio="none">
+                  <path className="document-tab-contour-fill" d="M0 0 C7 0 5 31.5 14 31.5 V0 Z" />
+                  <path className="document-tab-contour-stroke" d="M0 0.5 C7 0.5 5 31.5 14 31.5" vectorEffect="non-scaling-stroke" />
+                </svg>)}
+              </span>
               {tabButton(tab, false, "workspace")}
-              {active === tab.id && <Button type="button" className="icon-button document-tab-close"
-                aria-label={t("Close tab {0}", tabTitle(tab))} onClick={() => closeTab(tab.id)}><X /></Button>}
+              <Button type="button" className="icon-button document-tab-close"
+                aria-label={t("Close tab {0}", tabTitle(tab))} onClick={() => closeTabs([tab.id], true)}><X /></Button>
             </span>)}
         </div>
       </>}

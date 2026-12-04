@@ -269,6 +269,41 @@ async function testBottomStrip(page) {
   await open(folder("two"), longName);
   const last = bar.getByRole("button", { name: `View ${longName}`, exact: true });
   assert.equal(await last.locator(".document-tab-folder").count(), 0);
+  const inactive = contextTab("one").locator("..");
+  const inactiveClose = inactive.getByRole("button", { name: "Close tab context.md", exact: true });
+  const contour = (tab) => tab.locator(".document-tab-contour");
+  const stripBounds = () => bar.locator(".document-strip-tab").evaluateAll((tabs) =>
+    tabs.map((tab) => [tab.getBoundingClientRect().left, tab.getBoundingClientRect().width]));
+  const visibleClose = (button) => button.evaluate((node) => getComputedStyle(node).opacity === "1");
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme });
+    await page.mouse.move(12, 120);
+    const bounds = await stripBounds();
+    assert.equal(await inactive.evaluate((node) => getComputedStyle(node, "::before").visibility), "visible");
+    assert.equal(await visibleClose(inactiveClose), false);
+    await contextTab("one").hover();
+    await contour(inactive).waitFor();
+    assert.ok(await visibleClose(inactiveClose));
+    assert.deepEqual(await stripBounds(), bounds);
+    assert.equal(await last.getAttribute("aria-pressed"), "true");
+    await page.mouse.move(12, 120);
+    await contour(inactive).waitFor({ state: "hidden" });
+  }
+  await contextTab("one").press("Tab");
+  assert.ok(await inactiveClose.evaluate((node) => node.matches(":focus-visible")));
+  assert.ok(await visibleClose(inactiveClose));
+  await inactiveClose.press("Enter");
+  await inactiveClose.waitFor({ state: "detached" });
+  assert.equal(await last.getAttribute("aria-pressed"), "true");
+  assert.ok(await last.evaluate((node) => node === document.activeElement));
+  await open(folder("one"), "context.md");
+  await last.click();
+  await contextTab("one").hover();
+  await inactiveClose.click();
+  await inactiveClose.waitFor({ state: "detached" });
+  assert.equal(await last.getAttribute("aria-pressed"), "true");
+  await open(folder("one"), "context.md");
+  await last.click();
   await page.setViewportSize({ width: 365, height: 570 });
   const strip = bar.locator(".document-tab-scroll");
   const close = bar.getByRole("button", { name: `Close tab ${longName}`, exact: true });
@@ -284,11 +319,11 @@ async function testBottomStrip(page) {
     await page.emulateMedia({ colorScheme });
     await close.press("Shift+Tab");
     assert.equal(await last.evaluate((node) => node.matches(":focus-visible") && getComputedStyle(node).outlineStyle === "solid"), true);
-    assert.notEqual(await last.evaluate((node) => getComputedStyle(node.parentElement).boxShadow), "none");
+    assert.ok(await contour(last.locator("..")).isVisible());
   }
   await close.click();
   await last.waitFor({ state: "detached" });
-  console.log("Verified a scrollable document strip, shortest distinct folder suffixes, full paths, and active-tab controls.");
+  console.log("Verified a scrollable document strip, distinct folder suffixes, full paths, and stable hover and keyboard close controls in both themes.");
 }
 
 export async function testTabReordering(page, folder, navigate) {
@@ -423,6 +458,15 @@ async function testTabCloseMenu(page) {
   await surface.fill("Unsaved tab-menu draft");
   await open(first);
   await open(second);
+  await tab(strip, draft, true).hover();
+  await strip.getByRole("button", { name: `Close tab ${draft}`, exact: true }).click();
+  await confirmation.getByText(draft, { exact: true }).waitFor();
+  assert.equal(await tab(strip, second).getAttribute("aria-pressed"), "true");
+  await confirmation.getByRole("button", { name: "Keep editing", exact: true }).click();
+  assert.equal(await tab(strip, second).getAttribute("aria-pressed"), "true");
+  await tab(strip, draft, true).click();
+  assert.equal(await surface.textContent(), "Unsaved tab-menu draft");
+  await tab(strip, second).click();
   await openMenu(tab(strip, first), false);
   await checkMenuLayout();
   await action("Close").click();
