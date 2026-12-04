@@ -1,0 +1,7 @@
+{
+  "version": "0.1.79",
+  "highlights": [
+    "Insert the selected item’s full path at the terminal prompt with Ctrl+F.",
+    "The compact Commands menu shows common actions and a Tools submenu. Type to find file operations, pane commands, and update checks."
+  ]
+}
