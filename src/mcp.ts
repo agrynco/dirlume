@@ -1,6 +1,6 @@
 import { Channel } from "@tauri-apps/api/core";
 import {
-  api, connectFtpLocation, documentPath, isFileServer, placePath, readPlaceText, savePlaceText, textEncodingLabels, windowsClient,
+  api, connectFtpLocation, documentPath, isFileLocation, isFileServer, placePath, readPlaceText, savePlaceText, textEncodingLabels, windowsClient,
   type Entry, type FileLocation, type Listing, type NamedFile, type Place, type RemotePlace, type TextDocument, type TextEncoding, type TransferEvent,
 } from "./api";
 import { baseThemes, builtInThemes, colorLabels, isHexColor, maxSchemeNameLength, type Color, type Palette } from "./appearance";
@@ -197,7 +197,7 @@ export async function executeMcp({ tool, arguments: args }: McpAction, context: 
   };
   const requirePlace = () => {
     if (!pane.place || pane.place.kind === "connections") throw new Error("Open a source in the selected pane.");
-    if (pane.place.kind === "collection") throw new Error("Open a filesystem source in the selected pane.");
+    if (!isFileLocation(pane.place)) throw new Error("Open a filesystem source in the selected pane.");
     return pane.place;
   };
   const directoryChanged = () => {
@@ -291,7 +291,7 @@ export async function executeMcp({ tool, arguments: args }: McpAction, context: 
       const source = requirePlace();
       const destination = context.panes[args.destination === "right" ? "right" : "left"].place;
       if (!destination) throw new Error("Open the destination pane.");
-      if (destination.kind === "collection") throw new Error("Open a filesystem source in the destination pane.");
+      if (!isFileLocation(destination) && destination.kind !== "connections") throw new Error("Open a filesystem source in the destination pane.");
       const available = await entries(source);
       try { return await transfer(source, [...new Set(names)].map((name) => lookup(available, name)), destination, false); }
       finally {

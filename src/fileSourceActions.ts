@@ -18,6 +18,7 @@ export function fileSourceActions(place: Place | null) {
     case "kswitcher": return { copy: !!place.path, create: !!place.path, rename: !!place.capabilities?.write,
       remove: !!place.capabilities?.delete, renameLink: false };
     case "connections":
+    case "environment":
     case "smbRoot":
     case undefined: return { copy: false, create: false, rename: false, remove: false, renameLink: false };
   }

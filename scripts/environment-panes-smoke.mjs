@@ -61,25 +61,33 @@ try {
     const commands = await openCommandTools(page);
     await commands.getByRole("menuitemradio", { name: "Environment variables", exact: true }).click();
     const root = page.locator(".environment-" + side);
-    await button(root, scope).click();
+    const scopes = root.getByRole("listbox", { name: "Environment variables", exact: true });
+    assert.equal(await scopes.getByRole("option").first().getAttribute("aria-label"), "..");
+    await scopes.getByRole("option", { name: scope, exact: true }).click();
+    await scopes.press("Enter");
     await root.getByRole("listbox", { name: scope }).waitFor();
     return root;
   }
   await page.goto("http://dirlume.test/");
   const swap = await page.evaluate(() => /Mac/i.test(navigator.userAgent) ? "Meta+u" : "Control+u");
+  const leftFiles = page.locator("#left-files");
+  await leftFiles.getByRole("option", { name: /^note\.txt/ }).waitFor();
+  await button(page.locator("#left-pane"), "Filter folder").click();
+  const fileFilter = page.locator("#left-pane").getByRole("textbox", { name: "Filter left folder", exact: true });
+  await fileFilter.fill("note");
   const left = await enter("left", "User variables");
   const leftList = page.locator("#left-environment");
   assert.equal(await left.getByText("private user text").count(), 0);
-  const variable = (scope, name) => scope.locator(`[data-variable="${name}"]`);
-  const selected = (scope) => scope.locator('[data-variable][aria-selected="true"]');
+  const variable = (scope, name) => scope.locator(`.file-row[data-tooltip="${name}"]`);
+  const selected = (scope) => scope.locator('.file-row[data-current="true"]');
   const quick = (scope) => scope.getByRole("textbox", { name: "Quick search", exact: true });
-  const leftFilter = left.getByRole("searchbox", { name: "Filter variables" });
+  const leftFilter = left.getByRole("textbox", { name: "Filter left folder", exact: true });
   await page.setViewportSize({ width: 630, height: 560 });
   const columns = await left.evaluate((pane) => {
-    const headers = [...pane.querySelectorAll(".environment-columns span")];
-    const cells = [...pane.querySelector('[data-variable="PROFILE"]').children];
+    const headers = [...pane.querySelectorAll(".file-columns .file-column")];
+    const cells = [...pane.querySelector('.file-row[data-tooltip="PROFILE"]').children];
     return {
-      columns: headers.map((header) => header.textContent),
+      columns: headers.map((header) => header.querySelector("button").textContent),
       aligned: headers.every((header, index) => Math.abs(header.getBoundingClientRect().left - cells[index].getBoundingClientRect().left) < 2),
       clipped: cells[1].scrollWidth > cells[1].clientWidth && getComputedStyle(cells[1]).textOverflow === "ellipsis",
       source: cells[1].textContent,
@@ -89,7 +97,22 @@ try {
   assert.ok(columns.aligned && columns.clipped);
   assert.match(columns.source, /env\/very-long-path.+Overridden by local override/);
   await page.setViewportSize({ width: 1100, height: 760 });
+  await variable(left, "VALUE").click();
+  await leftList.press("Control+q");
+  const preview = page.locator(".quick-view-right");
+  const previewText = preview.locator("pre");
+  await previewText.getByText("private user text", { exact: true }).waitFor();
+  assert.equal(await preview.locator("textarea, [contenteditable]").count(), 0);
+  await variable(left, "PROFILE").click();
+  await previewText.getByText("profile value", { exact: true }).waitFor();
+  await leftList.press("Control+q");
+  await preview.waitFor({ state: "hidden" });
+  await button(left, "Filter folder").click();
   await leftFilter.fill("P");
+  assert.equal(await leftList.getByRole("option").first().getAttribute("aria-label"), "..");
+  await button(left, "Variable name").click();
+  assert.equal(await leftList.getByRole("option").first().getAttribute("aria-label"), "..");
+  await button(left, "Variable name").click();
   const filtered = await left.getByRole("option").count();
   await leftList.press("Alt+p");
   assert.equal((await quick(left).inputValue()).toLowerCase(), "p");
@@ -120,7 +143,7 @@ try {
   }
   await leftList.press("Alt+9");
   await left.getByRole("status").getByText("No match", { exact: true }).waitFor();
-  assert.equal(await selected(left).getAttribute("data-variable"), "2_TEST");
+  assert.equal(await selected(left).getAttribute("data-tooltip"), "2_TEST");
   await quick(left).press("Escape");
   await leftList.dispatchEvent("keydown", { key: "º", code: "Digit0", altKey: true });
   assert.equal(await quick(left).inputValue(), "0");
@@ -185,6 +208,19 @@ try {
   assert.ok(await edit.getByLabel("Value type").evaluate((field) => field === document.activeElement));
   await page.setViewportSize({ width: 1100, height: 760 });
   await editValue.fill("new draft");
+  const initialSize = await edit.boundingBox();
+  const initialValue = await editValue.boundingBox();
+  const corner = await edit.locator('[data-resize-edge="se"]').boundingBox();
+  await page.mouse.move(corner.x + corner.width / 2, corner.y + corner.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(corner.x + corner.width / 2 + 55, corner.y + corner.height / 2 + 70, { steps: 5 });
+  await page.mouse.up();
+  const resized = await edit.boundingBox();
+  const resizedValue = await editValue.boundingBox();
+  assert.ok(resized.width > initialSize.width && resized.height > initialSize.height);
+  assert.ok(resizedValue.width > initialValue.width && resizedValue.height > initialValue.height);
+  assert.equal(await editValue.inputValue(), "new draft");
+  assert.ok((await editorLayout()).footerFits);
   await page.evaluate(() => { window.failEnvironmentWrite = true; });
   await button(edit, "Save").click();
   await edit.getByRole("alert").getByText("Could not save the environment variable.").waitFor();
@@ -213,34 +249,34 @@ try {
   assert.ok(await button(edit, "Save").isEnabled());
   await button(edit, "Cancel").click();
 
-  const filter = left.getByRole("searchbox", { name: "Filter variables" });
+  const filter = leftFilter;
   await filter.fill("NEW_VALUE");
   await left.getByRole("option", { name: /^NEW_VALUE/ }).click();
   await filter.press(swap);
   const moved = page.locator(".environment-right");
   await moved.getByRole("option", { name: /^NEW_VALUE/, selected: true }).waitFor();
-  assert.equal(await moved.getByRole("searchbox", { name: "Filter variables" }).inputValue(), "NEW_VALUE");
+  assert.equal(await moved.getByRole("textbox", { name: "Filter right folder" }).inputValue(), "NEW_VALUE");
   assert.equal(await page.locator("#left-files").isVisible(), true);
-  await moved.getByRole("searchbox", { name: "Filter variables" }).press(swap);
+  await moved.getByRole("textbox", { name: "Filter right folder" }).press(swap);
   await filter.fill("");
 
   const right = await enter("right", "System variables");
   const rightList = page.locator("#right-environment");
-  const beforeRight = await selected(left).getAttribute("data-variable");
+  const beforeRight = await selected(left).getAttribute("data-tooltip");
   await rightList.press("Alt+p");
   await variable(right, "PATH").and(selected(right)).waitFor();
   await quick(right).press("Escape");
   await rightList.press("Alt+2");
   await right.getByRole("status").getByText("No match", { exact: true }).waitFor();
   assert.equal(await quick(right).inputValue(), "2");
-  assert.equal(await selected(left).getAttribute("data-variable"), beforeRight);
+  assert.equal(await selected(left).getAttribute("data-tooltip"), beforeRight);
   await quick(right).press("Escape");
   await left.getByRole("option", { name: /^VALUE/ }).click();
   await leftList.press("Insert");
   await left.getByRole("option", { name: /^PATH/ }).click();
   await leftList.press("Insert");
   await leftList.press(swap);
-  await page.locator(".environment-right").getByRole("option", { name: /^PATH/, selected: true }).waitFor();
+  await variable(page.locator(".environment-right"), "PATH").and(selected(page.locator(".environment-right"))).waitFor();
   await page.locator(".environment-left").getByRole("listbox", { name: "System variables" }).waitFor();
   await page.locator("#right-environment").press(swap);
   await leftList.press("F5");
@@ -260,8 +296,14 @@ try {
   assert.equal(state.PATH.kind, "expandable");
   assert.equal(state.VALUE, undefined);
   await button(copy, "Close").click();
-  await button(left, "Back to files").click();
-  await page.locator("#left-files").getByRole("option", { name: /^note\.txt/, selected: true }).waitFor();
+  await leftList.getByRole("option", { name: "..", exact: true }).click();
+  await leftList.press("Enter");
+  await leftList.getByRole("option", { name: "User variables", exact: true, selected: true }).waitFor();
+  await leftList.getByRole("option", { name: "..", exact: true }).click();
+  await leftList.press("Enter");
+  await leftFiles.getByRole("option", { name: /^note\.txt/, selected: true }).waitFor();
+  assert.equal(await fileFilter.inputValue(), "note");
+  assert.match(await page.locator("#left-path").getAttribute("data-path"), /fixture$/);
   await button(right, "Back to files").click();
   const process = await enter("right", "Dirlume process environment");
   assert.equal(await button(process, "Edit").count(), 0);

@@ -77,7 +77,8 @@ export function folderMeasurement(pane: PaneState, entry: Entry) {
 }
 
 export function entryLabel(entry: Entry) {
-  return entry.collection?.name ?? entry.googleDrive?.name ?? entry.extension?.name ?? (entry.connection?.kind === "googleDrive" ? entry.connection.label : entry.name);
+  return entry.environmentName ?? entry.collection?.name ?? entry.googleDrive?.name ?? entry.extension?.name ??
+    (entry.connection?.kind === "googleDrive" ? entry.connection.label : entry.name);
 }
 
 export function visibleEntries(pane: PaneState, hidden: boolean, settings: SortSettings,
@@ -183,7 +184,7 @@ export function closeSearchResults(pane: PaneState): PaneState {
 
 export function paneItem(pane: PaneState, entry?: Entry): { place: FilePlace; entry: Entry } | null {
   if (!entry || entry.name === ".." || !pane.place || pane.place.kind === "smbRoot" ||
-      pane.place.kind === "connections" || pane.place.kind === "collection") return null;
+      pane.place.kind === "connections" || pane.place.kind === "collection" || pane.place.kind === "environment") return null;
   if (pane.search) {
     const match = pane.search.matches.get(entry.name);
     return match && match.directory.kind !== "smbRoot" ? { place: match.directory, entry: match.entry } : null;
@@ -226,6 +227,7 @@ export function parentPlace(place: FileLocation | null): FileLocation | null;
 export function parentPlace(place: Place | null): PaneFolder | null;
 export function parentPlace(place: Place | null): PaneFolder | null {
   if (!place || place.kind === "connections") return null;
+  if (place.kind === "environment") return place.scope ? { kind: "environment", scope: null } : null;
   if (place.kind === "googleDrive" || place.kind === "extension") return place.folders.length ? { ...place, folders: place.folders.slice(0, -1) } : null;
   if (place.kind === "collection") return place.folders.length ? { ...place, folders: place.folders.slice(0, -1) } : null;
   if (place.kind === "archive") return place.segments.length
@@ -245,7 +247,7 @@ export function parentPlace(place: Place | null): PaneFolder | null {
 }
 
 export function hasParentRow(place: Place | null) {
-  return place?.kind === "googleDrive" || parentPlace(place) !== null;
+  return place?.kind === "googleDrive" || place?.kind === "environment" || parentPlace(place) !== null;
 }
 
 export function parentPath(path: string, windows: boolean) {
@@ -258,6 +260,7 @@ export function parentPath(path: string, windows: boolean) {
 }
 
 export function placeKey(place: PaneFolder) {
+  if (place.kind === "environment") return JSON.stringify([place.kind, place.scope]);
   if (place.kind === "collection") return JSON.stringify([place.kind, ...place.folders.map(({ id }) => id)]);
   if (place.kind === "googleDrive") return JSON.stringify([place.kind, place.id, ...place.folders.map(({ id }) => id)]);
   if (place.kind === "extension") return JSON.stringify([place.kind, place.plugin, place.source, place.connection, extensionFolder(place)]);
@@ -395,6 +398,7 @@ export function readPlace(place: FileLocation, sudoPassword?: string, reuseSudo?
 export function readPlace(place: Place, sudoPassword?: string, reuseSudo?: boolean, signal?: AbortSignal, background?: BackgroundListing): Promise<PlaceListing<Place>>;
 export async function readPlace(place: Place, sudoPassword?: string, reuseSudo?: boolean, signal?: AbortSignal, background?: BackgroundListing): Promise<PlaceListing<Place>> {
   if (place.kind === "collection") throw new Error("Open this folder through the Collections source.");
+  if (place.kind === "environment") throw new Error("Open this folder through Environment variables.");
   if (place.kind === "extension") return { place, listing: await readExtension(place, signal, background) };
   if (place.kind === "googleDrive") {
     const items = await api.listGoogleDrive(place.id, place.folders.at(-1)?.id ?? "root", background);
