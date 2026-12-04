@@ -857,7 +857,7 @@ export type TransferOutcome = { kind: "completed" | "skipped" }
   | { kind: "source_retained"; destination: string; source: string; error: string };
 export type TransferProgress = { file: string; path?: string; bytes: number; total: number | null };
 export type TransferSudoRequest = { kind: "sudo_required"; ticket: string; address: string; path: string };
-export type SshTransferLeg = "download" | "upload" | "direct";
+export type SshTransferLeg = "download" | "upload" | "direct" | "server";
 export type TransferEvent = ({ kind: "progress" } & TransferProgress) |
   { kind: "conflict"; conflict: TransferConflict } |
   { kind: "ssh_route"; leg: SshTransferLeg } |

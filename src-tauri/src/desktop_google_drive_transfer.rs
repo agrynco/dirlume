@@ -579,7 +579,7 @@ async fn copies_google_drive_files_and_nested_folders_in_both_directions() {
                 destination: "relay.zip!/inbox".into(),
                 ftp_destination: None,
                 ssh_destination: None,
-                direct_ssh_copy: false,
+                direct_ssh_copy: None,
                 server_destination: None,
                 archive_destination: Some(ArchiveDestination {
                     id: 0,

@@ -235,6 +235,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
   const resolvedDestination = useRef<{ profile: string; parent: string } | undefined>(undefined);
   const resolvedMove = useRef<MoveDestination | undefined>(undefined);
   const cancelled = useRef(false);
+  const preferSshRelay = useRef(false);
   const incompleteItems = useRef(new Set<Transfer["items"][number]>());
   const failedDecision = useRef(false);
   const reportedBytes = useRef(new Map<string, number>());
@@ -351,7 +352,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
     void api.cancelTransfer(running.current).catch(() => {});
   }
 
-  function transferEvents(id: number, entry?: Entry) {
+  function transferEvents(id: number, entry?: Entry, onSshRoute?: (leg: SshTransferLeg) => void) {
     return new Channel<TransferEvent>((event) => {
       if (session.current !== id || cancelled.current) return;
       if (event.kind === "conflict") {
@@ -365,8 +366,10 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
       }
       if (event.kind === "ssh_route") {
         setSshRoute(event);
+        onSshRoute?.(event.leg);
         setEstimatedTime(undefined);
-        const item = entry && event.leg === "direct" && entry.directory ? { ...entry, directory: false, size: null } : entry;
+        const item = entry && (event.leg === "direct" || event.leg === "server") && entry.directory
+          ? { ...entry, directory: false, size: null } : entry;
         estimate.current = new TransferEstimate([item ?? null], performance.now());
         reportedBytes.current.clear();
         return;
@@ -396,8 +399,9 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
     return { profile, parent };
   }
 
-  async function run(retry: boolean, driveDestination = resolvedDestination.current, useDirectSsh = !!canDirectSsh && directSsh) {
+  async function run(retry: boolean, driveDestination = resolvedDestination.current) {
     if (running.current !== null) return;
+    const useDirectSsh = preferSshRelay.current ? false : canDirectSsh && directSsh ? true : undefined;
     const previousSession = session.current;
     const id = previousSession ?? nextTransferId();
     session.current = id;
@@ -415,6 +419,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
     setSshRoute(undefined);
     setBlocked(undefined);
     let attempted: Transfer["items"][number] | undefined;
+    let attemptedOnServer = false;
     let finished = false;
     let initialized = previousSession !== null;
     let skippedItems = skipped;
@@ -460,6 +465,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
         if (cancelled.current || session.current !== id) break;
         const { destination, item } = jobs[index];
         attempted = item;
+        attemptedOnServer = false;
         const { place, entry } = item;
         setProgress({ file: entryLabel(entry), bytes: 0, total: null });
         const remoteCopy = driveSource || !localTarget || isFileServer(transfer.source) || transfer.kswitcherBroker ||
@@ -477,7 +483,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
           source: itemSource(place, entry), destination: target, moving,
           ftpDestination: remote?.kind === "ftp" ? remote.id : undefined,
           sshDestination: remote?.kind === "ssh" ? remote.id : undefined,
-          directSshCopy: useDirectSsh || undefined,
+          directSshCopy: useDirectSsh,
           serverDestination: server?.id,
           archiveDestination: archive ? { id: archive.id, segments: archive.segments } : undefined,
           googleDriveDestination: move ? move.googleDrive : prepared?.kind === "googleDrive" ?
@@ -487,7 +493,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
           multiple: !!transfer.collection || itemCount > 1 || manyDestinations, policy, askReadOnly, retry: retry && index === processed,
           copyOptions: localCopy ? { access, preserveTimestamps, followLinks, mask: useFilter ? mask.trim() : undefined } : undefined,
         };
-        const output = transferEvents(id, entry);
+        const output = transferEvents(id, entry, (leg) => { attemptedOnServer = leg === "server"; });
         const driveToLocal = place.kind === "googleDrive" && !request.googleDriveDestination &&
           !remote && !server && !archive && !request.kswitcherDestination && !request.kswitcherBroker;
         let result;
@@ -532,7 +538,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
       if (!cancelled.current) {
         setError(describeError(error));
         setBlocked(attempted);
-        setOfferSshRelay(useDirectSsh && attempted !== undefined);
+        setOfferSshRelay((useDirectSsh === true || attemptedOnServer) && attempted !== undefined);
       }
     } finally {
       estimate.current = null;
@@ -714,7 +720,8 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
       ) : (
         <>
           <div className="dialog-body transfer-body">
-                {sshRoute && <div className="transfer-estimate" role="status">{t(sshRoute.leg === "direct" ? "Copying directly between servers"
+                {sshRoute && <div className="transfer-estimate" role="status">{t(sshRoute.leg === "server" ? "Copying on the SSH server"
+                  : sshRoute.leg === "direct" ? "Copying directly between servers"
                   : sshRoute.leg === "upload" ? "Uploading to the destination server" : "Downloading from the source server")}</div>}
                 <div className="transfer-meter">
                   <span data-tooltip={progress?.file}>{progress?.file ?? t("Preparing…")}</span>
@@ -751,7 +758,8 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
                 <Button ref={action} type="button" className="primary" onClick={() => {
                   if (offerSshRelay) {
                     setDirectSsh(false);
-                    void run(true, resolvedDestination.current, false);
+                    preferSshRelay.current = true;
+                    void run(true);
                   } else void run(true);
                 }}>{t(offerSshRelay ? "Copy through this computer" : "Retry")}</Button>
               </>

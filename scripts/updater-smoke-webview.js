@@ -97,6 +97,13 @@ async ({ upgraded, reject, portable, replacementFailure, checkClipboard, checkSc
       await waitFor(`the ${side} menu to close`, () => bar.hidden && control.getAttribute("aria-expanded") === "false");
     }
   }
+  function checkWebviewContextMenu(target) {
+    for (const button of [2, 0]) {
+      if (target.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button }))) {
+        throw new Error(`The WebView context menu was not suppressed on ${target.localName} (button ${button}).`);
+      }
+    }
+  }
   async function checkPanelModes() {
     const pane = await waitFor("the left file pane", () => document.querySelector('#left-files[aria-busy="false"]'));
     const panel = pane.closest(".pane");
@@ -162,6 +169,7 @@ async ({ upgraded, reject, portable, replacementFailure, checkClipboard, checkSc
       document.querySelector('#left-path .address-breadcrumbs[data-editable="true"]')?.click();
       return null;
     });
+    checkWebviewContextMenu(address);
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(address, fixtureDirectory);
     address.dispatchEvent(new Event("input", { bubbles: true }));
     await new Promise(requestAnimationFrame);
@@ -232,6 +240,7 @@ async ({ upgraded, reject, portable, replacementFailure, checkClipboard, checkSc
     key(pane, "F6");
     const rename = await waitFor("the unchanged file pane F6 shortcut", () => [...document.querySelectorAll("dialog[open]")]
       .find((dialog) => document.getElementById(dialog.getAttribute("aria-labelledby"))?.textContent === "Rename or move"));
+    checkWebviewContextMenu(rename);
     rename.querySelector('button[aria-label="Close dialog"]').click();
     await waitFor("the rename dialog to close", () => !rename.open);
   }
@@ -364,6 +373,8 @@ async ({ upgraded, reject, portable, replacementFailure, checkClipboard, checkSc
       await checkTooltip(netbox);
       locations.click();
       await checkHeaderMenus();
+      await record("the release WebView context menu policy");
+      checkWebviewContextMenu(document.querySelector("#left-pane .navigation"));
       await checkPanelModes();
       await checkFileSort();
       if (fixtureDirectory) await checkDocumentMode();

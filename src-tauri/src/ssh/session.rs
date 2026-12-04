@@ -143,6 +143,14 @@ impl Session {
         }))
     }
 
+    pub(super) fn canonical_segments(&self, segments: &[String]) -> Result<Vec<String>> {
+        let path = self.wait(self.sftp.fs().canonicalize(Self::absolute(segments)?))?;
+        Self::parse_path(
+            path.to_str()
+                .ok_or("The SSH server returned an invalid path.")?,
+        )
+    }
+
     pub(super) fn create_private_directory(&mut self, segments: &[String]) -> SftpResult<()> {
         let path = Self::absolute(segments)?;
         self.wait(

@@ -55,23 +55,26 @@ export async function testContinuousLargeText(page, folder) {
   await scroller.press("Control+Home");
   await gutter(1).waitFor();
   await find("find this marker");
-  await line(250_000).waitFor();
+  await line(250_000).locator(".source-search-match").waitFor();
   await button("Find next").click();
-  await line(499_999).waitFor();
+  await line(499_999).locator(".source-search-match").waitFor();
   await button("Close document").click();
 
   await show("F4");
   await content.press("Shift+PageDown");
   await page.keyboard.insertText("REPLACED FIRST\n");
   await find("Find this marker");
-  await line(250_000).click();
+  // Home navigates to the start of the visual line. Click its first segment when the line wraps.
+  const lineStart = { position: { x: 4, y: 4 } };
+  await line(250_000).click(lineStart);
   await content.press("Home");
   await page.keyboard.insertText("EDITED MIDDLE ");
   await button("Close search").click();
   await content.press("Control+End");
-  await line(500_000).click();
+  await line(500_000).click(lineStart);
   await content.press("Home");
   await page.keyboard.insertText("EDITED END ");
+  await content.getByText(/^EDITED END 500000 /).waitFor();
   const tabId = await window.evaluate((element) => element.closest("[data-document-id]").dataset.documentId);
   await content.press("F6");
   await window.and(page.locator('[data-editing="false"]')).waitFor();

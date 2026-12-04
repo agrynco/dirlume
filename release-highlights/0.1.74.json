@@ -1,0 +1,13 @@
+{
+  "version": "0.1.74",
+  "highlights": [
+    "See every Viewer search match highlighted as you type, with the current match shown separately.",
+    "Read and edit Windows Batch files with syntax highlighting for commands, variables, and comments.",
+    "Open the action menu for a locking process as soon as it appears in the scan results.",
+    "Use Dirlume's context menus throughout the app without the WebView browser menu appearing.",
+    "Refresh a locking-process scan or return to files from two compact buttons in the results header.",
+    "Find commands by their icons in Viewer and Editor menus, and show whitespace with Ctrl+Shift+8 or Command+Shift+8 on macOS.",
+    "Use the same text layout in Viewer and Editor, and keep bookmarks on their lines as you edit.",
+    "Copy files and folders directly on an SSH server when both panes use the same route and rsync is available."
+  ]
+}

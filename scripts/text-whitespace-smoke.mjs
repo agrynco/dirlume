@@ -5,7 +5,8 @@ import { chromium } from "playwright-core";
 const original = "a\tlet value = 1;  \t\n" + "\tIndented line  \n".repeat(100);
 const browser = await chromium.launch({ channel: "chrome" });
 try {
-  const page = await browser.newPage({ viewport: { width: 1100, height: 700 }, colorScheme: "light" });
+  const userAgent = process.env.DIRLUME_TEST_PLATFORM === "macos" ? "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)" : undefined;
+  const page = await browser.newPage({ viewport: { width: 1100, height: 700 }, colorScheme: "light", userAgent });
   page.setDefaultTimeout(8000);
   await page.route("http://dirlume.test/**", (route) => {
     const path = new URL(route.request().url()).pathname;
@@ -47,6 +48,10 @@ try {
     };
   }, original);
   await page.goto("http://dirlume.test/");
+  const mac = await page.evaluate(() => navigator.userAgent.includes("Macintosh"));
+  const defaultWhitespaceLabel = mac ? "⌘⇧8" : "Ctrl+Shift+8";
+  const customWhitespaceLabel = mac ? "⌃⇧F8" : "Ctrl+Shift+F8";
+  const defaultWhitespaceKey = mac ? "Meta+Shift+8" : "Control+Shift+8";
   const pane = page.locator("#left-files");
   const document = page.locator(".text-window:not([hidden])");
   const content = document.locator(".cm-content");
@@ -61,8 +66,26 @@ try {
   const toggle = async (before) => {
     const checkbox = await action("Display", "Show whitespace", true);
     assert.equal(await checkbox.getAttribute("aria-checked"), String(before));
+    assert.equal(await checkbox.locator("kbd").textContent(), defaultWhitespaceLabel);
+    assert.equal(await checkbox.locator(".main-menu-action-check").count(), before ? 1 : 0);
     await checkbox.press("Enter");
   };
+  async function checkMenuIcons() {
+    for (const group of await menu.locator("[data-menu-group]").all()) {
+      await group.press("ArrowDown");
+      const items = menu.locator("[data-menu-item]");
+      await items.first().waitFor();
+      assert.ok(await items.evaluateAll((rows) => {
+        const left = rows[0].querySelector("svg")?.getBoundingClientRect().left;
+        return rows.every((row) => {
+          const icon = row.querySelector(".main-menu-action-icon[aria-hidden=true]");
+          const label = row.querySelector(".main-menu-action-label");
+          return icon && label && icon.getBoundingClientRect().left === left && icon.getBoundingClientRect().right < label.getBoundingClientRect().left;
+        });
+      }));
+      await page.keyboard.press("Escape");
+    }
+  }
   const openFile = async (name, key = "F3") => {
     await pane.locator(`.file-row[data-tooltip="${name}"]`).click();
     await pane.press(key);
@@ -107,7 +130,12 @@ try {
   await openFile("sample.rs");
   await checkTabStop(4);
   assert.equal(await content.locator(".cm-highlightTab, .cm-highlightSpace").count(), 0);
+  await checkMenuIcons();
   await toggle(false);
+  await waitMarkers();
+  await content.press(defaultWhitespaceKey);
+  await content.locator(".cm-highlightTab").first().waitFor({ state: "detached" });
+  await content.press(defaultWhitespaceKey);
   await waitMarkers();
   await checkTabStop(4);
   const firstLine = content.locator(".cm-line").first();
@@ -123,6 +151,13 @@ try {
 
   await scroller.press("F6");
   await content.locator("xpath=self::*[@contenteditable='true']").waitFor();
+  await page.setViewportSize({ width: 640, height: 700 });
+  await checkMenuIcons();
+  await content.press(defaultWhitespaceKey);
+  await content.locator(".cm-highlightTab").first().waitFor({ state: "detached" });
+  await content.press(defaultWhitespaceKey);
+  await waitMarkers();
+  await page.setViewportSize({ width: 1100, height: 700 });
   await checkTabStop(2);
   assert.equal(await document.locator(".document-modified").count(), 0);
   await setTabWidth("Editor", 2, 8);
@@ -169,6 +204,11 @@ try {
   await openFile("large.txt");
   await checkTabStop(8);
   await waitMarkers();
+  await checkMenuIcons();
+  await content.press(defaultWhitespaceKey);
+  await content.locator(".cm-highlightTab").first().waitFor({ state: "detached" });
+  await content.press(defaultWhitespaceKey);
+  await waitMarkers();
   await content.getByText("page two", { exact: false }).first().waitFor();
   await checkTabStop(8);
   await waitMarkers();
@@ -180,7 +220,6 @@ try {
   await openFile("sample.rs");
   await checkTabStop(8);
   await waitMarkers();
-  const mac = await page.evaluate(() => navigator.userAgent.includes("Macintosh"));
   const modifier = mac ? "Meta" : "Control";
   const textLines = () => content.locator(".cm-line").allTextContents();
   const editorFocused = () => content.evaluate((element) => window.document.activeElement === element);
@@ -218,6 +257,13 @@ try {
   for (const name of ["guide.md", "large.txt"]) {
     await openFile(name, "F4");
     await content.locator("xpath=self::*[@contenteditable='true']").waitFor();
+    if (name === "large.txt") {
+      await checkMenuIcons();
+      await content.press(defaultWhitespaceKey);
+      await content.locator(".cm-highlightTab").first().waitFor({ state: "detached" });
+      await content.press(defaultWhitespaceKey);
+      await waitMarkers();
+    }
     const before = (await textLines())[0];
     await content.press("Home");
     await content.press("Tab");
@@ -245,7 +291,35 @@ try {
   await content.press("Tab");
   assert.equal(await editorFocused(), false);
   assert.equal((await textLines())[0], "\tone");
-  console.log("Verified tab stops, literal tabs, outdenting, keyboard focus, custom bindings, and saved text in regular, Markdown, and paged documents.");
+
+  async function changeWhitespaceBinding(change) {
+    await button(document, "Editor options").click();
+    const options = page.getByRole("dialog", { name: "Options", exact: true });
+    await button(options, "Keyboard shortcuts").click();
+    await change(options);
+    await button(options, "Done").click();
+  }
+  await changeWhitespaceBinding(async (options) => {
+    await button(options, `Change ${defaultWhitespaceLabel} for Show whitespace`).click();
+    await options.getByRole("textbox", { name: `New shortcut to replace ${defaultWhitespaceLabel} for Show whitespace`, exact: true })
+      .press("Control+Shift+F8");
+  });
+  let whitespace = await action("Display", "Show whitespace", true);
+  assert.equal(await whitespace.locator("kbd").textContent(), customWhitespaceLabel);
+  await page.keyboard.press("Escape");
+  await content.press(defaultWhitespaceKey);
+  await waitMarkers();
+  await content.press("Control+Shift+F8");
+  await content.locator(".cm-highlightTab").first().waitFor({ state: "detached" });
+  await changeWhitespaceBinding((options) => button(options, `Remove ${customWhitespaceLabel} from Show whitespace`).click());
+  whitespace = await action("Display", "Show whitespace", true);
+  assert.equal(await whitespace.locator("kbd").count(), 0);
+  await page.keyboard.press("Escape");
+  await content.press("Control+Shift+F8");
+  assert.equal(await content.locator(".cm-highlightTab").count(), 0);
+  await (await action("Display", "Show whitespace", true)).click();
+  await waitMarkers();
+  console.log("Verified document menu icons, default and custom whitespace shortcuts, tab stops, outdenting, and saved text in regular and paged documents.");
 } finally {
   await browser.close();
 }

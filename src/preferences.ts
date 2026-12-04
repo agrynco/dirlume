@@ -190,6 +190,7 @@ export const commands = {
   documentFollowReference: { label: "Go to implementation", key: "" },
   documentCodeBack: { label: "Navigate back in Editor", key: "Alt+ArrowLeft" },
   documentProblems: { label: "Problems", key: "" },
+  documentWhitespace: { label: "Show whitespace", key: "Ctrl+Shift+8" },
   bookmarkLine: { label: "Bookmark line", key: `${documentModifier}+Alt+B` },
   fileBookmarks: { label: "File bookmarks", key: `${documentModifier}+Shift+B` },
   previousChange: { label: "Previous difference", key: "F7" },
@@ -828,7 +829,7 @@ export function captureShortcut(event: KeyboardEvent, distinguishControl: boolea
 
 export function eventShortcut(event: { key: string; code?: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }, key = event.key) {
   const { ctrlKey, metaKey, altKey, shiftKey } = event;
-  if (ctrlKey && !metaKey && !altKey && event.code && key === event.key) {
+  if (ctrlKey !== metaKey && (ctrlKey || mac) && !altKey && event.code && key === event.key) {
     if (/^Digit[0-9]$/.test(event.code)) key = event.code.slice(5);
     else if (/^Numpad[0-9]$/.test(event.code) && /^[0-9]$/.test(key)) key = event.code;
   }

@@ -1319,7 +1319,7 @@ struct TransferRequest {
     ftp_destination: Option<u32>,
     ssh_destination: Option<u32>,
     #[serde(default)]
-    direct_ssh_copy: bool,
+    direct_ssh_copy: Option<bool>,
     server_destination: Option<u32>,
     archive_destination: Option<ArchiveDestination>,
     kswitcher_destination: Option<String>,
@@ -2334,7 +2334,7 @@ pub(crate) fn verify_ssh_moves(remote: &mut ssh::Session, local_root: &Path, rem
         destination: "/".to_owned(),
         ftp_destination: None,
         ssh_destination: Some(12),
-        direct_ssh_copy: false,
+        direct_ssh_copy: None,
         server_destination: None,
         archive_destination: None,
         kswitcher_destination: None,
@@ -5262,6 +5262,15 @@ pub fn run() {
         .manage(crate::image_edit::ImageEdits::default())
         .manage(crate::text_pages::Documents::default())
         .manage(crate::file_clipboard::FileClipboard::default());
+    // Cancel the WebView fallback after the application's context-menu handlers have run.
+    #[cfg(not(debug_assertions))]
+    let builder = builder.plugin(
+        tauri::plugin::Builder::<_, ()>::new("dirlume-webview-context-menu")
+            .js_init_script_on_all_frames(
+                "window.addEventListener('contextmenu', (event) => event.preventDefault());",
+            )
+            .build(),
+    );
     #[cfg(windows)]
     let builder = builder.manage(crate::windows_shell::ShellIcons::default());
     let builder = builder.setup(move |app| {

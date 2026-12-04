@@ -47,25 +47,34 @@ impl Relay<'_> {
         progress: &mut impl FnMut(&Path, u64, Option<u64>) -> io::Result<()>,
         ask: &mut impl FnMut(local_transfer::Conflict) -> io::Result<local_transfer::Decision>,
     ) -> Result<TransferOutcome> {
-        if self.request.direct_ssh_copy {
-            let (Endpoint::Ssh(source), Endpoint::Ssh(destination)) = (&source, &destination)
-            else {
-                return Err("Direct copy requires two SSH servers.".to_owned());
-            };
-            if self.request.moving {
-                return Err("Choose Copy to use a direct SSH transfer.".to_owned());
-            }
-            let _ = self.output.send(TransferEvent::SshRoute { leg: "direct" });
-            return ssh::DirectCopy {
+        let explicit_direct = self.request.direct_ssh_copy == Some(true);
+        if let (Endpoint::Ssh(source), Endpoint::Ssh(destination)) = (&source, &destination) {
+            let direct = ssh::DirectCopy {
                 source,
                 destination,
                 path: &self.request.destination,
                 multiple: self.request.multiple,
                 policy: self.request.policy,
                 stop: &self.transfer.cancelled,
+            };
+            let on_server = !self.request.moving
+                && self.request.direct_ssh_copy.is_none()
+                && direct.can_copy_on_server();
+            if !self.request.moving && (on_server || explicit_direct) {
+                let _ = self.output.send(TransferEvent::SshRoute {
+                    leg: if source.same_copy_route(destination) {
+                        "server"
+                    } else {
+                        "direct"
+                    },
+                });
+                return direct
+                    .run(segments, progress, ask)
+                    .map(super::transfer_outcome);
             }
-            .run(segments, progress, ask)
-            .map(super::transfer_outcome);
+        }
+        if explicit_direct {
+            return Err("Choose Copy between SSH folders to use a direct SSH transfer.".to_owned());
         }
         let ssh_relay = matches!(
             (&source, &destination),
@@ -586,7 +595,7 @@ fn relay_moves_across_ftp_archive_and_dirlume_server() {
             destination: name.to_owned(),
             ftp_destination: None,
             ssh_destination: None,
-            direct_ssh_copy: false,
+            direct_ssh_copy: None,
             server_destination: None,
             archive_destination,
             kswitcher_destination: None,
@@ -696,7 +705,7 @@ pub(crate) fn verify_file_server_relays(
             destination: destination.to_owned(),
             ftp_destination: None,
             ssh_destination: None,
-            direct_ssh_copy: false,
+            direct_ssh_copy: None,
             server_destination: None,
             archive_destination: None,
             kswitcher_destination: None,

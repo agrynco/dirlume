@@ -354,8 +354,20 @@ try {
     await button(stopped, "Cancel").click();
     await stopped.waitFor({ state: "hidden" });
   }
+  await start(relay, ["a.bin"]);
+  assert.equal(await relay.evaluate(() => window.transferFixture.current.request.directSshCopy === undefined), true);
+  await leg("server");
+  await copyProgress.getByText("Copying on the SSH server", { exact: true }).waitFor();
+  await relay.evaluate(() => window.transferFixture.current.reject(new Error("The SSH shell cannot access the destination folder.")));
+  await button(stopped, "Copy through this computer").click();
+  await waitForSource(relay, "a.bin", true);
+  assert.equal(await relay.evaluate(() => window.transferFixture.current.request.directSshCopy), false);
+  await leg("download");
+  await copyProgress.getByText("Downloading from the source server", { exact: true }).waitFor();
+  await complete(relay);
+  await copyProgress.waitFor({ state: "hidden" });
   await relay.close();
-  console.log("Verified opt-in direct SSH copy, confirmation before fallback, both relay legs, and a fresh ETA on upload.");
+  console.log("Verified opt-in direct SSH copy, same-server copy, confirmation before fallback, both relay legs, and a fresh ETA on upload.");
   console.log("Verified delayed, byte-based, stalled, conflict-paused, and retried transfer estimates in rendered Copy and Move dialogs.");
 } finally {
   await browser.close();

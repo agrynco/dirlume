@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { cursorCharLeft, cursorCharRight, cursorLineDown, cursorLineUp, cursorPageDown, cursorPageUp,
   selectCharLeft, selectCharRight, selectLineDown, selectLineUp, selectPageDown, selectPageUp } from "@codemirror/commands";
 import { EditorView, type Command as EditorCommand } from "@codemirror/view";
-import { ArrowDown, Copy, Search, Settings2, X } from "lucide-react";
+import { ArrowDown, Brackets, CodeXml, Copy, FileType, Maximize2, Pilcrow, Search, Settings2, WandSparkles, X } from "lucide-react";
 import { api, describeError, documentPath, isPermissionError, textEncodingLabels, writableTextPlace, type NamedFile, type TextPages, type TextPoint } from "./api";
 import { Button } from "./Button";
 import CodeSurface, { runStructureCommand } from "./CodeSurface";
@@ -269,6 +269,11 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
     onSwitchMode();
   }
 
+  function openSearch() {
+    setSearchOpen(true);
+    searchField.current?.focus();
+  }
+
   const toolbar = <div className="text-toolbar document-search-toolbar">
     {!logSource && <Button type="button" shortcut={showShortcut(shortcuts.switchDocumentMode[0])} onClick={switchMode} disabled={busy || !writable}>
       {t(editSurface ? "Open in Viewer" : "Open in Editor")}
@@ -278,8 +283,8 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
         <Button type="button" aria-pressed={hex} onClick={() => setHex(!hex)}>{t("Hex")}</Button>
         <ViewerEncoding onChange={onEncodingChange} />
       </>)}
-    {!hex && <Button type="button" shortcut={showShortcut(shortcuts.documentSearch[0])} aria-expanded={searchOpen}
-      onClick={() => { setSearchOpen(true); searchField.current?.focus(); }}>
+    {!editSurface && !hex && <Button type="button" shortcut={showShortcut(shortcuts.documentSearch[0])} aria-expanded={searchOpen}
+      onClick={openSearch}>
       <Search aria-hidden="true" /><span className="viewer-compact-label">{t("Search")}</span>
     </Button>}
     {!hex && <Button type="button" aria-label={t("Syntax")} onClick={() => setSyntaxOpen(true)}>
@@ -314,13 +319,15 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
     }}
     onKeyDownCapture={(event) => {
       if (confirm || sudo || syntaxOpen || event.nativeEvent.isComposing) return;
+      if ((event.target as Element).closest?.("[role=menu], [role=menubar]")) return;
       const shortcut = eventShortcut(event);
       if (!shortcut) return;
       const base = shortcut.replace(/\bShift\+/, "");
       const handler = bindingMatches(shortcuts.saveText, shortcut) ? () => void save() :
         bindingMatches(shortcuts.cancelText, shortcut) || bindingMatches(shortcuts.closeText, shortcut) ? searchOpen ? closeSearch : close :
         bindingMatches(shortcuts.switchDocumentMode, shortcut) ? () => { if (!event.repeat) switchMode(); } :
-        !hex && bindingMatches(shortcuts.documentSearch, shortcut) ? () => { setSearchOpen(true); searchField.current?.focus(); } :
+        !hex && bindingMatches(shortcuts.documentSearch, shortcut) ? openSearch :
+        !hex && bindingMatches(shortcuts.documentWhitespace, shortcut) ? () => { if (!event.repeat) onToggleTextWhitespace(); } :
         editSurface && event.target !== searchField.current && bindingMatches(shortcuts.documentMatchDelimiter, shortcut) ?
           () => runStructureCommand(editor.current, "documentMatchDelimiter") :
         editSurface && event.target !== searchField.current && bindingMatches(shortcuts.documentExpandSelection, shortcut) ?
@@ -357,25 +364,29 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
         event.stopPropagation();
       }
     }}>
-    <header className={editSurface ? "document-heading text-document-heading" : "document-heading viewer-controls"}>
+    <header className="document-heading viewer-controls">
       <div className="document-menu">
-        {!hex && <MainMenu label="Document menu" groups={[...(editSurface ? [{ label: "Navigate", items: [
-          { label: "Go to matching delimiter", shortcut: showShortcut(shortcuts.documentMatchDelimiter[0]),
-            run: () => runStructureCommand(editor.current, "documentMatchDelimiter") },
-          { label: "Expand selection", shortcut: showShortcut(shortcuts.documentExpandSelection[0]),
-            run: () => runStructureCommand(editor.current, "documentExpandSelection") },
-        ] }] : []), { label: "Display", items: [
-          { label: "Show whitespace", checked: showTextWhitespace, checkbox: true, run: onToggleTextWhitespace },
+        {!hex && <MainMenu label="Document menu" groups={[{ label: "Navigate", items: [
+          { label: "Search", Icon: Search, shortcut: showShortcut(shortcuts.documentSearch[0]), run: openSearch },
+          ...(editSurface ? [
+            { label: "Go to matching delimiter", Icon: Brackets, shortcut: showShortcut(shortcuts.documentMatchDelimiter[0]),
+              run: () => runStructureCommand(editor.current, "documentMatchDelimiter") },
+            { label: "Expand selection", Icon: Maximize2, shortcut: showShortcut(shortcuts.documentExpandSelection[0]),
+              run: () => runStructureCommand(editor.current, "documentExpandSelection") },
+          ] : []),
+        ] }, { label: "Display", items: [
+          { label: "Show whitespace", Icon: Pilcrow, shortcut: showShortcut(shortcuts.documentWhitespace[0]),
+            checked: showTextWhitespace, checkbox: true, run: onToggleTextWhitespace },
         ] }, { label: "Syntax", items: [
-          { label: "Automatic", run: () => setSyntax("auto") },
-          { label: "Plain text", run: () => setSyntax("plain") },
-          { label: "Choose syntax…", run: () => setSyntaxOpen(true) },
+          { label: "Automatic", Icon: WandSparkles, run: () => setSyntax("auto") },
+          { label: "Plain text", Icon: FileType, run: () => setSyntax("plain") },
+          { label: "Choose syntax…", Icon: CodeXml, run: () => setSyntaxOpen(true) },
         ] }]} />}
         <Button type="button" onClick={onOptions}>
-          {!editSurface && <Settings2 aria-hidden="true" />}<span className="viewer-compact-label">{t("Options")}</span>
+          <Settings2 aria-hidden="true" /><span className="viewer-compact-label">{t("Options")}</span>
         </Button>
       </div>
-      {!editSurface && toolbar}
+      {toolbar}
       {!editing && <div className="viewer-hex-slot" ref={setHexControls} />}
       <div className="document-path">
         <h2 data-tooltip={path}>{path}</h2>
@@ -394,7 +405,6 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
         <X aria-hidden="true" />
       </Button>}
     </header>
-    {editSurface && toolbar}
     {!hex && searchOpen && <form className="markdown-search document-search-toolbar" onSubmit={(event) => { event.preventDefault(); nextMatch(); }}>
       <input ref={searchField} type="search" aria-label={t("Search text")} value={query} maxLength={1024}
         onChange={(event) => { setQuery(event.target.value); setMissing(false); }} />
@@ -415,7 +425,7 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
         <CodeSurface file={file} editing={editing} viewingDraft={viewingDraft} locked={busy || editing && !writable} active={active} firstLine={buffer.firstLine}
           showLineNumbers={!logSource} allowFolding={!logSource} pageStart={buffer.start} partialEnd={buffer.start + buffer.parts.length < info.pageCount}
           syntaxOverride={syntax} onSyntaxInfo={setSyntaxInfo}
-          showSearchSelection={searchOpen}
+          showSearchSelection={searchOpen} searchQuery={query}
           fontSize={fontSize} value={buffer.parts.map(({ text }) => text).join("")} onChange={(_, changes) =>
             setBuffer((current) => current && applyTextChanges(current, changes))} indentationShortcuts={shortcuts}
           onEditorView={(view) => { editor.current = view; }}

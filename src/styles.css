@@ -425,6 +425,7 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .main-menu-action-label { grid-column: 4; min-width: 0; padding-inline-end: 12px; overflow-wrap: anywhere; }
 :is(.main-menu-dropdown, .main-menu-results)[data-action-icons] kbd { grid-column: 5; }
 .main-menu-action-check { grid-column: 6; justify-self: end; width: 13px; height: 13px; }
+:is(.main-menu-dropdown, .main-menu-results)[data-action-icons] .main-menu-submenu-arrow { grid-column: 7; justify-self: center; width: 12px; }
 .main-menu-dropdown[data-searchable] { width: min(25rem, calc(100vw - 16px)); align-content: start; }
 .main-menu-results { display: grid; }
 .main-menu-search {
@@ -575,11 +576,17 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 }
 .pane.drop-target { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: -2px; }
 .process-browser { display: flex; flex: 1; min-height: 0; flex-direction: column; }
-.locking-process-target { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 5px 9px; }
+.locking-process-target { display: flex; align-items: center; gap: 4px; padding: 5px 9px; }
 .locking-process-target span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.locking-process-target .icon-button { flex: none; }
 .process-properties { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 7px 16px; margin: 0; }
-.process-properties dt { color: var(--muted); }
+.process-properties dt { display: flex; align-items: start; gap: 7px; color: var(--muted); }
+.process-properties dt svg, .process-end-action svg { flex: none; width: 1em; height: 1em; }
+.process-properties dt svg { margin-block-start: .2em; }
 .process-properties dd { margin: 0; overflow-wrap: anywhere; }
+.process-browser .process-footer { flex-flow: row wrap; align-items: center; justify-content: space-between; gap: 4px 8px; padding-block: 3px; }
+.process-footer-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; max-width: 100%; margin-inline-start: auto; }
+.process-footer-actions > button { max-width: 100%; white-space: normal; }
 .process-scroll { min-height: 0; flex: 1; overflow: auto; scrollbar-width: thin; }
 .process-table.file-list { width: 100%; table-layout: fixed; border-spacing: 0; padding: 0; }
 .process-table :is(th, td) { padding: 4px 7px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1641,10 +1648,6 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .document-menu, .document-status { display: flex; flex-wrap: wrap; gap: 4px 7px; align-items: center; }
 .document-menu .main-menu { order: 0; }
 .document-status { justify-content: flex-end; align-self: center; min-width: 0; font-size: .88em; white-space: nowrap; }
-.text-document-heading {
-  grid-template-columns: fit-content(42%) minmax(0, 1fr) fit-content(38%) auto;
-  align-items: center;
-}
 .document-path { display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; }
 .document-path h2 { display: flex; }
 .document-directory, .document-filename { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -1692,10 +1695,6 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
   .viewer-controls .viewer-compact-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 .markdown-navigation .viewer-compact-label { position: static; width: auto; height: auto; clip-path: none; }
-@media (max-width: 800px) {
-  .text-document-heading { grid-template-columns: fit-content(55%) minmax(0, 1fr) auto; }
-  .text-document-heading > .document-status { grid-column: 1 / -1; grid-row: 2; }
-}
 .document-modified { color: var(--accent); }
 .document-encoding { color: var(--muted); }
 .document-shortcuts {
@@ -2776,6 +2775,9 @@ button.color-swatch {
 .code-surface .cm-content .cm-matchingBracket {
   background: var(--active-row);
   outline: 1px solid var(--accent);
+}
+.code-surface .source-search-match {
+  background: color-mix(in srgb, var(--accent-fill) 36%, transparent);
 }
 .code-surface .cm-content ::selection, .comparison ::selection {
   background: var(--document-selection, Highlight); color: var(--document-selection-ink, HighlightText);
