@@ -267,32 +267,39 @@ async function checkWorkspaceCommands(page) {
 
   const context = page.getByRole("menu", { name: "File actions", exact: true });
   const pane = (side) => page.getByRole("region", { name: `${side} pane`, exact: true });
-  for (const [side, list, view] of [["right", right, "List"], ["left", left, "Tree"]]) {
-    const selectedPane = pane(side);
-    await selectedPane.getByRole("button", { name: view, exact: true }).click();
-    const row = list.locator('[data-tooltip="note.txt"]');
-    await row.click();
-    const actions = row.locator(".file-row-actions");
-    assert.equal(await actions.getByRole("button", { name: "View", exact: true }).isVisible(), true);
-    assert.equal(await actions.getByRole("button", { name: "Edit", exact: true }).isVisible(), true);
-    await actions.getByRole("button", { name: "Copy", exact: true }).click();
-    const copy = page.getByRole("dialog", { name: "Copy", exact: true });
+  for (const [width, colorScheme] of [[1120, "light"], [650, "dark"]]) {
+    await page.setViewportSize({ width, height: 730 });
+    await page.emulateMedia({ colorScheme });
+    for (const [side, list] of [["right", right], ["left", left]]) {
+      for (const view of ["List", "Tree"]) {
+        await pane(side).getByRole("button", { name: view, exact: true }).click();
+        const row = list.locator('[data-tooltip="note.txt"]');
+        await row.click();
+        assert.equal(await row.getAttribute("data-current"), "true");
+        assert.equal(await row.getByRole("button").count(), 0);
+        assert.ok(await row.evaluate((node) => {
+          const pane = node.closest(".pane");
+          const columns = pane.querySelector(".file-column-grid");
+          return getComputedStyle(columns).gridTemplateColumns === getComputedStyle(node.closest(".file-list-grid")).gridTemplateColumns;
+        }));
+      }
+    }
+  }
+  await pane("left").evaluate((element) => element.style.setProperty("--view-font-size", "20px"));
+  assert.ok(await left.evaluate((list) => list.scrollWidth <= list.clientWidth + 1));
+  const copy = page.getByRole("dialog", { name: "Copy", exact: true });
+  const checkCopy = async () => {
     await copy.getByText("note.txt", { exact: true }).waitFor();
     await page.keyboard.press("Escape");
     await copy.waitFor({ state: "hidden" });
-    const columnsBefore = await row.locator(".file-metadata").evaluateAll((cells) => cells.map((cell) => cell.getBoundingClientRect().x));
-    await actions.getByRole("button", { name: "More actions", exact: true }).click();
-    await context.getByRole("menuitem", { name: "Copy", exact: true }).waitFor();
-    assert.deepEqual(await row.locator(".file-metadata").evaluateAll((cells) => cells.map((cell) => cell.getBoundingClientRect().x)), columnsBefore);
-    await page.keyboard.press("Escape");
-  }
-  await page.setViewportSize({ width: 650, height: 600 });
-  await page.emulateMedia({ colorScheme: "dark" });
-  await pane("left").evaluate((element) => element.style.setProperty("--view-font-size", "20px"));
-  const activeRow = left.locator('[data-current="true"]');
-  await activeRow.getByRole("button", { name: "More actions", exact: true }).waitFor();
-  assert.equal(await activeRow.getByRole("button", { name: "Copy", exact: true }).isVisible(), false);
-  assert.ok(await left.evaluate((list) => list.scrollWidth <= list.clientWidth + 1));
+  };
+  await left.press("Shift+F10");
+  await context.getByRole("menuitem", { name: "Copy", exact: true }).click();
+  await checkCopy();
+  await left.press("F5");
+  await checkCopy();
+  await page.locator('.actionbar [data-command="copy"]').click();
+  await checkCopy();
   await pane("left").evaluate((element) => element.style.removeProperty("--view-font-size"));
   await page.setViewportSize({ width: 1120, height: 730 });
   await page.emulateMedia({ colorScheme: "light" });
@@ -301,14 +308,13 @@ async function checkWorkspaceCommands(page) {
   await selectSourceRow(await openSourceSubmenu(sources, "Remote computers"), "Read-only fixture");
   const remote = right.locator('[data-tooltip="readonly.txt"]');
   await remote.click();
-  await remote.getByRole("button", { name: "Copy", exact: true }).waitFor();
-  assert.equal(await remote.getByRole("button", { name: "Edit", exact: true }).count(), 0);
+  assert.equal(await remote.getByRole("button").count(), 0);
   await openSearch();
   await search.fill("edit");
   assert.equal(await commands.getByRole("menuitem", { name: "Edit", exact: true }).getAttribute("aria-disabled"), "true");
   await page.keyboard.press("Escape");
   await pickSource(await openSourcePicker(page, "right"), "Other pane location");
-  console.log("Verified command search, focus and action targeting in both panes, including Tree and compact row actions.");
+  console.log("Verified searchable commands, context menus, keyboard and action-bar commands, and rows without inline actions in both pane views.");
 }
 
 async function checkMenuBindings(page) {

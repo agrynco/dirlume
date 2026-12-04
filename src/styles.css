@@ -890,28 +890,6 @@ input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
 .file-row:hover { background: var(--hover); }
 .file-row:is([data-current="true"], .marked) { background: var(--panel-inactive-selection); }
 .file-row[data-current="true"] { border-color: var(--line); }
-.pane[data-row-actions] :is(.file-column-grid, .file-list-grid) {
-  --row-action-min: calc(1.6em + 2px);
-  --row-action-max: calc(6.4em + 2px);
-}
-.file-row-actions {
-  grid-column: -2 / -1; display: flex; justify-content: flex-end; min-width: 0;
-  container: row-actions / inline-size;
-}
-.file-row-actions button {
-  width: 1.6em; min-height: 0; height: 1.45em; padding: 0; border-color: var(--line);
-  background: var(--panel-header); color: var(--panel-ink);
-}
-.file-row-actions button + button { margin-inline-start: -1px; }
-.file-row-actions button svg { width: .95em; height: .95em; }
-.file-row-actions button:hover { background: var(--hover); border-color: var(--accent); z-index: 1; }
-.pane[data-row-actions="compact"] :is(.file-column-grid, .file-list-grid) { --row-action-max: var(--row-action-min); }
-@container row-actions (width < 6.4em) {
-  .file-row-actions button:not(:last-child) { display: none; }
-}
-@container (max-width: 400px) {
-  .pane[data-row-actions] :is(.file-column-grid, .file-list-grid) { --row-action-max: var(--row-action-min); }
-}
 .pane.active .file-row:is([data-current="true"], .marked) { color: var(--panel-selected-ink); background: var(--panel-selection); }
 .pane.active .file-row[data-current="true"], .file-row.marked { box-shadow: inset 2px 0 var(--accent); }
 .file-row[data-file-color="file-source"] { --entry-color: var(--file-source); }

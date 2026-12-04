@@ -38,10 +38,9 @@ export function saveColumnLayout(side: Side, mode: PanelModeId, visibility: Colu
 
 const friendlyLabel = (field: PanelField) => isNameField(field) ? "Name" : field === "bytes" ? "Size" : panelFields[field];
 
-export function columnGroupTrack(groups: PanelColumn[][], index: number, rowActions = false): CSSProperties {
-  const trailingTrack = rowActions ? 1 : 0;
-  const start = 1 + groups.slice(0, index).reduce((count, group) => count + group.length + trailingTrack, 0);
-  return { gridColumn: `${start} / span ${groups[index].length + trailingTrack}` };
+export function columnGroupTrack(groups: PanelColumn[][], index: number): CSSProperties {
+  const start = 1 + groups.slice(0, index).reduce((count, group) => count + group.length, 0);
+  return { gridColumn: `${start} / span ${groups[index].length}` };
 }
 
 const autoWidths: Record<PanelField, number> = {
@@ -52,7 +51,7 @@ const panelColumnFields = Object.keys(panelFields) as PanelField[];
 
 export const isSizeField = (field: PanelField) => field === "size" || field === "bytes";
 
-export function panelColumnTracks(columns: PanelColumn[], status = false, rowActionTracks: readonly number[] = [], actionSizingColumns = columns) {
+export function panelColumnTracks(columns: PanelColumn[], status = false) {
   const names = columns.filter(({ field }) => isNameField(field)).length;
   const flexibleNames = columns.filter(({ field, width }) => isNameField(field) && width === "0").length;
   const preferredWidth = (field: PanelField, width: string) => {
@@ -69,14 +68,7 @@ export function panelColumnTracks(columns: PanelColumn[], status = false, rowAct
     return preferredWidth(field, width);
   };
   const preferred = columns.map(preferredColumnWidth);
-  // Keep the action track stable when the visibility menu hides a configured column.
-  const readingWidth = actionSizingColumns.map((column) => {
-    const width = preferredColumnWidth(column);
-    return isNameField(column.field) ? `max(16ch, ${width ?? "0px"})` : width;
-  }).filter(Boolean).join(" + ") || "0px";
-  const actionWidth = rowActionTracks.length
-    ? `clamp(var(--row-action-min), calc((100% - (${readingWidth})) / ${rowActionTracks.length}), var(--row-action-max))` : "0px";
-  const contentWidth = rowActionTracks.length ? `max(0px, 100% - ${rowActionTracks.length} * ${actionWidth})` : "100%";
+  const contentWidth = "100%";
   const minimumPerName = names ? `min(5ch, calc(${contentWidth} * ${0.55 / names}))` : "0px";
   const nameMinimum = names ? `min(${names * 5}ch, calc(${contentWidth} * .55))` : "0px";
   const fixed = columns.flatMap(({ field, width }, i) => {
@@ -119,15 +111,14 @@ export function panelColumnTracks(columns: PanelColumn[], status = false, rowAct
     const preferred = `var(--${status ? "status" : "file"}-${field}-width, 0px)`;
     const share = `calc((${contentWidth} - (${used}) - ${nameMinimum}) * ${(1 - percentageShare) / flexibleNames})`;
     return `minmax(max(${minimumPerName}, min(${preferred}, calc(${minimumPerName} + ${share}))), 1fr)`;
-  }).map((track, index) => rowActionTracks.includes(index) ? `${track} ${actionWidth}` : track).join(" ");
+  }).join(" ");
 }
 
-export function FileColumns({ container, groups, columns, tracks, rowActions, samples, statusSamples, visibility, sort, onSort, onVisibility }: {
+export function FileColumns({ container, groups, columns, tracks, samples, statusSamples, visibility, sort, onSort, onVisibility }: {
   container: Ref<HTMLDivElement>;
   groups: PanelColumn[][];
   columns: PanelColumn[];
   tracks: string;
-  rowActions?: boolean;
   samples: ColumnSamples;
   statusSamples: ColumnSamples;
   visibility: ColumnVisibility;
@@ -182,7 +173,7 @@ export function FileColumns({ container, groups, columns, tracks, rowActions, sa
 
   return <div className="file-columns" data-help-topic="paneColumns" ref={container} {...columnMenuBindings((_, anchor) => setMenu(anchor))}>
     <div className="file-column-grid" style={{ gridTemplateColumns: tracks }}>
-      {groups.map((group, groupIndex) => <div key={groupIndex} className="file-column-group" style={columnGroupTrack(groups, groupIndex, rowActions)}>
+      {groups.map((group, groupIndex) => <div key={groupIndex} className="file-column-group" style={columnGroupTrack(groups, groupIndex)}>
         {group.map(({ field }, index) => {
           const key = sorts[field];
           const label = friendlyLabel(field);
