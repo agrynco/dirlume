@@ -678,7 +678,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const tabsByMode = useMemo(() => documents.map((tab) => tab.viewingDraft ? { ...tab, editing: false } : tab), [documents]);
   const documentTabs = useDocumentTabs(tabsByMode, activeDocument, setActiveDocument, shortcuts, () => {
     setStatus({ text: "Could not open the document window.", error: true });
-  }, startup?.documentLayout);
+  }, dirtyDocuments.current, startup?.documentLayout);
   const detachedDocuments = useMemo(() => Object.values(documentTabs.detached).map(({ content }) => content.ownerDocument), [documentTabs.detached]);
   const editingDocument = tabsByMode.find(({ id }) => id === activeDocument)?.editing;
   const usedExtensionSessions = JSON.stringify([...new Set([
@@ -5141,12 +5141,12 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             const editable = file.place.kind === "local" && canEditImage(file);
             const mode = (editing: boolean) => setDocuments((current) => current.map((tab) => tab.id === id
               ? { ...tab, editing, imageEditorOpened: true } : tab));
-            function afterConfirmation(run: () => void) {
+            function afterConfirmation(run: () => void, canceled?: () => void) {
               const editor = imageEditors.current.get(id);
               if (!editor) run();
-              else void editor.confirmClose().then((confirmed) => { if (confirmed) run(); });
+              else void editor.confirmClose().then((confirmed) => { if (confirmed) run(); else canceled?.(); });
             }
-            const close = () => afterConfirmation(() => closeDocument(id));
+            const close = () => afterConfirmation(() => closeDocument(id), () => documentTabs.cancelClose(id));
             return mount(<>
               {!editing && <ImageDocument key={imageRevision} file={file} active={documentActive} shortcuts={shortcuts} revision={imageRevision}
                 previous={candidates[current - 1]} next={candidates[index >= 0 ? current + 1 : current]}
@@ -5223,7 +5223,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
                   ? { ...tab, file: { ...tab.file } } : tab));
               }
               for (const side of ["left", "right"] as const) if (!latest.current[side].sudoListing) refresh(side);
-            }} onClose={() => closeDocument(id)} />
+            }} onClose={() => closeDocument(id)} onCloseCanceled={() => documentTabs.cancelClose(id)} />
           );
         }))}
       <Suspense fallback={terminalPlaceholder}>
