@@ -375,7 +375,7 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
     }}>
     <header className="document-heading viewer-controls">
       <div className="document-menu">
-        {!hex && <MainMenu label="Document menu" groups={[{ label: "Navigate", items: [
+        {!hex && <MainMenu label="Document menu" fitContent groups={[{ label: "Navigate", items: [
           { label: "Search", Icon: Search, shortcut: showShortcut(shortcuts.documentSearch[0]), run: openSearch },
           ...(editSurface ? [
             { label: "Go to matching delimiter", Icon: Brackets, shortcut: showShortcut(shortcuts.documentMatchDelimiter[0]),
