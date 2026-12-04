@@ -7,7 +7,7 @@ import { pasteTerminal } from "./terminal-smoke-helpers.mjs";
 
 export async function testRetainedTerminalDirectory(page, root) {
   const left = join(root, "terminal left");
-  const right = join(root, "terminal right");
+  const right = join(root, "terminal right ’ [folder]");
   const terminal = page.getByRole("region", { name: "Terminal", exact: true });
   const toggle = page.getByRole("button", { name: "Toggle terminal", exact: true });
   const input = terminal.locator(".xterm-helper-textarea");

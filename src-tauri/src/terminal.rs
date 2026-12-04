@@ -72,7 +72,14 @@ if ($dirlumeReadLine) {
                 } catch {
                     $global:DirlumeDirectoryResult = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($_.Exception.Message))
                 }
-                [Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt()
+                $encoding = [Console]::OutputEncoding
+                try {
+                    # PSReadLine writes the new prompt through the console's current code page.
+                    if ($encoding.CodePage -ne 65001) { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) }
+                    [Microsoft.PowerShell.PSConsoleReadLine]::InvokePrompt()
+                } finally {
+                    if ($encoding.CodePage -ne 65001) { [Console]::OutputEncoding = $encoding }
+                }
             }
             $binding = @{ Chord = 'Ctrl+Alt+Shift+F11'; ScriptBlock = $directoryHandler; ErrorAction = 'Stop' }
             if ((Get-PSReadLineOption).EditMode -eq 'Vi') {
