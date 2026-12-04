@@ -139,6 +139,45 @@ export async function testNativeTerminalLinks(page) {
   console.log("Verified native WebView2 URL activation, selection, context menus, launch errors, and continued PowerShell input.");
 }
 
+async function checkSshScreenReaderAnnouncements(page, terminal) {
+  const liveRegion = terminal.locator(".xterm-accessibility .live-region[aria-live]");
+  const accessibleRows = terminal.locator(".xterm-accessibility-tree");
+  const input = terminal.locator(".xterm-helper-textarea");
+  const send = (text) => page.evaluate((data) => window.terminalLinks.emit({ event: "data", data: btoa(data) }), text);
+  const waitForAnnouncement = (text) => page.waitForFunction((value) =>
+    document.querySelector(".terminal-card:not([hidden]) .live-region")?.textContent.endsWith(value), text);
+
+  await send("\r\nfixture-shell> ");
+  await waitForAnnouncement("fixture-shell> ");
+  for (let cycle = 0; cycle < 3; cycle++) {
+    await send("\x1b[?1049h");
+    for (let frame = 0; frame < 12; frame++) {
+      const heading = `monitor ${cycle} tick ${frame}`;
+      const marker = `metrics ${cycle}:${frame}`;
+      const redraw = `\x1b[1;1H\x1b[2K${heading}\x1b[2;1H\x1b[2K${marker}`;
+      await send(redraw.repeat(36));
+      await waitForAnnouncement(marker);
+      assert.ok((await liveRegion.textContent()).length <= 4096, `Unbounded announcements at ${cycle}:${frame}`);
+      await accessibleRows.getByText(heading, { exact: true }).waitFor({ state: "attached" });
+    }
+    await send("\x1b[?1049l");
+    await accessibleRows.getByText("fixture-shell>", { exact: false }).waitFor({ state: "attached" });
+    assert.ok((await liveRegion.textContent()).length <= 4096);
+  }
+
+  await send("\x1b[?1049h\x1b[1;1Hmonitor accepting input");
+  await waitForAnnouncement("monitor accepting input");
+  await input.press("q");
+  await page.waitForFunction(() => window.terminalLinks.writes.includes("q"));
+  await send("\x1b[?1049l\r\nfixture-shell> ");
+  await waitForAnnouncement("fixture-shell> ");
+  await input.press("Enter");
+  await page.waitForFunction(() => window.terminalLinks.writes.includes("\r"));
+  await send("\r\ncommand completed\r\nfixture-shell> ");
+  await waitForAnnouncement("command completed\nfixture-shell> ");
+  console.log("Verified bounded SSH announcements during repeated alternate-screen redraws, accessible rows and prompt output, and keyboard input.");
+}
+
 async function testBrowserTerminalLinks() {
   const browser = await chromium.launch({ channel: "chrome" });
   try {
@@ -155,7 +194,7 @@ async function testBrowserTerminalLinks() {
         await page.addInitScript(({ output, windows }) => {
           const path = windows ? "C:\\fixture" : "/fixture";
           const file = { name: "fixture.txt", directory: false, hidden: false, link: false, size: 7, modified: null };
-          window.terminalLinks = { requests: [], copies: [], ssh: false, fail: false, selectionRequests: 0 };
+          window.terminalLinks = { requests: [], copies: [], writes: [], ssh: false, fail: false, selectionRequests: 0 };
           let powershell;
           window.__TAURI_INTERNALS__ = {
             transformCallback: () => 1,
@@ -174,11 +213,13 @@ async function testBrowserTerminalLinks() {
                   ? `\x1b]2;${args.request.promptToken}:1:${btoa(path)}:::powershell:::overwrite:selection\x07`
                   : "";
                 const emit = window.terminalOutputFixture.open(args.request, args.output);
+                window.terminalLinks.emit = emit;
                 emit({ event: "data", data: btoa(output + prompt) });
                 return Boolean(powershell);
               }
               if (command === "read_ssh_terminal") return window.terminalOutputFixture.read(args.id);
               if (command === "close_terminal") return window.terminalOutputFixture.close(args.id);
+              if (command === "write_terminal" && window.terminalLinks.ssh) window.terminalLinks.writes.push(args.data);
               if (command === "write_terminal" && powershell && args.data === "\x1b[24;8~") {
                 const sequence = ++window.terminalLinks.selectionRequests;
                 const title = `\x1b]2;${powershell.request.promptToken}:selection:${sequence}:\x07`;
@@ -209,6 +250,7 @@ async function testBrowserTerminalLinks() {
         const state = await page.evaluate(() => window.terminalLinks);
         assert.equal(state.ssh, ssh);
         assert.equal(state.selectionRequests, 0, "Opening a link menu at an empty prompt does not query PSReadLine");
+        if (ssh && platform.startsWith("Windows")) await checkSshScreenReaderAnnouncements(page, terminal);
         await page.close();
       }
     }
