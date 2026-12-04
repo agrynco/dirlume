@@ -1,0 +1,7 @@
+{
+  "version": "0.1.80",
+  "highlights": [
+    "Use Show in Files on a document tab to select its source. Deleting a file closes its tab, and you can save a local draft as a copy if the file disappears.",
+    "Use file-pane shortcuts such as Find files at an idle Terminal prompt. Running commands still receive your keystrokes."
+  ]
+}
