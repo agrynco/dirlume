@@ -140,7 +140,7 @@ function StandardTextWindow(props: TextWindowProps) {
 
 function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, shortcuts, fontSizes, viewerContentWidth, viewerMarkdownContentWidth, mermaidScale, colors,
   textTabWidth, showTextWhitespace, onToggleTextWhitespace,
-  onOptions, onCopyPath, onSwitchMode, position, canGoBack, canGoForward, onNavigate, onOpenDocument, onDirtyChange, onSaved, onClose,
+  onOptions, onCopyPath, onSwitchMode, position, canGoBack, canGoForward, onNavigate, onOpenDocument, onDirtyChange, onSaved, onClose, onCloseCanceled,
   fileBookmarks, draftLineBookmarks, bookmarkJump, onBookmark, onUpdateLineBookmarks, onResetLineBookmarks,
   onFileBookmarks, openPaged, encodingSelection, onEncodingChange, initialBinary,
   editorNavigation }: {
@@ -169,6 +169,7 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
   onDirtyChange: (dirty: boolean) => void;
   onSaved: () => void;
   onClose: () => void;
+  onCloseCanceled: () => void;
   fileBookmarks: readonly FileBookmark[];
   draftLineBookmarks?: readonly LineFileBookmark[];
   bookmarkJump?: BookmarkJump;
@@ -633,6 +634,11 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
     else onClose();
   }
 
+  function keepDraft() {
+    setConfirm(false);
+    onCloseCanceled();
+  }
+
   function find() {
     setSearchOpen(true);
     searchField.current?.focus();
@@ -1031,10 +1037,10 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
           } else if (editing) await save(password);
           else if (deniedWrite !== null) await write(deniedWrite, password);
         }} />}
-      {confirm && <Dialog title={t("Unsaved changes")} tone="warning" onClose={() => setConfirm(false)}>
+      {confirm && <Dialog title={t("Unsaved changes")} tone="warning" onClose={keepDraft}>
         <div className="dialog-body"><p><Message text="Discard the unsaved changes to {0}?"><strong>{file.name}</strong></Message></p></div>
         <footer className="dialog-footer">
-          <Button type="button" data-initial-focus onClick={() => setConfirm(false)}>{t("Keep editing")}</Button>
+          <Button type="button" data-initial-focus onClick={keepDraft}>{t("Keep editing")}</Button>
           <Button type="button" className="alert-confirm" onClick={onClose}>{t("Discard changes")}</Button>
         </footer>
       </Dialog>}

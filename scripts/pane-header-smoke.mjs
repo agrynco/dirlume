@@ -2,6 +2,68 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 
+const paneChrome = (pane) => pane.evaluate((element) => {
+  const surface = (node) => {
+    if (!node) return null;
+    const { backgroundColor, borderColor, boxShadow, color, outline } = getComputedStyle(node);
+    return { backgroundColor, borderColor, boxShadow, color, outline };
+  };
+  return [surface(element), ...[".pane-heading", ".pane-title svg", ".editable-dropdown", ".address-breadcrumbs"]
+    .map((selector) => surface(element.querySelector(selector)))];
+});
+
+async function verifyPaneCursor(page, pane, other, layout) {
+  const original = await page.evaluate(() => ({ theme: document.documentElement.dataset.theme, look: document.documentElement.dataset.look }));
+  const row = (pane) => pane.locator('.file-row[data-tooltip="Subfolder"]');
+  const cursor = (target) => target.evaluate((node) => {
+    const { backgroundColor, borderColor, boxShadow, outline } = getComputedStyle(node);
+    return { backgroundColor, borderColor, boxShadow, outline };
+  });
+  const selectView = async (view) => {
+    for (const target of [pane, other]) await target.getByRole("button", { name: view, exact: true }).click();
+  };
+  for (const [theme, look] of [["light"], ["dark"], ["classic-blue"], ["lavender", "modern"],
+    ["emerald", "modern"], ["midnight", "modern"], ["sunrise", "modern"]]) {
+    await page.evaluate(({ theme, look }) => {
+      document.documentElement.dataset.theme = theme;
+      if (look) document.documentElement.dataset.look = look;
+      else delete document.documentElement.dataset.look;
+    }, { theme, look });
+    for (const view of ["List", "Tree"]) {
+      await selectView(view);
+      const left = row(pane);
+      const right = row(other);
+      await left.click();
+      const chrome = await paneChrome(pane);
+      const activeCursor = await cursor(left);
+      const inactiveCursor = await cursor(right);
+      assert.deepEqual(await paneChrome(other), chrome, `${layout}/${theme}/${view}: pane chrome must match.`);
+      assert.notDeepEqual(activeCursor, inactiveCursor);
+      await pane.locator(".file-list").press("Tab");
+      await page.waitForFunction((id) => document.getElementById(id)?.classList.contains("active"), await other.getAttribute("id"));
+      assert.deepEqual(await paneChrome(other), chrome);
+      assert.deepEqual(await paneChrome(pane), chrome);
+      assert.deepEqual(await cursor(right), activeCursor);
+      assert.deepEqual(await cursor(left), inactiveCursor);
+      await other.locator(".file-list").press("Insert");
+      assert.match(await right.getAttribute("class"), /\bmarked\b/);
+      const markedCursor = await cursor(right);
+      await left.click();
+      assert.notDeepEqual(await cursor(right), markedCursor, `${layout}/${theme}/${view}: the cursor stays distinguishable on a marked row.`);
+      assert.deepEqual(await paneChrome(pane), chrome);
+      await right.click();
+      await other.locator(".file-list").press("Space");
+    }
+  }
+  await page.evaluate(({ theme, look }) => {
+    document.documentElement.dataset.theme = theme;
+    if (look) document.documentElement.dataset.look = look;
+    else delete document.documentElement.dataset.look;
+  }, original);
+  await selectView("List");
+  await row(pane).click();
+}
+
 export async function testFolderNavigationHeader() {
   const browser = await chromium.launch({ channel: "chrome" });
   try {
@@ -70,8 +132,8 @@ export async function testFolderNavigationHeader() {
             Math.abs(places.top + places.height / 2 - views.top - views.height / 2) <= 2 &&
             Math.abs(heading.bottom - navigation.top) <= 1;
         }), `Shortcuts and view controls should fit above navigation in ${layout}.`);
-        assert.notEqual(await pane.locator(".pane-heading").evaluate((node) => getComputedStyle(node).boxShadow), "none");
-        assert.equal(await other.locator(".pane-heading").evaluate((node) => getComputedStyle(node).boxShadow), "none");
+        assert.deepEqual(await paneChrome(pane), await paneChrome(other));
+        if (side === "left") await verifyPaneCursor(page, pane, other, layout);
         await list.press("Tab");
         await page.waitForFunction((id) => document.getElementById(id)?.classList.contains("active"), await other.getAttribute("id"));
         await list.locator('[data-tooltip="Subfolder"]').click();
@@ -100,7 +162,7 @@ export async function testFolderNavigationHeader() {
         await page.close();
       }
     }
-    console.log("Verified compact headers, active panes, reachable narrow controls, and current capacity in both panes and all three layouts.");
+    console.log("Verified matching pane chrome, List and Tree cursors across layouts and themes, compact headers, and current capacity.");
   } finally {
     await browser.close();
   }

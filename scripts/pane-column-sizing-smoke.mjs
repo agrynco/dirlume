@@ -90,7 +90,7 @@ try {
     assert.equal(await width(size(left, 159)), beforeScroll, "Scrolling to a longer size changed the column width.");
     const rightBefore = await width(size(right));
 
-    // This width allows the row actions to grow if they borrow the hidden Size track.
+    // A narrower pane makes it easier to detect any extra track in the header or row.
     await page.setViewportSize({ width: 890, height: 640 });
     const dateHeader = left.locator(".col-modified");
     const datePosition = () => dateHeader.evaluate((header) => header.getBoundingClientRect().left);
@@ -101,6 +101,8 @@ try {
     await sizeOption.click();
     await left.locator(".col-size").waitFor({ state: "hidden" });
     assert.ok(Math.abs(await datePosition() - dateBefore) <= 1, "Hiding Size must keep the following Date column in place.");
+    const dateCell = await row(left, 159).locator(".file-date").boundingBox();
+    assert.ok(dateCell && Math.abs(dateCell.x - await datePosition()) <= 2, "Date stays aligned after hiding Size.");
     await sizeOption.click();
     await left.locator(".col-size").waitFor();
     await page.keyboard.press("Escape");
@@ -151,9 +153,11 @@ try {
     for (const field of [".file-name-text", ".file-date", ".file-time", ".file-links", ".file-size:nth-child(3)"]) {
       await assertFits(row(left).locator(field));
     }
-    const actions = left.locator("[data-current='true'] .file-row-actions");
-    await actions.getByRole("button", { name: language === "uk" ? "Інші дії" : "More actions", exact: true }).waitFor();
-    assert.equal(await actions.getByRole("button").count(), 1, "Dense columns should leave More actions available.");
+    assert.ok(await row(left).evaluate((node) => {
+      const tracks = getComputedStyle(node.closest(".file-list-grid")).gridTemplateColumns.split(/\s+/);
+      const headers = node.closest(".pane").querySelectorAll(".file-column-grid .file-column");
+      return tracks.length === headers.length && tracks.length === node.children.length;
+    }), "Each grid track is used by a visible column.");
     await page.close();
   }
   console.log("Verified automatic widths in List and Tree, legacy defaults, custom widths, later metadata, and pane independence.");

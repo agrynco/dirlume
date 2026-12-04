@@ -34,7 +34,7 @@ type ViewPosition = DocumentSelection & { top?: VisiblePosition; replay?: Editor
 
 export function PagedTextWindow({ initial, file, active, editing, viewingDraft = false, shortcuts, fontSize,
   textTabWidth, showTextWhitespace, onToggleTextWhitespace,
-  onOptions, onCopyPath, onSwitchMode, onDirtyChange, onSaved, onClose, onEncodingChange, logSource = false }: {
+  onOptions, onCopyPath, onSwitchMode, onDirtyChange, onSaved, onClose, onCloseCanceled, onEncodingChange, logSource = false }: {
   initial: TextPages;
   file: NamedFile;
   active: boolean;
@@ -51,6 +51,7 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
   onDirtyChange: (dirty: boolean) => void;
   onSaved: () => void;
   onClose: () => void;
+  onCloseCanceled?: () => void;
   onEncodingChange: (encoding: string) => void;
   logSource?: boolean;
 }) {
@@ -274,6 +275,11 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
     searchField.current?.focus();
   }
 
+  function keepDraft() {
+    setConfirm(false);
+    onCloseCanceled?.();
+  }
+
   const toolbar = <div className="text-toolbar document-search-toolbar">
     {!logSource && <Button type="button" shortcut={showShortcut(shortcuts.switchDocumentMode[0])} onClick={switchMode} disabled={busy || !writable}>
       {t(editSurface ? "Open in Viewer" : "Open in Editor")}
@@ -434,10 +440,10 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
     {syntaxOpen && <SyntaxPicker syntax={syntax} editing={editSurface}
       onSelect={(choice) => { setSyntax(choice); setSyntaxOpen(false); }}
       onClose={() => setSyntaxOpen(false)} />}
-    {confirm && <Dialog title={t("Unsaved changes")} tone="warning" onClose={() => setConfirm(false)}>
+    {confirm && <Dialog title={t("Unsaved changes")} tone="warning" onClose={keepDraft}>
       <div className="dialog-body"><p><Message text="Discard the unsaved changes to {0}?"><strong>{file.name}</strong></Message></p></div>
       <footer className="dialog-footer">
-        <Button type="button" data-initial-focus onClick={() => setConfirm(false)}>{t("Keep editing")}</Button>
+        <Button type="button" data-initial-focus onClick={keepDraft}>{t("Keep editing")}</Button>
         <Button type="button" className="alert-confirm" onClick={onClose}>{t("Discard changes")}</Button>
       </footer>
     </Dialog>}
