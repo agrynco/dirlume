@@ -34,7 +34,7 @@ import type { CompareRequest, DiffResult } from "./compare.worker";
 import { DiffHorizontalScroll, DiffRows } from "./DiffRows";
 import { SplitDivider } from "./SplitDivider";
 import { PathField } from "./PathField";
-import { ViewerEncoding } from "./ViewerEncoding";
+import { EncodingDialog, ViewerEncodingButton } from "./ViewerEncoding";
 import { hasThemedWindowFrame, WindowControls } from "./WindowControls";
 import type { Sheet } from "read-excel-file/browser";
 import { editorLanguage, runCodeAnalysis, type EditorFinding, type EditorJump } from "./editorAnalysis";
@@ -62,6 +62,7 @@ type TextWindowProps = Omit<Parameters<typeof WholeTextWindow>[0],
 export function TextWindow({ diagnosticLog, ...props }: TextWindowProps & { diagnosticLog?: boolean }) {
   if (diagnosticLog) return <LogViewer file={props.file} active={props.active} shortcuts={props.shortcuts}
     fontSize={props.fontSizes.viewer} textTabWidth={props.textTabWidth} showTextWhitespace={props.showTextWhitespace}
+    showViewerToolbar={props.showViewerToolbar}
     onToggleTextWhitespace={props.onToggleTextWhitespace} onOptions={() => props.onOptions("viewer")}
     onCopyPath={props.onCopyPath} onClose={props.onClose} />;
   return <StandardTextWindow {...props} />;
@@ -139,7 +140,8 @@ function StandardTextWindow(props: TextWindowProps) {
     initialBinary={key !== null && opened?.key === key ? opened.binary : undefined} />;
 }
 
-function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, shortcuts, fontSizes, viewerContentWidth, viewerMarkdownContentWidth, mermaidScale, colors,
+function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, shortcuts, fontSizes, viewerContentWidth, viewerMarkdownContentWidth,
+  showViewerToolbar, mermaidScale, colors,
   textTabWidth, showTextWhitespace, onToggleTextWhitespace,
   onOptions, onCopyPath, onSwitchMode, position, canGoBack, canGoForward, onNavigate, onOpenDocument, onDirtyChange, onSaved, onClose, onCloseCanceled,
   fileBookmarks, draftLineBookmarks, bookmarkJump, onBookmark, onUpdateLineBookmarks, onResetLineBookmarks,
@@ -156,6 +158,7 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
   onToggleTextWhitespace: () => void;
   viewerContentWidth?: number;
   viewerMarkdownContentWidth?: number | "full";
+  showViewerToolbar: boolean;
   mermaidScale?: number;
   colors?: Palette;
   onOptions: (section?: "editor" | "viewer") => void;
@@ -198,6 +201,7 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
   const owner = useDocumentOwner();
   const [document, setDocument] = useState<TextDocument | null>(null);
   const [text, setText] = useState("");
+  const [encodingOpen, setEncodingOpen] = useState(false);
   const [previewSelected, setPreview] = useState(!editing && (!bookmarkJump || "anchor" in bookmarkJump) && isMarkdownFile(file.name));
   const isMarkdown = isMarkdownFile(file.name);
   const preview = previewSelected || (isMarkdown && viewingDraft);
@@ -738,6 +742,7 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
   const forward = action("Forward", ArrowRight, "documentForward", () => navigate("forward"), viewingDraft || !canGoForward);
   const searchAction = action("Search", Search, "documentSearch", find);
   const hexAction = action("Hex", Binary, "viewAsHex", () => setHex((active) => !active));
+  const openEncoding = () => setEncodingOpen(true);
   const bookmarkAction = action("Bookmark line", Bookmark, "bookmarkLine", () => {
     const line = sourceActions.current?.bookmarkLine();
     if (line) bookmarkLine(line.line, line.text);
@@ -785,7 +790,9 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
     { label: "File", items: fileActions },
     { label: editSurface ? "Edit" : "Selection", items: selectionActions },
     ...(navigationActions.length || !editSurface ? [
-      { label: "Navigate", items: [...navigationActions, ...(!editing && !markdownViewer ? [hexAction] : [])] },
+      { label: "Navigate", items: [...navigationActions, ...(!editing ? [hexAction,
+        { label: "Encoding", Icon: FileType, run: openEncoding },
+      ] : [])] },
     ] : []),
     ...(displayActions.length ? [{ label: "Display", items: displayActions }] : []),
     ...(sourceVisible ? [{ label: "Syntax", items: [
@@ -816,9 +823,6 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
         <ArrowRight aria-hidden="true" />
       </Button>
     </>}
-    {!editSurface && (markdownViewer || sourceVisible) && <Button type="button" shortcut={searchAction.shortcut} aria-expanded={searchOpen} onClick={searchAction.run}>
-      <Search aria-hidden="true" /><span className="viewer-compact-label">{t(searchAction.label)}</span>
-    </Button>}
     {canAnalyzeCode && <Button type="button" shortcut={showShortcut(shortcuts.documentSymbols[0])} aria-expanded={symbolsOpen}
       onClick={toggleSymbols}><ListTree aria-hidden="true" />{t("Symbols")}</Button>}
     {canCheckCode && <Button type="button" shortcut={showShortcut(shortcuts.documentProblems[0])} aria-expanded={problemsOpen}
@@ -835,21 +839,28 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
         {t("HTML formatting")}
       </Button>
     )}
-    {!editing && <Button shortcut={hexAction.shortcut} aria-pressed={hex} disabled={hexAction.disabled} onClick={hexAction.run}>{t(hexAction.label)}</Button>}
-    {!editing && <ViewerEncoding value={encodingSelection} onChange={(value) => {
-      setHex(false);
-      onEncodingChange(value);
-    }} />}
-    {(!editSurface || localBookmarkPath) && <Button type="button" shortcut={bookmarksAction.shortcut} onClick={bookmarksAction.run}>
+    {editSurface && localBookmarkPath && <Button type="button" shortcut={bookmarksAction.shortcut} onClick={bookmarksAction.run}>
       <Bookmark aria-hidden="true" /><span className="viewer-compact-label">{t(bookmarksAction.label)}</span>
     </Button>}
   </>;
   const toolbar = <div className="text-toolbar document-search-toolbar">
     {markdownReader ? <>
-      {(markdownViewer || sourceVisible) && <div className="markdown-tool-group markdown-navigation">{navigationTools}</div>}
+      {markdownViewer && <div className="markdown-tool-group markdown-navigation">{navigationTools}</div>}
       {viewingMode}
-      <div className="markdown-tool-group markdown-document-tools">{documentTools}</div>
+      <div className="markdown-tool-group">{documentTools}</div>
     </> : <>{navigationTools}{viewingMode}{documentTools}</>}
+    {showViewerToolbar && !editSurface && <div className="viewer-actions" role="group" aria-label={t("Viewer toolbar")}>
+      {(markdownViewer || sourceVisible) && <Button type="button" shortcut={searchAction.shortcut} aria-expanded={searchOpen} onClick={searchAction.run}>
+        <Search aria-hidden="true" />{t(searchAction.label)}
+      </Button>}
+      {!editing && <>
+        <Button shortcut={hexAction.shortcut} aria-pressed={hex} disabled={hexAction.disabled} onClick={hexAction.run}>{t(hexAction.label)}</Button>
+        <ViewerEncodingButton value={encodingSelection} onClick={openEncoding} />
+      </>}
+      <Button type="button" shortcut={bookmarksAction.shortcut} onClick={bookmarksAction.run}>
+        <Bookmark aria-hidden="true" />{t(bookmarksAction.label)}
+      </Button>
+    </div>}
   </div>;
 
   const documentIdentity = <>
@@ -939,6 +950,10 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
         {!editing && <div className="viewer-hex-slot" ref={setHexControls} />}
         {markdownReader ? <div className="markdown-document-identity">{documentIdentity}</div> : documentIdentity}
       </header>
+      {encodingOpen && !editing && <EncodingDialog value={encodingSelection} onClose={() => setEncodingOpen(false)} onChange={(value) => {
+        setHex(false);
+        onEncodingChange(value);
+      }} />}
       {markdownViewer && searchOpen && <form className="markdown-search document-search-toolbar" onSubmit={(event) => { event.preventDefault(); search.move(1); }}>
         <input ref={searchField} type="search" aria-label={t("Search rendered Markdown")} placeholder={t("Search rendered Markdown")}
           value={searchQuery} onChange={(event) => setSearchQuery(event.target.value)}
