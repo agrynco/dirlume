@@ -3,7 +3,7 @@ import { closeToolWindow, hideComparisonOptions, openOptionsWindow, openToolWind
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { openMainMenu } from "./menu-header-smoke.mjs";
+import { openCommandTools, openMainMenu } from "./menu-header-smoke.mjs";
 
 export async function testCompareLayouts(page, root) {
   const left = join(root, "compare-original");
@@ -35,8 +35,11 @@ export async function testCompareLayouts(page, root) {
   }
   const actions = page.getByRole("navigation", { name: "File actions", exact: true });
   await checkAction(() => actions.getByRole("button", { name: "Compare", exact: true }).click());
-  for (const [group, label] of [["Files", "Compare"], ["Commands", "Compare files"]]) {
-    const menu = await openMainMenu(page, group);
+  for (const [openMenu, label] of [
+    [() => openMainMenu(page, "Files"), "Compare"],
+    [() => openCommandTools(page), "Compare files"],
+  ]) {
+    const menu = await openMenu();
     const entry = menu.getByRole("menuitem", { name: label, exact: true });
     assert.match(await entry.getAttribute("data-tooltip"), /Shift\+F11/);
     await checkAction(() => entry.click());
