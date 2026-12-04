@@ -14,7 +14,7 @@ import { Fragment, lazy, Suspense, useCallback, useEffect, useEffectEvent, useLa
 import {
   ArrowLeftRight, Bookmark, Braces, CheckSquare, ClipboardCopy, ClipboardPaste, Coffee, Copy, Eye, EyeOff, FileDiff,
   FileClock, FilePlus, FolderPlus, FolderTree, Calculator, CircleHelp, GitBranch, GitCompareArrows, History, LockKeyhole, Moon, Pencil, Plug, Redo2, RefreshCw,
-  ScanEye, Search, Settings2, ShieldAlert, Sun, Terminal as TerminalIcon, TextCursorInput, Trash2, Undo2, type LucideIcon,
+  ScanEye, Search, Settings2, ShieldAlert, Sun, Terminal as TerminalIcon, TextCursorInput, Trash2, Undo2, Wrench, type LucideIcon,
 } from "lucide-react";
 import { Channel, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -4819,6 +4819,32 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     ({ ...menuCommand(command, disabled, label), Icon });
   const commandSearchItems = standardFileActions.filter(({ command }) => command !== "compare" && command !== "mark")
     .map(({ Icon, command, disabled, label }) => ({ ...commandWithIcon(Icon, command, disabled || !filesAvailable || !!catalog, label), section: "File operations" }));
+  const primaryCommands = [
+    commandWithIcon(Search, "search", !filesAvailable || !pane.place || pane.place.kind === "smbRoot"),
+    commandWithIcon(Bookmark, "folderShortcuts", !panesAvailable),
+    commandWithIcon(Bookmark, "fileBookmarks"),
+    { ...commandWithIcon(ScanEye, "quickView", !canToggleQuickView), checked: quickViewSource !== null },
+    commandWithIcon(TerminalIcon, "toggleTerminal", activeDocument !== null),
+  ];
+  const toolCommands = [
+    { ...commandWithIcon(GitBranch, "gitView", !canToggleGitView), checked: showingGit },
+    { ...commandWithIcon(FileDiff, "gitChanges", !gitChanges && !gitChangesPath(active)), checked: !!gitChanges },
+    commandWithIcon(FileDiff, "compare", !filesAvailable || comparison === null),
+    commandWithIcon(FolderTree, "analyzeSpace", !analysis && (!filesAvailable || showingEnvironment || !canAnalyze(pane.place))),
+    { ...commandWithIcon(Braces, "environmentVariables", !environmentCommandAvailable), checked: environmentActive },
+    commandWithIcon(History, "commandHistory", activeDocument !== null),
+    commandWithIcon(TerminalIcon, "userMenu", !canOpenUserMenu, "User Menu"),
+    ...(isTauri() ? [{ label: "MCP server", Icon: Plug, run: () => setModal({ kind: "mcp" }) }] : []),
+  ];
+  const fileUtilityCommands = [
+    commandWithIcon(ClipboardCopy, "copyFullPath", currentFullPath === null),
+    commandWithIcon(Copy, "copyItemNames", !canCopyItemNames),
+    commandWithIcon(History, "fileOperationHistory", !!modal || activeDocument !== null),
+    commandWithIcon(Undo2, "undoFileOperation", !!modal || activeDocument !== null),
+    commandWithIcon(Redo2, "redoFileOperation", !!modal || activeDocument !== null),
+  ];
+  const updateCommands = isTauri()
+    ? [{ label: "Check for updates", Icon: RefreshCw, run: () => { void checkUpdates(true); } }] : [];
 
   const menuGroups: MenuGroup[] = [
     paneMenu("left"),
@@ -4832,42 +4858,26 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       menuCommand("pasteClipboard", !filesAvailable || !local || !!pane.search),
       ...(permanentDelete || archive ? [] : [menuCommand("delete", !filesAvailable || !local && !remoteTrash ||
         !!pane.search && !localSearchRoot(pane) || !current || busy)]),
+      ...fileUtilityCommands.map((action, index) => ({ ...action, separatorBefore: index === 0 })),
     ] },
-    { label: "Commands", search: { shortcut: keyLabel("commandSearch") }, items: [
-      ...commandSearchItems,
-      ...[
-        commandWithIcon(ArrowLeftRight, "switchPane", !panesAvailable || panelsHidden || !!previewSide && !gitChanges),
-        commandWithIcon(ArrowLeftRight, "swap", !panesAvailable || !canSwapPanes),
-        commandWithIcon(Bookmark, "folderShortcuts", !panesAvailable),
-        commandWithIcon(Search, "search", !filesAvailable || !pane.place || pane.place.kind === "smbRoot"),
-      ].map((action) => ({ ...action, section: "Navigation" })),
-      ...[
-        { ...commandWithIcon(ScanEye, "quickView", !canToggleQuickView), checked: quickViewSource !== null },
-        { ...commandWithIcon(GitBranch, "gitView", !canToggleGitView), checked: showingGit },
-        { ...commandWithIcon(FileDiff, "gitChanges", !gitChanges && !gitChangesPath(active)), checked: !!gitChanges },
-        { ...commandWithIcon(Braces, "environmentVariables", !environmentCommandAvailable), checked: environmentActive },
-        commandWithIcon(FolderTree, "analyzeSpace", !analysis && (!filesAvailable || showingEnvironment || !canAnalyze(pane.place))),
-        commandWithIcon(Bookmark, "fileBookmarks"),
-        commandWithIcon(FileDiff, "compare", !filesAvailable || comparison === null),
-        commandWithIcon(ClipboardCopy, "copyFullPath", currentFullPath === null),
-        commandWithIcon(Copy, "copyItemNames", !canCopyItemNames),
-        commandWithIcon(History, "commandHistory", activeDocument !== null),
-        commandWithIcon(TerminalIcon, "userMenu", !canOpenUserMenu, "User Menu"),
-        commandWithIcon(History, "fileOperationHistory", !!modal || activeDocument !== null),
-        commandWithIcon(Undo2, "undoFileOperation", !!modal || activeDocument !== null),
-        commandWithIcon(Redo2, "redoFileOperation", !!modal || activeDocument !== null),
-        commandWithIcon(TerminalIcon, "toggleTerminal", activeDocument !== null),
-        ...(isTauri() ? [
-          { label: "MCP server", Icon: Plug, run: () => setModal({ kind: "mcp" }) },
-          { label: "Check for updates", Icon: RefreshCw, run: () => { void checkUpdates(true); } },
-        ] : []),
-      ].map((action) => ({ ...action, section: "Tools" })),
-    ] },
+    { label: "Commands", items: [...primaryCommands, { label: "Tools", Icon: Wrench, items: toolCommands }],
+      search: { shortcut: keyLabel("commandSearch"), actions: [
+        ...commandSearchItems,
+        ...[
+          commandWithIcon(ArrowLeftRight, "switchPane", !panesAvailable || panelsHidden || !!previewSide && !gitChanges),
+          commandWithIcon(ArrowLeftRight, "swap", !panesAvailable || !canSwapPanes),
+          ...primaryCommands,
+        ].map((action) => ({ ...action, section: "Navigation" })),
+        ...toolCommands.map((action) => ({ ...action, section: "Tools" })),
+        ...fileUtilityCommands.map((action) => ({ ...action, section: "Files" })),
+        ...updateCommands.map((action) => ({ ...action, section: "Help" })),
+      ] } },
     { label: "Options", items: [menuCommand("settings"), menuCommand("hidden")] },
     paneMenu("right"),
     { label: "Help", items: [menuCommand("help"),
       ...(installedRelease ? [{ label: "What's new", run: () => setModal({ kind: "whatsNew" }) }] : []),
       { label: "About", run: () => setModal({ kind: "about" }) },
+      ...updateCommands,
       { label: "Open error log", separatorBefore: true, run: () => void openErrorLog() }] },
   ];
 

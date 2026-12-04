@@ -5,7 +5,7 @@ import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { close, withServer } from "./server-smoke.mjs";
 import { closeToolWindow, openOptionsWindow } from "./tool-window-smoke.mjs";
-import { openMainMenu } from "./menu-header-smoke.mjs";
+import { openCommandTools } from "./menu-header-smoke.mjs";
 import { openSourcePicker, pickSource } from "./pane-source-smoke-helpers.mjs";
 
 const collectionRows = (page, side) => page.locator(`#${side}-files`);
@@ -111,7 +111,7 @@ export async function testMcp({ page, root, startDesktop, exitDesktop, pid }) {
   const dialog = (name) => page.getByRole("dialog", { name, exact: true });
   const button = (parent, name) => parent.getByRole("button", { name, exact: true });
   async function serverDialog() {
-    const menu = await openMainMenu(page, "Commands");
+    const menu = await openCommandTools(page);
     await menu.getByRole("menuitem", { name: "MCP server", exact: true }).click();
     return dialog("MCP server");
   }

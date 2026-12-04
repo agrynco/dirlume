@@ -24,7 +24,7 @@ The JSON archive includes portable preferences such as panel modes and keyboard 
 
 The two panes have independent folder navigation, sorting, filtering, and file selection. Local panes refresh automatically when files change. Copy or move selected files and folders from a destination dialog with live progress and cancellation. Moves across volumes copy each file before removing its source. With the default **Ask** option, Dirlume prompts when it reaches an existing file or folder. Choose **Overwrite** for a file, **Merge** for a folder, or **Skip** or **Cancel**. A remembered decision applies to subsequent conflicts of the same type in that transfer.
 
-Press **Ctrl+U** (**Command+U** on macOS) or choose **Commands → Swap panes** to exchange the workspace panes while keeping the active view and its selection. This works with files, processes, Quick View, Space Analyzer, and environment variables. In Git View it exchanges **Branches** and **Commit history** for the current session. In **Side-by-side** comparison it exchanges the files, including unsaved edits, and the merge actions follow the displayed sides. Change or disable **Swap panes** in **Options → Keyboard shortcuts**.
+Press **Ctrl+U** (**Command+U** on macOS) or search for **Swap panes** in Commands to exchange the workspace panes while keeping the active view and its selection. This works with files, processes, Quick View, Space Analyzer, and environment variables. In Git View it exchanges **Branches** and **Commit history** for the current session. In **Side-by-side** comparison it exchanges the files, including unsaved edits, and the merge actions follow the displayed sides. Change or disable **Swap panes** in **Options → Keyboard shortcuts**.
 
 Local copies can preserve timestamps and access rights, follow symbolic links, and filter filenames using `*` and `?`. **Process multiple destinations** copies the selection to each listed folder.
 
@@ -130,18 +130,18 @@ Drag the Options title bar to position it independently of the main window. Drag
 | Ctrl+C / Ctrl+V in a file list | Copy local files to the system clipboard or paste files into the active local folder. |
 | Ctrl+Insert in a file list | Copy the marked item names, one per line in pane order. With no marks, copy the name under the cursor. |
 | Ctrl+V in the terminal | Paste text into the active local or SSH session. |
-| Ctrl+Shift+C (⌘⇧C on macOS) in a file list | Copy the current file or folder's full path as text. Also available under Commands → Copy full path. |
+| Ctrl+Shift+C (⌘⇧C on macOS) in a file list | Copy the current file or folder's full path as text. Also available under Files → Copy full path. |
 | Ctrl+O / Ctrl+Left / Ctrl+Right | Hide or show the panes, or move the divider. Drag the divider to resize with the mouse. |
 | Ctrl+↑ / Ctrl+↓ | Expand the terminal or give height back to the file panes. The last step collapses the terminal to one row. |
 | Ctrl+F / Ctrl+Enter | Insert the selected path or name in the terminal prompt from the file pane. Ctrl+F on **..** inserts the current folder path in a local or SSH pane. |
 | Ctrl+E / Alt+F8 | Recall earlier commands or open the searchable command history. Select a row to recall its command at the terminal prompt. |
-| Shift+F11 | Compare the selected files, or choose **Commands → Compare files**. Use F7 and F8 to navigate between differences. |
+| Shift+F11 | Compare the selected files, or choose **Commands → Tools → Compare files**. Use F7 and F8 to navigate between differences. |
 
 In **New folder**, enable **Process multiple names** to separate names with commas or semicolons. Put names containing a separator in double quotes. For a link, choose **Symbolic link** or **Directory junction** on Windows, then select an existing target folder. Press **Alt+Down** in the dialog to recall successful names from history.
 
 The interactive terminal starts as one row below the local or SSH file panes. Start typing in the file list or tree to move focus and enter the first character. Press **Enter** to run the command and expand the terminal. Click **Terminal**, press **F12**, or drag the horizontal divider to resize it. Dirlume keeps a local shell and a separate shell for each SSH connection. The active local or SSH pane and its terminal synchronize their working directories when a supported shell returns to its prompt. Collapsing preserves the session, scrollback, draft, and expanded height. Use **Ctrl+↑/↓** to resize it in steps or **Ctrl+O** to hide or restore the file panes. Click **Close terminal** to end the active session.
 
-Press **F2** in a local file pane or choose **Commands → User Menu**. Change the **Open User Menu** shortcut in **Options → Keyboard shortcuts**. The current folder's `.dirlume-menu.json` takes precedence over the personal menu. Use **Menu source** to switch to a parent or personal menu. Use **New command** or **Edit** to write shell commands, then **Save command** to return to the same menu. Choose **Run**, press **Enter**, or use the entry's hotkey to execute it. Use **Manage menus** to organize commands, submenus, and separators.
+Press **F2** in a local file pane or choose **Commands → Tools → User Menu**. Change the **Open User Menu** shortcut in **Options → Keyboard shortcuts**. The current folder's `.dirlume-menu.json` takes precedence over the personal menu. Use **Menu source** to switch to a parent or personal menu. Use **New command** or **Edit** to write shell commands, then **Save command** to return to the same menu. Choose **Run**, press **Enter**, or use the entry's hotkey to execute it. Use **Manage menus** to organize commands, submenus, and separators.
 
 Use **Insert value** to add the active folder, opposite folder, focused name, path, stem or extension, marked paths, or a named prompt. Enter one shell command per line and insert values where arguments go, without adding extra quotes. **Advanced options** contains the hotkey, visibility, name mask, and run-time inputs. Use **Show hidden entries** to find filtered commands. Folder definitions require a review and approval of their current contents for the session. The preview shows substituted values before prompted commands run. The terminal expands and runs the steps in order in the local or SSH shell for the captured folder. A failed step stops the sequence and leaves the error in the terminal.
 
@@ -211,7 +211,7 @@ Select **Changes** to review staged, unstaged, and untracked files across the re
 
 ### Environment variables
 
-Choose **Commands → Environment variables** in either pane, then open **User variables**, **System variables**, or the read-only **Dirlume process environment**. The list shows variable names and definition sources in aligned columns. With the list focused, press **Alt+Letter** or **Alt+0–9** to start Quick search by name prefix. On macOS, use **Option** for Alt. Use **Up** or **Down** to cycle through matches, **Enter** to inspect the current match, and **Escape** to return to the list. Quick search works within the rows shown by **Filter variables** and uses the **Quick search by name** binding in Options.
+Choose **Commands → Tools → Environment variables** in either pane, then open **User variables**, **System variables**, or the read-only **Dirlume process environment**. The list shows variable names and definition sources in aligned columns. With the list focused, press **Alt+Letter** or **Alt+0–9** to start Quick search by name prefix. On macOS, use **Option** for Alt. Use **Up** or **Down** to cycle through matches, **Enter** to inspect the current match, and **Escape** to return to the list. Quick search works within the rows shown by **Filter variables** and uses the **Quick search by name** binding in Options.
 
 Press **Enter** or **F3** to inspect a value, **F4** to edit, and **Shift+F4** to create a variable. Use **F5** to review and copy selected or marked variables to an opposite pane showing the other writable scope. **Ctrl+R** reloads the scope. **Back to files** restores the file pane.
 
@@ -243,7 +243,7 @@ When Windows denies access, **Open as administrator** requests UAC for a separat
 
 Press **Ctrl+A** while focused on a file list to inspect the current item’s attributes, owner, and timestamps. **Apply** saves supported flags and refreshes the file panes. Windows supports Archive, Hidden, System, Not indexed, and Read-only on files. On Linux and macOS you can change the owner’s write bit. Remote item details are read-only and depend on what the source reports.
 
-In the main menu, **Help → Help** opens the offline guide and **Help → About** shows the running version. **Commands → Check for updates** checks for a desktop update.
+In the main menu, **Help → Help** opens the offline guide and **Help → About** shows the running version. **Help → Check for updates** checks for a desktop update.
 
 ## Build
 
@@ -340,7 +340,7 @@ To use a trusted local client with standard input/output (stdio), configure its 
 
 The command launches Dirlume if it is closed. Otherwise it connects to the most recently active regular Dirlume window for the current user. It keeps that instance throughout the session, even when you switch windows. If the instance closes, start a new MCP session. On Windows, the CLI selects regular instances only. File operation approvals appear in the selected Dirlume window.
 
-For a client using HTTP, open **Commands → MCP server** and choose **Start server**. Copy the displayed Streamable HTTP configuration into a trusted MCP client on the same computer. The server listens on a loopback address and requires the displayed session bearer token. **Stop server** closes that endpoint and revokes the token. Starting the app again requires starting the server again.
+For a client using HTTP, open **Commands → Tools → MCP server** and choose **Start server**. Copy the displayed Streamable HTTP configuration into a trusted MCP client on the same computer. The server listens on a loopback address and requires the displayed session bearer token. **Stop server** closes that endpoint and revokes the token. Starting the app again requires starting the server again.
 
 Use the client's tool list for argument schemas. The server works with the locations and credentials already available to the desktop app.
 
@@ -404,7 +404,7 @@ The [DirLume project board](https://github.com/users/agrynco/projects/12/views/1
 
 The sync workflow uses the `DIRLUME_PROJECT_TOKEN` Actions secret. Use a GitHub classic personal access token with the `project` scope for this user-owned project. Run **Sync Dirlume project status** in GitHub Actions to reconcile the board immediately after setting the secret.
 
-Dirlume checks for stable updates in the background at startup. Use **Commands → Check for updates** to check again. Windows installers, Windows portable copies, Linux AppImage, and macOS apps verify an update signature before installing and restarting. Dirlume asks before discarding changes in open editors. Debian installations show the matching `.deb` and an upgrade command. GitHub releases publish downloads and updates for Windows, Linux, and macOS.
+Dirlume checks for stable updates in the background at startup. Use **Help → Check for updates** to check again. Windows installers, Windows portable copies, Linux AppImage, and macOS apps verify an update signature before installing and restarting. Dirlume asks before discarding changes in open editors. Debian installations show the matching `.deb` and an upgrade command. GitHub releases publish downloads and updates for Windows, Linux, and macOS.
 
 The update dialog shows the offered version’s highlights and links to its full release notes. After installation, **What’s new** shows the installed version’s highlights offline. Dismiss the dialog once for that product version. It also appears on a clean installation when highlights are available. Use **Help → What’s new** to reopen it. Each Windows Portable folder keeps its own acknowledgment.
 

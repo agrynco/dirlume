@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
-import { openMainMenu } from "./menu-header-smoke.mjs";
+import { openCommandTools } from "./menu-header-smoke.mjs";
 import { openSourcePicker, pickSource } from "./pane-source-smoke-helpers.mjs";
 
 const browser = await chromium.launch({ channel: "chrome" });
@@ -110,7 +110,7 @@ try {
   });
   const button = (name) => page.getByRole("button", { name, exact: true });
   async function openMenu() {
-    const item = (await openMainMenu(page, "Commands")).getByRole("menuitem", { name: "User Menu", exact: true });
+    const item = (await openCommandTools(page)).getByRole("menuitem", { name: "User Menu", exact: true });
     assert.equal(await item.locator("kbd").textContent(), "F2");
     await item.click();
   }
@@ -490,7 +490,7 @@ try {
       assert.equal(await launcher.count(), 0);
       await inlineRename.press("Escape");
     }
-    const commands = await openMainMenu(page, "Commands");
+    const commands = await openCommandTools(page);
     assert.deepEqual(await commands.getByRole("menuitem", { name: "User Menu", exact: true }).locator("kbd").allTextContents(), menu ? [menu] : []);
   }
 

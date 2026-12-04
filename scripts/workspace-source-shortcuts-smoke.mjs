@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
-import { openMainMenu } from "./menu-header-smoke.mjs";
+import { openCommandTools, openMainMenu } from "./menu-header-smoke.mjs";
 import { openSourceSubmenu, pickSource } from "./pane-source-smoke-helpers.mjs";
 
 const browser = await chromium.launch({ channel: "chrome" });
@@ -643,7 +643,7 @@ try {
         return files(side);
       }
       if (view === "Environment variables") {
-        const commands = await openMainMenu(page, "Commands");
+        const commands = await openCommandTools(page);
         await commands.getByRole("menuitemradio", { name: view, exact: true }).click();
         return button(page.locator(`.environment-${side}`), "Back to files");
       }
