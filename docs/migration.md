@@ -26,6 +26,8 @@ Opening a remote executable shell script runs it in the embedded SSH terminal fr
 
 The Space Analyzer reads Windows UNC shares through Windows and OS-mounted SMB shares through the local filesystem on Ubuntu and macOS. Filesystems and servers that expose allocated bytes can report size on disk. FTP, SSH/SFTP, and Windows-hosted Dirlume Server listings use file size. A Unix-hosted Dirlume Server reports allocated bytes and hard-link identities. Older server versions can report allocation without identity, so shared allocations may be counted more than once. Remote scans skip links that the provider identifies in its listings.
 
+In either file pane, Ctrl+PageUp opens the immediate parent by default. Change or disable the Parent folder shortcut in Options → Keyboard shortcuts.
+
 In a file pane, Measure on the parent row totals the logical sizes of visible immediate child folders across local paths, SMB, FTP, SSH/SFTP, Dirlume shares, Google Drive, and archives. In Tree, expanded descendants contribute to their top-level totals. Google Drive totals include nested items using file sizes reported by Drive.
 
 Direct Dirlume pairing uses number matching and starts with read-only access. Select **Find nearby computers** on both computers to start discovery for the first pairing. Opening the pane sources refreshes the host's current locations, including attached drives. The host can allow changes or revoke access by forgetting the pairing. Previous desktop pairing codes have been retired. Pair the computers again through **Pair nearby computers** to replace them.

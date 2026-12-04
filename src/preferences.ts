@@ -79,7 +79,7 @@ export const commands = {
   restoreOperationMarks: { label: "Restore operation marks", key: "Ctrl+Shift+M" },
   open: { label: "Open", key: "Enter" },
   openInSystem: { label: "Open in system", key: "Shift+Enter" },
-  parent: { label: "Parent folder", key: "" },
+  parent: { label: "Parent folder", key: "Ctrl+PageUp" },
   back: { label: "Back", key: "Alt+ArrowLeft" },
   forward: { label: "Forward", key: "Alt+ArrowRight" },
   address: { label: "Go to path", key: "Ctrl+Shift+L" },
@@ -405,7 +405,7 @@ export const maxMermaidScale = 400;
 export const maxTerminalResizeRows = 50;
 
 export const preferenceKey = "dirlume.preferences.v1";
-export const preferenceBindingVersion = 13;
+export const preferenceBindingVersion = 14;
 const mac = /Mac/i.test(navigator.userAgent);
 const metaKeyLabel = windowsClient ? "Win" : /Linux/i.test(navigator.userAgent) ? "Super" : "Meta";
 export const commandNames = Object.keys(commands) as Command[];
@@ -414,7 +414,7 @@ export const defaultBindings = Object.fromEntries<readonly string[]>(commandName
   const key = mac && command !== "settings" && command !== "nextDocument" && command !== "previousDocument" && command !== "zoomFont" &&
     command !== "expandTerminal" && command !== "collapseTerminal" &&
     command !== "addFolderShortcut" && command !== "pasteTerminalText" && command !== "copyItemNames" && command !== "quickView" &&
-    command !== "gitChanges" && command !== "gitChangesDiff" &&
+    command !== "gitChanges" && command !== "gitChangesDiff" && command !== "parent" &&
     !folderGroupCommand(command) && !command.startsWith("sort") && commandScope(command) !== "folderPicker" &&
     commandScope(command) !== "netboxEditor"
     ? commands[command].key.replace(/^Ctrl\+/, "Meta+") : commands[command].key;
@@ -478,10 +478,11 @@ function readBindings(saved: Record<string, unknown> | undefined, version: numbe
   };
   const candidates = commandNames.flatMap((command) => {
     const value = saved?.[command];
+    const wasUnbound = value === "" || Array.isArray(value) && value.length === 0;
     const isOldRenameDefault = value === "F2" || Array.isArray(value) && value.length === 1 && value[0] === "F2";
-    const isOldMenuDefault = value === "" || Array.isArray(value) && value.length === 0;
     // Older schemes stored every effective binding, including defaults.
-    if (version < 12 && (command === "rename" && isOldRenameDefault || command === "userMenu" && isOldMenuDefault)) {
+    if (version < 12 && (command === "rename" && isOldRenameDefault || command === "userMenu" && wasUnbound) ||
+        version < 14 && command === "parent" && wasUnbound) {
       return defaultBindings[command].map((key) => ({ command, key, configured: false }));
     }
     if (command === "analyzeSpace" && version < 9 && (value === defaultBindings.analyzeSpace[0] ||
