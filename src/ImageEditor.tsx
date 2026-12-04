@@ -15,8 +15,9 @@ export type ImageEditorHandle = { confirmClose: () => Promise<boolean> };
 type ImageSource = Awaited<ReturnType<typeof api.openImageEdit>> & { url: string };
 type Action = { command: Command; run: () => void; disabled?: boolean };
 
-export function ImageEditor({ ref, directory, name, active, shortcuts, revision, onSwitch, onClose, onDirty, onSaved }: {
+export function ImageEditor({ ref, directory, name, active, shortcuts, revision, missingFromDisk, onSwitch, onClose, onDirty, onSaved }: {
   ref: Ref<ImageEditorHandle>; directory: string; name: string; active: boolean; shortcuts: Bindings; revision: number;
+  missingFromDisk?: boolean;
   onSwitch: () => void; onClose: () => void; onDirty: (dirty: boolean) => void; onSaved: (replaced: boolean) => void;
 }) {
   const section = useRef<HTMLElement>(null);
@@ -138,7 +139,8 @@ export function ImageEditor({ ref, directory, name, active, shortcuts, revision,
     { command: "imageUndo", run: () => setIndex(index - 1), disabled: !index || !!crop || saving },
     { command: "imageRedo", run: () => setIndex(index + 1), disabled: index >= history.length - 1 || !!crop || saving },
     { command: "imageSaveCopy", run: openCopy, disabled: !canEdit || !!crop },
-    { command: "imageReplace", run: () => { setSaveError(""); setDialog("replace"); }, disabled: !source?.canReplace || !dirty || !!crop || saving },
+    { command: "imageReplace", run: () => { setSaveError(""); setDialog("replace"); },
+      disabled: !source?.canReplace || !dirty || !!crop || saving || missingFromDisk },
     { command: "imageZoomOut", run: () => view.zoomBy(0.8), disabled: !canEdit },
     { command: "imageZoomIn", run: () => view.zoomBy(1.25), disabled: !canEdit },
     { command: "imageFit", run: view.fitToWindow, disabled: !canEdit },
@@ -199,6 +201,9 @@ export function ImageEditor({ ref, directory, name, active, shortcuts, revision,
       {crop && size && source && <CropToolbar crop={crop} ratio={ratio} image={size} original={source} onCrop={setCrop} onRatio={setRatio}
         onApply={applyCrop} onCancel={() => setCrop(undefined)} applyKey={shortcut("imageApplyCrop")}
         cancelKey={shortcut("imageCancelCrop") || shortcut("cancelText")} />}
+      {missingFromDisk && <div className="pane-error">
+        <span role="status">{t("This file was deleted. Save a copy to keep your edits.")}</span>
+      </div>}
       {error && <p className="dialog-error" role="alert">{errorText(error)}</p>}
       {!error && !source && <p className="text-view" role="status">{t("Loading preview…")}</p>}
       <ImageViewport name={name} view={view} hidden={!source || !!error}>

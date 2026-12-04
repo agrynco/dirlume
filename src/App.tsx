@@ -23,7 +23,7 @@ import { getAllWebviewWindows } from "@tauri-apps/api/webviewWindow";
 import { listen } from "@tauri-apps/api/event";
 import { api, connectFtpLocation, describeError, documentPath, folderLabel, isFileServer, isLockError, isPermissionError, kswitcherPath, placePath, smbHost, watchDirectory, writableTextPlace, windowsClient, type ArchivePlace, type ArchivePreparation, type Entry, type FtpPlace, type KSwitcherPlace, type Listing, type NamedFile, type Operation, type Place, type QuickLocation, type RemoteArchiveSource, type RemotePlace, type SizeResult, type SshPlace } from "./api";
 import { extensionApi, googleDriveSignInRequired, retiredKSwitcherLan, smbLocation, uncParts, type AdministratorWorkspace, type ConnectionSource, type ExtensionChoice, type ExtensionConnection, type FileLocation, type GoogleDrivePlace, type SavedConnection, type SshHostVerification } from "./api";
-import { connectExtension, extensionDisconnected, extensionEntry } from "./panes";
+import { connectExtension, extensionDisconnected, extensionEntry, extensionRowKey } from "./panes";
 import type { ExtensionLinkAction } from "./ExtensionViewerWindow";
 import { isLanGroupPlace, isWritableServerPlace, supportsFileTree, type TreePlace, type WritableServerPlace } from "./api";
 import type { GitFileContext, GitFileLaunch } from "./api";
@@ -169,6 +169,7 @@ type DocumentTab = DocumentWindow & {
   imageIndex?: number;
   imageEditorOpened?: boolean;
   imageRevision?: number;
+  missingFromDisk?: boolean;
 };
 
 function sameRenameLocation(current: Place | null, place: RenameLocation) {
@@ -197,6 +198,42 @@ type ActionModal = (
 ) & { remote?: FtpPlace | SshPlace; archive?: ArchivePlace; kswitcher?: KSwitcherPlace; shared?: WritableServerPlace;
   drive?: { place: GoogleDrivePlace; itemIds: string[]; side: Side };
   collection?: { place: CollectionPlace; itemIds: string[]; side: Side } };
+type DeleteAction = Extract<ActionModal, { names: string[] }>;
+
+function localRemovalContains(directory: string, segments: string[], file: NamedFile) {
+  if (file.place.kind !== "local") return false;
+  const separator = windowsClient ? "\\" : "/";
+  const normalize = (path: string) => windowsClient ? path.replaceAll("/", "\\") : path;
+  const join = (parent: string, child: string) => parent.endsWith(separator) ? parent + child : parent + separator + child;
+  const removed = normalize(join(directory, segments.join(separator)));
+  const path = normalize(join(file.place.path, file.name));
+  return path === removed || path.startsWith(removed + separator);
+}
+
+function removalContains(action: DeleteAction, index: number, file: NamedFile) {
+  const { place } = file;
+  if (action.collection) return false;
+  if (action.drive) {
+    const item = action.drive.itemIds[index];
+    return place.kind === "googleDrive" && place.id === action.drive.place.id &&
+      (file.driveItem === item || place.folders.some(({ id }) => id === item));
+  }
+  const segments = action.relativePaths?.[index] ?? [action.names[index]];
+  const source = action.remote ?? action.shared ?? action.archive;
+  if (source) {
+    if (!(isFileServer(place) || place.kind === "server" || place.kind === "archive") ||
+        place.kind !== source.kind || place.id !== source.id) return false;
+    const location = [...place.segments, file.name];
+    return [...source.segments, ...segments].every((segment, offset) => location[offset] === segment);
+  }
+  if (action.kswitcher) {
+    if (place.kind !== "kswitcher" || place.peer !== action.kswitcher.peer) return false;
+    const removed = kswitcherPath(action.path, segments.join("\\")).toLowerCase();
+    const location = kswitcherPath(place.path, file.name).toLowerCase();
+    return location === removed || location.startsWith(removed + "\\");
+  }
+  return localRemovalContains(action.path, segments, file);
+}
 
 type RemoteDeletionProgress = {
   signal: AbortSignal;
@@ -476,6 +513,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const manualUpdateCheck = useRef(false);
   const installingUpdate = useRef(false);
   const [documents, setDocuments] = useState<DocumentTab[]>(startup?.documents ?? []);
+  const latestDocuments = useRef(documents);
+  latestDocuments.current = documents;
   const closedDocuments = useRef<Pick<DocumentTab, "file" | "editing" | "diagnosticLog">[]>([]);
   const [codeHistory, setCodeHistory] = useState<{ file: NamedFile; offset: number }[]>([]);
   const [editorSymbolsOpen, setEditorSymbolsOpen] = useState(false);
@@ -486,11 +525,25 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const [bookmarkDrafts, setBookmarkDrafts] = useState<Partial<Record<number, { path: string; lines: LineFileBookmark[] }>>>({});
   const [fileBookmarksOpen, setFileBookmarksOpen] = useState(false);
   const bookmarkRequest = useRef(0);
-  const [activeDocument, setActiveDocument] = useState<number | null>(startup?.activeDocument ?? null);
+  const [activeDocument, updateActiveDocument] = useState<number | null>(startup?.activeDocument ?? null);
+  const currentDocumentId = useRef(activeDocument);
+  const setActiveDocument = useCallback((id: number | null) => {
+    currentDocumentId.current = id;
+    updateActiveDocument(id);
+  }, []);
   const activeBookmarkDraft = activeDocument === null || documents.some((tab) => tab.id === activeDocument && tab.viewingDraft)
     ? undefined : bookmarkDrafts[activeDocument];
   const nextDocument = useRef(Math.max(0, ...(startup?.documents ?? []).map(({ id }) => id)));
-  const dirtyDocuments = useRef(new Set<number>());
+  const [dirtyDocumentIds, setDirtyDocumentIds] = useState<ReadonlySet<number>>(() => new Set());
+  const dirtyDocuments = useRef(dirtyDocumentIds);
+  function setDocumentDirty(id: number, dirty: boolean) {
+    if (dirty === dirtyDocuments.current.has(id)) return;
+    const next = new Set(dirtyDocuments.current);
+    if (dirty) next.add(id);
+    else next.delete(id);
+    dirtyDocuments.current = next;
+    setDirtyDocumentIds(next);
+  }
   const imageEditors = useRef(new Map<number, ImageEditorHandle>());
   const exitPending = useRef(false);
   const exitConfirmed = useRef(false);
@@ -678,7 +731,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   const tabsByMode = useMemo(() => documents.map((tab) => tab.viewingDraft ? { ...tab, editing: false } : tab), [documents]);
   const documentTabs = useDocumentTabs(tabsByMode, activeDocument, setActiveDocument, shortcuts, () => {
     setStatus({ text: "Could not open the document window.", error: true });
-  }, dirtyDocuments.current, startup?.documentLayout);
+  }, dirtyDocumentIds, startup?.documentLayout);
   const detachedDocuments = useMemo(() => Object.values(documentTabs.detached).map(({ content }) => content.ownerDocument), [documentTabs.detached]);
   const editingDocument = tabsByMode.find(({ id }) => id === activeDocument)?.editing;
   const usedExtensionSessions = JSON.stringify([...new Set([
@@ -892,7 +945,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   }, [dropTerminal, updatePane]);
 
   const load = useCallback(async function loadPlace(side: Side, place: Place, action: ListingAction | "background" | "startup" = "push",
-    reveal?: string, sudoPassword?: string, addressFrom?: PaneFolder, onLoaded?: (place: Place) => void): Promise<boolean> {
+    reveal?: string, sudoPassword?: string, addressFrom?: PaneFolder, onLoaded?: (place: Place, found: boolean) => void,
+    revealLabel = reveal): Promise<boolean> {
     if (place.kind === "kswitcher") {
       if (action !== "background") updatePane(side, (pane) => ({ ...pane, error: retiredKSwitcherLan }));
       return false;
@@ -944,7 +998,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       }
       const revealed = reveal !== undefined ? openedListing.entries.find((entry) => entry.name === reveal) : undefined;
       const found = reveal === ".." ? hasParentRow(openedPlace) : !!revealed;
-      if (reveal !== undefined && reveal !== ".." && !found) setStatus({ text: t("Item no longer found: {0}", reveal), error: true });
+      if (reveal !== undefined && reveal !== ".." && !found) setStatus({ text: t("Item no longer found: {0}", revealLabel ?? reveal), error: true });
       updatePane(side, (pane) => {
         if (background && pane.place !== place) return pane;
         const listing = { ...applyListing(pane, openedPlace, openedListing, action === "startup" ? "push" : action, addressFrom), sudoListing, cachedListing };
@@ -963,7 +1017,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
         return found && reveal !== undefined ? { ...listing, selected: reveal, revealedHidden: revealed?.hidden ? reveal : undefined, filter: "", marked: [] } : listing;
       });
       if (action === "push" || typeof action === "number") rememberRecentLocation(openedPlace);
-      onLoaded?.(openedPlace);
+      onLoaded?.(openedPlace, found);
       return true;
     };
     try {
@@ -2082,21 +2136,111 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   }
 
   function closeDocument(id: number) {
-    const index = documents.findIndex((document) => document.id === id);
-    if (index < 0) return;
-    const remaining = documents.filter((document) => document.id !== id);
-    const { file, editing, viewingDraft, diagnosticLog, returnTo } = documents[index];
-    closedDocuments.current.push({ file, editing: editing && !viewingDraft, diagnosticLog });
-    const neighbor = documentTabs.remove(id);
-    setDocuments(remaining);
-    clearBookmarkDraft(id);
-    dirtyDocuments.current.delete(id);
-    if (activeDocument === id) {
+    closeDocuments([id], true);
+  }
+
+  function closeDocuments(ids: number[], remember = false) {
+    const removing = new Set(ids);
+    const removed = latestDocuments.current.filter(({ id }) => removing.has(id));
+    if (!removed.length) return;
+    const remaining = latestDocuments.current.filter(({ id }) => !removing.has(id));
+    const activeTab = removed.find(({ id }) => id === currentDocumentId.current);
+    let neighbor: number | undefined;
+    for (const { id, file, editing, viewingDraft, diagnosticLog } of removed) {
+      if (remember) closedDocuments.current.push({ file, editing: editing && !viewingDraft, diagnosticLog });
+      const next = documentTabs.remove(id);
+      if (id === activeTab?.id) neighbor = next;
+      clearBookmarkDraft(id);
+      setDocumentDirty(id, false);
+    }
+    latestDocuments.current = remaining;
+    setDocuments((current) => current.filter(({ id }) => !removing.has(id)));
+    if (activeTab) {
+      const { returnTo } = activeTab;
       if (returnTo?.kind === "document" && remaining.some((tab) => tab.id === returnTo.id)) selectDocument(returnTo.id);
-      else if (neighbor !== undefined) selectDocument(neighbor);
+      else if (neighbor !== undefined && remaining.some(({ id }) => id === neighbor)) selectDocument(neighbor);
       else selectDocument(null, returnTo?.kind !== "document" ? returnTo : undefined);
     }
   }
+
+  function closeDeletedDocuments(matches: (file: NamedFile) => boolean) {
+    closeDocuments(latestDocuments.current.filter(({ file }) => matches(file)).map(({ id }) => id));
+  }
+
+  async function closeMissingDeletionTargets(deletion: Deletion) {
+    const roots = deletion.relativePaths ?? deletion.names.map((name) => [name]);
+    const candidates = latestDocuments.current.filter(({ file }) => roots.some((segments) =>
+      localRemovalContains(deletion.directory, segments, file)));
+    const removed = await Promise.all(candidates.map(async ({ id, file }) => {
+      if (file.place.kind !== "local") return null;
+      const present = await api.localDocumentPresent(file.place.path, file.name).catch(() => undefined);
+      return present === false ? { id, file } : null;
+    }));
+    closeDocuments(latestDocuments.current.filter(({ id, file }) =>
+      removed.some((tab) => tab?.id === id && sameDocumentFile(file, tab.file))).map(({ id }) => id));
+  }
+
+  function followSavedCopy(id: number, source: NamedFile, path: string) {
+    const separator = Math.max(path.lastIndexOf("/"), windowsClient ? path.lastIndexOf("\\") : -1);
+    const root = separator === 0 || windowsClient && /^[A-Za-z]:$/.test(path.slice(0, separator));
+    const destination = { place: localPath(path.slice(0, root ? separator + 1 : separator)), name: path.slice(separator + 1) };
+    setDocumentDirty(id, false);
+    clearBookmarkDraft(id);
+    setDocuments((current) => current.map((tab) => tab.id === id && sameDocumentFile(tab.file, source)
+      ? { ...tab, file: destination, missingFromDisk: false, position: undefined, bookmarkJump: undefined, codeJump: undefined }
+      : tab));
+    fileLocationsChanged();
+  }
+
+  const observedDocument = useEffectEvent((id: number, directory: string, name: string, present: boolean) => {
+    const tab = latestDocuments.current.find((tab) => tab.id === id);
+    if (!tab || tab.file.place.kind !== "local" || tab.file.place.path !== directory || tab.file.name !== name) return;
+    if (!present && !tab.missingFromDisk && !dirtyDocuments.current.has(id)) closeDocuments([id]);
+    else if (Boolean(tab.missingFromDisk) === present) {
+      setDocuments((current) => current.map((tab) => tab.id === id ? { ...tab, missingFromDisk: !present } : tab));
+    }
+  });
+  const localDocumentPaths = JSON.stringify(documents.flatMap(({ id, file }) => file.place.kind === "local" && !smbHost(file.place)
+    ? [[id, file.place.path, file.name]] : []));
+  useEffect(() => {
+    const groups = new Map<string, { id: number; name: string }[]>();
+    for (const [id, directory, name] of JSON.parse(localDocumentPaths) as [number, string, string][]) {
+      if (!groups.has(directory)) groups.set(directory, []);
+      groups.get(directory)!.push({ id, name });
+    }
+    const stop = [...groups].map(([directory, files]) => {
+      let mounted = true;
+      let generation = 0;
+      let timer: number | undefined;
+      let poll: number | undefined;
+      function schedule() {
+        const current = ++generation;
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          for (const { id, name } of files) {
+            void api.localDocumentPresent(directory, name).then((present) => {
+              if (mounted && generation === current && typeof present === "boolean") {
+                observedDocument(id, directory, name, present);
+              }
+            }).catch(() => {});
+          }
+        }, 175);
+      }
+      const watch = watchDirectory(directory, schedule);
+      void watch.ready.then(schedule, () => {
+        if (!mounted) return;
+        schedule();
+        poll = window.setInterval(schedule, 2000);
+      });
+      return () => {
+        mounted = false;
+        window.clearTimeout(timer);
+        window.clearInterval(poll);
+        watch.stop();
+      };
+    });
+    return () => stop.forEach((stop) => stop());
+  }, [localDocumentPaths]);
 
   function reopenClosedDocument() {
     const closed = closedDocuments.current.pop();
@@ -3003,6 +3147,25 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
     setActive(side);
     void load(side, directory, "push", name);
     requestAnimationFrame(() => focus(side));
+  }
+
+  function showDocumentInFiles(file: NamedFile) {
+    if (file.place.kind === "kswitcher") return undefined;
+    const key = file.place.kind === "googleDrive" ? file.driveItem : file.place.kind === "extension"
+      ? file.extension && extensionRowKey(file.extension.reference) : file.name;
+    if (!key) return undefined;
+    return () => {
+      const side = active;
+      setActiveDocument(null);
+      setPanelsHidden(false);
+      revealWorkspaceSide(side);
+      if (processPanels[side]) setProcessPanels((panels) => ({ ...panels, [side]: null }));
+      if (isTauri() && !document.hasFocus()) void getCurrentWindow().setFocus().catch(() => {});
+      void load(side, file.place, "push", key, undefined, undefined, (_place, found) => {
+        if (found) focusRevealedSide(side);
+        else requestAnimationFrame(() => document.querySelector<HTMLButtonElement>(".document-files-tab")?.focus({ preventScroll: true }));
+      }, file.name);
+    };
   }
 
   async function refreshSearch(side: Side, query: SearchQuery) {
@@ -5156,7 +5319,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           }} />}
         <SplitDivider label={t("Pane divider")} className="pane-divider" value={split} onResize={setSplit} />
       </main>
-      {documentTabs.render(documents.map(({ id, file, editing, viewingDraft, position, bookmarkJump, codeJump, back, forward, imageOrigin, imageIndex, imageEditorOpened, imageRevision = 0, diagnosticLog }) => {
+      {documentTabs.render(documents.map(({ id, file, editing, viewingDraft, position, bookmarkJump, codeJump, back, forward, imageOrigin, imageIndex, imageEditorOpened, imageRevision = 0, diagnosticLog, missingFromDisk }) => {
           const documentKey = JSON.stringify([id, placePath(file.place), file.name]);
           const documentActive = documentTabs.isVisible(id);
           const mount = (contents: React.ReactNode) => <DocumentTabSurface key={documentKey}
@@ -5181,17 +5344,15 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
               {!editing && <ImageDocument key={imageRevision} file={file} active={documentActive} shortcuts={shortcuts} revision={imageRevision}
                 previous={candidates[current - 1]} next={candidates[index >= 0 ? current + 1 : current]}
                 onNavigate={(image) => afterConfirmation(() => {
-                  dirtyDocuments.current.delete(id);
+                  setDocumentDirty(id, false);
                   setDocuments((current) => current.map((tab) => tab.id === id
                     ? { ...tab, file: image, imageIndex: candidates.indexOf(image), imageEditorOpened: false } : tab));
                 })} onEdit={() => mode(true)} onClose={close} />}
               {(editing || imageEditorOpened) && editable && file.place.kind === "local" && <ImageEditor
                 ref={(handle) => { if (handle) imageEditors.current.set(id, handle); else imageEditors.current.delete(id); }}
-                directory={file.place.path} name={file.name} active={documentActive && editing} shortcuts={shortcuts} revision={imageRevision}
-                onSwitch={() => mode(false)} onClose={close} onDirty={(dirty) => {
-                  if (dirty) dirtyDocuments.current.add(id);
-                  else dirtyDocuments.current.delete(id);
-                }} onSaved={(replaced) => {
+                directory={file.place.path} name={file.name} active={documentActive && editing} shortcuts={shortcuts}
+                revision={imageRevision} missingFromDisk={missingFromDisk}
+                onSwitch={() => mode(false)} onClose={close} onDirty={(dirty) => setDocumentDirty(id, dirty)} onSaved={(replaced) => {
                   if (gitView) setGitRefresh((revision) => revision + 1);
                   if (replaced) setDocuments((current) => current.map((tab) => sameDocumentFile(tab.file, file)
                     ? { ...tab, imageRevision: (tab.imageRevision ?? 0) + 1 } : tab));
@@ -5203,7 +5364,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
           return mount(
           <TextWindow
             file={file} editing={editing} viewingDraft={viewingDraft} active={documentActive} theme={theme}
-            diagnosticLog={diagnosticLog}
+            diagnosticLog={diagnosticLog} missingFromDisk={missingFromDisk}
+            onSavedCopy={(path) => followSavedCopy(id, file, path)}
             editorNavigation={editing ? { jump: codeJump, canBack: codeHistory.length > 0, back: navigateCodeBack,
               symbolsOpen: editorSymbolsOpen, setSymbolsOpen: setEditorSymbolsOpen,
               problemsOpen: editorProblemsOpen, setProblemsOpen: setEditorProblemsOpen,
@@ -5236,10 +5398,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
               else if (editing) setDocuments((current) => current.map((tab) => tab.id === id ? { ...tab, position: next } : tab));
               else followMarkdownLink(id, file, target, next ?? { scrollTop: 0 }, scrollTop);
             }}
-            onDirtyChange={(dirty) => {
-              if (dirty) dirtyDocuments.current.add(id);
-              else dirtyDocuments.current.delete(id);
-            }}
+            onDirtyChange={(dirty) => setDocumentDirty(id, dirty)}
             onSaved={() => {
               const draft = bookmarkDrafts[id];
               if (draft) {
@@ -5256,7 +5415,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
               for (const side of ["left", "right"] as const) if (!latest.current[side].sudoListing) refresh(side);
             }} onClose={() => closeDocument(id)} onCloseCanceled={() => documentTabs.cancelClose(id)} />
           );
-        }))}
+        }), showDocumentInFiles)}
       <Suspense fallback={terminalPlaceholder}>
         {Object.entries(terminals).map(([key, session]) => (
           <TerminalPanel key={session.id} session={session}
@@ -5804,7 +5963,13 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       {modal?.kind === "deletion" && <DeletionDialog deletion={modal.deletion} side={modal.sourceSide ?? modal.searchSide ?? active} onClose={() => setModal(null)}
         onItemRemoved={(segments) => {
           if (modal.sourceSide) completeOperationItem(modal.sourceSide, segments.join("/"), true);
+          closeDeletedDocuments((file) => localRemovalContains(modal.deletion.directory, segments, file));
         }} onFinished={(result) => {
+        if (result?.removedPaths.length) closeDeletedDocuments((file) => result.removedPaths.some((segments) =>
+          localRemovalContains(modal.deletion.directory, segments, file)));
+        if (!result || result.cancelled || result.counts.failed + result.counts.skipped + result.counts.unprocessed > 0) {
+          void closeMissingDeletionTargets(modal.deletion);
+        }
         if (modal.sourceSide && result) {
           for (const segments of result.removedPaths) completeOperationItem(modal.sourceSide, segments.join("/"), true);
         }
@@ -5819,6 +5984,8 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
       }} />}
       {(modal?.kind === "rename" || modal?.kind === "newFile" || modal?.kind === "recycle" || modal?.kind === "delete") && (
         <FileDialog modal={modal} onClose={() => setModal(null)}
+          affectedDocuments={"names" in modal ? documents.filter(({ file }) =>
+            modal.names.some((_name, index) => removalContains(modal, index, file))).map(({ id }) => dirtyDocumentIds.has(id)) : []}
           hasNonemptyFolders={(modal.remote?.kind === "ftp" || modal.kswitcher || modal.shared) && modal.kind === "delete" ? async () => {
             for (const name of modal.directories ?? []) {
               const segments = modal.relativePaths?.[modal.names.indexOf(name)] ?? [name];
@@ -5857,8 +6024,9 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
             source.started = true;
             rememberOperationMarks(source.side);
           }
-          const itemRemoved = (key: string) => {
+          const itemRemoved = (key: string, index: number) => {
             if (source) completeOperationItem(source.side, key, true);
+            if ("names" in modal) closeDeletedDocuments((file) => removalContains(modal, index, file));
           };
           if (modal.drive) {
             const { place, side, itemIds } = modal.drive;
@@ -5873,7 +6041,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
               try {
                 for (const item of itemIds) {
                   await api.changeGoogleDrive(place.id, { kind: modal.kind === "delete" ? "delete" : "trash", item });
-                  itemRemoved(item);
+                  itemRemoved(item, completed);
                   completed += 1;
                 }
               } catch (error) {
@@ -5897,7 +6065,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
                     await api.changeServerItem(shared, modal.relativePaths?.[index] ?? [name], {
                       kind: "delete", recursive: recursive && Boolean(modal.directories?.includes(name)),
                     });
-                    itemRemoved(name);
+                    itemRemoved(name, index);
                     removed += 1;
                   }, progress);
                 } catch (failure) {
@@ -5924,7 +6092,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
                   const path = kswitcherPath(modal.path, (modal.relativePaths?.[index] ?? [name]).join("\\"));
                   await api.changeKSwitcher(peer, path, modal.kind === "recycle" ? { kind: "recycle" } :
                     { kind: "delete", recursive: recursive && (modal.directories?.includes(name) ?? false) });
-                  itemRemoved(name);
+                  itemRemoved(name, index);
                 }, progress);
               } else if (operation?.kind === "rename") {
                 await api.changeKSwitcher(peer, kswitcherPath(modal.path, operation.name), { kind: "rename", name: operation.new_name });
@@ -5957,7 +6125,7 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
                   if (!progress?.ssh) throw new Error("The SSH deletion request has closed.");
                   await api.deleteSsh(remote.id, segments, directory, recycle, progress.ssh.id, progress.ssh.output);
                 } else await api.deleteFtp(remote.id, segments, directory, recycle);
-                itemRemoved(name);
+                itemRemoved(name, index);
                 completed.push(segments);
               }, progress);
               if (progress?.signal.aborted) {
@@ -6130,8 +6298,9 @@ function CommandHistory({ commands, onChoose, onClose }: {
   );
 }
 
-function FileDialog({ modal, onClose, onSubmit, hasNonemptyFolders }: {
+function FileDialog({ modal, affectedDocuments, onClose, onSubmit, hasNonemptyFolders }: {
   modal: ActionModal;
+  affectedDocuments: boolean[];
   onClose: () => void;
   onSubmit: (operation: Operation | undefined, recursive: boolean, progress?: RemoteDeletionProgress, sudoPassword?: string) => Promise<void>;
   hasNonemptyFolders?: () => Promise<boolean>;
@@ -6247,6 +6416,12 @@ function FileDialog({ modal, onClose, onSubmit, hasNonemptyFolders }: {
                   </Message>}</p>
                 {permanent && <p className="permanent-delete-note">{t(modal.collection ? "Original files and folders stay in place." :
                   modal.archive ? "These items will be permanently deleted from the archive." : "This action cannot be undone.")}</p>}
+                {permanent && !modal.collection && !modal.archive && <p>{t("The selected items will be deleted directly.")}</p>}
+                {affectedDocuments.length > 0 && <p>{t(affectedDocuments.length === 1
+                  ? "The open document tab will close." : "The affected document tabs will close.")}</p>}
+                {affectedDocuments.includes(true) && <p className="permanent-delete-note">
+                  {t("Confirming will discard unsaved edits in the affected tabs.")}
+                </p>}
                 {permanentSsh && Boolean(modal.directories?.length) &&
                   <p className="permanent-delete-note">{t("Selected folders and all their contents will be deleted.")}</p>}
                 {modal.showPaths && modal.names.length > 1 &&
