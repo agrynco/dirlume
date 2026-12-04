@@ -4675,8 +4675,11 @@ export default function App({ initialPreferences, portableUpdateError, windowsSe
   function terminalPromptKey(event: globalThis.KeyboardEvent, focus: () => void) {
     if (modal || helpTopic || !filesAvailable || panelsHidden || !pane.place || catalog ||
         event.getModifierState("AltGraph")) return false;
-    if (bindingMatches(shortcuts.commandName, eventShortcut(event))) {
-      if (!event.repeat) perform("commandName");
+    const shortcut = eventShortcut(event);
+    const insert = bindingMatches(shortcuts.commandPath, shortcut) ? "commandPath" :
+      bindingMatches(shortcuts.commandName, shortcut) ? "commandName" : undefined;
+    if (insert) {
+      if (!event.repeat) perform(insert);
       return true;
     }
     const seed = quickSearchSeed(event, shortcuts.quickSearch);
