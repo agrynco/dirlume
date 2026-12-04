@@ -15,6 +15,7 @@ import { readDiagramWindow } from "./diagramWindow";
 import { isFeaturePage } from "./featureOptions";
 import { acceptWindowsPreferences, normalizePreferences, readPreferences, restoreWindowsPreferences, trackControlKeys } from "./preferences";
 import { installTooltips } from "./tooltips";
+import { restoreWorkspace } from "./workspace";
 import "./styles.css";
 
 installDiagnosticListeners();
@@ -39,10 +40,13 @@ const gitDiff = tool.__dirlumeGitDiff;
 const extensionView = tool.__dirlumeExtensionView;
 const optionsPage = tool.__dirlumeOptionsPage;
 const diagram = readDiagramWindow();
+const toolWindow = label === "options" || Boolean(comparison || diagram || gitDiff || extensionView);
 const windowsStartup = windowsClient && isTauri() && !diagram ? api.windowsStartup().catch(() => null) : Promise.resolve(null);
 void windowsStartup.then(async (startup) => {
-  const settings = await restoreWindowsPreferences(label === "main" && !diagram, startup?.administrator ?? true,
-    startup?.workspace?.preferences);
+  const [settings, workspace] = await Promise.all([
+    restoreWindowsPreferences(label === "main" && !diagram, startup?.administrator ?? true, startup?.workspace?.preferences),
+    toolWindow || startup?.workspace ? null : restoreWorkspace(),
+  ]);
   const preferences = settings?.preferences ? readPreferences(settings.preferences) :
     startup?.workspace ? normalizePreferences(startup.workspace.preferences) : readPreferences();
   acceptWindowsPreferences(preferences, Boolean(settings?.preferences || startup?.workspace));
@@ -52,9 +56,9 @@ void windowsStartup.then(async (startup) => {
     onRecoverableError: reportReactError,
     onUncaughtError: reportReactError,
   }).render(<>
-    {label === "options" || comparison || diagram || gitDiff || extensionView ? <ToolWindow initialPreferences={preferences} comparison={comparison} diagram={diagram} gitDiff={gitDiff} extensionView={extensionView}
+    {toolWindow ? <ToolWindow initialPreferences={preferences} comparison={comparison} diagram={diagram} gitDiff={gitDiff} extensionView={extensionView}
       optionsPage={optionsPage && isFeaturePage(optionsPage) ? optionsPage : undefined} /> :
-      <App initialPreferences={preferences} portableUpdateError={settings?.updateError} windowsSettingsError={settings?.settingsError}
+      <App initialPreferences={preferences} initialWorkspace={workspace} portableUpdateError={settings?.updateError} windowsSettingsError={settings?.settingsError}
         administrator={startup?.administrator} administratorWorkspace={startup?.workspace} administratorWorkspaceUnavailable={startup?.workspaceUnavailable} />}
     {label !== "options" && !diagram && !gitDiff && !extensionView && isTauri() && <NativeAppearancePicker />}
     {label === "main" && !diagram && isTauri() && <IncomingLanPairing />}
