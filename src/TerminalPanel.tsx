@@ -252,6 +252,8 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     let environmentMarker = "";
     let editorSupported = false;
     let insertModeSupported = false;
+    let promptSelectionSupported = false;
+    let selectionRequest: { receive: (value: string) => void; timer: number } | null = null;
     let overwrite = false;
     const sessionHistory: string[] = [];
     let revision = 0;
@@ -499,6 +501,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       if (quietDirectory) clearTimeout(quietDirectory.timer);
       setSessionError(remote ? null : reason);
       editable = null;
+      finishSelection("");
       hideSuggestions();
       closeSession();
       if (writeFailed || applicationQueue.length || draftQueue.some((entry) => typeof entry === "string" && entry.endsWith("\r"))) commandFailed(error);
@@ -620,17 +623,24 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       const previousSearchPath = sshSearchPath;
       const previousEnvironmentMarker = environmentMarker;
       try {
-        if (title.slice(promptPrefix.length, separator) === "command") {
+        const kind = title.slice(promptPrefix.length, separator);
+        if (kind === "selection" && windows) {
+          const [sequence, encoded] = path.split(":");
+          if (encoded !== undefined && /^\d+$/.test(sequence)) finishSelection(decode(encoded));
+          return true;
+        }
+        if (kind === "command") {
           const fields = path.split(":");
           if (fields.length === 2) recordMarker(fields[1], fields[0]);
           else recordMarker(path);
           return true;
         }
-        const [directory, sequence, encoded, editor, searchPath, unixEnvironment, modeKey] = path.split(":");
+        const [directory, sequence, encoded, editor, searchPath, unixEnvironment, modeKey, selection] = path.split(":");
         if (encoded) recordMarker(encoded, sequence);
         currentDirectory = directory ? decode(directory) : null;
         editorSupported = windows ? editor === "powershell" : editor === "bash" || editor === "zsh";
         insertModeSupported = editorSupported && modeKey === "overwrite";
+        promptSelectionSupported = windows && editorSupported && selection === "selection";
         if (!insertModeSupported) overwrite = false;
         sshSearchPath = remote && searchPath !== undefined ? decode(searchPath) : null;
         environmentMarker = (windows ? searchPath : unixEnvironment) || "";
@@ -819,6 +829,27 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
         });
       }
     }
+    function finishSelection(value: string) {
+      const request = selectionRequest;
+      if (!request) return;
+      clearTimeout(request.timer);
+      selectionRequest = null;
+      request.receive(value);
+    }
+    function readSelection(receive: (value: string) => void) {
+      const selection = term.getSelection();
+      if (selection || !atPrompt || !promptSelectionSupported || closed || stopped) {
+        receive(selection);
+        return;
+      }
+      if (selectionRequest) return;
+      selectionRequest = { receive, timer: window.setTimeout(() => {
+        promptSelectionSupported = false;
+        finishSelection("");
+      }, 500) };
+      // Query the prompt editor without passing a document or changing the shell draft.
+      writeTerminal("\x1b[24;8~");
+    }
     term.attachCustomKeyEventHandler((event) => {
       if (event.type !== "keydown" || event.isComposing) return true;
       if (options.length && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
@@ -858,7 +889,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       }
       if (bindingMatches(clipboard.current.copyShortcut, command)) {
         event.preventDefault();
-        if (!event.repeat) copy(term.getSelection());
+        if (!event.repeat) readSelection(copy);
         return false;
       }
       if (command === "Meta+C") {
@@ -881,7 +912,11 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
         term.focus();
         paste();
       } else {
-        setMenu({ x: event.clientX, y: event.clientY, selection: term.getSelection(), href: linkAt(event) });
+        const openedMenu = { x: event.clientX, y: event.clientY, selection: "", href: linkAt(event) };
+        setMenu(openedMenu);
+        readSelection((selection) => {
+          if (selection) setMenu((current) => current === openedMenu ? { ...current, selection } : current);
+        });
       }
     }
     function preserveSelection(event: MouseEvent) {
@@ -930,6 +965,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     resize.observe(surface);
     return () => {
       stopped = true;
+      finishSelection("");
       clearTimeout(startupTimer);
       if (quietDirectory) clearTimeout(quietDirectory.timer);
       clearTimeout(returnSnippetFocusTimer);
