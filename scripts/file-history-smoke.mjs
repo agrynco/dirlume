@@ -36,7 +36,7 @@ try {
   await page.goto("http://dirlume.test/");
   async function openCommand(label) {
     const menu = page.getByRole("menubar", { name: "Main menu" });
-    await menu.getByRole("menuitem", { name: "Commands", exact: true }).click();
+    await menu.getByRole("menuitem", { name: "Files", exact: true }).click();
     await menu.getByRole("menuitem", { name: label, exact: true }).click();
   }
   await openCommand("File operation history");

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { pickSource, sourcePicker } from "./pane-source-smoke-helpers.mjs";
-import { openMainMenu } from "./menu-header-smoke.mjs";
+import { openCommandTools } from "./menu-header-smoke.mjs";
 
 const browser = await chromium.launch({ channel: "chrome" });
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
@@ -255,7 +255,7 @@ async function verifyEnvironmentSwitch(page) {
       if (useShortcut) {
         await page.keyboard.press("Control+Alt+e");
       } else {
-        const commands = await openMainMenu(page, "Commands");
+        const commands = await openCommandTools(page);
         const command = commands.getByRole("menuitemradio", { name: "Environment variables", exact: true });
         assert.ok(await command.isEnabled());
         await command.click();

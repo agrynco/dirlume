@@ -4,7 +4,6 @@ import { resolve, join } from "node:path";
 import { setTimeout } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { chromium } from "playwright-core";
-import { editPaneAddress } from "./pane-address-smoke.mjs";
 
 const draft = Array.from({ length: 180 }, (_, index) => "Line " + (index + 1)).join("\n") + "\n";
 const guide = "# Reference\n\n- [ ] Follow up\n\n" + Array.from({ length: 120 }, (_, index) => "Paragraph " + (index + 1)).join("\n\n");
@@ -252,11 +251,18 @@ async function testBottomStrip(page) {
   async function open(part, name) {
     if (await filesTab.isVisible()) await filesTab.click();
     await page.bringToFront();
-    const address = await editPaneAddress(page, "left");
-    await address.fill(`${root}${separator}${part}`);
-    await address.press("Enter");
+    const path = `${root}${separator}${part}`;
+    const breadcrumb = page.locator("#left-path");
+    if (await breadcrumb.getAttribute("data-path") !== path) {
+      const edit = breadcrumb.getByRole("button", { name: "Edit left path", exact: true });
+      await edit.focus();
+      await edit.click();
+      const address = page.getByRole("combobox", { name: "left path", exact: true });
+      await address.fill(path);
+      await address.press("Enter");
+      await page.waitForFunction((path) => document.getElementById("left-path")?.dataset.path === path, path);
+    }
     const list = page.locator("#left-files");
-    await page.waitForFunction((path) => document.getElementById("left-path")?.dataset.path === path, `${root}${separator}${part}`);
     await list.locator(`[data-tooltip=${JSON.stringify(name)}]`).click();
     await list.press("F3");
     await page.locator(`.text-window:not([hidden])[aria-label=${JSON.stringify(name)}]`).waitFor();

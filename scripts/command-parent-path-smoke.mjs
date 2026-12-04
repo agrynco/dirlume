@@ -214,6 +214,32 @@ async function checkPromptSearch(page, searchKey = "Alt+o", insertKey = "Control
   }
 }
 
+async function checkPromptPaths(page, directory, separator, shortcut, defaultShortcut = true) {
+  const command = commandLine(page);
+  for (const [side, name, withDraft] of [["left", "Звіт дня.txt", true], ["right", "subfolder", false]]) {
+    await row(page, side, name).click();
+    await command.press("Control+c");
+    const path = directory + separator + name;
+    const expected = path.includes(" ") ? `'${path}'` : path;
+    if (withDraft) {
+      await command.pressSequentially("echo  now");
+      for (let index = 0; index < 4; index++) await command.press("ArrowLeft");
+    }
+    const before = (await writes(page)).length;
+    await command.press(shortcut);
+    await page.waitForFunction((expected) => window.fileOpenFixture.shellWrites.at(-1)?.data === expected, expected);
+    assert.deepEqual((await writes(page)).slice(before), [expected]);
+    assert.equal(await focused(command), true);
+    await page.evaluate(() => { window.fileOpenFixture.holdPrompt = true; });
+    await command.press("Enter");
+    await page.waitForFunction(() => window.fileOpenFixture.shellWrites.at(-1)?.data === "\r");
+    await command.press(shortcut);
+    if (defaultShortcut) await page.waitForFunction(() => window.fileOpenFixture.shellWrites.at(-1)?.data === "\x06");
+    assert.ok(!(await writes(page)).slice(before + 2).includes(expected));
+    await page.evaluate(() => window.fileOpenFixture.resumePrompt());
+  }
+}
+
 async function checkOpenFeedback(page, directory, parent, separator) {
   const name = "Звіт дня.txt";
   const target = directory + separator + name;
@@ -272,6 +298,7 @@ try {
     const separator = userAgent === windows ? "\\" : "/";
     if (userAgent === windows || userAgent === linux) await checkCommandFocus(page);
     if (userAgent === linux || userAgent === windows && !directory.includes(" ")) await checkPromptSearch(page);
+    if (userAgent === windows || userAgent === linux) await checkPromptPaths(page, directory, separator, shortcut);
     for (const side of ["left", "right"]) await expectPath(page, side, "..", shortcut, inserted, directory);
     await expectPath(page, "left", "ordinary.txt", shortcut, quote(directory + separator + "ordinary.txt"), directory);
     await expectPath(page, "right", "subfolder", shortcut, quote(directory + separator + "subfolder"), directory);
@@ -301,6 +328,9 @@ try {
     quickSearch: ["Ctrl+Alt+Q"], commandName: ["Ctrl+Shift+I"],
   });
   await checkPromptSearch(page, "Control+Alt+q", "Control+Shift+i", "");
+  await checkPromptPaths(page, "C:\\fixture", "\\", "Control+Shift+p", false);
+  await expectPath(page, "left", "ordinary.txt", "Control+Shift+p", "C:\\fixture\\ordinary.txt", "C:\\fixture");
+  await commandLine(page).press("Control+c");
   await row(page, "right", "ordinary.txt").click();
   await page.waitForFunction(() =>
     document.querySelector(".terminal-card:not([hidden]) .xterm-accessibility-tree")?.textContent.includes("fixture>"));
@@ -338,8 +368,11 @@ try {
   await list(disabled, "left").press("Control+Enter");
   await commandLine(disabled).press("Alt+o");
   await commandLine(disabled).press("Control+Enter");
+  await commandLine(disabled).press("Control+f");
   assert.equal(await disabled.getByRole("textbox", { name: "Quick search", exact: true }).isVisible(), false);
   assert.ok(!(await writes(disabled)).includes("ordinary.txt"));
+  assert.ok(!(await writes(disabled)).includes("C:\\fixture\\ordinary.txt"));
+  await commandLine(disabled).press("Control+c");
   await commandLine(disabled).pressSequentially("clear me");
   await commandLine(disabled).press("Escape");
   await disabled.waitForFunction(() => window.fileOpenFixture.shellWrites.at(-1)?.data === "\x7f".repeat(8));
@@ -358,7 +391,7 @@ try {
   await disabled.waitForFunction(() => window.fixtureOpens.length === 1);
   console.log("Verified current and selected paths, Enter navigation, terminal path insertion, focus, and configurable shortcuts.");
   console.log("Verified typing from List and Tree, Escape for suggestions and drafts, retained selection, Quick search, and configurable focus return.");
-  console.log("Verified Quick search and exact filename insertion from idle PowerShell and Bash prompts, including configurable shortcuts and busy programs.");
+  console.log("Verified Quick search, filenames and full paths in idle PowerShell and Bash prompts, including caret insertion, remapped and disabled shortcuts, and busy programs.");
   console.log("Verified system opener destinations in both panes, archive handling, and shortcut scope.");
   console.log("Verified pending and failed opens, cross-pane deduplication, retained paths, reduced motion, and session-only Terminal history with an unavailable shell.");
 } finally {

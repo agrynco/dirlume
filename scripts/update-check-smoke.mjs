@@ -59,12 +59,16 @@ try {
   await about.waitFor({ state: "hidden" });
 
   const checkManually = async () => {
-    const menu = await openMainMenu(page, "Commands");
+    const menu = await openMainMenu(page, "Help");
     await menu.getByRole("menuitem", { name: "Check for updates", exact: true }).click();
   };
   await checkManually();
   await status.getByRole("alert").filter({ hasText: message }).waitFor();
-  await checkManually();
+  const commands = await openMainMenu(page, "Commands");
+  const search = page.getByRole("searchbox", { name: "Find a command", exact: true });
+  await search.fill("Check for updates");
+  await commands.getByRole("menuitem", { name: "Check for updates", exact: true }).waitFor();
+  await search.press("Enter");
   const dialog = page.getByRole("dialog", { name: "Check for updates", exact: true });
   await dialog.getByText("Dirlume is up to date.").waitFor();
   await dialog.getByText("Version", { exact: true }).waitFor();

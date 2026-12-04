@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
-import { openMainMenu } from "./menu-header-smoke.mjs";
+import { openCommandTools } from "./menu-header-smoke.mjs";
 
 const browser = await chromium.launch({ channel: "chrome" });
 try {
@@ -58,7 +58,7 @@ try {
   async function enter(side, scope) {
     const files = page.locator("#" + side + "-files");
     await files.getByRole("option", { name: /^note\.txt/ }).click();
-    const commands = await openMainMenu(page, "Commands");
+    const commands = await openCommandTools(page);
     await commands.getByRole("menuitemradio", { name: "Environment variables", exact: true }).click();
     const root = page.locator(".environment-" + side);
     await button(root, scope).click();

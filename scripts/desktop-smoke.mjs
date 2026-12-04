@@ -770,7 +770,7 @@ try {
   const destination = copySetup.getByRole("combobox", { name: "Destination", exact: true });
   const destinationSuggestions = copySetup.getByRole("listbox", { name: "Destination suggestions", exact: true });
   await filePane.getByRole("option", { name: /^notes\.txt/ }).click();
-  await openMainMenu(page, "Commands");
+  await openMainMenu(page, "Files");
   const copyPath = page.getByRole("menuitem", { name: "Copy full path", exact: true });
   assert.equal(await copyPath.getAttribute("aria-disabled"), null);
   assert.equal(await copyPath.locator("kbd").textContent(), "Ctrl+Shift+C");
@@ -792,7 +792,7 @@ try {
     await page.locator(".statusbar").getByText("Path copied to the clipboard.", { exact: true }).waitFor();
     await expectClipboard(join(src, "notes.txt"));
     await filePane.getByRole("option", { name: /^drag-folder/ }).click();
-    await openMainMenu(page, "Commands");
+    await openMainMenu(page, "Files");
     await copyPath.click();
     await expectClipboard(join(src, "drag-folder"));
     await filePane.getByRole("option", { name: /^notes\.txt/ }).click();
@@ -2312,7 +2312,7 @@ try {
   await page.keyboard.press("ArrowLeft");
   await page.keyboard.press("ArrowDown");
   const helpItems = menu("Help").getByRole("menuitem");
-  assert.deepEqual(await helpItems.locator("span").allTextContents(), ["Help", "What's new", "About", "Open error log"]);
+  assert.deepEqual(await helpItems.locator("span").allTextContents(), ["Help", "What's new", "About", "Check for updates", "Open error log"]);
   const errorLogAction = helpItems.filter({ hasText: "Open error log" });
   assert.equal(await errorLogAction.evaluate((item) => item.previousElementSibling?.getAttribute("role")), "separator");
   await page.keyboard.press("Enter");
@@ -2394,8 +2394,8 @@ try {
   if (process.env.DIRLUME_MENU_SCREENSHOT) await page.screenshot({ path: process.env.DIRLUME_MENU_SCREENSHOT, scale: "css" });
   await page.keyboard.press("Escape");
   await menu("Files").waitFor({ state: "hidden" });
-  await openMainMenu(page, "Commands");
-  const updateAction = menu("Commands").getByRole("menuitem", { name: "Check for updates", exact: true });
+  await openMainMenu(page, "Help");
+  const updateAction = menu("Help").getByRole("menuitem", { name: "Check for updates", exact: true });
   await updateAction.click();
   const updateStatus = page.getByRole("dialog", { name: "Check for updates", exact: true });
   await updateStatus.getByText("Dirlume is up to date.", { exact: true }).waitFor();
