@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowUp, ChevronDown, Trash2 } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState, type ComponentPropsWithRef, type ReactNode } from "react";
 import { Button } from "./Button";
+import { MenuEntry, MenuSurface } from "./Menu";
 import { helpIsOpen } from "./contextHelp";
 
 export function DialogIconButton({ label, className, children, ...props }:
@@ -31,6 +32,7 @@ export function DialogDisclosure({ label, actions, children, className }: {
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLDivElement>(null);
+  const Panel = actions ? MenuSurface : "div";
 
   function dismiss() {
     trigger.current?.focus({ preventScroll: true });
@@ -76,11 +78,11 @@ export function DialogDisclosure({ label, actions, children, className }: {
         event.preventDefault();
         setOpen(true);
       }}>{label}<ChevronDown aria-hidden="true" /></Button>
-    <div ref={panel} id={id} className="dialog-disclosure-panel" role={actions ? "menu" : "group"}
+    <Panel ref={panel} id={id} className="dialog-disclosure-panel" role={actions ? "menu" : "group"}
       aria-labelledby={`${id}-trigger`} hidden={!open}>
-      {actions?.map(({ label, disabled, run }) => <Button key={label} type="button" role="menuitem" tabIndex={-1} disabled={disabled}
-        onClick={() => { dismiss(); run(); }}>{label}</Button>)}
+      {actions?.map(({ label, disabled, run }) => <MenuEntry key={label} tabIndex={-1} disabled={disabled}
+        onClick={() => { dismiss(); run(); }}>{label}</MenuEntry>)}
       {children}
-    </div>
+    </Panel>
   </div>;
 }

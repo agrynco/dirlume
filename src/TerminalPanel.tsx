@@ -1,5 +1,6 @@
 import { errorText, t } from "./i18n";
 import { Button } from "./Button";
+import { MenuEntry } from "./Menu";
 import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import { Channel } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -1111,10 +1112,10 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
         onClose={() => setMenu(null)} onReturn={() => instance.current?.term.focus()}>
         <ContextMenuAction bindings={copyShortcut} disabled={!menu.selection} onClick={() => menuAction("copy")}>{t("Copy")}</ContextMenuAction>
         <ContextMenuAction bindings={pasteShortcut} onClick={() => menuAction("paste")}>{t("Paste")}</ContextMenuAction>
-        <Button role="menuitem" onClick={() => menuAction("selectAll")}>{t("Select All")}</Button>
+        <MenuEntry onClick={() => menuAction("selectAll")}>{t("Select All")}</MenuEntry>
         {menu.href && <>
-          <Button role="menuitem" onClick={() => menuAction("openLink")}>{t("Open Link")}</Button>
-          <Button role="menuitem" onClick={() => menuAction("copyLink")}>{t("Copy Link Address")}</Button>
+          <MenuEntry onClick={() => menuAction("openLink")}>{t("Open Link")}</MenuEntry>
+          <MenuEntry onClick={() => menuAction("copyLink")}>{t("Copy Link Address")}</MenuEntry>
         </>}
       </FileContextMenu>}
     </section>

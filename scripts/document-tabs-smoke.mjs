@@ -255,8 +255,7 @@ async function testBottomStrip(page) {
     const breadcrumb = page.locator("#left-path");
     if (await breadcrumb.getAttribute("data-path") !== path) {
       const edit = breadcrumb.getByRole("button", { name: "Edit left path", exact: true });
-      await edit.focus();
-      await edit.click();
+      await edit.press("Enter");
       const address = page.getByRole("combobox", { name: "left path", exact: true });
       await address.fill(path);
       await address.press("Enter");
@@ -469,14 +468,15 @@ async function testTabCloseMenu(page) {
     const sizing = await target.evaluate((element) => {
       const bounds = element.getBoundingClientRect();
       const controls = [...element.querySelectorAll('[role="menuitem"]')];
-      const icons = controls.map((button) => button.querySelector('svg[aria-hidden="true"]')?.getBoundingClientRect().left);
+      const icons = controls.map((button) => button.querySelector('.menu-entry-icon[aria-hidden="true"]')?.getBoundingClientRect().left);
       const widest = Math.max(...controls.map((button) => {
         const style = getComputedStyle(button);
-        const text = [...button.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.textContent.trim());
+        const icon = button.querySelector(".menu-entry-icon");
+        const text = button.querySelector(".menu-entry-label");
         const range = element.ownerDocument.createRange();
-        range.selectNode(text);
-        return range.getBoundingClientRect().width + button.querySelector("svg").getBoundingClientRect().width +
-          [style.columnGap, style.paddingInlineStart, style.paddingInlineEnd, style.borderInlineStartWidth, style.borderInlineEndWidth]
+        range.selectNodeContents(text);
+        return range.getBoundingClientRect().width + icon.getBoundingClientRect().width +
+          [getComputedStyle(icon).marginInlineEnd, style.paddingInlineStart, style.paddingInlineEnd, style.borderInlineStartWidth, style.borderInlineEndWidth]
             .reduce((width, value) => width + Number.parseFloat(value), 0);
       }));
       const style = getComputedStyle(element);

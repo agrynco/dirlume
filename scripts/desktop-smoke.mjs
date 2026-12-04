@@ -1697,11 +1697,13 @@ try {
   await terminalInput.press("Alt+F7");
   const searchFromPrompt = page.getByRole("dialog", { name: "Find files", exact: true });
   await searchFromPrompt.locator(".dialog-footer").getByRole("button", { name: "Close", exact: true }).click();
+  await searchFromPrompt.waitFor({ state: "hidden" });
   await terminalInput.press("Control+ArrowUp");
   const expandedHeight = await paneHeight();
   assert.ok(expandedHeight < firstHeight, "Ctrl+Up should make more room for the terminal.");
   await terminalInput.press("F12");
   await compactTerminal.waitFor();
+  await page.waitForFunction(() => document.activeElement?.matches(".terminal-card[data-compact] .xterm-helper-textarea"));
   await terminalFocusHint.waitFor();
   await page.getByRole("navigation", { name: "File actions" }).getByRole("button", { name: "Terminal", exact: true }).click();
   await terminal.waitFor();
