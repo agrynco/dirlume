@@ -1601,11 +1601,19 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       !paneCovered(other) && !processPanels[other] ? place : null;
   }
 
+  function otherPaneSshPath(side: Side) {
+    const current = panes[side];
+    const other = otherPaneFolder(side);
+    if (current.place?.kind !== "ssh" || other?.kind !== "ssh" || paneCovered(side) || processPanels[side] ||
+        current.search || panes[opposite(side)].search) return null;
+    return { ...current.place, segments: other.segments };
+  }
+
   function openPaneSource(side: Side, source: PaneSource) {
-    const otherFolder = source === "otherPane" ? otherPaneFolder(side) : null;
     closeSourceMenu(false);
     revealWorkspaceSide(side);
-    if (source === "otherPane") {
+    if (source === "otherPane" || source === "otherPanePath") {
+      const otherFolder = source === "otherPane" ? otherPaneFolder(side) : otherPaneSshPath(side);
       if (!otherFolder) return;
       showProcesses(side, false);
       void load(side, otherFolder, "push", undefined, undefined, undefined, (opened) => {
@@ -1711,12 +1719,14 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
 
   function paneSources(side: Side, placement: "files" | "environment" | "overlay" = "files") {
     const place = otherPaneFolder(side);
+    const sshPath = otherPaneSshPath(side);
     const otherPaneLocation = place && (isFileServer(place) || place.kind === "server"
       ? `${place.address} › ${placePath(place)}` : placePath(place));
     const covered = placement === "files" ? paneCovered(side) : placement === "environment" ? environmentPaneCovered(side) : false;
     return <PaneSources side={side} overlay={placement === "overlay"} open={sourceMenu?.side === side && !covered}
       locations={locations} userFolders={preferences.showUserFolders ? userFolders : undefined}
       otherPaneLocation={otherPaneLocation ?? undefined}
+      otherPanePath={sshPath ? `${sshPath.address} › ${placePath(sshPath)}` : undefined}
       shortcuts={shortcuts} initialRemote={sourceMenu?.side === side && sourceMenu.remote}
       onToggle={() => toggleSourceMenu(side)} onClose={closeSourceMenu}
       onPick={(source) => openPaneSource(side, source)} />;

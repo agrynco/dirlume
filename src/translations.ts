@@ -1447,6 +1447,7 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Local drives": ["Локальні диски", "Локальные диски"],
   "Local places": ["Локальні місця", "Локальные места"],
   "Other pane location": ["Папка іншої панелі", "Папка другой панели"],
+  "Other pane path on this connection": ["Шлях іншої панелі на цьому з’єднанні", "Путь другой панели на этом соединении"],
   "Connections": ["Підключення", "Подключения"],
   "Tools": ["Інструменти", "Инструменты"],
   "Show User folders": ["Показувати папки користувача", "Показывать папки пользователя"],

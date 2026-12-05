@@ -1,0 +1,6 @@
+{
+  "version": "0.1.85",
+  "highlights": [
+    "Open the other pane's folder path on the current SSH/SFTP connection from the source picker."
+  ]
+}
