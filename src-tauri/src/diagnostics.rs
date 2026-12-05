@@ -277,6 +277,8 @@ const OTHER_OPERATIONS: &[&str] = &[
 
 static LOG: OnceLock<Diagnostics> = OnceLock::new();
 static FRONTEND_ASSETS: OnceLock<HashSet<String>> = OnceLock::new();
+static FRONTEND_VOCABULARY: OnceLock<FrontendVocabulary> = OnceLock::new();
+const FRONTEND_FRAME_LIMIT: usize = 4;
 pub const PANIC_REJECTION: &str = "An internal operation panicked.";
 
 #[derive(Clone, Copy, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -432,7 +434,7 @@ enum FrontendOrigin {
     React,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, PartialEq, Serialize)]
 struct FrontendSource {
     asset: String,
     line: u32,
@@ -449,9 +451,28 @@ impl FrontendSource {
 }
 
 #[derive(Deserialize)]
+struct FrontendVocabulary {
+    names: Vec<String>,
+    messages: HashMap<String, String>,
+}
+
+#[derive(Serialize)]
+struct FrontendException {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<&'static str>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct FrontendReport {
     origin: FrontendOrigin,
     source: Option<FrontendSource>,
+    #[serde(default)]
+    frames: Vec<FrontendSource>,
+    exception_name: Option<String>,
+    exception_summary: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -462,26 +483,27 @@ struct FrontendDetails {
     origin: FrontendOrigin,
     surface: Option<&'static str>,
     source: Option<FrontendSource>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    exception: Option<FrontendException>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    frames: Vec<FrontendSource>,
 }
 
 impl FrontendDetails {
     fn from_report(report: FrontendReport, window: &tauri::WebviewWindow) -> Self {
-        let source = report.source.filter(|source| {
-            let assets = FRONTEND_ASSETS.get_or_init(|| {
-                window
-                    .app_handle()
-                    .asset_resolver()
-                    .iter()
-                    .filter_map(|(path, _)| {
-                        let asset = path.trim_start_matches('/').strip_prefix("assets/")?;
-                        let name = asset.strip_suffix(".js")?;
-                        name.bytes()
-                            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
-                            .then(|| asset.to_owned())
-                    })
-                    .collect()
-            });
-            source.valid(assets)
+        let assets = FRONTEND_ASSETS.get_or_init(|| {
+            window
+                .app_handle()
+                .asset_resolver()
+                .iter()
+                .filter_map(|(path, _)| {
+                    let asset = path.trim_start_matches('/').strip_prefix("assets/")?;
+                    let name = asset.strip_suffix(".js")?;
+                    name.bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+                        .then(|| asset.to_owned())
+                })
+                .collect()
         });
         let surface = match window.label() {
             "main" => Some("main"),
@@ -489,6 +511,42 @@ impl FrontendDetails {
             label if label.starts_with("compare-") => Some("compare"),
             _ => None,
         };
+        Self::checked(report, surface, assets)
+    }
+
+    fn checked(
+        report: FrontendReport,
+        surface: Option<&'static str>,
+        assets: &HashSet<String>,
+    ) -> Self {
+        let mut frames = Vec::new();
+        for frame in report.frames.into_iter().take(32) {
+            if frame.valid(assets) && !frames.contains(&frame) {
+                frames.push(frame);
+                if frames.len() == FRONTEND_FRAME_LIMIT {
+                    break;
+                }
+            }
+        }
+        let source = report
+            .source
+            .filter(|source| source.valid(assets))
+            .or_else(|| frames.first().cloned());
+        let vocabulary = FRONTEND_VOCABULARY.get_or_init(|| {
+            serde_json::from_str(include_str!("../../src/frontendDiagnosticVocabulary.json"))
+                .expect("frontend diagnostic vocabulary")
+        });
+        let name = report.exception_name.as_ref().and_then(|name| {
+            vocabulary
+                .names
+                .iter()
+                .find(|known| *known == name)
+                .map(String::as_str)
+        });
+        let message = report
+            .exception_summary
+            .as_ref()
+            .and_then(|key| vocabulary.messages.get(key).map(String::as_str));
         Self {
             build: crate::BUILD_VERSION,
             platform: std::env::consts::OS,
@@ -496,6 +554,9 @@ impl FrontendDetails {
             origin: report.origin,
             surface,
             source,
+            exception: (name.is_some() || message.is_some())
+                .then_some(FrontendException { name, message }),
+            frames,
         }
     }
 }
@@ -1075,6 +1136,85 @@ pub(crate) async fn report_diagnostic(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn records_only_approved_frontend_details_and_bounded_asset_coordinates() {
+        let directory = tempfile::tempdir().unwrap();
+        let log = Diagnostics::new(directory.path().join("diagnostics.jsonl"));
+        let asset = "index-Ab12cd34.js";
+        let allowed = HashSet::from([asset.to_owned()]);
+        let actions = VecDeque::from([Action {
+            timestamp_ms: 42,
+            operation: "open_file",
+        }]);
+        let invalid = serde_json::json!({"asset": "C:/Users/fixture/private-token.js", "line": 1, "column": 1});
+        let mut frames = vec![
+            invalid.clone(),
+            serde_json::json!({"asset": asset, "line": 0, "column": 2}),
+        ];
+        frames.extend(
+            (1..12).map(|line| serde_json::json!({"asset": asset, "line": line, "column": 2})),
+        );
+        let report: FrontendReport = serde_json::from_value(serde_json::json!({
+            "origin": "window_error", "source": invalid, "frames": frames,
+            "exceptionName": "TypeError", "exceptionSummary": "undefinedProperty",
+        }))
+        .unwrap();
+        let details = FrontendDetails::checked(report, Some("main"), &allowed);
+        log.write(
+            "javascript",
+            FailureCode::TypeError,
+            None,
+            &actions,
+            Some(EntryDetail::Frontend(&details)),
+        );
+        let invalid_report: FrontendReport = serde_json::from_value(serde_json::json!({
+            "origin": "unhandled_rejection", "exceptionName": "private-exception-name",
+            "exceptionSummary": "private-secret-string https://private.example/x?token=secret#fragment",
+        })).unwrap();
+        let details = FrontendDetails::checked(invalid_report, None, &allowed);
+        log.write(
+            "javascript",
+            FailureCode::UnhandledRejection,
+            None,
+            &actions,
+            Some(EntryDetail::Frontend(&details)),
+        );
+        let old_report: FrontendReport = serde_json::from_value(serde_json::json!({
+            "origin": "react", "source": null,
+        }))
+        .unwrap();
+        let details = FrontendDetails::checked(old_report, None, &allowed);
+        log.write(
+            "react_render",
+            FailureCode::JavascriptError,
+            None,
+            &actions,
+            Some(EntryDetail::Frontend(&details)),
+        );
+
+        let raw = fs::read_to_string(&log.path).unwrap();
+        let rows: Vec<serde_json::Value> = raw
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let first = &rows[0]["frontend"];
+        assert_eq!(first["exception"]["name"], "TypeError");
+        assert_eq!(
+            first["exception"]["message"],
+            "Cannot read a property of undefined."
+        );
+        assert_eq!(
+            first["frames"].as_array().unwrap().len(),
+            FRONTEND_FRAME_LIMIT
+        );
+        assert_eq!(first["source"], first["frames"][0]);
+        assert_eq!(rows[0]["recentActions"][0]["operation"], "open_file");
+        assert!(rows[1]["frontend"].get("exception").is_none());
+        assert!(rows[2]["frontend"]["source"].is_null());
+        assert!(!raw.contains("private-"));
+        assert!(raw.lines().all(|line| line.len() < 2048));
+    }
 
     #[test]
     fn records_first_background_failure_and_coalesces_each_signature() {

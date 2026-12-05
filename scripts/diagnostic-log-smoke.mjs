@@ -17,6 +17,14 @@ const sample = [
   JSON.stringify({ timestampMs: base + 627, operation: "read_text", code: "os_error", osCode: 32, recentActions: actions,
     fileRead: { surface: "viewer", reason: "sharing_violation" } }),
 ];
+const firstPartyFrame = { asset: "index-01234567.js", line: 10, column: 142 };
+const frontendSample = [
+  { origin: "window_error", source: firstPartyFrame, frames: [firstPartyFrame],
+    exception: { name: "TypeError", message: "Cannot read a property of undefined." } },
+  { origin: "unhandled_rejection", source: null,
+    exception: { message: "Promise rejected with an object." } },
+].map((frontend, index) => JSON.stringify({ timestampMs: base + index, operation: "javascript",
+  code: index ? "unhandled_rejection" : "type_error", recentActions: actions.slice(0, 2), frontend }));
 
 export async function appendDiagnosticFixture(file) {
   await mkdir(dirname(file), { recursive: true });
@@ -225,6 +233,20 @@ async function testClearFromViewer() {
         window.errorLogFixture.watcher.onmessage(null);
       }, sample[1]);
       await viewer.getByText("native_runtime", { exact: true }).waitFor();
+      await page.evaluate((lines) => {
+        window.errorLogFixture.source = lines.join("\n") + "\n";
+        window.errorLogFixture.watcher.onmessage(null);
+      }, frontendSample);
+      for (const [code, message] of [["type_error", "Cannot read a property of undefined."],
+        ["unhandled_rejection", "Promise rejected with an object."]]) {
+        const details = viewer.locator("details.diagnostic-entry").filter({ has: page.getByText(code, { exact: true }) });
+        await details.locator("summary").click();
+        await details.getByText(message, { exact: false }).waitFor();
+        await details.getByText("Recent actions", { exact: true }).waitFor();
+      }
+      await button(viewer, "Source").click();
+      const source = viewer.locator(".cm-content");
+      for (const line of frontendSample) await source.getByText(line, { exact: true }).waitFor();
       await button(viewer, "Close document").click();
 
       const ordinary = page.locator('#left-files [data-tooltip="ordinary.jsonl"]');

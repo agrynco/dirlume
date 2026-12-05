@@ -461,14 +461,19 @@ try {
     await address.press("Enter");
     await page.locator("#left-pane").getByRole("alert").waitFor();
     await page.evaluate((secret) => {
-      const error = new TypeError(secret);
       const filename = document.querySelector('script[type="module"][src]').src;
-      window.dispatchEvent(new ErrorEvent("error", { error, message: secret, filename, lineno: 1, colno: 1 }));
-      window.dispatchEvent(new ErrorEvent("error", { error, message: secret }));
+      const first = new TypeError(`Cannot read properties of undefined (reading '${secret}')`);
+      first.stack = `TypeError: ${secret}\n    at private (${filename}:1:2)\n    at another (${filename}?token=${secret}:1:3)`;
+      window.dispatchEvent(new ErrorEvent("error", { error: first, message: first.message, filename, lineno: 1, colno: 1 }));
+      window.dispatchEvent(new ErrorEvent("error", { error: first, message: first.message }));
+      const second = new TypeError(`Cannot read properties of null (reading '${secret}')`);
+      second.stack = "";
+      window.dispatchEvent(new ErrorEvent("error", { error: second, message: second.message }));
     }, secret);
     for (let attempt = 0; attempt < 50; attempt++) {
       diagnosticsBeforeRestart = await readFile(diagnosticsFile, "utf8").catch(() => "");
-      if (diagnosticsBeforeRestart.includes('"code":"type_error"') &&
+      if (diagnosticsBeforeRestart.includes("Cannot read a property of undefined.") &&
+          diagnosticsBeforeRestart.includes("Cannot read a property of null.") &&
           diagnosticsBeforeRestart.includes('"operation":"list_directory","code":')) break;
       await setTimeout(100);
     }
@@ -478,15 +483,40 @@ try {
     assert.equal(nativeErrors[0].recentActions.length, 32);
     assert.ok(nativeErrors[0].recentActions.every(({ operation }) => operation === "list_directory"));
     const frontendErrors = records.filter(({ code }) => code === "type_error");
-    assert.equal(frontendErrors.length, 1);
-    const { build, origin, source, surface } = frontendErrors[0].frontend;
+    assert.equal(frontendErrors.length, 2, "The repeated window event adds no record.");
+    const identified = frontendErrors.find(({ frontend }) => frontend.source);
+    const unlocated = frontendErrors.find(({ frontend }) => !frontend.source);
+    assert.deepEqual(unlocated.frontend.exception, { name: "TypeError", message: "Cannot read a property of null." });
+    const { build, origin, source, surface, exception, frames } = identified.frontend;
     assert.ok(build);
     assert.equal(origin, "window_error");
     assert.equal(surface, "main");
     assert.match(source.asset, /^index-[\w-]{8}\.js$/);
     assert.equal(source.line, 1);
     assert.equal(source.column, 1);
-    assert.ok(!diagnosticsBeforeRestart.includes(secret), "Diagnostic records contain safe codes and operation names only.");
+    assert.deepEqual(exception, { name: "TypeError", message: "Cannot read a property of undefined." });
+    assert.deepEqual(frames, [{ asset: source.asset, line: 1, column: 2 }]);
+    assert.ok(!diagnosticsBeforeRestart.includes(secret), "Diagnostic records contain only approved summaries and first-party coordinates.");
+    const helpMenu = await openMainMenu(page, "Help");
+    await helpMenu.getByRole("menuitem", { name: "Open error log", exact: true }).click();
+    const viewer = page.getByRole("region", { name: "diagnostics.jsonl", exact: true });
+    const captured = viewer.locator("details.diagnostic-entry").filter({ has: page.getByText("type_error", { exact: true }) });
+    await captured.nth(1).waitFor();
+    for (const row of await captured.all()) await row.locator("summary").click();
+    const messages = ["Cannot read a property of undefined.", "Cannot read a property of null."];
+    for (const message of messages) await viewer.getByText(message, { exact: false }).waitFor();
+    await viewer.getByRole("button", { name: "Source", exact: true }).click();
+    const sourceScroller = viewer.locator(".cm-scroller");
+    // A wrapped log entry can keep the following records outside CodeMirror's rendered viewport.
+    await sourceScroller.press("Control+f");
+    const search = viewer.getByRole("searchbox", { name: "Search text", exact: true });
+    for (const message of messages) {
+      await search.fill(message);
+      await search.press("Enter");
+      await sourceScroller.locator(".source-search-match").filter({ hasText: message }).waitFor();
+    }
+    await viewer.getByRole("button", { name: "Close document", exact: true }).click();
+    await viewer.waitFor({ state: "hidden" });
   }
   const fontSize = (selector) => page.locator(selector).evaluate((element) => parseFloat(getComputedStyle(element).fontSize));
   async function wheelFont(selector, deltaY, modifier = "Control") {

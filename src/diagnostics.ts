@@ -1,14 +1,31 @@
 import { invoke, isTauri, type InvokeArgs } from "@tauri-apps/api/core";
+import vocabulary from "./frontendDiagnosticVocabulary.json";
 
 type ErrorCode = "native_error" | "os_error" | "permission_denied" | "not_found" | "timeout"
   | "javascript_error" | "type_error" | "syntax_error" | "range_error" | "unhandled_rejection";
 
 type FrontendOrigin = "window_error" | "unhandled_rejection" | "react";
 type FrontendSource = { asset: string; line: number; column: number };
-type FrontendReport = { origin: FrontendOrigin; source: FrontendSource | null };
+type Summary = keyof typeof vocabulary.messages;
+type FrontendReport = { origin: FrontendOrigin; source: FrontendSource | null; frames: FrontendSource[];
+  exceptionName?: string; exceptionSummary?: Summary };
 export type BackgroundListing = { scope: number; signal?: AbortSignal };
 
 const reported = new WeakSet<object>();
+const frameLimit = 4;
+const summaries: [RegExp, Summary][] = [
+  [/^(?:Cannot read (?:properties|property) of undefined\b|undefined is not an object\b)/, "undefinedProperty"],
+  [/^(?:Cannot read (?:properties|property) of null\b|null is not an object\b)/, "nullProperty"],
+  [/ is not a function\b/, "notCallable"],
+  [/^(?:Cannot access .+ before initialization\b|Cannot access uninitialized variable\b)/, "uninitializedBinding"],
+  [/^(?:Assignment to constant variable\b|Attempted to assign to readonly property\b|Cannot assign to read only property\b)/, "readOnlyAssignment"],
+  [/^Invalid array length\.?$/, "invalidArrayLength"],
+  [/^Maximum call stack size exceeded\.?$/, "stackOverflow"],
+  [/^(?:JSON Parse error:|Unexpected end of JSON input\b)| is not valid JSON\b/, "invalidJson"],
+  [/^(?:Failed to fetch|Load failed|NetworkError when attempting to fetch resource)\.?$/, "fetchFailed"],
+  [/^Script error\.?$/, "scriptUnavailable"],
+  [/^Minified React error #\d+\b/, "reactFailure"],
+];
 
 export class KSwitcherUnavailableError extends Error {}
 export class SshConnectionLostError extends Error {}
@@ -31,8 +48,8 @@ function failureFingerprint(message: string) {
   return hash >>> 0;
 }
 
-function bundledSource(location: string, line: number, column: number): FrontendSource | null {
-  if (location.length > 512 || !Number.isInteger(line) || !Number.isInteger(column) ||
+function bundledSource(location: unknown, line: number, column: number): FrontendSource | null {
+  if (typeof location !== "string" || location.length > 512 || !Number.isInteger(line) || !Number.isInteger(column) ||
       line < 1 || line > 1_000_000 || column < 1 || column > 10_000_000) return null;
   try {
     const url = new URL(location);
@@ -45,37 +62,77 @@ function bundledSource(location: string, line: number, column: number): Frontend
   }
 }
 
-function stackSource(error: unknown): FrontendSource | null {
-  if (!(error instanceof Error)) return null;
+function stackFrames(error: Error | undefined): FrontendSource[] {
+  const frames: FrontendSource[] = [];
   try {
-    if (typeof error.stack !== "string") return null;
+    const stack = error?.stack;
+    if (typeof stack !== "string") return frames;
     // V8 and WebKit both end stack frames with a URL, line, and column.
-    for (const frame of error.stack.slice(0, 12_288).split("\n", 32)) {
+    for (const frame of stack.slice(0, 12_288).split("\n", 32)) {
       const location = /(?:^|[(@\s])((?:https?|tauri):\/\/[^\s()]+):(\d+):(\d+)\)?\s*$/.exec(frame);
       if (!location) continue;
       const source = bundledSource(location[1], Number(location[2]), Number(location[3]));
-      if (source) return source;
+      if (source && !frames.some((frame) => frame.asset === source.asset && frame.line === source.line && frame.column === source.column)) {
+        frames.push(source);
+        if (frames.length === frameLimit) break;
+      }
     }
   } catch {
     // Error subclasses may supply a custom stack getter.
   }
-  return null;
+  return frames;
+}
+
+function ownValue(error: object, key: string): unknown {
+  try { return Object.getOwnPropertyDescriptor(error, key)?.value; } catch { return undefined; }
+}
+
+function exceptionDetails(error: Error | undefined, value: unknown, origin: FrontendOrigin, eventMessage?: string) {
+  const prefix = /^(?:Uncaught(?: \(in promise\))? )?(\w+Error|Error):\s*/;
+  const match = eventMessage && prefix.exec(eventMessage.slice(0, 1024));
+  let name: string | undefined;
+  if (error) {
+    try {
+      const candidate = error.name;
+      if (vocabulary.names.includes(candidate)) name = candidate;
+    } catch { /* Custom Error subclass. */ }
+    name ??= "Error";
+  } else if (match && vocabulary.names.includes(match[1])) name = match[1];
+  const message = error ? ownValue(error, "message") : eventMessage;
+  const safeText = typeof message === "string" ? message.slice(0, 1024).replace(prefix, "") : "";
+  let summary = summaries.find(([pattern]) => pattern.test(safeText))?.[1];
+  if (!summary && !error && origin === "unhandled_rejection") {
+    summary = value == null ? "rejectedEmpty" : typeof value === "string" ? "rejectedString"
+      : typeof value === "object" ? "rejectedObject" : "rejectedValue";
+  }
+  return { exceptionName: name, exceptionSummary: summary ?? (safeText ? "messageOmitted" as const : undefined) };
 }
 
 export function reportFrontendError(operation: string, error: unknown, fallback: ErrorCode = "javascript_error",
-  origin?: FrontendOrigin, source?: FrontendSource | null) {
+  origin?: FrontendOrigin, source?: FrontendSource | null, eventMessage?: string) {
+  let exception: Error | undefined;
+  let code = fallback;
+  try {
+    exception = error instanceof Error || error instanceof DOMException ? error : undefined;
+    code = error instanceof TypeError ? "type_error"
+      : error instanceof SyntaxError ? "syntax_error"
+      : error instanceof RangeError ? "range_error" : fallback;
+  } catch {
+    // A rejected proxy can throw even when inspecting its prototype.
+  }
   if (typeof error === "object" && error !== null) {
     if (reported.has(error)) return;
     reported.add(error);
-    if (error instanceof Error && typeof error.cause === "object" && error.cause !== null) {
-      if (error.cause !== error && reported.has(error.cause)) return;
-      reported.add(error.cause);
+    const cause = exception && ownValue(exception, "cause");
+    if (typeof cause === "object" && cause !== null) {
+      if (cause !== error && reported.has(cause)) return;
+      reported.add(cause);
     }
   }
-  const code = error instanceof TypeError ? "type_error"
-    : error instanceof SyntaxError ? "syntax_error"
-    : error instanceof RangeError ? "range_error" : fallback;
-  send(operation, code, undefined, undefined, origin ? { origin, source: source ?? stackSource(error) } : undefined);
+  const frames = origin ? stackFrames(exception) : [];
+  send(operation, code, undefined, undefined, origin ? {
+    origin, source: source ?? frames[0] ?? null, frames, ...exceptionDetails(exception, error, origin, eventMessage),
+  } : undefined);
 }
 
 export function reportReactError(error: unknown) {
@@ -121,7 +178,7 @@ export async function invokeWithDiagnostics<T>(command: string, args?: InvokeArg
 
 export function installDiagnosticListeners() {
   window.addEventListener("error", (event) => reportFrontendError("javascript", event.error, "javascript_error", "window_error",
-    bundledSource(event.filename, event.lineno, event.colno)));
+    bundledSource(event.filename, event.lineno, event.colno), event.message));
   window.addEventListener("unhandledrejection", (event) =>
     reportFrontendError("javascript", event.reason, "unhandled_rejection", "unhandled_rejection"));
 }
