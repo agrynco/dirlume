@@ -114,6 +114,7 @@ export function LanPairingSettings() {
   const [error, setError] = useState("");
   const attempt = status?.attempt?.incoming === false ? status.attempt : null;
   const notice = status?.notice?.incoming === false ? status.notice : null;
+  const failure = error || status?.storageError || statusError;
   async function act(action: () => Promise<void>) {
     setWorking(true);
     setError("");
@@ -142,8 +143,9 @@ export function LanPairingSettings() {
         {t("Allow paired computers to change files and folders")}
       </label>
     </> : null}
-    {status && !status.discoveryEnabled && <Button disabled={working} onClick={() => void act(api.startLanPairingDiscovery)}>
-      {t("Find nearby computers")}
+    {status && !status.discoveryEnabled && <Button disabled={working}
+      onClick={() => void act(status.storageError ? api.retryLanPairingStorage : api.startLanPairingDiscovery)}>
+      {t(status.storageError ? "Retry LAN pairing access" : "Find nearby computers")}
     </Button>}
     {status?.available.length ? <ul className="computer-settings-list lan-pairing-list" aria-label={t("Nearby computers")}>
       {status.available.map((peer) => <li key={peer.id}>
@@ -152,7 +154,7 @@ export function LanPairingSettings() {
           onClick={() => void act(() => api.beginLanPairing(peer.id))}><Link2 aria-hidden="true" />{t("Connect")}</Button>
       </li>)}
     </ul> : status?.discoveryEnabled && <p role="status">{t(status.discovering ? "No other Dirlume computers found yet." : "Waiting for the local network…")}</p>}
-    {(error || statusError) && <p role="alert" className="dialog-error">{errorText(error || statusError)}</p>}
+    {failure && <p role="alert" className="dialog-error">{errorText(failure)}</p>}
     {notice && <p role={notice.error ? "alert" : "status"}>
       {notice.error ? errorText(notice.error) : t("{0} is now available under Dirlume LAN.", notice.peer)}
     </p>}

@@ -9,6 +9,68 @@ fn computer(path: &Path, key: &[u8; 32]) -> Pairing {
     pairing
 }
 
+#[tokio::test]
+async fn saved_pairing_is_opened_once_until_an_explicit_retry() {
+    use std::sync::atomic::AtomicUsize;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let pairing = Pairing::new("fixture".to_owned(), Some(fixture.path().to_path_buf()));
+    let key = [39; 32];
+    let path = fixture.path().join("lan-pairing.json.enc");
+    let opens = Arc::new(AtomicUsize::new(0));
+    let denied = || {
+        let opens = Arc::clone(&opens);
+        move |_: Option<&Store>| {
+            opens.fetch_add(1, Ordering::Relaxed);
+            Err("Credential access denied.".to_owned())
+        }
+    };
+    pairing.initialize(false, denied()).await.unwrap();
+    assert_eq!(opens.load(Ordering::Relaxed), 0);
+    assert!(pairing.status().await.unwrap().storage_error.is_none());
+    assert!(!path.exists());
+
+    let database = Database::open_file(path.clone(), &key, None).unwrap();
+    let peers = BTreeMap::from([(
+        "fixture-peer".to_owned(),
+        PairPeer {
+            name: "Saved workstation".to_owned(),
+            attempt: Uuid::new_v4(),
+            secret: [17; 32],
+        },
+    )]);
+    database.save(&peers, true).unwrap();
+    let saved = std::fs::read(&path).unwrap();
+
+    let (first, second) = tokio::join!(
+        pairing.initialize(false, denied()),
+        pairing.initialize(false, denied()),
+    );
+    assert!(first.is_err() && second.is_err());
+    for _ in 0..3 {
+        let status = pairing.status().await.unwrap();
+        assert_eq!(
+            status.storage_error.as_deref(),
+            Some("Credential access denied.")
+        );
+        assert!(!status.discovery_enabled && status.paired.is_empty());
+        assert!(pairing.peers().await.unwrap().is_empty());
+    }
+    assert_eq!(opens.load(Ordering::Relaxed), 1);
+    assert_eq!(std::fs::read(&path).unwrap(), saved);
+
+    let restored = path.clone();
+    pairing
+        .initialize(true, move |_| Database::open_file(restored, &key, None))
+        .await
+        .unwrap();
+    let status = pairing.status().await.unwrap();
+    assert!(status.storage_error.is_none() && status.discovery_enabled && status.writable);
+    assert_eq!(status.paired.len(), 1);
+    assert_eq!(status.paired[0].name, "Saved workstation");
+    assert_eq!(std::fs::read(path).unwrap(), saved);
+}
+
 async fn poll<T>(computer: &Pairing, accept: impl Fn(PairStatus) -> Option<T>) -> T {
     tokio::time::timeout(Duration::from_secs(12), async {
         loop {

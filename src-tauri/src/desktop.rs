@@ -5515,6 +5515,7 @@ pub fn run() {
         crate::desktop_share::leave_lan_group,
         crate::lan_pairing::lan_pairing_status,
         crate::lan_pairing::start_lan_pairing_discovery,
+        crate::lan_pairing::retry_lan_pairing_storage,
         crate::lan_pairing::list_lan_paired_peers,
         crate::lan_pairing::begin_lan_pairing,
         crate::lan_pairing::answer_lan_pairing,
