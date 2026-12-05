@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { Activity, ChevronDown, ChevronLeft, ChevronRight, Cloud, Clock3, Folder, HardDrive, Info, LibraryBig, Monitor, Network, Puzzle, RotateCw, Server, TriangleAlert } from "lucide-react";
+import { Activity, ChevronDown, ChevronLeft, ChevronRight, Cloud, Clock3, Folder, FolderInput, HardDrive, Info, LibraryBig, Monitor, Network, Puzzle, RotateCw, Server, TriangleAlert } from "lucide-react";
 import { api, describeError, extensionApi, type ComputerDrive, type ConnectionSource, type DiskSpace, type ExtensionChoice, type LanPeer, type QuickLocation, type SavedConnection } from "./api";
 import { Button } from "./Button";
 import { helpIsOpen } from "./contextHelp";
@@ -10,7 +10,8 @@ import { readRemoteProfiles } from "./savedConnections";
 
 type RemoteDrive = { host: LanPeer; drive: string };
 type LanComputer = { host: LanPeer; drives?: ComputerDrive[]; error?: string; reconnecting?: boolean };
-export type PaneSource = QuickLocation | RemoteDrive | { profile: SavedConnection } | { extension: ExtensionChoice } | ConnectionSource | "processes" | "recent" | "collections" | "otherPane";
+export type PaneSource = QuickLocation | RemoteDrive | { profile: SavedConnection } | { extension: ExtensionChoice } | ConnectionSource |
+  "processes" | "recent" | "collections" | "otherPane" | "otherPanePath";
 type Submenu = "folders" | "remote" | "extensions";
 const minimumRowHeight = 28;
 const focusableSource = "button:not(:disabled), [data-source-status]";
@@ -55,7 +56,7 @@ function SourceStatus({ message, warning }: { message: string; warning?: boolean
   </span>;
 }
 
-export function PaneSources({ side, overlay, open, initialRemote, locations, userFolders, otherPaneLocation, shortcuts, onToggle, onClose, onPick }: {
+export function PaneSources({ side, overlay, open, initialRemote, locations, userFolders, otherPaneLocation, otherPanePath, shortcuts, onToggle, onClose, onPick }: {
   side: Side;
   overlay?: boolean;
   open: boolean;
@@ -63,6 +64,7 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, use
   locations: readonly QuickLocation[];
   userFolders?: readonly QuickLocation[];
   otherPaneLocation?: string;
+  otherPanePath?: string;
   shortcuts: Bindings;
   onToggle: () => void;
   onClose: (restoreFocus: boolean) => void;
@@ -260,14 +262,21 @@ export function PaneSources({ side, overlay, open, initialRemote, locations, use
 
   const [processes, netbox, smb, drive] = sources;
   const otherPaneLabel = t("Other pane location");
-  const otherPane: SourceRow = { key: "otherPane", content:
-    <Button className="source-action" aria-description={otherPaneLocation} tooltip={otherPaneLocation} onClick={() => onPick("otherPane")}>
-      <SourceCells name={otherPaneLabel} icon={<Folder aria-hidden="true" />} />
-    </Button>,
-  };
+  function otherPaneRow(source: "otherPane" | "otherPanePath", label: string, target: string): SourceRow {
+    const Icon = source === "otherPanePath" ? FolderInput : Folder;
+    return { key: source, content:
+      <Button className="source-action" aria-description={target} tooltip={target} onClick={() => onPick(source)}>
+        <SourceCells name={label} icon={<Icon aria-hidden="true" />} />
+      </Button>,
+    };
+  }
+  const otherPaneRows = [
+    ...(otherPaneLocation ? [otherPaneRow("otherPane", otherPaneLabel, otherPaneLocation)] : []),
+    ...(otherPanePath ? [otherPaneRow("otherPanePath", t("Other pane path on this connection"), otherPanePath)] : []),
+  ];
   const top: SourceSection[] = [
     ...(pinned.length ? [{ label: t("Local drives"), heading: true, blocks: [{ key: "drives", rows: pinned.map(sourceRow) }] }] : []),
-    ...(otherPaneLocation ? [{ label: otherPaneLabel, blocks: [{ key: "otherPane", rows: [otherPane] }] }] : []),
+    ...(otherPaneRows.length ? [{ label: otherPaneLabel, blocks: [{ key: "otherPane", rows: otherPaneRows }] }] : []),
     { label: t("Local places"), heading: true, blocks: [{ key: "places", rows: [
       ...(userFolders?.length ? [branch("folders", foldersLabel, [])] : []), sourceRow(recent), sourceRow(collections),
     ] }] },

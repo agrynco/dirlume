@@ -35,7 +35,7 @@ async function fixture(browser, platform, nestedLocal = false) {
     const entries = (depth) => depth < folders.length ? [folder(folders[depth])] : [];
     const listing = (depth) => ({ entries: entries(depth), omitted: 0, elevated: false });
     const state = window.connectionFixture = { attempts: 0, sshConnections: 0, offline: false, failProfiles: false, emptySsh: false,
-      transfers: [], mutations: [], edits: [],
+      transfers: [], mutations: [], edits: [], sshListings: [],
       directorySettings: JSON.parse(localStorage.getItem("fixture.directory-settings") ?? "null") ?? undefined };
     if (nestedLocal) {
       const place = { kind: "local", path, parent: path.slice(0, path.lastIndexOf(separator)) };
@@ -65,7 +65,10 @@ async function fixture(browser, platform, nestedLocal = false) {
           if (state.failProfiles) throw new Error("Could not read FTP profiles.");
           return [{ id: "ftp", label: "Saved FTP", host: "fixture", port: 21, directories: state.directorySettings }];
         }
-        if (command === "ssh_profiles") return state.emptySsh ? [] : [{ id: "ssh", label: "Saved SFTP", host: "fixture", port: 22 }];
+        if (command === "ssh_profiles") return state.emptySsh ? [] : [
+          { id: "ssh", label: "Saved SFTP", host: "fixture", port: 22 },
+          ...(state.alternateSsh ? [{ id: "ssh-b", label: "Saved SFTP B", host: "fixture-b", port: 22 }] : []),
+        ];
         if (command === "connect_ftp") {
           state.requestedStart = args.remembered;
           const segments = args.segments ?? (state.directorySettings ? args.remembered ?? [] : folders);
@@ -74,6 +77,8 @@ async function fixture(browser, platform, nestedLocal = false) {
         }
         if (command === "connect_ssh") {
           state.sshConnections++;
+          if (args.id === "ssh-b") return remote({ kind: "connected", id: 9, address: "SFTP fixture B", origin: "sftp://fixture-b",
+            segments: ["var", "log"], listing: listing(2) });
           return remote({ kind: "connected", id: 5, address: "SFTP fixture", origin: "sftp://fixture",
             segments: state.relayRoots ? [] : folders, listing: listing(state.relayRoots ? 0 : folders.length) });
         }
@@ -105,6 +110,10 @@ async function fixture(browser, platform, nestedLocal = false) {
         }
         if (["list_ftp", "list_ssh", "list_server"].includes(command)) {
           const segments = args.segments;
+          if (command === "list_ssh" && state.alternateSsh) {
+            state.sshListings.push({ id: args.id, path: "/" + segments.join("/") });
+            if (args.id === 9 && state.navigationError && segments.join("/") === folders.join("/")) throw new Error(state.navigationError);
+          }
           const depth = segments[0] === "Files" ? segments.length - 1 : segments.length;
           const result = listing(depth);
           if (command === "list_server" && state.writableShare) {
@@ -699,23 +708,69 @@ async function checkLan(page, side) {
   await waitPath(page, side, "/Files" + deep);
 }
 
+async function checkOtherPaneSshPath(page, source, destination, home) {
+  const label = "Other pane path on this connection";
+  await enterFromCatalog(page, source, "NetBox", "Saved SFTP");
+  await waitPath(page, source, deep);
+  let picker = await openSourcePicker(page, destination);
+  assert.equal(await button(picker, label).count(), 0);
+  await pickSource(picker, "Other pane location");
+  await waitPath(page, destination, deep);
+  assert.equal(await page.evaluate(() => window.connectionFixture.sshConnections), 1);
+  await button(pane(page, destination), "Back").click();
+  await waitPath(page, destination, home);
+  await waitPath(page, source, deep);
+
+  await page.evaluate(() => { window.connectionFixture.alternateSsh = true; });
+  await enterFromCatalog(page, destination, "NetBox", "Saved SFTP B");
+  await waitPath(page, destination, "/var/log");
+  picker = await openSourcePicker(page, destination);
+  const original = button(picker, "Other pane location");
+  const sameConnection = button(picker, label);
+  assert.equal(await original.getAttribute("aria-description"), "SFTP fixture › " + deep);
+  assert.equal(await sameConnection.getAttribute("aria-description"), "SFTP fixture B › " + deep);
+  await original.press("ArrowDown");
+  assert.ok(await sameConnection.evaluate((element) => element === document.activeElement));
+  await page.keyboard.press("Enter");
+  await waitPath(page, destination, deep);
+  await waitPath(page, source, deep);
+  assert.deepEqual(await page.evaluate(() => window.connectionFixture.sshListings.at(-1)), { id: 9, path: deep });
+  await button(pane(page, destination), "Back").click();
+  await waitPath(page, destination, "/var/log");
+
+  await pickSource(await openSourcePicker(page, source), label);
+  await waitPath(page, source, "/var/log");
+  await waitPath(page, destination, "/var/log");
+  assert.deepEqual(await page.evaluate(() => window.connectionFixture.sshListings.at(-1)), { id: 5, path: "/var/log" });
+  await button(pane(page, source), "Back").click();
+  await waitPath(page, source, deep);
+
+  for (const error of ["Directory not found on fixture.", "SSH permission denied."]) {
+    await page.evaluate((error) => { window.connectionFixture.navigationError = error; }, error);
+    await pickSource(await openSourcePicker(page, destination), label);
+    await pane(page, destination).getByRole("alert").filter({ hasText: error }).waitFor();
+    await waitPath(page, destination, "/var/log");
+    await waitPath(page, source, deep);
+    assert.deepEqual(await page.evaluate(() => window.connectionFixture.sshListings.at(-1)), { id: 9, path: deep });
+  }
+  assert.equal(await page.evaluate(() => window.connectionFixture.sshConnections), 2);
+  await enterFromCatalog(page, destination, "NetBox", "Saved FTP");
+  await waitPath(page, destination, deep);
+  picker = await openSourcePicker(page, source);
+  await button(picker, "Other pane location").waitFor();
+  assert.equal(await button(picker, label).count(), 0);
+}
+
 const browser = await chromium.launch({ channel: "chrome" });
 try {
   for (const [index, platform] of platforms.entries()) {
     const { page, home } = await fixture(browser, platform);
     const source = index === 0 ? "left" : "right";
     const destination = source === "left" ? "right" : "left";
-    await enterFromCatalog(page, source, "NetBox", "Saved SFTP");
-    await waitPath(page, source, deep);
-    await button(pane(page, destination), `Locations for ${destination} pane`).click();
-    await pickSource(sourcePicker(page, destination), "Other pane location");
-    await waitPath(page, destination, deep);
-    assert.equal(await page.evaluate(() => window.connectionFixture.sshConnections), 1);
-    await button(pane(page, destination), "Back").click();
-    await waitPath(page, destination, home);
-    await waitPath(page, source, deep);
+    await checkOtherPaneSshPath(page, source, destination, home);
     await page.close();
   }
+  console.log("Verified both other-pane commands with separate SSH connections, mixed providers, keyboard navigation, and failed paths.");
 
   for (const [index, platform] of platforms.entries()) {
     const local = await fixture(browser, platform, true);
