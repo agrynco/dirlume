@@ -1,6 +1,7 @@
 {
   "version": "0.1.83",
   "highlights": [
-    "Use the classic main menu directly in the title bar. An underline marks the open group, and a divider marks the outside edge when the menu is aligned left or right."
+    "Use the classic main menu directly in the title bar. An underline marks the open group, and a divider marks the outside edge when the menu is aligned left or right.",
+    "Expand JavaScript errors in Log Viewer to see safe exception summaries, build-matched bundle coordinates, and recent actions."
   ]
 }
