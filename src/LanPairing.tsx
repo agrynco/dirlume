@@ -115,6 +115,8 @@ export function LanPairingSettings() {
   const attempt = status?.attempt?.incoming === false ? status.attempt : null;
   const notice = status?.notice?.incoming === false ? status.notice : null;
   const failure = error || status?.storageError || statusError;
+  const discoveryAction = status?.storageError ? "Retry LAN pairing access"
+    : status?.storageRestoreRequired ? "Restore saved LAN pairings" : "Find nearby computers";
   async function act(action: () => Promise<void>) {
     setWorking(true);
     setError("");
@@ -144,8 +146,8 @@ export function LanPairingSettings() {
       </label>
     </> : null}
     {status && !status.discoveryEnabled && <Button disabled={working}
-      onClick={() => void act(status.storageError ? api.retryLanPairingStorage : api.startLanPairingDiscovery)}>
-      {t(status.storageError ? "Retry LAN pairing access" : "Find nearby computers")}
+      onClick={() => void act(discoveryAction === "Find nearby computers" ? api.startLanPairingDiscovery : api.retryLanPairingStorage)}>
+      {t(discoveryAction)}
     </Button>}
     {status?.available.length ? <ul className="computer-settings-list lan-pairing-list" aria-label={t("Nearby computers")}>
       {status.available.map((peer) => <li key={peer.id}>

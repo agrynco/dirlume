@@ -139,6 +139,7 @@ export interface LanPairStatus {
   writable: boolean;
   discovering: boolean;
   discoveryEnabled: boolean;
+  storageRestoreRequired: boolean;
   storageError: string | null;
 }
 

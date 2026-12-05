@@ -6,7 +6,7 @@ const browser = await chromium.launch({ channel: "chrome" });
 const alpha = { id: "alpha", name: "Computer A", online: true };
 const beta = { id: "beta", name: "Computer B", online: true };
 const remember = { id: "old", name: "Saved workstation", online: false };
-const empty = { attempt: null, notice: null, writable: false, discovering: true, discoveryEnabled: true, storageError: null };
+const empty = { attempt: null, notice: null, writable: false, discovering: true, discoveryEnabled: true, storageRestoreRequired: false, storageError: null };
 const states = new Map([
   ["options", { ...empty, discovering: false, discoveryEnabled: false, available: [], paired: [] }],
   ["main", { ...empty, available: [alpha], paired: [] }],
@@ -32,7 +32,10 @@ async function view(label, width) {
     }
     if (command === "retry_lan_pairing_storage") {
       storageRetries++;
-      if (storageRetries === 1) throw new Error(options.storageError);
+      if (storageRetries === 1) {
+        options.storageError = "Credential access denied.";
+        throw new Error(options.storageError);
+      }
       Object.assign(options, { ...empty, available: [beta], paired: [remember] });
     }
     if (command === "begin_lan_pairing") {
@@ -94,12 +97,15 @@ try {
   assert.equal(discoveryRequests, 1);
 
   const denial = "Credential access denied.";
-  Object.assign(states.get("options"), { discoveryEnabled: false, discovering: false, storageError: denial });
-  const retry = button(sender, "Retry LAN pairing access");
-  await sender.getByRole("alert").filter({ hasText: denial }).waitFor();
+  Object.assign(states.get("options"), { discoveryEnabled: false, discovering: false, storageRestoreRequired: true });
+  const restore = button(sender, "Restore saved LAN pairings");
+  await restore.waitFor();
   await expectStatusPolls();
   assert.equal(storageRetries, 0);
-  await retry.press("Enter");
+  await restore.press("Enter");
+  const retry = button(sender, "Retry LAN pairing access");
+  await sender.getByRole("alert").filter({ hasText: denial }).waitFor();
+  await retry.waitFor();
   await expectStatusPolls();
   assert.equal(storageRetries, 1);
   await retry.click();

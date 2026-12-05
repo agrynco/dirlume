@@ -1465,6 +1465,7 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Paired computers": ["Спарені комп’ютери", "Сопряжённые компьютеры"],
   "Find nearby computers": ["Знайти комп’ютери в мережі", "Найти компьютеры в сети"],
   "Retry LAN pairing access": ["Повторити доступ до парувань LAN", "Повторить доступ к сопряжениям LAN"],
+  "Restore saved LAN pairings": ["Відновити збережені парування LAN", "Восстановить сохранённые сопряжения LAN"],
   "Nearby computers": ["Комп’ютери в мережі", "Компьютеры в сети"],
   "Online": ["У мережі", "В сети"],
   "Connect to {0}": ["Підключитися до {0}", "Подключиться к {0}"],
