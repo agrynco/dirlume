@@ -11,6 +11,15 @@ fn computer(path: &Path, key: &[u8; 32]) -> Pairing {
 
 #[tokio::test]
 async fn saved_pairing_is_opened_once_until_an_explicit_retry() {
+    check_storage_restore(StorageLoad::Saved).await;
+}
+
+#[tokio::test]
+async fn macos_startup_defers_credential_access_until_settings() {
+    check_storage_restore(StorageLoad::DeferSaved).await;
+}
+
+async fn check_storage_restore(startup_load: StorageLoad) {
     use std::sync::atomic::AtomicUsize;
 
     let fixture = tempfile::tempdir().unwrap();
@@ -25,7 +34,7 @@ async fn saved_pairing_is_opened_once_until_an_explicit_retry() {
             Err("Credential access denied.".to_owned())
         }
     };
-    pairing.initialize(false, denied()).await.unwrap();
+    pairing.initialize(startup_load, denied()).await.unwrap();
     assert_eq!(opens.load(Ordering::Relaxed), 0);
     assert!(pairing.status().await.unwrap().storage_error.is_none());
     assert!(!path.exists());
@@ -42,11 +51,19 @@ async fn saved_pairing_is_opened_once_until_an_explicit_retry() {
     database.save(&peers, true).unwrap();
     let saved = std::fs::read(&path).unwrap();
 
-    let (first, second) = tokio::join!(
-        pairing.initialize(false, denied()),
-        pairing.initialize(false, denied()),
-    );
-    assert!(first.is_err() && second.is_err());
+    let startup = pairing.initialize(startup_load, denied()).await;
+    if startup_load == StorageLoad::DeferSaved {
+        startup.unwrap();
+        assert_eq!(opens.load(Ordering::Relaxed), 0);
+        assert!(pairing.status().await.unwrap().storage_restore_required);
+        assert!(pairing
+            .initialize(StorageLoad::Explicit, denied())
+            .await
+            .is_err());
+    } else {
+        assert!(startup.is_err());
+    }
+    assert!(pairing.initialize(startup_load, denied()).await.is_err());
     for _ in 0..3 {
         let status = pairing.status().await.unwrap();
         assert_eq!(
@@ -61,11 +78,14 @@ async fn saved_pairing_is_opened_once_until_an_explicit_retry() {
 
     let restored = path.clone();
     pairing
-        .initialize(true, move |_| Database::open_file(restored, &key, None))
+        .initialize(StorageLoad::Explicit, move |_| {
+            Database::open_file(restored, &key, None)
+        })
         .await
         .unwrap();
     let status = pairing.status().await.unwrap();
     assert!(status.storage_error.is_none() && status.discovery_enabled && status.writable);
+    assert!(!status.storage_restore_required);
     assert_eq!(status.paired.len(), 1);
     assert_eq!(status.paired[0].name, "Saved workstation");
     assert_eq!(std::fs::read(path).unwrap(), saved);

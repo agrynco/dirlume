@@ -307,6 +307,7 @@ pub(crate) struct PairStatus {
     writable: bool,
     discovering: bool,
     discovery_enabled: bool,
+    storage_restore_required: bool,
     storage_error: Option<String>,
 }
 
@@ -636,10 +637,27 @@ impl Drop for Network {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StorageLoad {
+    Saved,
+    DeferSaved,
+    Explicit,
+}
+
+impl StorageLoad {
+    // A new macOS build can require Keychain approval even for an existing item.
+    const STARTUP: Self = if cfg!(target_os = "macos") {
+        Self::DeferSaved
+    } else {
+        Self::Saved
+    };
+}
+
 pub(crate) struct Pairing {
     store: Option<Store>,
     state: OnceCell<Arc<State>>,
     storage_error: Mutex<Option<String>>,
+    storage_restore_required: AtomicBool,
     network: Mutex<Option<Network>>,
     discovery_requested: AtomicBool,
     discovery_changed: Notify,
@@ -661,6 +679,7 @@ impl Pairing {
             store: directory.map(|directory| Store { directory, profile }),
             state: OnceCell::new(),
             storage_error: Mutex::default(),
+            storage_restore_required: AtomicBool::default(),
             network: Mutex::default(),
             discovery_requested: AtomicBool::default(),
             discovery_changed: Notify::new(),
@@ -682,7 +701,7 @@ impl Pairing {
 
     async fn initialize(
         &self,
-        explicit: bool,
+        load: StorageLoad,
         open: impl FnOnce(Option<&Store>) -> Result<Database> + Send + 'static,
     ) -> Result<()> {
         // Serialize credential requests, and retain a denial until a user chooses to retry.
@@ -690,30 +709,33 @@ impl Pairing {
         if self.state.get().is_some() {
             return Ok(());
         }
-        if let Some(error) = error.as_ref().filter(|_| !explicit) {
+        if let Some(error) = error.as_ref().filter(|_| load != StorageLoad::Explicit) {
             return Err(error.clone());
         }
         let store = self.store.clone();
         let result = tokio::task::spawn_blocking(move || {
-            if !explicit
-                && !store
+            if load != StorageLoad::Explicit {
+                let saved = store
                     .as_ref()
                     .map(Store::has_saved_pairing)
                     .transpose()?
-                    .unwrap_or(false)
-            {
-                return Ok(None);
+                    .unwrap_or(false);
+                if !saved || load == StorageLoad::DeferSaved {
+                    return Ok((None, saved));
+                }
             }
             open(store.as_ref())
                 .and_then(State::new)
                 .map(Arc::new)
-                .map(Some)
+                .map(|state| (Some(state), false))
         })
         .await
         .map_err(message)
         .and_then(|result| result);
         match result {
-            Ok(state) => {
+            Ok((state, restore_required)) => {
+                self.storage_restore_required
+                    .store(restore_required, Ordering::Release);
                 if let Some(state) = state {
                     let _ = self.state.set(state);
                 }
@@ -828,6 +850,7 @@ impl Pairing {
     async fn status(&self) -> Result<PairStatus> {
         let Some(state) = self.state.get() else {
             return Ok(PairStatus {
+                storage_restore_required: self.storage_restore_required.load(Ordering::Acquire),
                 storage_error: self
                     .storage_error
                     .try_lock()
@@ -869,6 +892,7 @@ impl Pairing {
             writable: state.access.writable.load(Ordering::Acquire),
             discovering: inner.local.is_some(),
             discovery_enabled: self.discovery_enabled(&inner),
+            storage_restore_required: false,
             storage_error: None,
         })
     }
@@ -882,7 +906,9 @@ pub(crate) fn start_discovery(app: &AppHandle) {
         if !pairing.discovery_available() {
             return;
         }
-        let _ = pairing.initialize(false, Database::open).await;
+        let _ = pairing
+            .initialize(StorageLoad::STARTUP, Database::open)
+            .await;
         loop {
             if let Some(state) = pairing.state.get() {
                 let enabled = pairing.discovery_enabled(&*state.inner.lock().await);
@@ -917,7 +943,10 @@ pub(crate) async fn start_lan_pairing_discovery(
     if !sharing.pairing.discovery_available() {
         return Err("LAN pairing is unavailable in this instance of Dirlume.".to_owned());
     }
-    sharing.pairing.initialize(true, Database::open).await?;
+    sharing
+        .pairing
+        .initialize(StorageLoad::Explicit, Database::open)
+        .await?;
     sharing
         .pairing
         .discovery_requested
@@ -934,7 +963,9 @@ pub(crate) async fn retry_lan_pairing_storage(
     if !pairing.discovery_available() {
         return Err("LAN pairing is unavailable in this instance of Dirlume.".to_owned());
     }
-    pairing.initialize(true, Database::open).await?;
+    pairing
+        .initialize(StorageLoad::Explicit, Database::open)
+        .await?;
     pairing.refresh_discovery();
     Ok(())
 }

@@ -1,6 +1,6 @@
 {
   "version": "0.1.86",
   "highlights": [
-    "Dirlume stops repeating the macOS Keychain prompt for LAN pairing after access is denied. Retry access from Options → Computers."
+    "On macOS, restore saved Dirlume LAN pairings from Options → Computers. Keychain access is requested only when you choose to restore, retry, or start pairing there."
   ]
 }
