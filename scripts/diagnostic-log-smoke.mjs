@@ -25,6 +25,7 @@ const frontendSample = [
     exception: { message: "Promise rejected with an object." } },
 ].map((frontend, index) => JSON.stringify({ timestampMs: base + index, operation: "javascript",
   code: index ? "unhandled_rejection" : "type_error", recentActions: actions.slice(0, 2), frontend }));
+const archiveSample = JSON.stringify({ timestampMs: base, operation: "archive_fixture", code: "native_error", detail: "long segment ".repeat(180) });
 
 export async function appendDiagnosticFixture(file) {
   await mkdir(dirname(file), { recursive: true });
@@ -59,7 +60,7 @@ export async function checkLargeDiagnosticLog(viewer) {
   await entries.locator("details[open]").getByText("operation", { exact: true }).waitFor();
   await viewer.getByRole("button", { name: "Newest entries", exact: true }).click();
   await entries.getByText("unique_tail_record", { exact: true }).waitFor();
-  await viewer.getByRole("button", { name: "Source", exact: true }).click();
+  await viewer.getByRole("tab", { name: "Source", exact: true }).click();
   const source = viewer.locator(".cm-scroller");
   await source.waitFor();
   await source.press("Control+f");
@@ -70,7 +71,7 @@ export async function checkLargeDiagnosticLog(viewer) {
   await search.press("Escape");
   await source.press("Control+End");
   await source.getByText("unique_tail_record", { exact: false }).first().waitFor();
-  await viewer.getByRole("button", { name: "Entries", exact: true }).click();
+  await viewer.getByRole("tab", { name: "Entries", exact: true }).click();
   await entries.getByText("unique_tail_record", { exact: true }).waitFor();
 }
 
@@ -107,7 +108,7 @@ export async function checkDiagnosticLog(viewer, file) {
   await summaries.filter({ hasText: "Malformed entry" }).last().click();
   await openRow.getByText(sample[2], { exact: true }).waitFor();
 
-  await viewer.getByRole("button", { name: "Source", exact: true }).click();
+  await viewer.getByRole("tab", { name: "Source", exact: true }).click();
   const source = viewer.locator(".cm-scroller");
   await source.waitFor();
   // CodeMirror renders only nearby lines, and a single wrapped entry can fill the viewport.
@@ -132,7 +133,7 @@ export async function checkDiagnosticLog(viewer, file) {
     return [...found].reverse();
   }, sample);
   assert.deepEqual(sourceLines, sample);
-  await viewer.getByRole("button", { name: "Entries", exact: true }).click();
+  await viewer.getByRole("tab", { name: "Entries", exact: true }).click();
   await entries.waitFor();
   assert.ok((await readFile(file, "utf8")).startsWith(original));
   console.log("Verified diagnostic log order, timestamps, disclosure, malformed lines, and original Source in Windows WebView2.");
@@ -148,10 +149,10 @@ async function testClearFromViewer() {
         const path = new URL(route.request().url()).pathname;
         return route.fulfill({ path: resolve("dist", path === "/" ? "index.html" : "." + path) });
       });
-      await page.addInitScript((initial) => {
+      await page.addInitScript(({ initial, archive }) => {
         const windows = navigator.userAgent.includes("Windows");
         const home = windows ? "C:\\fixture" : "/fixture";
-        const state = window.errorLogFixture = { source: initial, clears: 0, reject: false };
+        const state = window.errorLogFixture = { source: initial, archive, clears: 0, reject: false };
         const documents = new Map();
         let documentId = 0;
         localStorage.setItem("dirlume.preferences.v1", JSON.stringify({ showMainMenu: true }));
@@ -166,11 +167,12 @@ async function testClearFromViewer() {
             if (command === "error_log") return home + (windows ? "\\" : "/") + "diagnostics.jsonl";
             if (command === "read_text") return { text: '{"record":"ordinary"}', encoding: "utf8" };
             if (command === "watch_directory" && args.name === "diagnostics.jsonl") { state.watcher = args.changes; return null; }
-            if (command === "diagnostic_archives") return [];
+            if (command === "diagnostic_archives") return [1];
             if (command === "open_diagnostic_text") {
               const id = ++documentId;
-              documents.set(id, state.source);
-              return { id, encoding: "utf8", length: state.source.length, pageCount: 1 };
+              const text = args.archive ? state.archive : state.source;
+              documents.set(id, text);
+              return { id, encoding: "utf8", length: text.length, pageCount: 1 };
             }
             if (command === "close_text_pages") { documents.delete(args.id); return null; }
             if (command === "read_diagnostic_entries") {
@@ -186,7 +188,7 @@ async function testClearFromViewer() {
             return null;
           },
         };
-      }, sample[0] + "\n");
+      }, { initial: sample[0] + "\n", archive: archiveSample + "\n" });
       await page.goto("http://dirlume.test/");
       const button = (scope, name) => scope.getByRole("button", { name, exact: true });
       const item = (scope, name) => scope.getByRole("menuitem", { name, exact: true });
@@ -213,7 +215,7 @@ async function testClearFromViewer() {
       assert.equal(await page.evaluate(() => window.errorLogFixture.clears), 0);
 
       await page.evaluate(() => { window.errorLogFixture.reject = true; });
-      await button(viewer, "Source").click();
+      await viewer.getByRole("tab", { name: "Source", exact: true }).click();
       await viewer.locator(".cm-content").getByText("check_for_update", { exact: false }).waitFor();
       await openClear();
       await clear.click();
@@ -224,10 +226,10 @@ async function testClearFromViewer() {
       await dialog.waitFor({ state: "hidden" });
       await viewer.getByText("No errors have been logged yet.", { exact: true }).waitFor();
       assert.equal(await page.evaluate(() => window.errorLogFixture.source), "");
-      await button(viewer, "Source").click();
+      await viewer.getByRole("tab", { name: "Source", exact: true }).click();
       await viewer.locator(".cm-content").waitFor();
       assert.equal(await viewer.locator(".cm-content").textContent(), "");
-      await button(viewer, "Entries").click();
+      await viewer.getByRole("tab", { name: "Entries", exact: true }).click();
       await page.evaluate((next) => {
         window.errorLogFixture.source = next;
         window.errorLogFixture.watcher.onmessage(null);
@@ -244,9 +246,10 @@ async function testClearFromViewer() {
         await details.getByText(message, { exact: false }).waitFor();
         await details.getByText("Recent actions", { exact: true }).waitFor();
       }
-      await button(viewer, "Source").click();
+      await viewer.getByRole("tab", { name: "Source", exact: true }).click();
       const source = viewer.locator(".cm-content");
       for (const line of frontendSample) await source.getByText(line, { exact: true }).waitFor();
+      await checkLogWorkspace(page, viewer);
       await button(viewer, "Close document").click();
 
       const ordinary = page.locator('#left-files [data-tooltip="ordinary.jsonl"]');
@@ -257,10 +260,75 @@ async function testClearFromViewer() {
       assert.equal(await item(file, "Clear error log").count(), 0);
       await page.close();
     }
-    console.log("Verified diagnostic-only clearing, keyboard confirmation, cancel, failure and retry, and fresh Entries and Source on all desktop platform settings.");
+    console.log("Verified the compact Log Viewer, numbered JSON Lines, archive selection, wrap settings, detached reattachment, and safe clearing across desktop platforms.");
   } finally {
     await browser.close();
   }
+}
+
+async function checkLogWorkspace(page, viewer) {
+  const tab = (scope, name) => scope.getByRole("tab", { name, exact: true });
+  const archive = viewer.getByRole("combobox", { name: "Error log file", exact: true });
+  const text = viewer.locator(".cm-content");
+  await text.locator(".syntax-property").first().waitFor();
+  await text.locator(".syntax-number").first().waitFor();
+  const numbers = await viewer.locator(".cm-lineNumbers .cm-gutterElement").evaluateAll((cells) =>
+    cells.filter((cell) => getComputedStyle(cell).visibility === "visible").map((cell) => cell.textContent));
+  assert.deepEqual(numbers.slice(0, 2), ["1", "2"]);
+  const entries = tab(viewer, "Entries");
+  await tab(viewer, "Source").focus();
+  await page.keyboard.press("ArrowLeft");
+  assert.equal(await entries.getAttribute("aria-selected"), "true");
+  assert.equal(await entries.evaluate((node) => document.activeElement === node), true);
+  await page.keyboard.press("ArrowRight");
+  await archive.selectOption("1");
+  await text.locator(".syntax-string").filter({ hasText: "archive_fixture" }).waitFor();
+  assert.equal(await viewer.getByRole("button", { name: "Clear error log", exact: true }).isEnabled(), false);
+  const scroller = viewer.locator(".cm-scroller");
+  assert.ok(await scroller.evaluate((node) => node.scrollWidth > node.clientWidth));
+  assert.equal(await text.locator(".cm-line").first().textContent(), archiveSample);
+  const display = viewer.getByRole("menubar", { name: "Document menu", exact: true }).getByRole("menuitem", { name: "Display", exact: true });
+  for (const checked of ["false", "true"]) {
+    await display.click();
+    const wrap = viewer.getByRole("menuitemcheckbox", { name: "Wrap lines", exact: true });
+    assert.equal(await wrap.getAttribute("aria-checked"), checked);
+    await wrap.click();
+    await page.waitForFunction((wrapped) => Boolean(document.querySelector(".log-source .cm-content.cm-lineWrapping")) === wrapped, checked === "false");
+  }
+  const toolbar = viewer.locator(".log-view-toolbar");
+  const search = viewer.getByRole("searchbox", { name: "Search text", exact: true });
+  await search.waitFor();
+  const [tabsBox, searchBox] = await Promise.all([tab(viewer, "Source").boundingBox(), search.boundingBox()]);
+  assert.ok(Math.abs(tabsBox.y - searchBox.y) < 8, "Tabs and search share the toolbar at desktop width");
+  const logTab = page.getByRole("button", { name: "Log Viewer", exact: true });
+  await logTab.press("Shift+F10");
+  const detach = page.getByRole("menuitem", { name: "Move to New Window", exact: true });
+  const [popup] = await Promise.all([page.waitForEvent("popup"), detach.click()]);
+  const detached = popup.getByRole("region", { name: "diagnostics.jsonl", exact: true });
+  const moveBack = detached.getByRole("button", { name: "Move to Main Window", exact: true });
+  await moveBack.waitFor();
+  assert.match(await popup.title(), /^Log Viewer/);
+  assert.equal(await detached.getByRole("heading", { name: "Log Viewer", exact: true }).count(), 0);
+  assert.equal(await popup.locator(".detached-document > .document-group-tabs").isVisible(), false);
+  assert.equal(await tab(detached, "Source").getAttribute("aria-selected"), "true");
+  assert.equal(await detached.getByRole("combobox", { name: "Error log file", exact: true }).inputValue(), "1");
+  await moveBack.press("Shift+Tab");
+  await popup.keyboard.press("Tab");
+  assert.ok(await moveBack.evaluate((node) => node.matches(":focus-visible")));
+  await Promise.all([popup.waitForEvent("close"), moveBack.press("Enter").catch((error) => {
+    if (!popup.isClosed() || !/Target page, context or browser has been closed/.test(error.message)) throw error;
+  })]);
+  await viewer.waitFor();
+  assert.equal(await tab(viewer, "Source").getAttribute("aria-selected"), "true");
+  assert.equal(await archive.inputValue(), "1");
+  await text.locator(".syntax-string").filter({ hasText: "archive_fixture" }).waitFor();
+  await viewer.getByRole("button", { name: "Refresh", exact: true }).click();
+  await text.locator(".syntax-string").filter({ hasText: "archive_fixture" }).waitFor();
+  await page.setViewportSize({ width: 440, height: 700 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  const [toolbarBox, smallSearchBox] = await Promise.all([toolbar.boundingBox(), search.boundingBox()]);
+  assert.ok(smallSearchBox.x >= toolbarBox.x && smallSearchBox.x + smallSearchBox.width <= toolbarBox.x + toolbarBox.width + 1);
+  await page.setViewportSize({ width: 1080, height: 700 });
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename)) await testClearFromViewer();

@@ -142,6 +142,7 @@ async function openDetached(tab: Tab): Promise<Detached> {
         target.title = tabTitle(tab) + " · Dirlume";
         const shell = target.createElement("main");
         shell.className = "detached-document";
+        if (tab.diagnosticLog) shell.dataset.singleLog = "";
         const heading = target.createElement("nav");
         heading.className = "document-group-tabs document-bar";
         const content = target.createElement("div");
@@ -343,6 +344,10 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
     setSelected((current) => ({ ...current, [group]: id }));
     updateActive(id);
     if (child) window.focus();
+  }
+
+  function reattach(id: number) {
+    move(id, { group: active === null ? 0 : groupOf(active) });
   }
 
   function reorder(id: number, { tab, position }: TabInsertion) {
@@ -632,9 +637,9 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
             <WindowTitleBar title={tabTitle(tab)} handle={child.handle}><WindowControls handle={child.handle} /></WindowTitleBar>
             <WindowResizeMarker handle={child.handle} edges />
           </>, child.frame)}
-          {createPortal(<>
+          {!tab.diagnosticLog && createPortal(<>
             {tabButton(tab, true)}
-            <Button onClick={() => move(tab.id, { group: active === null ? 0 : groupOf(active) })}>
+            <Button onClick={() => reattach(tab.id)}>
               <MoveRight />{t("Move to Main Window")}
             </Button>
           </>, child.heading)}
@@ -689,6 +694,6 @@ export function useDocumentTabs(tabs: readonly Tab[], active: number | null, upd
 
   const layout = useMemo<DocumentLayout>(() => ({ locations, selected, edge, size, maximized, order: ordered.map(({ id }) => id),
     detached: Object.keys(detached).map(Number) }), [locations, selected, edge, size, maximized, ordered, detached]);
-  return { register, select, remove, mount, render, bar, detached, captureRef, layout, cancelClose,
+  return { register, select, remove, mount, render, bar, detached, reattach, captureRef, layout, cancelClose,
     local, isVisible: (id: number) => !!detached[id] || active !== null && visible(groupOf(id)) && selectedTab(groupOf(id)) === id };
 }

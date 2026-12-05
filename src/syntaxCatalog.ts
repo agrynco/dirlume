@@ -14,7 +14,13 @@ const windowsBatch = LanguageDescription.of({
   extensions: ["bat"],
   load: () => import("./windowsBatchSyntax").then(({ windowsBatchSyntax }) => windowsBatchSyntax),
 });
-const catalog = [...languages.map((language) => language.name === nginx.name ? nginx : language), windowsBatch];
+const jsonLines = LanguageDescription.of({
+  name: "JSON Lines",
+  alias: ["jsonl", "ndjson"],
+  extensions: ["jsonl", "ndjson"],
+  load: () => import("./jsonLinesSyntax").then(({ jsonLinesSyntax }) => jsonLinesSyntax),
+});
+const catalog = [...languages.map((language) => language.name === nginx.name ? nginx : language), windowsBatch, jsonLines];
 export const languageChoices = [...catalog].sort((left, right) => left.name.localeCompare(right.name));
 
 function directorySegments(place: TextPlace) {

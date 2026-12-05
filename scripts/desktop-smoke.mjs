@@ -505,7 +505,7 @@ try {
     for (const row of await captured.all()) await row.locator("summary").click();
     const messages = ["Cannot read a property of undefined.", "Cannot read a property of null."];
     for (const message of messages) await viewer.getByText(message, { exact: false }).waitFor();
-    await viewer.getByRole("button", { name: "Source", exact: true }).click();
+    await viewer.getByRole("tab", { name: "Source", exact: true }).click();
     for (const message of messages) await viewer.locator(".cm-content").getByText(message, { exact: false }).waitFor();
     await viewer.getByRole("button", { name: "Close document", exact: true }).click();
     await viewer.waitFor({ state: "hidden" });
@@ -2408,10 +2408,10 @@ try {
   await logFiles.selectOption("1");
   await errorLogViewer.getByText("archived_entry", { exact: true }).waitFor();
   assert.equal(await clearLogAction.isDisabled(), true);
-  await errorLogViewer.getByRole("button", { name: "Source", exact: true }).click();
+  await errorLogViewer.getByRole("tab", { name: "Source", exact: true }).click();
   await errorLogViewer.locator(".cm-scroller").getByText("archived_entry", { exact: false }).waitFor();
   await logFiles.selectOption("");
-  await errorLogViewer.getByRole("button", { name: "Entries", exact: true }).click();
+  await errorLogViewer.getByRole("tab", { name: "Entries", exact: true }).click();
   await errorLogViewer.getByText("javascript", { exact: true }).first().waitFor();
   await errorLogViewer.getByRole("button", { name: "Close document", exact: true }).click();
   await errorLogViewer.waitFor({ state: "hidden" });

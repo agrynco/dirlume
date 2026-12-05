@@ -104,7 +104,7 @@ try {
     for (const entry of entries) entry.open = true;
     return entries.every((entry) => entry.textContent.includes("Cannot read a property of") && entry.textContent.includes("Recent actions"));
   }), "the expanded native Entries view");
-  await click("button", "Source");
+  await click("tab", "Source");
   await waitFor(() => evaluate(() => document.querySelector(".cm-content")?.textContent.includes("Cannot read a property of null.") &&
     document.querySelector(".cm-content")?.textContent.includes("Cannot read a property of undefined.")), "the native Source view");
   console.log(`Verified two packaged Ubuntu JavaScript errors in JSONL, Entries, and Source. ${asset}:${line}:${column} maps to ${map.findOrigin(line, column).fileName}.`);

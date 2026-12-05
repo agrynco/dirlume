@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { cursorCharLeft, cursorCharRight, cursorLineDown, cursorLineUp, cursorPageDown, cursorPageUp,
   selectCharLeft, selectCharRight, selectLineDown, selectLineUp, selectPageDown, selectPageUp } from "@codemirror/commands";
 import { EditorView, type Command as EditorCommand } from "@codemirror/view";
-import { ArrowDown, Binary, Brackets, CodeXml, Copy, FileType, Maximize2, Pilcrow, Search, Settings2, WandSparkles, X } from "lucide-react";
+import { ArrowDown, Binary, Brackets, ChevronDown, CodeXml, Copy, FileType, Maximize2, Pilcrow, Search, Settings2, WandSparkles, X } from "lucide-react";
 import { api, describeError, documentPath, isPermissionError, textEncodingLabels, writableTextPlace, type NamedFile, type TextPages, type TextPoint } from "./api";
 import { Button } from "./Button";
 import CodeSurface, { runStructureCommand } from "./CodeSurface";
@@ -38,7 +38,7 @@ type ViewPosition = DocumentSelection & { top?: VisiblePosition; replay?: Editor
 export function PagedTextWindow({ initial, file, active, editing, viewingDraft = false, shortcuts, fontSize,
   textTabWidth, showTextWhitespace, onToggleTextWhitespace, showViewerToolbar,
   onOptions, onCopyPath, onSwitchMode, onDirtyChange, onSaved, onClose, onCloseCanceled, onEncodingChange,
-  missingFromDisk, onSavedCopy, logSource = false }: {
+  missingFromDisk, onSavedCopy, logSource = false, logControls }: {
   initial: TextPages;
   file: NamedFile;
   missingFromDisk?: boolean;
@@ -61,6 +61,7 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
   onCloseCanceled?: () => void;
   onEncodingChange: (encoding: string) => void;
   logSource?: boolean;
+  logControls?: HTMLElement | null;
 }) {
   const [info, setInfo] = useState(initial);
   const [buffer, setBuffer] = useState<TextWindowBuffer>();
@@ -75,6 +76,7 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
   const [sudo, setSudo] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [syntax, setSyntax] = useState("auto");
+  const [wrapLogLines, setWrapLogLines] = useState(false);
   const [syntaxOpen, setSyntaxOpen] = useState(false);
   const [syntaxInfo, setSyntaxInfo] = useState<{ detected: string | undefined; unavailable: boolean }>();
   const [query, setQuery] = useState("");
@@ -99,8 +101,8 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
   reportDirty.current = onDirtyChange;
   useEffect(() => { reportDirty.current(dirty); }, [dirty]);
   useLayoutEffect(() => {
-    if (active) section.current?.focus({ preventScroll: true });
-  }, [active]);
+    if (active && !logSource) section.current?.focus({ preventScroll: true });
+  }, [active, logSource]);
 
   useEffect(() => { if (active && searchOpen) searchField.current?.focus(); }, [active, searchOpen]);
 
@@ -309,21 +311,44 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
   ] }, ...(!hex ? [{ label: "Display", items: [
     { label: "Show whitespace", Icon: Pilcrow, shortcut: showShortcut(shortcuts.documentWhitespace[0]),
       checked: showTextWhitespace, checkbox: true, run: onToggleTextWhitespace },
+    ...(logSource ? [{ label: "Wrap lines", checked: wrapLogLines, checkbox: true, run: () => setWrapLogLines((value) => !value) }] : []),
   ] }, { label: "Syntax", items: [
     { label: "Automatic", Icon: WandSparkles, run: () => setSyntax("auto") },
     { label: "Plain text", Icon: FileType, run: () => setSyntax("plain") },
     { label: "Choose syntax…", Icon: CodeXml, run: () => setSyntaxOpen(true) },
   ] }] : [])];
 
-  const toolbar = <div className="text-toolbar document-search-toolbar">
-    {!logSource && <Button type="button" shortcut={showShortcut(shortcuts.switchDocumentMode[0])} onClick={switchMode} disabled={busy || !writable}>
-      {t(editSurface ? "Open in Viewer" : "Open in Editor")}
+  const syntaxLabel = syntax === "auto" ? (logSource ? "JSON Lines" : t("Automatic ({0})", syntaxInfo?.detected ?? t("Plain text"))) :
+    t(syntax === "plain" ? "Plain text" : syntax);
+  const documentMenu = <div className="document-menu">
+    <MainMenu label="Document menu" groups={groups} />
+    <Button type="button" onClick={() => onOptions()}>
+      <Settings2 aria-hidden="true" /><span className="viewer-compact-label">{t("Options")}</span>
+    </Button>
+  </div>;
+  const searchControls = (!hex && (logSource || searchOpen)) && <form className={logSource ? "log-source-search" : "markdown-search document-search-toolbar"}
+    onSubmit={(event) => { event.preventDefault(); nextMatch(); }}>
+    {logSource && <Search aria-hidden="true" />}
+    <input ref={searchField} type="search" aria-label={t("Search text")} placeholder={logSource ? t("Search") : undefined}
+      value={query} maxLength={1024} onFocus={logSource ? () => setSearchOpen(true) : undefined}
+      onChange={(event) => { setQuery(event.target.value); setMissing(false); }} />
+    {(!logSource || query) && <Button type="submit" className="icon-button" aria-label={t("Find next")} tooltip={t("Find next")} disabled={busy || !query}>
+      <ArrowDown aria-hidden="true" />
     </Button>}
-    {!logSource && editSurface && <Button type="button" shortcut={showShortcut(shortcuts.saveText[0])} onClick={() => void save()}
+    {missing && <span role="status">{t("No match")}</span>}
+    {!logSource && <Button type="button" className="icon-button" aria-label={t("Close search")} onClick={closeSearch}>
+      <X aria-hidden="true" />
+    </Button>}
+  </form>;
+
+  const toolbar = <div className="text-toolbar document-search-toolbar">
+    <Button type="button" shortcut={showShortcut(shortcuts.switchDocumentMode[0])} onClick={switchMode} disabled={busy || !writable}>
+      {t(editSurface ? "Open in Viewer" : "Open in Editor")}
+    </Button>
+    {editSurface && <Button type="button" shortcut={showShortcut(shortcuts.saveText[0])} onClick={() => void save()}
       disabled={busy || !writable || !dirty || missingFromDisk}>{t("Save")}</Button>}
     {!hex && <Button type="button" aria-label={t("Syntax")} onClick={() => setSyntaxOpen(true)}>
-      {syntax === "auto" ? t("Automatic ({0})", syntaxInfo?.detected ?? t("Plain text")) :
-        t(syntax === "plain" ? "Plain text" : syntax)}
+      {syntaxLabel}
     </Button>}
     {showViewerToolbar && !editSurface && (!hex || hasViewerModes) && <div className="viewer-actions" role="group" aria-label={t("Viewer toolbar")}>
       {!hex && <Button type="button" shortcut={searchShortcut} aria-expanded={searchOpen} onClick={openSearch}>
@@ -337,7 +362,7 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
   </div>;
 
   return <section ref={section} hidden={!active} style={viewFontStyle(fontSize)}
-    className="text-window" aria-label={logSource ? t("Source") : file.name} tabIndex={-1}
+    className={logSource ? "text-window log-source" : "text-window"} aria-label={logSource ? t("Source") : file.name} tabIndex={-1}
     data-editing={editSurface} data-text-surface={fontView} data-font-zoom={fontView} data-help-topic={editSurface ? "editor" : "viewer"}
     onScrollCapture={(event) => {
       const scroll = editor.current?.scrollDOM;
@@ -408,13 +433,17 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
         event.stopPropagation();
       }
     }}>
-    <header className="document-heading viewer-controls">
-      <div className="document-menu">
-        <MainMenu label="Document menu" groups={groups} />
-        <Button type="button" onClick={() => onOptions()}>
-          <Settings2 aria-hidden="true" /><span className="viewer-compact-label">{t("Options")}</span>
+    {logSource && active && logControls && createPortal(<>
+      {documentMenu}
+      <div className="log-source-options">
+        <Button type="button" className="log-syntax-control" aria-label={t("Syntax")} onClick={() => setSyntaxOpen(true)}>
+          {syntaxLabel}<ChevronDown aria-hidden="true" />
         </Button>
+        {searchControls}
       </div>
+    </>, logControls)}
+    {!logSource && <header className="document-heading viewer-controls">
+      {documentMenu}
       {toolbar}
       {!editing && <div className="viewer-hex-slot" ref={setHexControls} />}
       <div className="document-path">
@@ -430,25 +459,15 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
         </>}
         {(busy || dirty) && <span className="document-modified" role="status">{t(busy ? "Working…" : "Modified")}</span>}
       </div>
-      {!logSource && <Button type="button" className="icon-button" data-close-document aria-label={t("Close document")} onClick={close} disabled={busy}>
+      <Button type="button" className="icon-button" data-close-document aria-label={t("Close document")} onClick={close} disabled={busy}>
         <X aria-hidden="true" />
-      </Button>}
-    </header>
+      </Button>
+    </header>}
     {encodingOpen && hasViewerModes && <EncodingDialog onClose={() => setEncodingOpen(false)} onChange={(value) => {
       setHex(false);
       onEncodingChange(value);
     }} />}
-    {!hex && searchOpen && <form className="markdown-search document-search-toolbar" onSubmit={(event) => { event.preventDefault(); nextMatch(); }}>
-      <input ref={searchField} type="search" aria-label={t("Search text")} value={query} maxLength={1024}
-        onChange={(event) => { setQuery(event.target.value); setMissing(false); }} />
-      <Button type="submit" className="icon-button" aria-label={t("Find next")} tooltip={t("Find next")} disabled={busy || !query}>
-        <ArrowDown aria-hidden="true" />
-      </Button>
-      {missing && <span role="status">{t("No match")}</span>}
-      <Button type="button" className="icon-button" aria-label={t("Close search")} onClick={closeSearch}>
-        <X aria-hidden="true" />
-      </Button>
-    </form>}
+    {!logSource && searchControls}
     {missingFromDisk && editing && <DeletedDocumentNotice file={file} busy={busy} onSave={async (path) => {
       await rememberCurrentEdit();
       await api.saveTextPagesCopy(info.id, path);
@@ -461,7 +480,7 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
     {hex ? <HexViewer file={file} revision={0} controlsTarget={hexControls} /> :
       buffer && <div className="source-surface">
         <CodeSurface file={file} editing={editing} viewingDraft={viewingDraft} locked={busy || editing && !writable} active={active} firstLine={buffer.firstLine}
-          showLineNumbers={!logSource} allowFolding={!logSource} pageStart={buffer.start} partialEnd={buffer.start + buffer.parts.length < info.pageCount}
+          wrapLines={!logSource || wrapLogLines} allowFolding={!logSource} pageStart={buffer.start} partialEnd={buffer.start + buffer.parts.length < info.pageCount}
           syntaxOverride={syntax} onSyntaxInfo={setSyntaxInfo}
           showSearchSelection={searchOpen} searchQuery={query}
           fontSize={fontSize} value={buffer.parts.map(({ text }) => text).join("")} onChange={(_, changes) =>
@@ -469,6 +488,9 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
           onEditorView={(view) => { editor.current = view; }}
           textTabWidth={textTabWidth} showTextWhitespace={showTextWhitespace} />
       </div>}
+    {logSource && <footer className="log-source-status">
+      <span>{textEncodingLabels[info.encoding]}</span><span>{syntaxLabel}</span>
+    </footer>}
     {syntaxOpen && <SyntaxPicker syntax={syntax} editing={editSurface}
       onSelect={(choice) => { setSyntax(choice); setSyntaxOpen(false); }}
       onClose={() => setSyntaxOpen(false)} />}
