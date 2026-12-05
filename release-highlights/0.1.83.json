@@ -1,0 +1,6 @@
+{
+  "version": "0.1.83",
+  "highlights": [
+    "Use the classic main menu directly in the title bar. An underline marks the open group, and a divider marks the outside edge when the menu is aligned left or right."
+  ]
+}
