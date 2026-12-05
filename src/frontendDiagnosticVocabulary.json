@@ -1,0 +1,21 @@
+{
+  "names": ["Error", "TypeError", "ReferenceError", "SyntaxError", "RangeError", "URIError", "EvalError", "AggregateError", "AbortError", "InvalidStateError", "NotAllowedError", "NetworkError", "QuotaExceededError"],
+  "messages": {
+    "undefinedProperty": "Cannot read a property of undefined.",
+    "nullProperty": "Cannot read a property of null.",
+    "notCallable": "A value used as a function was not callable.",
+    "uninitializedBinding": "A binding was accessed before initialization.",
+    "readOnlyAssignment": "Cannot assign to a read-only binding or property.",
+    "invalidArrayLength": "Invalid array length.",
+    "stackOverflow": "Maximum call stack size exceeded.",
+    "invalidJson": "The supplied text could not be parsed as JSON.",
+    "fetchFailed": "The network request failed.",
+    "scriptUnavailable": "The WebView did not expose the script error details.",
+    "reactFailure": "React reported an internal rendering error.",
+    "rejectedEmpty": "Promise rejected without a value.",
+    "rejectedString": "Promise rejected with a string.",
+    "rejectedObject": "Promise rejected with an object.",
+    "rejectedValue": "Promise rejected with a non-Error value.",
+    "messageOmitted": "Exception message omitted."
+  }
+}
