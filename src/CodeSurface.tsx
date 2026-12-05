@@ -127,7 +127,7 @@ function visibleBookmarkLine(view: EditorView) {
 export default function CodeSurface({ file, editing, viewingDraft = false, locked, active, fontSize, readingWidth, value, onChange, indentationShortcuts,
   textTabWidth = defaultTextTabWidth, showTextWhitespace = false,
   ref, syntaxOverride = "auto", onSyntaxInfo, onSourceStatus, bookmarkLines, onBookmarkLine, bookmarkJump, onBookmarkResult,
-  firstLine = 1, showLineNumbers = true, onEditorView, showSearchSelection = false, searchQuery = "", allowFolding = false, pageStart, partialEnd = false,
+  firstLine = 1, showLineNumbers = true, wrapLines = true, onEditorView, showSearchSelection = false, searchQuery = "", allowFolding = false, pageStart, partialEnd = false,
   codeJump, onFollowReference, diagnostics }: {
   file: NamedFile;
   editing: boolean;
@@ -151,6 +151,7 @@ export default function CodeSurface({ file, editing, viewingDraft = false, locke
   onBookmarkResult?: (result: BookmarkResult) => void;
   firstLine?: number;
   showLineNumbers?: boolean;
+  wrapLines?: boolean;
   onEditorView?: (view: EditorView | null) => void;
   showSearchSelection?: boolean;
   searchQuery?: string;
@@ -170,6 +171,7 @@ export default function CodeSurface({ file, editing, viewingDraft = false, locke
   const labelSlot = useMemo(() => new Compartment(), []);
   const bookmarkSlot = useMemo(() => new Compartment(), []);
   const lineNumberSlot = useMemo(() => new Compartment(), []);
+  const wrappingSlot = useMemo(() => new Compartment(), []);
   const searchSelectionSlot = useMemo(() => new Compartment(), []);
   const whitespaceSlot = useMemo(() => new Compartment(), []);
   const jumped = useRef<number | undefined>(undefined);
@@ -236,7 +238,7 @@ export default function CodeSurface({ file, editing, viewingDraft = false, locke
           palette, languageSlot.of([]), editSlot.of([]), labelSlot.of([]), bookmarkSlot.of([]),
           lineNumberSlot.of(showLineNumbers ? lineNumbers({ formatNumber: (line) => String(line + latest.current.firstLine - 1) }) : []),
           searchSelectionSlot.of([]),
-          whitespaceSlot.of([]), EditorView.lineWrapping,
+          whitespaceSlot.of([]), wrappingSlot.of(wrapLines ? EditorView.lineWrapping : []),
           ...(editing ? [history(), highlightActiveLine(), diagnosticsLayer, keymap.of([
             ...defaultKeymap.filter(({ run }) => !run ||
               (!configurableStructure || run !== cursorMatchingBracket && run !== selectParentSyntax) && (!managed || !managedCommands.includes(run))),
@@ -288,13 +290,17 @@ export default function CodeSurface({ file, editing, viewingDraft = false, locke
       editor.current = null;
       view.destroy();
     };
-  }, [editing, fileName, languageSlot, editSlot, labelSlot, bookmarkSlot, lineNumberSlot, searchSelectionSlot, whitespaceSlot, managed,
+  }, [editing, fileName, languageSlot, editSlot, labelSlot, bookmarkSlot, lineNumberSlot, wrappingSlot, searchSelectionSlot, whitespaceSlot, managed,
     configurableStructure]);
 
   useEffect(() => {
     editor.current?.dispatch({ effects: lineNumberSlot.reconfigure(showLineNumbers
       ? lineNumbers({ formatNumber: (line) => String(line + firstLine - 1) }) : []) });
   }, [firstLine, lineNumberSlot, showLineNumbers]);
+
+  useEffect(() => {
+    editor.current?.dispatch({ effects: wrappingSlot.reconfigure(wrapLines ? EditorView.lineWrapping : []) });
+  }, [wrapLines, wrappingSlot]);
 
   useEffect(() => {
     editor.current?.dispatch({ effects: searchSelectionSlot.reconfigure(showSearchSelection ? [

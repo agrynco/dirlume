@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
-import { ChevronRight, RotateCcw, TriangleAlert, X } from "lucide-react";
+import { lazy, Suspense, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps } from "react";
+import { ChevronRight, MoveRight, RotateCcw, Trash2, TriangleAlert, X } from "lucide-react";
 import { api, describeError, watchDirectory, type DiagnosticEntry, type DiagnosticPage, type LogCursor, type TextPages } from "./api";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
@@ -127,10 +127,14 @@ function DiagnosticLog({ entries, empty, list }: {
 }
 
 type SourceProps = Omit<ComponentProps<typeof PagedSource>,
-  "initial" | "editing" | "logSource" | "onSwitchMode" | "onDirtyChange" | "onSaved" | "onEncodingChange">;
+  "initial" | "editing" | "logSource" | "logControls" | "onSwitchMode" | "onDirtyChange" | "onSaved" | "onEncodingChange">;
 
-export function LogViewer({ active, file, shortcuts, fontSize, onClose, ...sourceProps }: SourceProps) {
+export function LogViewer({ active, file, shortcuts, fontSize, onClose, onMoveToMain, ...sourceProps }: SourceProps & {
+  onMoveToMain?: () => void;
+}) {
+  const viewId = useId();
   const [view, setView] = useState<"entries" | "source">("entries");
+  const [sourceControls, setSourceControls] = useState<HTMLDivElement | null>(null);
   const [sourceOpened, setSourceOpened] = useState(false);
   const [revision, setRevision] = useState(0);
   const [info, setInfo] = useState<TextPages>();
@@ -151,6 +155,14 @@ export function LogViewer({ active, file, shortcuts, fontSize, onClose, ...sourc
   function reload() {
     setCursor(null);
     setRevision((prior) => prior + 1);
+  }
+
+  function selectView(next: typeof view) {
+    if (next === "source") {
+      if (info) setError("");
+      setSourceOpened(true);
+    }
+    setView(next);
   }
 
   useEffect(() => {
@@ -209,47 +221,71 @@ export function LogViewer({ active, file, shortcuts, fontSize, onClose, ...sourc
     onKeyDown={(event) => {
       if (clear || event.defaultPrevented) return;
       const key = eventShortcut(event);
+      if (view === "source" && key && bindingMatches(shortcuts.documentSearch, key)) {
+        const field = sourceControls?.querySelector<HTMLInputElement>('input[type="search"]');
+        if (field) { event.preventDefault(); event.stopPropagation(); field.focus(); }
+        return;
+      }
       if (key && (bindingMatches(shortcuts.cancelText, key) || bindingMatches(shortcuts.closeText, key))) {
         event.preventDefault();
         event.stopPropagation();
         onClose();
       }
     }}>
-    <header className="document-heading">
-      <h2>{t("Log Viewer")}</h2>
-      <div className="diagnostic-view-controls" role="group" aria-label={t("Error log view")}>
-        {(archives.length > 0 || archive !== null) && <select aria-label={t("Error log file")} value={archive ?? ""} onChange={(event) => {
+    <header className="document-heading log-heading">
+      <div className="log-file-controls">
+        {!onMoveToMain && <h2>{t("Log Viewer")}</h2>}
+        <select aria-label={t("Error log file")} value={archive ?? ""} onChange={(event) => {
           setCursor(null);
           setArchive(event.target.value ? Number(event.target.value) : null);
         }}>
           <option value="">{t("Active error log")}</option>
           {archives.map((slot) => <option key={slot} value={slot}>{t("Error log archive {0}", slot)}</option>)}
-        </select>}
-        <Button aria-pressed={view === "entries"} onClick={() => setView("entries")}>{t("Entries")}</Button>
-        <Button aria-pressed={view === "source"} onClick={() => {
-          if (info) setError("");
-          setSourceOpened(true);
-          setView("source");
-        }}>{t("Source")}</Button>
-        <Button onClick={reload}><RotateCcw aria-hidden="true" />{t("Refresh")}</Button>
-        <Button disabled={archive !== null} onClick={() => setClear({})}>{t("Clear error log")}</Button>
+        </select>
+        {onMoveToMain && <Button className="log-move-back" onClick={onMoveToMain}>
+          <MoveRight aria-hidden="true" />{t("Move to Main Window")}
+        </Button>}
       </div>
-      <Button className="icon-button log-close" data-close-document aria-label={t("Close document")} onClick={onClose}>
-        <X aria-hidden="true" />
-      </Button>
+      <div className="log-file-actions">
+        <Button onClick={reload}><RotateCcw aria-hidden="true" />{t("Refresh")}</Button>
+        <Button className="log-clear" disabled={archive !== null} onClick={() => setClear({})}>
+          <Trash2 aria-hidden="true" />{t("Clear error log")}
+        </Button>
+        <Button className="icon-button log-close" data-close-document aria-label={t("Close document")} onClick={onClose}>
+          <X aria-hidden="true" />
+        </Button>
+      </div>
     </header>
+    <div className="log-view-toolbar document-search-toolbar">
+      <div className="log-view-tabs" role="tablist" aria-label={t("Error log view")} onKeyDown={(event) => {
+        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+        event.preventDefault();
+        const next = event.key === "Home" ? "entries" : event.key === "End" ? "source" : view === "entries" ? "source" : "entries";
+        selectView(next);
+        event.currentTarget.querySelector<HTMLButtonElement>(`[data-log-view="${next}"]`)?.focus();
+      }}>
+        {(["entries", "source"] as const).map((item) => <Button key={item} role="tab" aria-selected={view === item}
+          id={`${viewId}-${item}`} aria-controls={`${viewId}-${item}-panel`} data-log-view={item} tabIndex={view === item ? 0 : -1}
+          onClick={() => selectView(item)}>{t(item === "entries" ? "Entries" : "Source")}</Button>)}
+      </div>
+      <div className="log-source-tools" ref={setSourceControls} hidden={view !== "source"} />
+    </div>
     {error && <p className="dialog-error" role="alert">{errorText(error)}</p>}
     {!error && (!info || view === "entries" && !page) && <p className="dialog-body" role="status">{t("Loading…")}</p>}
-    {view === "entries" && info && page && <DiagnosticLog entries={page.entries} empty={info.length === 0} list={list} />}
-    {view === "entries" && (cursor || page?.older) && <footer className="log-page-controls">
-      <Button disabled={!cursor} onClick={reload}>{t("Newest entries")}</Button>
-      <Button aria-disabled={!page?.older} onClick={() => { if (page?.older) setCursor(page.older); }}>{t("Older entries")}</Button>
-    </footer>}
-    {sourceOpened && info && <Suspense fallback={<p role="status">{t("Loading…")}</p>}>
-      <PagedSource key={info.id} {...sourceProps} initial={info} file={viewedFile} active={active && view === "source"}
-        editing={false} shortcuts={shortcuts} fontSize={fontSize} onClose={onClose} logSource
-        onSwitchMode={() => {}} onDirtyChange={() => {}} onSaved={() => {}} onEncodingChange={() => {}} />
-    </Suspense>}
+    <div className="log-view-panel" role="tabpanel" id={`${viewId}-entries-panel`} aria-labelledby={`${viewId}-entries`} hidden={view !== "entries"}>
+      {view === "entries" && info && page && <DiagnosticLog entries={page.entries} empty={info.length === 0} list={list} />}
+      {view === "entries" && (cursor || page?.older) && <footer className="log-page-controls">
+        <Button disabled={!cursor} onClick={reload}>{t("Newest entries")}</Button>
+        <Button aria-disabled={!page?.older} onClick={() => { if (page?.older) setCursor(page.older); }}>{t("Older entries")}</Button>
+      </footer>}
+    </div>
+    <div className="log-view-panel" role="tabpanel" id={`${viewId}-source-panel`} aria-labelledby={`${viewId}-source`} hidden={view !== "source"}>
+      {sourceOpened && info && <Suspense fallback={<p role="status">{t("Loading…")}</p>}>
+        <PagedSource key={info.id} {...sourceProps} initial={info} file={viewedFile} active={active && view === "source"}
+          editing={false} shortcuts={shortcuts} fontSize={fontSize} onClose={onClose} logSource logControls={sourceControls}
+          onSwitchMode={() => {}} onDirtyChange={() => {}} onSaved={() => {}} onEncodingChange={() => {}} />
+      </Suspense>}
+    </div>
     {active && clear && <Dialog title={t("Clear error log")} tone="warning" onClose={() => { if (!clear.clearing) setClear(null); }}>
       <div className="dialog-body">
         <p>{t("Permanently clear all entries in the error log?")}</p>

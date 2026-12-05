@@ -1630,6 +1630,11 @@ button.menu-entry {
 .detached-document[data-window-frame] { grid-template-rows: auto auto minmax(0, 1fr); padding: 0; }
 .detached-document[data-window-frame] > .document-group-tabs { margin: 6px 6px 0; }
 .detached-document[data-window-frame] > .document-group-body { margin: 0 6px 6px; }
+.detached-document[data-single-log] { grid-template-rows: minmax(0, 1fr); padding: 0; }
+.detached-document[data-single-log][data-window-frame] { grid-template-rows: auto minmax(0, 1fr); }
+.detached-document[data-single-log] > .document-group-tabs { display: none; }
+.detached-document[data-single-log] > .document-group-body { margin: 0; }
+.detached-document[data-single-log] .log-viewer { border: 0; border-radius: 0; }
 .document-divider { grid-area: divider; touch-action: none; }
 .document-divider[aria-orientation="vertical"] { cursor: col-resize; }
 .document-divider[aria-orientation="horizontal"] { cursor: row-resize; }
@@ -2676,10 +2681,35 @@ button.color-swatch {
 }
 .markdown code { font: var(--view-font-size, var(--viewer-size))/1.65 var(--viewer-font); tab-size: 4; }
 .text-view { white-space: pre-wrap; overflow-wrap: anywhere; }
-.diagnostic-view-controls { display: flex; flex-wrap: wrap; gap: 4px; grid-column: 1 / -1; }
-.log-viewer > .document-heading h2 { grid-column: 1 / 3; align-self: center; }
-.log-viewer .log-close { grid-column: 3; grid-row: 1; }
-.log-viewer > .text-window { flex: 1; height: auto; border: 0; }
+.document-heading.log-heading, .log-file-controls, .log-file-actions, .log-view-toolbar,
+.log-source-tools, .log-source-options { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-inline-size: 0; }
+.log-heading { justify-content: space-between; }
+.log-file-controls h2 { padding-inline-end: 10px; border-inline-end: 1px solid var(--line); }
+.log-file-controls select { min-width: 0; max-width: 100%; padding-block: 4px; }
+.log-file-actions { margin-inline-start: auto; }
+.log-file-actions .log-clear { color: var(--danger); }
+.log-file-actions .log-clear:hover:not(:disabled) { background: var(--danger-bg); }
+.log-file-controls .log-move-back { color: var(--muted); border-radius: var(--radius); }
+.log-view-toolbar { padding: 3px 12px; border-block-end: 1px solid var(--line); }
+.log-view-tabs { display: flex; flex: none; align-items: stretch; gap: 3px; }
+.log-view-tabs > button[role="tab"] { background: transparent; color: inherit; border: 0; border-radius: 0; border-block-end: 2px solid transparent; }
+.log-view-tabs > button[aria-selected="true"] { border-block-end-color: var(--accent); font-weight: 650; }
+.log-view-tabs > button:hover { background: var(--hover); }
+.log-view-tabs > button:focus-visible { outline-offset: -2px; }
+.log-source-tools { flex: 1 1 31rem; justify-content: space-between; padding-inline-start: 8px; border-inline-start: 1px solid var(--line); }
+.log-source-tools[hidden], .log-source-tools:empty, .log-view-panel[hidden] { display: none; }
+.log-source-tools .document-menu > button, .log-source-tools .main-menu-group > button[aria-expanded="false"] { background: transparent; }
+.log-source-tools .document-menu > button:hover, .log-source-tools .main-menu-group > button:hover { background: var(--hover); }
+.log-source-tools .log-syntax-control { border: 1px solid var(--line); border-radius: var(--radius); }
+.log-source-search { display: flex; align-items: center; gap: 5px; min-width: 0; max-width: 100%; padding-inline: 7px; background: var(--surface);
+  border: 1px solid var(--line); border-radius: var(--radius); }
+.log-source-search > svg { flex: none; width: 15px; height: 15px; color: var(--muted); }
+.log-source-search input[type="search"] { width: clamp(6rem, 16vw, 15rem); padding: 4px; background: transparent; border: 0; }
+.log-source-search .icon-button { min-height: 24px; padding: 1px 4px; }
+.log-view-panel { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.log-view-panel > :is(.diagnostic-log, .text-window) { flex: 1; height: auto; min-height: 0; border: 0; border-radius: 0; }
+.log-source-status { display: flex; justify-content: end; gap: 10px; padding: 4px 12px; border-block-start: 1px solid var(--line); }
+.log-source-status span + span { padding-inline-start: 10px; border-inline-start: 1px solid var(--line); }
 .log-page-controls { display: flex; flex-wrap: wrap; justify-content: end; gap: 4px; padding: 6px 12px; border-top: 1px solid var(--line); }
 .diagnostic-log { container-type: inline-size; white-space: normal; }
 .diagnostic-log > p { margin: 0; }
