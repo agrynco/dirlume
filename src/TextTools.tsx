@@ -60,12 +60,15 @@ const usableViewerText = (text: string) => !/[\u0000-\u0008\u000e-\u001f\u007f-\
 type TextWindowProps = Omit<Parameters<typeof WholeTextWindow>[0],
   "openPaged" | "encodingSelection" | "onEncodingChange" | "initialBinary">;
 
-export function TextWindow({ diagnosticLog, ...props }: TextWindowProps & { diagnosticLog?: boolean }) {
+export function TextWindow({ diagnosticLog, onMoveLogToMain, ...props }: TextWindowProps & {
+  diagnosticLog?: boolean;
+  onMoveLogToMain?: () => void;
+}) {
   if (diagnosticLog) return <LogViewer file={props.file} active={props.active} shortcuts={props.shortcuts}
     fontSize={props.fontSizes.viewer} textTabWidth={props.textTabWidth} showTextWhitespace={props.showTextWhitespace}
     showViewerToolbar={props.showViewerToolbar}
     onToggleTextWhitespace={props.onToggleTextWhitespace} onOptions={() => props.onOptions("viewer")}
-    onCopyPath={props.onCopyPath} onClose={props.onClose} />;
+    onCopyPath={props.onCopyPath} onClose={props.onClose} onMoveToMain={onMoveLogToMain} />;
   return <StandardTextWindow {...props} />;
 }
 

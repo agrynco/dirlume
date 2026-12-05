@@ -1,0 +1,6 @@
+{
+  "version": "0.1.84",
+  "highlights": [
+    "Use the compact Log Viewer with Entries and Source tabs, numbered JSON Lines, and inline search. Returning a detached Log Viewer keeps its selected log and view."
+  ]
+}

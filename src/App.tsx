@@ -5422,6 +5422,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
           <TextWindow
             file={file} editing={editing} viewingDraft={viewingDraft} active={documentActive} theme={theme}
             diagnosticLog={diagnosticLog} missingFromDisk={missingFromDisk}
+            onMoveLogToMain={diagnosticLog && documentTabs.detached[id] ? () => documentTabs.reattach(id) : undefined}
             onSavedCopy={(path) => followSavedCopy(id, file, path)}
             editorNavigation={editing ? { jump: codeJump, canBack: codeHistory.length > 0, back: navigateCodeBack,
               symbolsOpen: editorSymbolsOpen, setSymbolsOpen: setEditorSymbolsOpen,
