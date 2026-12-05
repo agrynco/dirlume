@@ -9,6 +9,88 @@ fn computer(path: &Path, key: &[u8; 32]) -> Pairing {
     pairing
 }
 
+#[tokio::test]
+async fn saved_pairing_is_opened_once_until_an_explicit_retry() {
+    check_storage_restore(StorageLoad::Saved).await;
+}
+
+#[tokio::test]
+async fn macos_startup_defers_credential_access_until_settings() {
+    check_storage_restore(StorageLoad::DeferSaved).await;
+}
+
+async fn check_storage_restore(startup_load: StorageLoad) {
+    use std::sync::atomic::AtomicUsize;
+
+    let fixture = tempfile::tempdir().unwrap();
+    let pairing = Pairing::new("fixture".to_owned(), Some(fixture.path().to_path_buf()));
+    let key = [39; 32];
+    let path = fixture.path().join("lan-pairing.json.enc");
+    let opens = Arc::new(AtomicUsize::new(0));
+    let denied = || {
+        let opens = Arc::clone(&opens);
+        move |_: Option<&Store>| {
+            opens.fetch_add(1, Ordering::Relaxed);
+            Err("Credential access denied.".to_owned())
+        }
+    };
+    pairing.initialize(startup_load, denied()).await.unwrap();
+    assert_eq!(opens.load(Ordering::Relaxed), 0);
+    assert!(pairing.status().await.unwrap().storage_error.is_none());
+    assert!(!path.exists());
+
+    let database = Database::open_file(path.clone(), &key, None).unwrap();
+    let peers = BTreeMap::from([(
+        "fixture-peer".to_owned(),
+        PairPeer {
+            name: "Saved workstation".to_owned(),
+            attempt: Uuid::new_v4(),
+            secret: [17; 32],
+        },
+    )]);
+    database.save(&peers, true).unwrap();
+    let saved = std::fs::read(&path).unwrap();
+
+    let startup = pairing.initialize(startup_load, denied()).await;
+    if startup_load == StorageLoad::DeferSaved {
+        startup.unwrap();
+        assert_eq!(opens.load(Ordering::Relaxed), 0);
+        assert!(pairing.status().await.unwrap().storage_restore_required);
+        assert!(pairing
+            .initialize(StorageLoad::Explicit, denied())
+            .await
+            .is_err());
+    } else {
+        assert!(startup.is_err());
+    }
+    assert!(pairing.initialize(startup_load, denied()).await.is_err());
+    for _ in 0..3 {
+        let status = pairing.status().await.unwrap();
+        assert_eq!(
+            status.storage_error.as_deref(),
+            Some("Credential access denied.")
+        );
+        assert!(!status.discovery_enabled && status.paired.is_empty());
+        assert!(pairing.peers().await.unwrap().is_empty());
+    }
+    assert_eq!(opens.load(Ordering::Relaxed), 1);
+    assert_eq!(std::fs::read(&path).unwrap(), saved);
+
+    let restored = path.clone();
+    pairing
+        .initialize(StorageLoad::Explicit, move |_| {
+            Database::open_file(restored, &key, None)
+        })
+        .await
+        .unwrap();
+    let status = pairing.status().await.unwrap();
+    assert!(status.storage_error.is_none() && status.discovery_enabled && status.writable);
+    assert!(!status.storage_restore_required);
+    assert_eq!(status.paired.len(), 1);
+    assert_eq!(status.paired[0].name, "Saved workstation");
+    assert_eq!(std::fs::read(path).unwrap(), saved);
+}
+
 async fn poll<T>(computer: &Pairing, accept: impl Fn(PairStatus) -> Option<T>) -> T {
     tokio::time::timeout(Duration::from_secs(12), async {
         loop {

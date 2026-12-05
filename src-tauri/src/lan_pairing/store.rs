@@ -21,6 +21,16 @@ pub(super) struct Store {
     pub(super) profile: String,
 }
 
+impl Store {
+    fn data_path(&self) -> PathBuf {
+        self.directory.join("lan-pairing.json.enc")
+    }
+
+    pub(super) fn has_saved_pairing(&self) -> Result<bool> {
+        self.data_path().try_exists().map_err(message)
+    }
+}
+
 pub(super) struct Database {
     pub(super) identity: GroupIdentity,
     pub(super) peers: BTreeMap<String, PairPeer>,
@@ -58,7 +68,7 @@ impl Database {
             .map_err(message)?;
         lock.try_lock()
             .map_err(|_| "Dirlume LAN pairing is managed by another running Dirlume instance.")?;
-        let path = store.directory.join("lan-pairing.json.enc");
+        let path = store.data_path();
         let exists = path.try_exists().map_err(message)?;
         let entry = keyring::Entry::new("Dirlume LAN pairing", &store.profile).map_err(message)?;
         let encoded = match entry.get_password() {

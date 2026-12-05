@@ -297,7 +297,7 @@ impl Attempt {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PairStatus {
     available: Vec<Peer>,
@@ -307,6 +307,8 @@ pub(crate) struct PairStatus {
     writable: bool,
     discovering: bool,
     discovery_enabled: bool,
+    storage_restore_required: bool,
+    storage_error: Option<String>,
 }
 
 struct Inner {
@@ -635,9 +637,27 @@ impl Drop for Network {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StorageLoad {
+    Saved,
+    DeferSaved,
+    Explicit,
+}
+
+impl StorageLoad {
+    // A new macOS build can require Keychain approval even for an existing item.
+    const STARTUP: Self = if cfg!(target_os = "macos") {
+        Self::DeferSaved
+    } else {
+        Self::Saved
+    };
+}
+
 pub(crate) struct Pairing {
     store: Option<Store>,
     state: OnceCell<Arc<State>>,
+    storage_error: Mutex<Option<String>>,
+    storage_restore_required: AtomicBool,
     network: Mutex<Option<Network>>,
     discovery_requested: AtomicBool,
     discovery_changed: Notify,
@@ -658,6 +678,8 @@ impl Pairing {
         Self {
             store: directory.map(|directory| Store { directory, profile }),
             state: OnceCell::new(),
+            storage_error: Mutex::default(),
+            storage_restore_required: AtomicBool::default(),
             network: Mutex::default(),
             discovery_requested: AtomicBool::default(),
             discovery_changed: Notify::new(),
@@ -666,18 +688,65 @@ impl Pairing {
     }
 
     async fn state(&self) -> Result<&Arc<State>> {
-        self.state
-            .get_or_try_init(|| async {
-                let store = self.store.clone();
-                tokio::task::spawn_blocking(move || {
-                    Database::open(store.as_ref())
-                        .and_then(State::new)
-                        .map(Arc::new)
-                })
-                .await
-                .map_err(message)?
-            })
-            .await
+        if let Some(state) = self.state.get() {
+            return Ok(state);
+        }
+        let error = self.storage_error.lock().await;
+        self.state.get().ok_or_else(|| {
+            error
+                .clone()
+                .unwrap_or_else(|| "Start Dirlume LAN discovery first.".to_owned())
+        })
+    }
+
+    async fn initialize(
+        &self,
+        load: StorageLoad,
+        open: impl FnOnce(Option<&Store>) -> Result<Database> + Send + 'static,
+    ) -> Result<()> {
+        // Serialize credential requests, and retain a denial until a user chooses to retry.
+        let mut error = self.storage_error.lock().await;
+        if self.state.get().is_some() {
+            return Ok(());
+        }
+        if let Some(error) = error.as_ref().filter(|_| load != StorageLoad::Explicit) {
+            return Err(error.clone());
+        }
+        let store = self.store.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            if load != StorageLoad::Explicit {
+                let saved = store
+                    .as_ref()
+                    .map(Store::has_saved_pairing)
+                    .transpose()?
+                    .unwrap_or(false);
+                if !saved || load == StorageLoad::DeferSaved {
+                    return Ok((None, saved));
+                }
+            }
+            open(store.as_ref())
+                .and_then(State::new)
+                .map(Arc::new)
+                .map(|state| (Some(state), false))
+        })
+        .await
+        .map_err(message)
+        .and_then(|result| result);
+        match result {
+            Ok((state, restore_required)) => {
+                self.storage_restore_required
+                    .store(restore_required, Ordering::Release);
+                if let Some(state) = state {
+                    let _ = self.state.set(state);
+                }
+                *error = None;
+                Ok(())
+            }
+            Err(failure) => {
+                *error = Some(failure.clone());
+                Err(failure)
+            }
+        }
     }
 
     fn discovery_available(&self) -> bool {
@@ -779,7 +848,17 @@ impl Pairing {
     }
 
     async fn status(&self) -> Result<PairStatus> {
-        let state = self.state().await?;
+        let Some(state) = self.state.get() else {
+            return Ok(PairStatus {
+                storage_restore_required: self.storage_restore_required.load(Ordering::Acquire),
+                storage_error: self
+                    .storage_error
+                    .try_lock()
+                    .ok()
+                    .and_then(|error| error.clone()),
+                ..PairStatus::default()
+            });
+        };
         let mut inner = state.inner.lock().await;
         inner.prune();
         let paired = inner
@@ -813,6 +892,8 @@ impl Pairing {
             writable: state.access.writable.load(Ordering::Acquire),
             discovering: inner.local.is_some(),
             discovery_enabled: self.discovery_enabled(&inner),
+            storage_restore_required: false,
+            storage_error: None,
         })
     }
 }
@@ -825,8 +906,11 @@ pub(crate) fn start_discovery(app: &AppHandle) {
         if !pairing.discovery_available() {
             return;
         }
+        let _ = pairing
+            .initialize(StorageLoad::STARTUP, Database::open)
+            .await;
         loop {
-            if let Ok(state) = pairing.state().await {
+            if let Some(state) = pairing.state.get() {
                 let enabled = pairing.discovery_enabled(&*state.inner.lock().await);
                 let ip = if enabled {
                     pairing
@@ -859,12 +943,30 @@ pub(crate) async fn start_lan_pairing_discovery(
     if !sharing.pairing.discovery_available() {
         return Err("LAN pairing is unavailable in this instance of Dirlume.".to_owned());
     }
-    sharing.pairing.state().await?;
+    sharing
+        .pairing
+        .initialize(StorageLoad::Explicit, Database::open)
+        .await?;
     sharing
         .pairing
         .discovery_requested
         .store(true, Ordering::Release);
     sharing.pairing.refresh_discovery();
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) async fn retry_lan_pairing_storage(
+    sharing: TauriState<'_, crate::desktop_share::DesktopShare>,
+) -> Result<()> {
+    let pairing = &sharing.pairing;
+    if !pairing.discovery_available() {
+        return Err("LAN pairing is unavailable in this instance of Dirlume.".to_owned());
+    }
+    pairing
+        .initialize(StorageLoad::Explicit, Database::open)
+        .await?;
+    pairing.refresh_discovery();
     Ok(())
 }
 
