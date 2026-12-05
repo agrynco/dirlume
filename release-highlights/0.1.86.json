@@ -1,0 +1,6 @@
+{
+  "version": "0.1.86",
+  "highlights": [
+    "Dirlume stops repeating the macOS Keychain prompt for LAN pairing after access is denied. Retry access from Options → Computers."
+  ]
+}

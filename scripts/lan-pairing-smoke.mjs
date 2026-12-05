@@ -6,12 +6,15 @@ const browser = await chromium.launch({ channel: "chrome" });
 const alpha = { id: "alpha", name: "Computer A", online: true };
 const beta = { id: "beta", name: "Computer B", online: true };
 const remember = { id: "old", name: "Saved workstation", online: false };
-const empty = { attempt: null, notice: null, writable: false, discovering: true, discoveryEnabled: true };
+const empty = { attempt: null, notice: null, writable: false, discovering: true, discoveryEnabled: true, storageError: null };
 const states = new Map([
-  ["options", { ...empty, available: [beta], paired: [remember] }],
+  ["options", { ...empty, discovering: false, discoveryEnabled: false, available: [], paired: [] }],
   ["main", { ...empty, available: [alpha], paired: [] }],
 ]);
 let selected;
+let statusReads = 0;
+let discoveryRequests = 0;
+let storageRetries = 0;
 
 async function view(label, width) {
   const page = await browser.newPage({ viewport: { width, height: 560 }, locale: "en-US", colorScheme: "dark" });
@@ -19,7 +22,19 @@ async function view(label, width) {
   await page.exposeFunction("pairingCommand", (command, { peer, id, number } = {}) => {
     const options = states.get("options");
     const main = states.get("main");
-    if (command === "lan_pairing_status") return states.get(label);
+    if (command === "lan_pairing_status") {
+      if (label === "options") statusReads++;
+      return states.get(label);
+    }
+    if (command === "start_lan_pairing_discovery") {
+      discoveryRequests++;
+      Object.assign(options, { discoveryEnabled: true, discovering: true });
+    }
+    if (command === "retry_lan_pairing_storage") {
+      storageRetries++;
+      if (storageRetries === 1) throw new Error(options.storageError);
+      Object.assign(options, { ...empty, available: [beta], paired: [remember] });
+    }
     if (command === "begin_lan_pairing") {
       assert.equal(peer, beta.id);
       options.attempt = { id: "test", peer: beta.name, incoming: false, number: 57, choices: null, finishing: false };
@@ -69,6 +84,28 @@ try {
   const sender = await view("options", 860);
   const receiver = await view("main", 375);
   await button(sender, "Computers").click();
+  const find = button(sender, "Find nearby computers");
+  await find.waitFor();
+  await expectStatusPolls();
+  assert.equal(discoveryRequests, 0);
+  assert.equal(storageRetries, 0);
+  await find.click();
+  await sender.getByText("No other Dirlume computers found yet.", { exact: true }).waitFor();
+  assert.equal(discoveryRequests, 1);
+
+  const denial = "Credential access denied.";
+  Object.assign(states.get("options"), { discoveryEnabled: false, discovering: false, storageError: denial });
+  const retry = button(sender, "Retry LAN pairing access");
+  await sender.getByRole("alert").filter({ hasText: denial }).waitFor();
+  await expectStatusPolls();
+  assert.equal(storageRetries, 0);
+  await retry.press("Enter");
+  await expectStatusPolls();
+  assert.equal(storageRetries, 1);
+  await retry.click();
+  await retry.waitFor({ state: "hidden" });
+  assert.equal(storageRetries, 2);
+
   const nearby = sender.getByRole("list", { name: "Nearby computers", exact: true });
   await nearby.getByText(beta.name, { exact: true }).waitFor();
   assert.equal(await nearby.getByText(alpha.name, { exact: true }).count(), 0);
@@ -98,7 +135,16 @@ try {
   await forget.getByText("Revoke file access for Computer B and remove the saved pairing?", { exact: true }).waitFor();
   await button(forget, "Forget computer").click();
   await button(sender, "Forget Computer B").waitFor({ state: "detached" });
-  console.log("Verified LAN number matching, keyboard focus, incoming dialog without Options, offline peers, narrow layout and revocation confirmation.");
+  console.log("Verified idle LAN polling, explicit discovery and credential retries, restored peers, number matching, keyboard focus, incoming dialog, and revocation confirmation.");
+
+  async function expectStatusPolls() {
+    const deadline = Date.now() + 6_000;
+    const expected = statusReads + 3;
+    while (statusReads < expected) {
+      assert.ok(Date.now() < deadline, "Expected repeated LAN status polls");
+      await sender.waitForTimeout(50);
+    }
+  }
 } finally {
   await browser.close();
 }

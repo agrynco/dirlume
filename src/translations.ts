@@ -1464,6 +1464,7 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Choose a computer running Dirlume and match the number on its screen. Paired computers can browse and download from each other.": ["Виберіть комп’ютер із запущеним Dirlume та звірте число на його екрані. Спарені комп’ютери можуть переглядати й завантажувати файли один одного.", "Выберите компьютер с запущенным Dirlume и сверьте число на его экране. Сопряжённые компьютеры могут просматривать и скачивать файлы друг друга."],
   "Paired computers": ["Спарені комп’ютери", "Сопряжённые компьютеры"],
   "Find nearby computers": ["Знайти комп’ютери в мережі", "Найти компьютеры в сети"],
+  "Retry LAN pairing access": ["Повторити доступ до парувань LAN", "Повторить доступ к сопряжениям LAN"],
   "Nearby computers": ["Комп’ютери в мережі", "Компьютеры в сети"],
   "Online": ["У мережі", "В сети"],
   "Connect to {0}": ["Підключитися до {0}", "Подключиться к {0}"],
