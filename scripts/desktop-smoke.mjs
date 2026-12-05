@@ -506,7 +506,15 @@ try {
     const messages = ["Cannot read a property of undefined.", "Cannot read a property of null."];
     for (const message of messages) await viewer.getByText(message, { exact: false }).waitFor();
     await viewer.getByRole("button", { name: "Source", exact: true }).click();
-    for (const message of messages) await viewer.locator(".cm-content").getByText(message, { exact: false }).waitFor();
+    const sourceScroller = viewer.locator(".cm-scroller");
+    // A wrapped log entry can keep the following records outside CodeMirror's rendered viewport.
+    await sourceScroller.press("Control+f");
+    const search = viewer.getByRole("searchbox", { name: "Search text", exact: true });
+    for (const message of messages) {
+      await search.fill(message);
+      await search.press("Enter");
+      await sourceScroller.locator(".source-search-match").filter({ hasText: message }).waitFor();
+    }
     await viewer.getByRole("button", { name: "Close document", exact: true }).click();
     await viewer.waitFor({ state: "hidden" });
   }
