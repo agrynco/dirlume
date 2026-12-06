@@ -1,0 +1,6 @@
+{
+  "version": "0.1.93",
+  "highlights": [
+    "Use Edit (F4) on SFTP symbolic links to update the target text file while preserving the link."
+  ]
+}
