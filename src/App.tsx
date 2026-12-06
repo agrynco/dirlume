@@ -61,7 +61,7 @@ import { FolderShortcutsDialog, type FolderShortcutScreen } from "./FolderShortc
 import { FileBookmarksDialog } from "./FileBookmarksDialog";
 import { bookmarkFile, bookmarkKey, bookmarksForFile, fileBookmarkKey, readFileBookmarks, replaceLineBookmarks, saveFileBookmarks,
   type BookmarkJump, type FileBookmark, type LineFileBookmark } from "./fileBookmarks";
-import { persistFolderShortcuts, readFolderShortcuts, shortcutFromPlace, shortcutFromRecent, type FolderGroup, type FolderShortcut } from "./folderShortcuts";
+import { folderShortcutKey, persistFolderShortcuts, persistPlacesBar, readFolderShortcuts, readPlacesBar, shortcutFromPlace, shortcutFromRecent, type FolderGroup, type FolderShortcut, type PlacesBar } from "./folderShortcuts";
 import type { HelpTopic } from "./helpTopics";
 import { TerminalShortcutHint } from "./TerminalShortcutHint";
 import { FileOpenFeedback, FileOpensTerminal, useFileOpens } from "./FileOpens";
@@ -584,6 +584,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     (windowsSettingsError ? errorText(windowsSettingsError) : undefined);
   const [status, setStatus] = useState<WorkspaceStatus>({ text: startupError ?? "Ready", error: !!startupError });
   const [folderShortcuts, setFolderShortcuts] = useState(readFolderShortcuts);
+  const [placesBar, setPlacesBar] = useState(readPlacesBar);
   const request = useRef({ left: 0, right: 0 });
   const foregroundRevision = useRef({ left: 0, right: 0 });
   const pendingListings = useRef<Partial<Record<Side, { controller: AbortController; background: boolean }>>>({});
@@ -595,8 +596,10 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   const nextSession = useRef(0);
   const measureId = useRef(0);
   const scans = useRef<Record<Side, { id: number; controller?: AbortController } | null>>({ left: null, right: null });
-  const drag = useRef<{ side: Side; source: Transfer["source"]; items: Transfer["items"]; pointer: number; x: number; y: number; moving: boolean } | null>(null);
+  const drag = useRef<{ side: Side; source: Transfer["source"]; items: Transfer["items"]; shortcuts: FolderShortcut[];
+    pointer: number; x: number; y: number; moving: boolean } | null>(null);
   const [dropTarget, setDropTarget] = useState<Side | null>(null);
+  const [placesDropTarget, setPlacesDropTarget] = useState<Side | null>(null);
   const latest = useRef(panes);
   const terminalSessions = useRef(terminals);
   terminalSessions.current = terminals;
@@ -3599,14 +3602,60 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     openTransfer(kind, source, transferItems(side, selected, useMarks), target, false, side);
   }
 
+  function savePlacesBar(next: PlacesBar) {
+    try {
+      persistPlacesBar(next);
+      setPlacesBar(next);
+    } catch (error) {
+      setStatus({ text: describeError(error), error: true });
+    }
+  }
+
+  function removePlace(item: FolderShortcut | string) {
+    if (typeof item === "string") savePlacesBar({ ...placesBar, hidden: [...placesBar.hidden, item] });
+    else savePlacesBar({ ...placesBar, shortcuts: placesBar.shortcuts.filter((shortcut) => folderShortcutKey(shortcut) !== folderShortcutKey(item)) });
+  }
+
+  function addPlaces(shortcuts: FolderShortcut[]) {
+    const hidden = new Set(placesBar.hidden);
+    const entries = new Map(placesBar.shortcuts.map((shortcut) => [folderShortcutKey(shortcut), shortcut]));
+    const defaults = new Map(locations.filter((location) => location.userFolder).map((location) => [
+      folderShortcutKey(shortcutFromPlace(localPath(location.path))!), location.label,
+    ]));
+    for (const shortcut of shortcuts) {
+      const key = folderShortcutKey(shortcut);
+      const builtIn = defaults.get(key);
+      if (builtIn) hidden.delete(builtIn);
+      else if (!entries.has(key)) entries.set(key, shortcut);
+    }
+    if (hidden.size !== placesBar.hidden.length || entries.size !== placesBar.shortcuts.length) {
+      savePlacesBar({ hidden: [...hidden], shortcuts: [...entries.values()] });
+    }
+  }
+
   function startDrag(side: Side, entry: Entry, event: PointerEvent) {
     if (!event.isPrimary || event.button !== 0 || event.pointerType === "touch") return;
     const state = panes[side];
     if (!isFilePlace(state.place) || state.loading || modal) return;
     const items = transferItems(side, entry, state.marked.includes(entry.name));
     if (!items.length) return;
-    drag.current = { side, source: state.place, items, pointer: event.pointerId,
+    const shortcuts = items.flatMap(({ place, entry }) => {
+      if (!entry.directory || entry.name === "..") return [];
+      const target = place.kind === "googleDrive" ? entry.googleDrive && {
+        ...place, folders: [...place.folders, { id: entry.googleDrive.id, name: entry.googleDrive.name }],
+      } : place.kind === "extension" ? entry.extension && {
+        ...place, folders: [...place.folders, { id: entry.extension.reference, name: entry.extension.name }],
+      } : childPlace(place, entry.name);
+      const shortcut = target && shortcutFromPlace(target);
+      return shortcut ? [{ ...shortcut, title: entry.googleDrive?.name ?? entry.extension?.name ?? entry.name }] : [];
+    });
+    drag.current = { side, source: state.place, items, shortcuts, pointer: event.pointerId,
       x: event.clientX, y: event.clientY, moving: false };
+  }
+
+  function placesSide(x: number, y: number): Side | null {
+    const side = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-places-drop]")?.dataset.placesDrop;
+    return side === "left" || side === "right" ? side : null;
   }
 
   function dropSide(x: number, y: number, local: boolean, source?: Side): Side | null {
@@ -3627,12 +3676,15 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       event.currentTarget.setPointerCapture(event.pointerId);
       current.moving = true;
     }
-    setDropTarget(dropSide(event.clientX, event.clientY, current.source.kind === "local", current.side));
+    const bar = placesSide(event.clientX, event.clientY);
+    setPlacesDropTarget(current.shortcuts.length ? bar : null);
+    setDropTarget(bar ? null : dropSide(event.clientX, event.clientY, current.source.kind === "local", current.side));
   }
 
   function stopDrag() {
     drag.current = null;
     setDropTarget(null);
+    setPlacesDropTarget(null);
   }
 
   const handleNativeDrop = useEffectEvent(async (payload: DragDropEvent) => {
@@ -3731,6 +3783,10 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     const payload = drag.current;
     if (!payload || payload.pointer !== event.pointerId) return;
     stopDrag();
+    if (payload.moving && placesSide(event.clientX, event.clientY)) {
+      if (payload.shortcuts.length) addPlaces(payload.shortcuts);
+      return;
+    }
     const side = payload.moving ? dropSide(event.clientX, event.clientY, payload.source.kind === "local", payload.side) : null;
     if (!side) return;
     openTransfer("copy", payload.source, payload.items, panes[side].place,
@@ -5205,6 +5261,8 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
         else void load(side, filesystemPlace(path));
       }}
       onLocalLocation={(location) => openPaneSource(side, location)}
+      placesBar={placesBar} placesDropTarget={placesDropTarget === side}
+      onOpenPlaceShortcut={(shortcut) => { void openFolderShortcut(side, shortcut); }} onRemovePlace={removePlace}
       onPathAncestor={(place) => {
         showProcesses(side, false);
         if (trees[side].enabled && supportsFileTree(place)) void navigateTree(side, place, true);
