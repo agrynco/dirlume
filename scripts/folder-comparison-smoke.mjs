@@ -20,6 +20,7 @@ const page = await context.newPage();
 let folderPage;
 let dialog;
 const windows = new Map([["main", page]]);
+const windowLabels = new Map();
 const launches = [];
 let comparisonReadError;
 let comparisonReadGate;
@@ -35,17 +36,28 @@ await context.route("http://dirlume.test/**", (route) => {
 });
 await context.exposeBinding("fixtureWindow", async ({ page: view }, command, args) => {
   if (command === "open_tool_window") {
-    const label = args.folderComparison ? "compare-folders" : `compare-${launches.length}`;
+    const payload = args.folderComparison ?? args.comparison;
+    const prefix = args.folderComparison ? "compare-folders" : "compare";
+    const key = `${prefix}:${payload.key}`;
+    const existing = windows.get(windowLabels.get(key));
+    if (existing) {
+      await view.evaluate(() => { window.comparisonFixture.reopened++; });
+      await existing.bringToFront();
+      return null;
+    }
+    const label = `${prefix}-${launches.length}`;
     launches.push(args);
     const tool = await context.newPage();
     windows.set(label, tool);
+    windowLabels.set(key, label);
     const closed = tool.waitForEvent("close", { timeout: 0 });
     const url = new URL("http://dirlume.test/");
     url.searchParams.set("label", label);
-    url.searchParams.set("payload", JSON.stringify(args.folderComparison ?? args.comparison));
+    url.searchParams.set("payload", JSON.stringify(payload));
     await tool.goto(url.toString());
     await closed;
     windows.delete(label);
+    windowLabels.delete(key);
   } else if (command === "plugin:event|emit_to") {
     await windows.get(args.target.label)?.evaluate(({ event, payload }) => window.comparisonFixture.dispatch(event, payload), args);
   } else if (command === "plugin:window|close" || command === "plugin:window|destroy") {
@@ -62,12 +74,12 @@ await context.exposeBinding("fixtureWindow", async ({ page: view }, command, arg
 });
 await context.addInitScript((prefix) => {
   if (location.origin !== "http://dirlume.test") return;
-  const fixture = { reads: [], operations: [], denied: false, slow: false, request: 0 };
+  const fixture = { reads: [], operations: [], denied: false, slow: false, request: 0, reopened: 0 };
   window.comparisonFixture = fixture;
   const query = new URLSearchParams(location.search);
   const label = query.get("label") ?? "main";
   const payload = JSON.parse(query.get("payload") ?? "null");
-  if (label === "compare-folders") window.__dirlumeFolderComparison = payload;
+  if (label.startsWith("compare-folders-")) window.__dirlumeFolderComparison = payload;
   else if (label !== "main") window.__dirlumeComparison = payload;
   const config = label === "main" ? JSON.parse(sessionStorage.getItem("comparison-roots") ?? "null") : null;
   const connections = new Map(config?.map((source, index) => [source.connection, { ...source, id: index + 11 }]) ?? []);

@@ -992,10 +992,10 @@ export const api = {
   checkForUpdate: (trigger: "automatic" | "manual") => invoke<AppUpdate | null>("check_for_update", { trigger }),
   installedRelease: () => invoke<InstalledRelease>("installed_release"),
   acknowledgeRelease: () => invoke<void>("acknowledge_release"),
-  openToolWindow: (title: string, size?: { width: number; height: number }, comparison?: { left: NamedFile; right: NamedFile },
+  openToolWindow: (title: string, size?: { width: number; height: number }, comparison?: { left: NamedFile; right: NamedFile; key: string },
     initialPage?: import("./featureOptions").FeaturePage) =>
     invoke<void>("open_tool_window", { title, size, comparison, initialPage }),
-  openFolderComparisonWindow: (folderComparison: import("./folderComparison").FolderComparisonRoots) =>
+  openFolderComparisonWindow: (folderComparison: import("./folderComparison").FolderComparisonWindow) =>
     invoke<void>("open_tool_window", { title: t("Compare folders"), folderComparison }),
   openGitDiffWindow: (title: string, gitDiff: import("./GitPaneInspection").GitDiffTarget) =>
     invoke<void>("open_tool_window", { title, gitDiff }),
