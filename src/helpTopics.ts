@@ -45,7 +45,7 @@ export const helpTopics = {
     "switchDocumentMode", "saveText", "cancelText", "closeText", "reopenClosedDocument", "zoomFont"] },
   terminal: { title: terminal.label, keys: ["toggleTerminal", "expandTerminal", "collapseTerminal", "terminal", "commandPath", "commandName", "previousCommand", "commandHistory"] },
   terminalShortcuts: { title: "File shortcuts in the terminal", keys: [] },
-  compare: { title: "Compare files", keys: ["compare", "previousChange", "nextChange"] },
+  compare: { title: "Compare files", keys: ["compare", "compareFolders", "previousChange", "nextChange"] },
   remote: { title: "Remote connection", keys: ["leftLocations", "rightLocations", "netboxSources", "addNetBoxProfile", "editNetBoxProfile",
     "netboxPreviousPage", "netboxNextPage", "remoteSources"] },
   googleDrive: { title: "Google Drive", keys: ["leftLocations", "rightLocations", "googleDriveSources",
