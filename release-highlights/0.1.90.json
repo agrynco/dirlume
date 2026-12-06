@@ -2,6 +2,7 @@
   "version": "0.1.90",
   "highlights": [
     "File panes use a colored Git icon with a keyboard-accessible tooltip when Git status is unavailable.",
-    "Drag local or remote folders to the Drives and places bar for quick access in both panes. Right-click a folder button to remove it from the bar."
+    "Drag local or remote folders to the Drives and places bar for quick access in both panes. Right-click a folder button to remove it from the bar.",
+    "Compare files remembers its position, size, and maximized state across comparisons and restarts."
   ]
 }

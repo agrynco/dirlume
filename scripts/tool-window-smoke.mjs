@@ -38,7 +38,9 @@ export async function openToolWindow(main, trigger, title) {
   await tool.getByRole("dialog", { name: title, exact: true }).waitFor();
   const label = await tool.evaluate(() => window.__TAURI_INTERNALS__.metadata.currentWindow.label);
   await main.waitForFunction((label) => window.__TAURI_INTERNALS__.invoke("plugin:window|is_visible", { label }), label);
-  await checkResizeMarker(tool.locator(".dialog-window > .window-resize-marker"));
+  if (!await tool.evaluate(() => window.__TAURI_INTERNALS__.invoke("plugin:window|is_maximized"))) {
+    await checkResizeMarker(tool.locator(".dialog-window > .window-resize-marker"));
+  }
   await checkToolTitlebar(tool, title);
   return tool;
 }
