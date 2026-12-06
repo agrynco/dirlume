@@ -995,6 +995,8 @@ export const api = {
   openToolWindow: (title: string, size?: { width: number; height: number }, comparison?: { left: NamedFile; right: NamedFile },
     initialPage?: import("./featureOptions").FeaturePage) =>
     invoke<void>("open_tool_window", { title, size, comparison, initialPage }),
+  openFolderComparisonWindow: (folderComparison: import("./folderComparison").FolderComparisonRoots) =>
+    invoke<void>("open_tool_window", { title: t("Compare folders"), folderComparison }),
   openGitDiffWindow: (title: string, gitDiff: import("./GitPaneInspection").GitDiffTarget) =>
     invoke<void>("open_tool_window", { title, gitDiff }),
   openGitInspectionWindow: (title: string, gitDiff: import("./gitInspection").GitInspectionTarget) =>

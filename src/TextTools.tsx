@@ -1194,7 +1194,10 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
     setDocuments(null);
     setOriginals(null);
     setCurrent(0);
-    Promise.all([readPlaceText(left, undefined, "compare"), readPlaceText(right, undefined, "compare")])
+    const read = (file: NamedFile, side: CompareSide) => readPlaceText(file, undefined, "compare").catch((error: unknown) => {
+      throw new Error(t(side === "left" ? "Could not read the left file. {0}" : "Could not read the right file. {0}", describeError(error)));
+    });
+    Promise.all([read(left, "left"), read(right, "right")])
       .then(([leftDocument, rightDocument]) => {
         if (cancelled) return;
         setOriginals({ left: leftDocument, right: rightDocument });

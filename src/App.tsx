@@ -100,7 +100,7 @@ import type { FeaturePage } from "./featureOptions";
 import { applyAppearance, fileTypeIndex, isLightTheme, resolveAppearance, selectAppearance, useSystemTheme } from "./appearance";
 import { TextWindow, CompareDialog } from "./TextTools";
 import { FolderComparisonDialog } from "./FolderComparisonDialog";
-import { isComparisonFolder, type FolderComparisonRoots } from "./folderComparison";
+import { folderComparisonFiles, isComparisonFolder, type FolderComparisonRoots } from "./folderComparison";
 import { ImageDocument } from "./ImageDocument";
 import { ImageEditor, type ImageEditorHandle } from "./ImageEditor";
 import { canEditImage, imageType } from "./ImageViewport";
@@ -4696,22 +4696,55 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
         break;
       }
       case "compareFolders": {
-        if (comparisonFolders) setFolderComparison(comparisonFolders);
+        if (comparisonFolders) openFolderComparison(comparisonFolders);
         break;
       }
       case "compare": {
         if (!comparison) {
           setStatus({ text: "Choose a text file in each pane to compare.", error: true });
-        } else if (isTauri()) {
-          setComparisons((open) => [...open, comparison]);
-          void api.openToolWindow(t("Compare files"), undefined, comparison)
-            .catch((error: unknown) => setStatus({ text: describeError(error), error: true }))
-            .finally(() => setComparisons((open) => open.filter((pair) => pair !== comparison)));
-        } else setModal({ kind: "compare", ...comparison });
+        } else void openFileComparison(comparison);
         break;
       }
     }
   }
+
+  function openFolderComparison(roots: FolderComparisonRoots) {
+    setFolderComparison(roots);
+    if (isTauri()) {
+      void api.openFolderComparisonWindow(roots)
+        .catch((error: unknown) => setStatus({ text: describeError(error), error: true }))
+        .finally(() => setFolderComparison(null));
+    }
+  }
+
+  async function openFileComparison(comparison: { left: NamedFile; right: NamedFile }, fromFolder = false) {
+    if (!isTauri()) { setModal({ kind: "compare", ...comparison }); return; }
+    setComparisons((open) => [...open, comparison]);
+    try {
+      await api.openToolWindow(t("Compare files"), undefined, comparison);
+    } catch (error) {
+      setStatus({ text: describeError(error), error: true });
+    } finally {
+      setComparisons((open) => open.filter((pair) => pair !== comparison));
+      if (fromFolder) {
+        const windows = await getAllWebviewWindows().catch(() => []);
+        void windows.find(({ label }) => label === "compare-folders")?.setFocus().catch(() => {});
+      }
+    }
+  }
+
+  function compareFolderFile(path: string) {
+    if (typeof path !== "string") return;
+    const files = folderComparison && folderComparisonFiles(folderComparison, path);
+    if (files) return openFileComparison(files, true);
+  }
+
+  const onCompareFolderFile = useEffectEvent(compareFolderFile);
+  useEffect(() => {
+    if (!isTauri()) return;
+    const listening = listen<string>("dirlume:compare-folder-file", ({ payload }) => void onCompareFolderFile(payload));
+    return () => { void listening.then((stop) => stop()).catch(() => {}); };
+  }, []);
 
   const openingOptions = useRef(false);
   function openSettings(page?: FeaturePage) {
@@ -5904,7 +5937,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
           }}>{t("Windows context menu…")}</MenuEntry>}
           {comparisonFolders && <ContextMenuAction bindings={shortcuts.compareFolders} onClick={() => {
             setFileMenu(null);
-            setFolderComparison(comparisonFolders);
+            openFolderComparison(comparisonFolders);
           }} icon={<FolderTree />}>{t("Compare folders")}</ContextMenuAction>}
           <ContextMenuAction bindings={shortcuts.refresh} onClick={() => { setFileMenu(null); refresh(side, true); focus(side); }} icon={<RefreshCw />}>{t("Refresh")}</ContextMenuAction>
         </FileContextMenu>;
@@ -6016,7 +6049,8 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
         }} />}
       {modal?.kind === "compare" && <CompareDialog left={modal.left} right={modal.right}
         previousShortcut={shortcuts.previousChange} nextShortcut={shortcuts.nextChange} swapShortcut={shortcuts.swap} onClose={() => setModal(null)} />}
-      {folderComparison && <FolderComparisonDialog roots={folderComparison} onClose={() => setFolderComparison(null)} />}
+      {folderComparison && !isTauri() && <FolderComparisonDialog roots={folderComparison} onClose={() => setFolderComparison(null)}
+        onCompareFile={compareFolderFile} />}
       {modal?.kind === "mkdir" && <NewFolderDialog directory={placePath(modal.place)} showHidden={preferences.hidden}
         virtual={modal.place.kind === "collection" ? modal.place.folders.length ? "folder" : "collection" : undefined}
         archive={modal.place.kind === "archive" ? modal.place : undefined}

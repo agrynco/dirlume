@@ -25,6 +25,7 @@ import { testFolderMeasurement } from "./folder-measurement-smoke.mjs";
 import { makeDockerFixture, testCommandCompletion } from "./command-completion-smoke.mjs";
 import { testCompareWorker } from "./compare-smoke.mjs";
 import { testCompareLayouts } from "./compare-layouts-smoke.mjs";
+import { testFolderComparisonWindow } from "./folder-comparison-native-smoke.mjs";
 import { testNewFolder } from "./new-folder-smoke.mjs";
 import { testShortcutFields } from "./shortcut-field-smoke.mjs";
 import { testTerminalHistory } from "./terminal-history-smoke.mjs";
@@ -2597,6 +2598,7 @@ try {
   if (process.env.CI || process.env.DIRLUME_VERIFY_WINDOWS_ENVIRONMENT === "1") await testTerminalEnvironment(page);
   await testCompareWorker(page, temp);
   await testCompareLayouts(page, temp);
+  await testFolderComparisonWindow(page, temp);
   await testCommandCompletion(page, temp, dockerCompletionFixture);
   page = await testNewFolder({ page, startDesktop, exitDesktop, root: temp });
   await testShortcutFields(page);
