@@ -1846,7 +1846,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
         open(side, entry, true, { place, entry });
       } else {
         const link = action === "edit" ? driveEditorLink(entry) : undefined;
-        const file = documentForItem({ place, entry });
+        const file = documentForItem({ place, entry }, action === "edit");
         if (link) openGoogleDriveLink(link);
         else if (file && (action === "view" || imageType(file.name) || writableTextPlace(place, file.extension))) {
           openDocument(file, action === "edit", { fromPane: side });
@@ -4227,8 +4227,8 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       (error: unknown) => setStatus({ text: describeError(error), error: true }));
   }
 
-  function fileFor(side: Side, entry = entries[side][paneCursorIndex(panes[side], entries[side])]): NamedFile | null {
-    return documentForItem(paneItem(panes[side], entry));
+  function fileFor(side: Side, entry = entries[side][paneCursorIndex(panes[side], entries[side])], editing = false): NamedFile | null {
+    return documentForItem(paneItem(panes[side], entry), editing);
   }
 
   function openMcpFileView(side: Side, name: string, mode: McpFileView) {
@@ -4250,7 +4250,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     return documentPath(file);
   }
 
-  function documentForItem(item: ReturnType<typeof paneItem>): NamedFile | null {
+  function documentForItem(item: ReturnType<typeof paneItem>, editing = false): NamedFile | null {
     if (item?.place.kind === "extension") {
       const node = item.entry.extension;
       return node?.kind === "file" && node.capabilities.includes("read")
@@ -4258,6 +4258,9 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     }
     if (item?.place.kind === "googleDrive") return item.entry.googleDrive?.download
       ? { place: item.place, name: item.entry.googleDrive.name, driveItem: item.entry.googleDrive.id } : null;
+    if (editing && item?.place.kind === "ssh" && item.entry.link && !imageType(item.entry.name)) {
+      return { place: item.place, name: item.entry.name };
+    }
     return item && (item.place.kind !== "kswitcher" || item.place.capabilities?.revisionRead) && !item.entry.directory && !item.entry.link
       ? { place: item.place, name: item.entry.name } : null;
   }
@@ -4820,7 +4823,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
           else measure();
           break;
         }
-        const file = fileFor(active);
+        const file = fileFor(active, undefined, command === "edit");
         if (file && (command === "view" || (imageType(file.name) ? file.place.kind !== "kswitcher" && file.place.kind !== "extension" : writableTextPlace(file.place, file.extension)))) {
           openDocument(file, command === "edit", { fromPane: active });
         }
@@ -5102,7 +5105,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     return showShortcut(shortcuts[command][0]);
   }
 
-  const currentFile = fileFor(active);
+  const currentFile = documentForItem(currentItem, true);
   const collectionFile = current?.collection?.kind === "reference" && !current.collection.directory;
   const currentDriveEditor = driveEditorLink(currentItem?.entry);
   const standardFileActions = [
@@ -5916,6 +5919,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
         const itemCount = useMarks ? state.marked.length : 1;
         const single = itemCount === 1;
         const document = single ? fileFor(side, entry) : null;
+        const editableDocument = single ? documentForItem(item, true) : null;
         const scriptFile = item && !item.entry.directory && /\.sh$/i.test(item.entry.name);
         const scriptSource = scriptFile ? remoteScriptSource(item.place) : null;
         const driveEditor = single ? driveEditorLink(item?.entry) : null;
@@ -6027,10 +6031,11 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
               setFileMenu(null);
               openDocument(document, false, { fromPane: side });
             }} icon={<Eye />}>{t("View")}</ContextMenuAction>}
-            {document && !driveEditor && (imageType(document.name) ? canEditImage(document) : writableTextPlace(document.place, document.extension)) &&
+            {editableDocument && !driveEditor && (imageType(editableDocument.name)
+              ? canEditImage(editableDocument) : writableTextPlace(editableDocument.place, editableDocument.extension)) &&
               <ContextMenuAction bindings={shortcuts.edit} onClick={() => {
                 setFileMenu(null);
-                openDocument(document, true, { fromPane: side });
+                openDocument(editableDocument, true, { fromPane: side });
               }} icon={<Pencil />}>{t("Edit")}</ContextMenuAction>}
             <ContextMenuAction bindings={shortcuts.copy} disabled={!toCollection && item.place.kind === "kswitcher" && (!item.place.path || item.entry.link) ||
                 item.place.kind === "googleDrive" && !!target.search}

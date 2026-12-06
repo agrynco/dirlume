@@ -49,6 +49,15 @@ pub struct Entry {
     gid: Option<u32>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct TextTarget {
+    pub(crate) segments: Vec<String>,
+    link: Option<std::ffi::OsString>,
+}
+
+pub(crate) const TEXT_CHANGED: &str =
+    "The SSH file changed on the server. Reopen it before saving.";
+
 impl PartialEq for Entry {
     fn eq(&self, other: &Self) -> bool {
         self.name == other.name && self.revision() == other.revision()
@@ -545,6 +554,47 @@ impl Session {
         self.stat_entry(segments)?
             .filter(Entry::is_file)
             .ok_or_else(|| "Choose a regular SSH file.".into())
+    }
+
+    pub(crate) fn text_target(&self, segments: &[String]) -> SftpResult<TextTarget> {
+        let mut target = TextTarget {
+            segments: segments.to_vec(),
+            link: None,
+        };
+        if self
+            .stat_entry(segments)?
+            .is_some_and(|entry| entry.is_symlink())
+        {
+            let path = Self::absolute(segments)?;
+            let mut fs = self.sftp.fs();
+            target.link = Some(self.wait(fs.read_link(&path))?.into_os_string());
+            let resolved = self
+                .wait(fs.canonicalize(&path))
+                .map_err(|error| match error {
+                    SftpFailure::PathUnavailable(_) => SftpFailure::PathUnavailable(
+                        "The SSH symbolic link target is missing.".to_owned(),
+                    ),
+                    error => error,
+                })?;
+            target.segments = Self::parse_path(
+                resolved
+                    .to_str()
+                    .ok_or("The SSH server returned an invalid path.")?,
+            )?;
+        }
+        Ok(target)
+    }
+
+    pub(crate) fn verify_text_target(
+        &self,
+        segments: &[String],
+        expected: &TextTarget,
+    ) -> SftpResult<()> {
+        match self.text_target(segments) {
+            Ok(current) if current == *expected => Ok(()),
+            Ok(_) | Err(SftpFailure::PathUnavailable(_)) => Err(TEXT_CHANGED.into()),
+            Err(error) => Err(error),
+        }
     }
 
     pub(crate) fn remove_leaf(&mut self, segments: &[String], directory: bool) -> Result<()> {

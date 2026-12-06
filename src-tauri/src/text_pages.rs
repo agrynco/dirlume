@@ -187,7 +187,8 @@ pub(crate) async fn open_ssh_text_pages(
     let document = desktop::blocking_for("open_ssh_text_pages", move || {
         let sudo = sudo_password.map(zeroize::Zeroizing::new);
         let result = connection.text_operation(sudo, true, |session| {
-            let before = session.regular(&segments)?;
+            let target = session.text_target(&segments)?;
+            let before = session.regular(&target.segments)?;
             let length = remote_transfer::Entry::size(&before)
                 .ok_or("The SSH server did not report the file size.")?;
             if length <= TEXT_LIMIT {
@@ -199,22 +200,23 @@ pub(crate) async fn open_ssh_text_pages(
                     writer: &mut file,
                     digest: Context::new(&SHA256),
                 };
-                session.download_file(&segments, &mut writer, |_| Ok(()))?;
+                session.download_file(&target.segments, &mut writer, |_| Ok(()))?;
                 Some(writer.digest.finish())
             } else {
-                session.download_file(&segments, &mut file, |_| Ok(()))?;
+                session.download_file(&target.segments, &mut file, |_| Ok(()))?;
                 None
             };
-            if session.regular(&segments)? != before
+            if session.regular(&target.segments)? != before
                 || length != file.metadata().map_err(message)?.len()
             {
                 return Err("The SSH file changed while it was being opened.".into());
             }
-            Ok(Some((file, baseline)))
+            session.verify_text_target(&segments, &target)?;
+            Ok(Some((file, baseline, target)))
         })?;
         result
-            .map(|(file, baseline)| {
-                Document::new(Source::Ssh(connection, segments), file, baseline)
+            .map(|(file, baseline, target)| {
+                Document::new(Source::Ssh(connection, segments, target), file, baseline)
             })
             .transpose()
     })
@@ -334,7 +336,7 @@ pub(crate) fn close_text_pages(id: u32, state: State<'_, Documents>) -> AppResul
 pub(crate) enum Source {
     Local(PathBuf),
     Ftp(Arc<ftp::Connection>, Vec<String>),
-    Ssh(Arc<ssh::Connection>, Vec<String>),
+    Ssh(Arc<ssh::Connection>, Vec<String>, ssh::TextTarget),
     Archive(Arc<Mutex<Archive>>, Vec<String>, String),
     ReadOnly,
     Diagnostics,
@@ -391,9 +393,14 @@ impl Document {
             Source::Ftp(connection, segments) => {
                 save_ftp(connection, segments, &mut snapshot, expected)?
             }
-            Source::Ssh(connection, segments) => {
-                save_ssh(connection, segments, &mut snapshot, expected, sudo_password)?
-            }
+            Source::Ssh(connection, segments, target) => save_ssh(
+                connection,
+                segments,
+                target,
+                &mut snapshot,
+                expected,
+                sudo_password,
+            )?,
             Source::Archive(archive, segments, revision) => {
                 let mut archive = archive.lock().map_err(message)?;
                 let length = snapshot.metadata().map_err(message)?.len();
@@ -483,26 +490,30 @@ fn save_ftp(
 fn save_ssh(
     connection: &ssh::Connection,
     segments: &[String],
+    target: &ssh::TextTarget,
     snapshot: &mut File,
     expected: &Digest,
     sudo_password: Option<zeroize::Zeroizing<String>>,
 ) -> AppResult<()> {
     let snapshot: &File = snapshot;
     connection.text_operation(sudo_password, false, |session| {
+        session.verify_text_target(segments, target)?;
         let mut content = snapshot.try_clone()?;
         content.seek(SeekFrom::Start(0))?;
-        let original = session.regular(segments)?;
-        session.replace_text(segments, &original, content, |session| {
+        let original = session.regular(&target.segments)?;
+        session.replace_text(&target.segments, &original, content, |session| {
             let mut writer = HashWriter {
                 writer: io::sink(),
                 digest: Context::new(&SHA256),
             };
-            session.download_file(segments, &mut writer, |_| Ok(()))?;
+            session.download_file(&target.segments, &mut writer, |_| Ok(()))?;
             let actual = writer.digest.finish();
-            if actual.as_ref() != expected.as_ref() || session.regular(segments)? != original {
-                return Err("The SSH file changed on the server. Reopen it before saving.".into());
+            if actual.as_ref() != expected.as_ref()
+                || session.regular(&target.segments)? != original
+            {
+                return Err(ssh::TEXT_CHANGED.into());
             }
-            Ok(())
+            session.verify_text_target(segments, target)
         })
     })
 }
