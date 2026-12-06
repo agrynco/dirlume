@@ -611,6 +611,7 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
     if (sudoPassword === undefined) setDeniedWrite(null);
     try {
       const saved = await savePlaceText(file, document, updated, sudoPassword);
+      sourceActions.current?.separateUndoGroup();
       replaceDocument(saved);
       setDeniedWrite(null);
       onSaved();

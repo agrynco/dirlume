@@ -1,6 +1,6 @@
 import { t } from "./i18n";
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
-import { cursorDocEnd, cursorDocStart, cursorMatchingBracket, defaultKeymap, history, historyKeymap, redo,
+import { cursorDocEnd, cursorDocStart, cursorMatchingBracket, defaultKeymap, history, historyKeymap, isolateHistory, redo,
   redoDepth, selectAll, selectParentSyntax, undo, undoDepth } from "@codemirror/commands";
 import { bracketMatching, forceParsing, HighlightStyle, syntaxHighlighting, unfoldAll } from "@codemirror/language";
 import { Annotation, Compartment, EditorState, Prec, StateEffect, StateField, Transaction, type ChangeSet, type Text } from "@codemirror/state";
@@ -42,6 +42,7 @@ export type SourceActions = {
   selectAll: () => void;
   undo: () => void;
   redo: () => void;
+  separateUndoGroup: () => void;
   goToStart: () => void;
   goToEnd: () => void;
   structure: (command: StructureCommand) => void;
@@ -76,6 +77,10 @@ function searchHighlights(query: string) {
 export function runStructureCommand(view: EditorView | null, command: StructureCommand) {
   if (!view || !forceParsing(view, view.state.selection.main.to, 30)) return;
   if (structureCommands[command](view)) view.focus();
+}
+
+export function separateUndoGroup(view: EditorView | null) {
+  view?.dispatch({ annotations: isolateHistory.of("full") });
 }
 
 function revealOffset(view: EditorView, offset: number) {
@@ -192,6 +197,7 @@ export default function CodeSurface({ file, editing, viewingDraft = false, locke
     selection: () => editor.current?.state.sliceDoc(editor.current.state.selection.main.from, editor.current.state.selection.main.to) ?? "",
     selectAll: () => { if (editor.current) { selectAll(editor.current); editor.current.focus(); } },
     undo: () => { if (editor.current) { undo(editor.current); editor.current.focus(); } },
+    separateUndoGroup: () => separateUndoGroup(editor.current),
     redo: () => { if (editor.current) { redo(editor.current); editor.current.focus(); } },
     goToStart: () => { if (editor.current) { cursorDocStart(editor.current); editor.current.focus(); } },
     goToEnd: () => { if (editor.current) { cursorDocEnd(editor.current); editor.current.focus(); } },
