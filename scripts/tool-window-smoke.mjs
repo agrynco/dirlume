@@ -66,6 +66,26 @@ export async function hideComparisonOptions(dialog) {
   if (await trigger.getAttribute("aria-expanded") === "true") await trigger.press("Escape");
 }
 
+export async function checkComparisonOptionsIcon(tool, activation) {
+  const dialog = tool.getByRole("dialog", { name: "Compare files", exact: true });
+  const trigger = dialog.getByRole("button", { name: "Options", exact: true });
+  assert.equal(await trigger.textContent(), "");
+  assert.equal(await trigger.locator("svg").count(), 1);
+  const hint = tool.getByRole("tooltip", { name: "Options", exact: true });
+  await trigger.hover();
+  await hint.waitFor();
+  await tool.mouse.move(0, 0);
+  await trigger.focus();
+  await hint.waitFor();
+  if (activation === "keyboard") await trigger.press("Enter");
+  else await trigger.click();
+  await dialog.getByLabel("Layout", { exact: true }).waitFor();
+  assert.equal(await trigger.getAttribute("aria-expanded"), "true");
+  await tool.keyboard.press("Escape");
+  assert.equal(await trigger.getAttribute("aria-expanded"), "false");
+  assert.ok(await trigger.evaluate((element) => document.activeElement === element));
+}
+
 export async function closeToolWindow(tool, trigger = () => tool.keyboard.press("Escape")) {
   const closed = tool.waitForEvent("close", { timeout: 8000 });
   await Promise.all([closed, trigger().catch(async (error) => {

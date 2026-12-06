@@ -1365,7 +1365,7 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
           <Button type="button" disabled={applyActions[1].disabled} onClick={applyActions[1].run}>{applyActions[1].label} <ArrowRight aria-hidden="true" /></Button>
         </div>
         <DialogDisclosure className="comparison-apply-menu" label={t("Apply")} actions={applyActions} /></>}
-        <DialogDisclosure className="comparison-options" label={t("Options")}>
+        <DialogDisclosure className="comparison-options" label={t("Options")} icon={files ? <Settings2 /> : undefined}>
           <label className="comparison-layout">{t("Layout")}
             <select aria-label={t("Layout")} value={layout} onChange={(event) => {
               const next = event.target.value as CompareLayout;
