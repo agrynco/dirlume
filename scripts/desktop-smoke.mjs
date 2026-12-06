@@ -1659,7 +1659,7 @@ try {
   assert.match(await sourceEditor.innerText(), /retained/);
   await page.keyboard.press("Escape");
   const unsaved = page.getByRole("dialog", { name: "Unsaved changes" });
-  await unsaved.getByText(/Discard the unsaved changes/).waitFor();
+  await unsaved.getByRole("button", { name: "Save and close", exact: true }).waitFor();
   await unsaved.getByRole("button", { name: "Keep editing" }).click();
   await page.getByRole("navigation", { name: "Open documents" }).getByRole("button", { name: "Files", exact: true }).click();
   await page.keyboard.press("F10");
