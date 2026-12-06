@@ -1,0 +1,6 @@
+{
+  "version": "0.1.87",
+  "highlights": [
+    "Compare the folders open in both panes, including local, FTP, FTPS, and SFTP locations. See missing paths, newer files, size differences, and matching metadata with optional subfolder scanning."
+  ]
+}
