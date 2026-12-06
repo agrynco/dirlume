@@ -3145,6 +3145,13 @@ button.color-swatch {
 .drive-bar button:focus-visible { outline-offset: -2px; }
 .drive-bar button > span { max-inline-size: 20ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .drive-bar[data-drop-active] { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius); }
+.drive-bar > button[data-insert-place] { position: relative; }
+.drive-bar > button[data-insert-place]::after {
+  content: ""; pointer-events: none; position: absolute; z-index: 1; inset-block: 0;
+  width: 3px; background: var(--accent); border-radius: 2px; box-shadow: 0 0 0 1px var(--surface);
+}
+.drive-bar > button[data-insert-place="before"]::after { inset-inline-start: -1px; }
+.drive-bar > button[data-insert-place="after"]::after { inset-inline-end: -1px; }
 .drive-bar-empty { align-self: center; padding-inline: 6px; color: var(--panel-muted); }
 .preview-toolbar .preview-drive-hover { display: inline-flex; align-items: center; gap: 5px; }
 .pane-details {
