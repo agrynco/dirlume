@@ -56,6 +56,10 @@ impl PartialEq for Entry {
 }
 
 impl Entry {
+    pub(crate) fn is_symlink(&self) -> bool {
+        self.kind.is_some_and(|kind| kind.is_symlink())
+    }
+
     pub(crate) fn revision(&self) -> impl PartialEq + std::fmt::Debug + '_ {
         (
             self.kind,
@@ -509,7 +513,7 @@ impl Session {
             .into_iter()
             .map(|entry| {
                 let mut directory = entry.is_directory();
-                let link = entry.kind.is_some_and(|kind| kind.is_symlink());
+                let link = entry.is_symlink();
                 if resolve_links && link {
                     let path = Self::absolute(&remote_transfer::child(segments, &entry.name))?;
                     match self.wait(self.sftp.fs().metadata(path)) {

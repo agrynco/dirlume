@@ -3414,7 +3414,8 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       setStatus({ text: "Choose a writable ZIP or 7z archive.", error: true });
       return;
     }
-    if (kind === "copy" && (source.kind !== "local" || remoteDestination || serverDestination || archiveDestination || kswitcherBroker) &&
+    const maySkipSftpLinks = (!target || target.kind === "local") && items.every(({ place }) => place.kind === "ssh");
+    if (kind === "copy" && !maySkipSftpLinks && (source.kind !== "local" || remoteDestination || serverDestination || archiveDestination || kswitcherBroker) &&
       items.some(({ entry }) => entry.link)) {
       setStatus({ text: "Choose files or folders without symbolic links.", error: true });
       return;
