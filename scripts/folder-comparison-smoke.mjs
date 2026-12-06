@@ -22,6 +22,7 @@ let dialog;
 const windows = new Map([["main", page]]);
 const launches = [];
 let comparisonReadError;
+let comparisonReadGate;
 const pageErrors = [];
 context.on("page", (view) => view.on("pageerror", (error) => pageErrors.push(error.message)));
 page.on("pageerror", (error) => pageErrors.push(error.message));
@@ -54,6 +55,7 @@ await context.exposeBinding("fixtureWindow", async ({ page: view }, command, arg
   } else if (command === "plugin:window|set_focus") {
     await windows.get(args.label)?.bringToFront();
   } else if (command === "comparison_read_error") {
+    await comparisonReadGate;
     return comparisonReadError ?? null;
   }
   return null;
@@ -125,7 +127,9 @@ await context.addInitScript((prefix) => {
           const parts = args.segments ?? [...args.directory.replaceAll("\\", "/").slice(prefix.length + 1).split("/"), args.name];
           fixture.reads.push({ command, parts, id: args.id });
           if (await window.fixtureWindow("comparison_read_error") === parts[0]) throw new Error("Permission denied.");
-          return { text: `${parts[0]} text for ${parts.at(-1)}\n`, encoding: "utf8", lineEnding: "lf", revision: "fixture" };
+          const name = parts.at(-1);
+          const text = name === "same.txt" ? "identical contents" : `${parts[0]} text for ${name}`;
+          return { text: text + "\n", encoding: "utf8", lineEnding: "lf", revision: "fixture" };
         }
         case "locations": return [{ path: prefix + "/left", label: "Home" }];
         case "format_timestamps": return args.timestamps.map((value) => args.style === "date"
@@ -265,6 +269,15 @@ try {
     await difference.getByText("left text for nested-change.txt", { exact: true }).waitFor();
     await difference.getByText("right text for nested-change.txt", { exact: true }).waitFor();
     if (index === 0) {
+      await view.waitForFunction(() => document.activeElement?.classList.contains("comparison"));
+      if (themedFrame) {
+        const controlsReached = new Set();
+        for (let step = 0; step < 10; step++) {
+          await view.keyboard.press("Shift+Tab");
+          controlsReached.add(await view.evaluate(() => document.activeElement?.getAttribute("aria-label")));
+        }
+        for (const name of ["Minimize window", "Maximize window", "Close window"]) assert.ok(controlsReached.has(name), name);
+      }
       await checkComparisonOptionsIcon(view, "click");
       await checkComparisonOptionToggles(view);
     }
@@ -275,6 +288,37 @@ try {
       else assert.deepEqual(pair[side].place.segments, [side, "nested"]);
     }
     await closeToolWindow(view);
+    if (index === 0) {
+      let releaseReads;
+      comparisonReadGate = new Promise((resolve) => { releaseReads = resolve; });
+      const identical = await openPair("same.txt");
+      const pending = identical.comparison.getByRole("region", { name: "Comparison content", exact: true });
+      assert.ok(await pending.evaluate((element) => document.activeElement === element));
+      const options = button(identical.comparison, "Options");
+      await options.focus();
+      releaseReads();
+      comparisonReadGate = undefined;
+      await identical.comparison.getByLabel("File differences", { exact: true }).waitFor();
+      assert.ok(await options.evaluate((element) => document.activeElement === element));
+      assert.equal(await button(identical.comparison, "Apply to left").isEnabled(), false);
+      assert.equal(await button(identical.comparison, "Apply to right").isEnabled(), false);
+      await closeToolWindow(identical.view);
+
+      for (const [destination, source] of [["left", "right"], ["right", "left"]]) {
+        const pair = await openPair("updated.txt");
+        await pair.comparison.getByLabel("File differences", { exact: true }).getByText(`${source} text for updated.txt`, { exact: true }).waitFor();
+        const action = button(pair.comparison, `Apply to ${destination}`);
+        await action.focus();
+        await pair.view.getByRole("tooltip", { name: `Apply to ${destination}`, exact: true }).waitFor();
+        await action.press("Enter");
+        const changed = pair.comparison.getByLabel("File differences", { exact: true }).locator(`[data-diff-side="${destination}"]`);
+        await changed.getByText(`${source} text for updated.txt`, { exact: true }).waitFor();
+        await closeToolWindow(pair.view, async () => {
+          await pair.view.keyboard.press("Escape");
+          await button(pair.view.getByRole("dialog", { name: "Unsaved changes", exact: true }), "Discard changes").click();
+        });
+      }
+    }
     assert.equal(await dialog.getByLabel("Show matching files").isChecked(), true);
     await row("same.txt").waitFor();
     if (process.env.DIRLUME_FOLDER_COMPARISON_SCREENSHOT && roots === scenarios.at(-1)) {
@@ -304,6 +348,8 @@ try {
     comparisonReadError = side;
     const { view, comparison } = await openPair("file-99.txt");
     await comparison.getByText(new RegExp(`Could not read the ${side} file\\.`)).waitFor();
+    assert.ok(await comparison.getByRole("region", { name: "Comparison content", exact: true })
+      .evaluate((element) => document.activeElement === element));
     const scroll = await body.evaluate((element) => element.scrollTop);
     await closeToolWindow(view);
     assert.equal(await body.evaluate((element) => element.scrollTop), scroll);

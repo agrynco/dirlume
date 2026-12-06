@@ -1018,6 +1018,7 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Result": ["Результат", "Результат"],
   "Compare folders": ["Порівняти папки", "Сравнить папки"],
   "Compare file": ["Порівняти файл", "Сравнить файл"],
+  "Comparison content": ["Вміст порівняння", "Содержимое сравнения"],
   "Could not read the left file. {0}": ["Не вдалося прочитати файл зліва. {0}", "Не удалось прочитать файл слева. {0}"],
   "Could not read the right file. {0}": ["Не вдалося прочитати файл справа. {0}", "Не удалось прочитать файл справа. {0}"],
   "Include subfolders": ["Включити вкладені папки", "Включить вложенные папки"],

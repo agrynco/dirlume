@@ -2963,16 +2963,11 @@ button.color-swatch {
 .markdown table { border-collapse: collapse; }
 .markdown td .markdown-nowrap, .markdown th .markdown-nowrap { white-space: nowrap; }
 .markdown td, .markdown th { border: 1px solid var(--line); padding: 4px 8px; }
-.comparison-toolbar { container-type: inline-size; flex-wrap: wrap; }
+.comparison-toolbar { flex-wrap: wrap; }
 .comparison-toolbar label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
 .comparison-toolbar label select { min-width: 0; }
 .comparison-options { margin-inline-start: auto; }
-.comparison-toolbar .comparison-apply-menu { display: none; }
-@container (max-width: 620px) {
-  .comparison-toolbar .comparison-apply-inline { display: none; }
-  .comparison-toolbar .comparison-apply-menu { display: block; }
-  .comparison-apply-menu .dialog-disclosure-panel { inset-inline: 0 auto; }
-}
+.comparison-content { display: flex; flex: 1; flex-direction: column; min-height: 0; outline-offset: -2px; }
 .comparison-layout { margin-inline-start: auto; }
 .comparison-layout select { padding: 5px 8px; }
 .comparison-editors { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); flex: 1; min-height: 0; }
