@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openMainMenu } from "./menu-header-smoke.mjs";
 import { editPaneAddress } from "./pane-address-smoke.mjs";
-import { closeToolWindow, openToolWindow } from "./tool-window-smoke.mjs";
+import { checkComparisonOptionToggles, closeToolWindow, openToolWindow } from "./tool-window-smoke.mjs";
 import { nativeToolWindowAction } from "./git-diff-native-smoke.mjs";
 
 export async function testFolderComparisonWindow({ main, root, startDesktop, exitDesktop, pid }) {
@@ -68,6 +68,7 @@ export async function testFolderComparisonWindow({ main, root, startDesktop, exi
   windowAction("restore");
   await viewer.getByRole("button", { name: "Maximize window", exact: true }).waitFor();
   assertBounds(saved);
+  await checkComparisonOptionToggles(viewer);
   windowAction("resize");
   const updated = windowBounds();
   await closeToolWindow(viewer);

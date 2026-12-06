@@ -1,5 +1,5 @@
 import { editPaneAddress } from "./pane-address-smoke.mjs";
-import { checkComparisonOptionsIcon, closeToolWindow, hideComparisonOptions, openOptionsWindow, openToolWindow, showComparisonOptions } from "./tool-window-smoke.mjs";
+import { checkComparisonOptionsIcon, checkComparisonOptionToggles, closeToolWindow, hideComparisonOptions, openOptionsWindow, openToolWindow, showComparisonOptions } from "./tool-window-smoke.mjs";
 import assert from "node:assert/strict";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -48,6 +48,7 @@ export async function testCompareLayouts(page, root) {
   const compare = () => openToolWindow(page, () => page.keyboard.press("Shift+F11"), "Compare files");
   let window = await compare();
   await checkComparisonOptionsIcon(window, "keyboard");
+  await checkComparisonOptionToggles(window);
   const currentDialog = () => window.getByRole("dialog", { name: "Compare files", exact: true });
   let dialog = currentDialog();
   const layout = () => currentDialog().getByLabel("Layout", { exact: true });

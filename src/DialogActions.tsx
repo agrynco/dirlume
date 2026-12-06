@@ -50,6 +50,14 @@ export function DialogDisclosure({ label, icon, actions, children, className }: 
   }, [open]);
 
   return <div ref={root} className={`dialog-disclosure${className ? ` ${className}` : ""}`}
+    onPointerDown={(event) => {
+      if (!open || actions || event.button !== 0 || !(event.target instanceof HTMLElement)) return;
+      const control = event.target.closest("label")?.control;
+      if (control instanceof HTMLInputElement && control.type === "checkbox" && event.target !== control) {
+        // Keep focus inside the disclosure until the label forwards its click to the checkbox.
+        event.preventDefault();
+      }
+    }}
     onBlur={(event) => {
       if (!helpIsOpen() && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
     }}

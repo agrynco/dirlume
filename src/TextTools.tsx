@@ -1156,7 +1156,6 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
   const [layout, setLayout] = useState<CompareLayout>(() => compareOption(compareLayoutKey, "side-by-side") === "unified"
     ? "unified" : "side-by-side");
   const [swapped, setSwapped] = useState(false);
-  const [initialEditor, setInitialEditor] = useState<CompareSide>("left");
   const [connectors, setConnectors] = useState(() => compareOption(compareConnectorsKey, "true") === "true");
   const [collapse, setCollapse] = useState(() => compareOption(compareCollapseKey, "false") === "true");
   const [wrap, setWrap] = useState(() => compareOption(compareWrapKey, "true") === "true");
@@ -1376,10 +1375,8 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
               <option value="side-by-side">{t("Side-by-side")}</option>
             </select>
           </label>
-          {files && <label className="field-checkbox"><input type="checkbox" checked={editing} disabled={!documents} onChange={(event) => {
-            setInitialEditor(leftFile);
-            setEditing(event.target.checked);
-          }} /><span>{t("Edit files")}</span></label>}
+          {files && <label className="field-checkbox"><input type="checkbox" checked={editing} disabled={!documents}
+            onChange={(event) => setEditing(event.target.checked)} /><span>{t("Edit files")}</span></label>}
           {split && <label className="field-checkbox"><input type="checkbox" checked={connectors} onChange={(event) => {
             setConnectors(event.target.checked);
             saveCompareOption(compareConnectorsKey, String(event.target.checked));
@@ -1405,7 +1402,7 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
           aria-label={t(side === leftFile ? "Left file" : "Right file")}>
           <div className="comparison-editor-name" data-tooltip={documentPath(files[side])}>{files[side].name}{dirty.includes(side) ? " *" : ""}</div>
           <Suspense fallback={<div className="dialog-body">{t("Loading editor…")}</div>}>
-            <CodeSurface file={files[side]} editing locked={saving} active={editing && side === initialEditor}
+            <CodeSurface file={files[side]} editing locked={saving} active={editing} focusOnActivate={false}
               value={documents[side]} onChange={(text) => {
                 setDocuments((previous) => previous && { ...previous, [side]: text });
                 setCurrent(0);

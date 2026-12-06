@@ -86,6 +86,53 @@ export async function checkComparisonOptionsIcon(tool, activation) {
   assert.ok(await trigger.evaluate((element) => document.activeElement === element));
 }
 
+export async function checkComparisonOptionToggles(tool) {
+  const dialog = tool.getByRole("dialog", { name: "Compare files", exact: true });
+  const trigger = await showComparisonOptions(dialog);
+  const options = dialog.getByRole("group", { name: "Options", exact: true });
+  const layout = options.getByLabel("Layout", { exact: true });
+  const previousLayout = await layout.inputValue();
+  await layout.selectOption("side-by-side");
+  for (const name of ["Edit files", "Show change connectors", "Show whitespace changes", "Wrap long lines", "Collapse unchanged sections"]) {
+    const checkbox = options.getByRole("checkbox", { name, exact: true });
+    await checkbox.evaluate((input) => {
+      input.dataset.testChanges = "0";
+      input.addEventListener("change", () => { input.dataset.testChanges = String(Number(input.dataset.testChanges) + 1); });
+    });
+    const previous = await checkbox.isChecked();
+    let changes = 0;
+    for (const target of [options.getByText(name, { exact: true }), checkbox]) {
+      for (const expected of [!previous, previous]) {
+        await target.click();
+        assert.equal(await trigger.getAttribute("aria-expanded"), "true", `${name} keeps Options open.`);
+        assert.equal(await checkbox.isChecked(), expected, `${name} toggles from both starting states.`);
+        assert.equal(await checkbox.getAttribute("data-test-changes"), String(++changes));
+      }
+    }
+  }
+  const edit = options.getByRole("checkbox", { name: "Edit files", exact: true });
+  await edit.press("Space");
+  assert.ok(await edit.isChecked());
+  assert.ok(await edit.evaluate((element) => document.activeElement === element));
+  await edit.press("Space");
+  assert.equal(await edit.isChecked(), false);
+  await edit.press("Tab");
+  const connectors = options.getByRole("checkbox", { name: "Show change connectors", exact: true });
+  assert.ok(await connectors.evaluate((element) => document.activeElement === element));
+  const connectionsShown = await connectors.isChecked();
+  await connectors.press("Space");
+  assert.equal(await connectors.isChecked(), !connectionsShown);
+  await connectors.press("Space");
+  assert.equal(await connectors.isChecked(), connectionsShown);
+  await layout.selectOption(previousLayout);
+  await edit.press("Escape");
+  assert.equal(await trigger.getAttribute("aria-expanded"), "false");
+  assert.ok(await trigger.evaluate((element) => document.activeElement === element));
+  await trigger.click();
+  await dialog.locator(".comparison-toolbar > .dialog-action-group > span").click();
+  assert.equal(await trigger.getAttribute("aria-expanded"), "false");
+}
+
 export async function closeToolWindow(tool, trigger = () => tool.keyboard.press("Escape")) {
   const closed = tool.waitForEvent("close", { timeout: 8000 });
   await Promise.all([closed, trigger().catch(async (error) => {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { openMainMenu } from "./menu-header-smoke.mjs";
-import { checkComparisonOptionsIcon, closeToolWindow } from "./tool-window-smoke.mjs";
+import { checkComparisonOptionsIcon, checkComparisonOptionToggles, closeToolWindow } from "./tool-window-smoke.mjs";
 
 const browser = await chromium.launch({ channel: "chrome" });
 const location = (root, protocol = "local", connection = protocol) => ({ root, protocol, connection });
@@ -264,7 +264,10 @@ try {
     const difference = comparison.getByLabel("File differences", { exact: true });
     await difference.getByText("left text for nested-change.txt", { exact: true }).waitFor();
     await difference.getByText("right text for nested-change.txt", { exact: true }).waitFor();
-    if (index === 0) await checkComparisonOptionsIcon(view, "click");
+    if (index === 0) {
+      await checkComparisonOptionsIcon(view, "click");
+      await checkComparisonOptionToggles(view);
+    }
     const pair = launches.at(-1).comparison;
     for (const [side, root] of [["left", roots[0]], ["right", roots[1]]]) {
       assert.equal(pair[side].name, "nested-change.txt");
