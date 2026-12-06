@@ -56,6 +56,7 @@ await page.addInitScript(({ root, drive }) => {
 const bar = (side) => page.getByRole("navigation", { name: `Drives and places for ${side} pane`, exact: true });
 const button = (side, name) => bar(side).getByRole("button", { name, exact: true });
 const row = (side, name) => page.locator(`#${side}-files`).locator(`[role="option"][data-tooltip=${JSON.stringify(name)}]`);
+const preview = page.locator(".folder-drag-preview");
 const ready = (side, path) => page.waitForFunction(([side, expected]) => {
   const location = document.querySelector(`#${side}-path`)?.dataset.path?.replaceAll("\\", "/");
   return location === expected && document.getElementById(`${side}-files`)?.getAttribute("aria-busy") === "false";
@@ -70,8 +71,54 @@ async function drag(side, name, target, addsFolder = true) {
   await page.mouse.move(from.x + 44, from.y + from.height / 2);
   await page.mouse.down();
   await page.mouse.move(to.x + Math.min(100, to.width / 2), to.y + to.height / 2, { steps: 8 });
-  if (addsFolder) await page.waitForFunction((side) => document.querySelector(`[data-places-drop="${side}"]`)?.hasAttribute("data-drop-active"), target);
+  if (addsFolder) {
+    await preview.waitFor();
+    assert.equal(await preview.innerText(), name);
+    assert.equal(await preview.locator("svg.lucide-folder").count(), 1);
+    await page.waitForFunction((side) => document.querySelector(`[data-places-drop="${side}"]`)?.hasAttribute("data-drop-active"), target);
+  } else await preview.waitFor({ state: "hidden" });
   await page.mouse.up();
+  await preview.waitFor({ state: "hidden" });
+  assert.equal(await page.getByRole("dialog", { name: "Copy", exact: true }).count(), 0);
+}
+
+async function testFolderPreview() {
+  const source = row("left", "Local project");
+  await source.click();
+  await preview.waitFor({ state: "hidden" });
+  const from = await source.boundingBox();
+  assert.ok(from);
+  const start = async () => {
+    await page.mouse.move(from.x + 44, from.y + from.height / 2);
+    await page.mouse.down();
+    await preview.waitFor({ state: "hidden" });
+    await page.mouse.move(from.x + 60, from.y + from.height / 2);
+    await preview.waitFor();
+    assert.equal(await source.getAttribute("aria-selected"), "true");
+    assert.equal(await preview.innerText(), "Local project");
+  };
+  await start();
+  const first = await preview.boundingBox();
+  await page.mouse.move(200, 400);
+  const moved = await preview.boundingBox();
+  assert.ok(first && moved && first.x !== moved.x && first.y !== moved.y);
+  assert.ok(moved.x >= 200 && moved.x <= 220 && moved.y >= 400 && moved.y <= 420);
+  assert.equal(await preview.evaluate((preview) => getComputedStyle(preview).pointerEvents), "none");
+  await page.mouse.move(1198, 710);
+  const edge = await preview.boundingBox();
+  assert.ok(edge && edge.x >= 0 && edge.y >= 0 && edge.x + edge.width <= 1200 && edge.y + edge.height <= 720);
+  await page.mouse.up();
+  await preview.waitFor({ state: "hidden" });
+
+  await start();
+  const target = await bar("right").boundingBox();
+  assert.ok(target);
+  await page.mouse.move(target.x + 32, target.y + target.height / 2);
+  await bar("right").locator("xpath=self::*[@data-drop-active]").waitFor();
+  await page.keyboard.press("Escape");
+  await preview.waitFor({ state: "hidden" });
+  await page.mouse.up();
+  assert.equal(await button("right", "Local project").count(), 0);
   assert.equal(await page.getByRole("dialog", { name: "Copy", exact: true }).count(), 0);
 }
 
@@ -87,6 +134,7 @@ try {
   await ready("left", root);
   await ready("right", "/remote");
   for (const side of ["left", "right"]) await button(side, drive).waitFor();
+  await testFolderPreview();
   await remove("right", "Documents");
   await row("left", "Documents").waitFor();
   await drag("left", "regular.txt", "right", false);
@@ -118,7 +166,7 @@ try {
   await drag("left", "Documents", "left");
   for (const side of ["left", "right"]) await button(side, "Documents").waitFor();
   assert.deepEqual(errors, []);
-  console.log("Verified adding, removing, and restoring places in both panes, local and SFTP shortcuts, deduplication, and persistence without file transfers.");
+  console.log("Verified folder drag previews, pointer tracking, cancellation, and local and SFTP shortcuts in both panes.");
 } finally {
   await browser.close();
 }
