@@ -499,6 +499,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
   const driveView = pane.place?.kind === "googleDrive" && !pane.loading;
   const treeView = !pane.search && !pane.loading && supportsFileTree(pane.place);
   const showPlaces = !processView && !search && locations.length > 0;
+  const gitStatusHint = gitUnavailable && !gitListing ? t("Git status unavailable") : undefined;
   const viewControls = !catalog && !environment && !processView && !search && pane.place && <div className="pane-view-toolbar" data-help-topic="paneViews">
       <div className="pane-view-modes" role="group" aria-label={t("File pane view")}>
           <Button type="button" aria-pressed={!tree} disabled={!treeView} onClick={() => onFileView("list")}>
@@ -584,11 +585,13 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
           place={addressPlace ?? pane.place} trail={pane.addressTrail} showHidden={showHidden}
           onNavigate={onPath} onNavigateAncestor={onPathAncestor} onOpenConnections={onOpenConnections}
           onCopy={onCopyPath} focusFiles={() => list.current?.focus()} />
-        {!processView && (gitListing || gitUnavailable) && <div className="pane-git-branch" data-help-topic="gitView">
+        {!processView && (gitListing || gitUnavailable) && <div className="pane-git-branch" data-help-topic="gitView"
+          data-git-unavailable={gitStatusHint ? true : undefined} role={gitStatusHint ? "img" : undefined} tabIndex={gitStatusHint ? 0 : undefined}
+          aria-label={gitStatusHint} data-tooltip={gitStatusHint} data-tooltip-on-focus={gitStatusHint ? "true" : undefined}>
           <GitBranch aria-hidden="true" />{gitListing ? <span dir="auto" data-tooltip={gitListing.status.root}>
             {gitListing.status.headRef?.replace(/^refs\/heads\//, "") ??
               t("Detached HEAD {0}", gitListing.status.head?.slice(0, 7) ?? "")}
-            {!gitListing.status.head && <> · {t("No commits yet")}</>}</span> : <span>{t("Git status unavailable")}</span>}
+            {!gitListing.status.head && <> · {t("No commits yet")}</>}</span> : null}
         </div>}
         {sourceMenu}
       </div>

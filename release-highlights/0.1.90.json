@@ -1,0 +1,6 @@
+{
+  "version": "0.1.90",
+  "highlights": [
+    "File panes use a colored Git icon with a keyboard-accessible tooltip when Git status is unavailable."
+  ]
+}
