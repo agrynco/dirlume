@@ -206,6 +206,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
   const [access, setAccess] = useState<CopyOptions["access"]>("default");
   const [preserveTimestamps, setPreserveTimestamps] = useState(false);
   const [followLinks, setFollowLinks] = useState(false);
+  const [skipSymbolicLinks, setSkipSymbolicLinks] = useState(false);
   const [useFilter, setUseFilter] = useState(false);
   const [mask, setMask] = useState("*");
   const [policy, setPolicy] = useState<ConflictPolicy>("ask");
@@ -219,6 +220,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
   const [processed, setProcessed] = useState(0);
   const [completed, setCompleted] = useState(0);
   const [skipped, setSkipped] = useState(0);
+  const [skippedLinks, setSkippedLinks] = useState({ count: 0, sourceItems: 0 });
   const [error, setError] = useState("");
   const [driveNotes, setDriveNotes] = useState<string[]>([]);
   const [checkingDestination, setCheckingDestination] = useState(false);
@@ -264,6 +266,8 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
   const targets = manyDestinations ? [...new Set([destination, ...additional])] : [destination];
   const copies = targets.length * itemCount;
   const localCopy = !moving && localTarget && transfer.items.every(({ place }) => place.kind === "local");
+  const canSkipSymbolicLinks = !moving && localTarget && !transfer.collection && transfer.items.every(({ place }) => place.kind === "ssh");
+  const skippingLinks = canSkipSymbolicLinks && skipSymbolicLinks;
   const sshTarget = transfer.remoteDestination?.kind === "ssh" ? transfer.remoteDestination : undefined;
   const canDirectSsh = !moving && !transfer.collection && sshTarget && transfer.items.every(({ place }) =>
     place.kind === "ssh" && place.id !== sshTarget.id && place.origin.toLowerCase() !== sshTarget.origin.toLowerCase());
@@ -492,6 +496,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
           kswitcherBroker: move ? move.broker : transfer.kswitcherBroker,
           multiple: !!transfer.collection || itemCount > 1 || manyDestinations, policy, askReadOnly, retry: retry && index === processed,
           copyOptions: localCopy ? { access, preserveTimestamps, followLinks, mask: useFilter ? mask.trim() : undefined } : undefined,
+          skipSymbolicLinks: skippingLinks || undefined,
         };
         const output = transferEvents(id, entry, (leg) => { attemptedOnServer = leg === "server"; });
         const driveToLocal = place.kind === "googleDrive" && !request.googleDriveDestination &&
@@ -521,13 +526,18 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
             return;
           }
         }
-        if (result?.kind === "completed") {
+        const linkResult = result?.kind === "symbolic_links_skipped" ? result : null;
+        if (linkResult) setSkippedLinks(({ count, sourceItems }) => ({
+          count: count + linkResult.count,
+          sourceItems: sourceItems + Number(linkResult.sourceLink),
+        }));
+        if (result?.kind === "completed" || linkResult?.completed) {
           if (!incompleteItems.current.has(item) && index >= jobs.length - transfer.items.length) onItemCompleted?.(item, moving);
           if (moving && item.searchPath) movedPaths.push(item.searchPath);
           setCompleted((count) => count + 1);
         } else {
           incompleteItems.current.add(item);
-          if (result?.kind === "skipped") setSkipped(++skippedItems);
+          if (result?.kind === "skipped" || linkResult) setSkipped(++skippedItems);
         }
         estimate.current?.finishItem();
         reportedBytes.current.clear();
@@ -556,7 +566,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
       setSudo(null);
       const success = finished && !cancelled.current && skippedItems === 0 && !driveIssues;
       onFinished(success, movedPaths, move);
-      if (success) onClose();
+      if (success && !skippingLinks) onClose();
       else setPhase("done");
     }
   }
@@ -571,6 +581,9 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
         await onRename(renameName);
         onClose();
       } else {
+        if (canSkipSymbolicLinks && !skippingLinks && transfer.items.some(({ entry }) => entry.link)) {
+          throw new Error(t("Choose files or folders without symbolic links."));
+        }
         if (resolveEnteredMove) {
           const target = await resolveMoveDestination(destination, transfer.moveTarget, transfer.connectedPlaces ?? [], transfer.source, itemCount > 1);
           for (const { place, entry } of transfer.items) {
@@ -604,7 +617,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
     <>
     <Dialog title={phase === "done" ? t(status) : phase === "working" ?
       (moving ? t("Moving…") : verb === "Download" ? t("Downloading…") : t("Copying…")) : (moving ? t("Rename or move") : t(verb))}
-      onClose={cancel}>
+      onClose={cancel} helpTopic="operations">
       {phase === "setup" ? (
         <form className="dialog-form" onSubmit={(event) => { void submit(event); }}>
           <div className="dialog-body transfer-body transfer-options">
@@ -689,6 +702,10 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
                 <span>{t("Copy contents of symbolic links")}</span>
               </label>
             </>}
+            {canSkipSymbolicLinks && <label className="field-checkbox">
+              <input type="checkbox" checked={skipSymbolicLinks} onChange={(event) => setSkipSymbolicLinks(event.target.checked)} />
+              <span>{t("Skip symbolic links")}</span>
+            </label>}
             {!moving && !archiveTarget && !serverTarget && !driveSource && !driveTarget && !remoteCollectionRoot && <label className="field-checkbox">
               <input type="checkbox" checked={manyDestinations} onChange={(event) => setMultipleDestinations(event.target.checked)} />
               <span>{t("Process multiple destinations")}</span>
@@ -736,7 +753,11 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
                 <progress aria-label={t("Overall transfer progress")} aria-describedby={visibleEstimate ? "transfer-estimate" : undefined}
                   max={copies} value={processed} />
                 {visibleEstimate && <div className="transfer-estimate" id="transfer-estimate">{visibleEstimate}</div>}
-                {phase === "done" && <p role="status">{t("{0} completed", completed)}{skipped ? `, ${t("{0} skipped", skipped)}` : ""}.</p>}
+                {phase === "done" && <div role="status">
+                  <p>{skippedLinks.sourceItems === copies && copies > 0 ? t("Nothing was copied.") :
+                    <>{t("{0} completed", completed)}{skipped ? `, ${t("{0} skipped", skipped)}` : ""}.</>}</p>
+                  {skippingLinks && <p>{t("Symbolic links skipped: {0}", skippedLinks.count)}</p>}
+                </div>}
                 {error && <p className="dialog-error" role="alert">{errorText(error)}</p>}
                 {phase === "done" && driveNotes.length > 0 && <ul>{driveNotes.map((note, index) => <li key={index}>{note}</li>)}</ul>}
                 {lockingMove && <div className="dialog-actions">
