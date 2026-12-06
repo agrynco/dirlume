@@ -99,6 +99,8 @@ import type { AppearancePick } from "./appearancePick";
 import type { FeaturePage } from "./featureOptions";
 import { applyAppearance, fileTypeIndex, isLightTheme, resolveAppearance, selectAppearance, useSystemTheme } from "./appearance";
 import { TextWindow, CompareDialog } from "./TextTools";
+import { FolderComparisonDialog } from "./FolderComparisonDialog";
+import { isComparisonFolder, type FolderComparisonRoots } from "./folderComparison";
 import { ImageDocument } from "./ImageDocument";
 import { ImageEditor, type ImageEditorHandle } from "./ImageEditor";
 import { canEditImage, imageType } from "./ImageViewport";
@@ -493,6 +495,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   const fileTypes = useMemo(() => fileTypeIndex(scheme?.fileTypes), [scheme?.fileTypes]);
   const followSystem = preferences.theme === "system" && preferences.activeScheme === null;
   const [modal, setModal] = useState<Modal | null>(null);
+  const [folderComparison, setFolderComparison] = useState<FolderComparisonRoots | null>(null);
   const [reopenedLocks, setReopenedLocks] = useState(() => administrator ? administratorWorkspace?.lockingPaths : undefined);
   const [localAppearancePick, setLocalAppearancePick] = useState<((pick: AppearancePick | null) => void) | null>(null);
   const [fileMenu, setFileMenu] = useState<{ side: Side; x: number; y: number; entry?: Entry; git?: GitFileContext;
@@ -611,11 +614,12 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       panes, connections: connected.current, documents, analyzers: [analysisPanes.left?.root, analysisPanes.right?.root],
       attachedTerminals: Object.values(attachedTerminals).map((terminal) => terminal?.place),
       comparisons: modal?.kind === "compare" ? [...comparisons, modal] : comparisons,
+      folderComparison,
       transfer: modal?.kind === "transfer" ? modal.transfer : undefined,
     });
     for (const [key, place] of retained.current) if (!next.has(key)) disconnect(place);
     retained.current = next;
-  }, [panes, documents, comparisons, modal, analysisPanes, attachedTerminals]);
+  }, [panes, documents, comparisons, folderComparison, modal, analysisPanes, attachedTerminals]);
   const pane = panes[active];
   const markedNames = {
     left: useMemo(() => new Set(panes.left.marked), [panes.left.marked]),
@@ -4187,6 +4191,11 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   const comparisonLeft = comparisonMarked.length === 2 ? comparisonMarked[0] : fileFor("left");
   const comparisonRight = comparisonMarked.length === 2 ? comparisonMarked[1] : fileFor("right");
   const comparison = comparisonLeft && comparisonRight ? { left: comparisonLeft, right: comparisonRight } : null;
+  const leftFolder = panes.left.place;
+  const rightFolder = panes.right.place;
+  const comparisonFolders = panesAvailable && !folderComparison &&
+    (["left", "right"] as const).every((side) => !paneCovered(side) && !processPanels[side] && !panes[side].loading && !panes[side].search) &&
+    isComparisonFolder(leftFolder) && isComparisonFolder(rightFolder) ? { left: leftFolder, right: rightFolder } : null;
 
   const markedFolders = entries[active].filter((entry) => entry.directory && !entry.link && markedNames[active].has(entry.name));
   const measurePlace = pane.place && (pane.place.kind === "googleDrive" || pane.place.kind === "archive" || canAnalyze(pane.place)) && !pane.search ? pane.place : null;
@@ -4685,6 +4694,10 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
         }
         break;
       }
+      case "compareFolders": {
+        if (comparisonFolders) setFolderComparison(comparisonFolders);
+        break;
+      }
       case "compare": {
         if (!comparison) {
           setStatus({ text: "Choose a text file in each pane to compare.", error: true });
@@ -5044,6 +5057,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     { ...commandWithIcon(GitBranch, "gitView", !canToggleGitView), checked: showingGit },
     { ...commandWithIcon(FileDiff, "gitChanges", !gitChanges && !gitChangesPath(active)), checked: !!gitChanges },
     commandWithIcon(FileDiff, "compare", !filesAvailable || comparison === null),
+    commandWithIcon(FolderTree, "compareFolders", !comparisonFolders),
     commandWithIcon(FolderTree, "analyzeSpace", !analysis && (!filesAvailable || showingEnvironment || !canAnalyze(pane.place))),
     { ...commandWithIcon(Braces, "environmentVariables", !environmentCommandAvailable), checked: environmentActive },
     commandWithIcon(History, "commandHistory", activeDocument !== null),
@@ -5064,6 +5078,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     paneMenu("left"),
     { label: "Files", items: [
       ...fileActions.map(({ command, label, disabled }) => menuCommand(command, (!analysis && !filesAvailable) || disabled, label)),
+      commandWithIcon(FolderTree, "compareFolders", !comparisonFolders),
       menuCommand("openInSystem", !canOpenInSystem),
       menuCommand("createArchive", !filesAvailable || !local || !current || !!pane.search, "Create archive"),
       menuCommand("attributes", !filesAvailable || !currentItem || busy),
@@ -5886,6 +5901,10 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
             setFileMenu(null);
             void api.windowsItemMenu(item.place.path, item.entry.name).catch((error) => setStatus({ text: describeError(error), error: true }));
           }}>{t("Windows context menu…")}</MenuEntry>}
+          {comparisonFolders && <ContextMenuAction bindings={shortcuts.compareFolders} onClick={() => {
+            setFileMenu(null);
+            setFolderComparison(comparisonFolders);
+          }} icon={<FolderTree />}>{t("Compare folders")}</ContextMenuAction>}
           <ContextMenuAction bindings={shortcuts.refresh} onClick={() => { setFileMenu(null); refresh(side, true); focus(side); }} icon={<RefreshCw />}>{t("Refresh")}</ContextMenuAction>
         </FileContextMenu>;
       })()}
@@ -5996,6 +6015,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
         }} />}
       {modal?.kind === "compare" && <CompareDialog left={modal.left} right={modal.right}
         previousShortcut={shortcuts.previousChange} nextShortcut={shortcuts.nextChange} swapShortcut={shortcuts.swap} onClose={() => setModal(null)} />}
+      {folderComparison && <FolderComparisonDialog roots={folderComparison} onClose={() => setFolderComparison(null)} />}
       {modal?.kind === "mkdir" && <NewFolderDialog directory={placePath(modal.place)} showHidden={preferences.hidden}
         virtual={modal.place.kind === "collection" ? modal.place.folders.length ? "folder" : "collection" : undefined}
         archive={modal.place.kind === "archive" ? modal.place : undefined}

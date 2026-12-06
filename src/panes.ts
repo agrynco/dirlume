@@ -500,7 +500,7 @@ export function applyListing(pane: PaneState, place: Place, listing: Listing, ac
   };
 }
 
-type DatePart = "timestamp" | "date" | "time";
+type DatePart = "timestamp" | "timestampWithSeconds" | "date" | "time";
 const formats = new Map<string, { number: Intl.NumberFormat } & Record<DatePart, Intl.DateTimeFormat>>();
 
 function currentFormats() {
@@ -510,6 +510,7 @@ function currentFormats() {
     format = {
       number: new Intl.NumberFormat(language, { maximumFractionDigits: 1 }),
       timestamp: new Intl.DateTimeFormat(language, { dateStyle: "short", timeStyle: "short" }),
+      timestampWithSeconds: new Intl.DateTimeFormat(language, { dateStyle: "short", timeStyle: "medium" }),
       date: new Intl.DateTimeFormat(language, { dateStyle: "short" }),
       time: new Intl.DateTimeFormat(language, { timeStyle: "short" }),
     };

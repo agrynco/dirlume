@@ -2007,6 +2007,34 @@ kbd { background: var(--raised); border-radius: 3px; color: var(--muted); paddin
   row-gap: var(--dialog-control-gap);
 }
 .dialog-body p { margin-block: 0; overflow-wrap: anywhere; }
+.dialog-modeless:has(> .folder-comparison) {
+  width: min(850px, calc(100vw - 36px)); max-height: calc(100vh - 64px);
+}
+.folder-comparison { display: grid; align-content: start; gap: 12px; }
+.folder-comparison-roots {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised);
+}
+.folder-comparison-roots > div { padding: 8px 10px; overflow-wrap: anywhere; }
+.folder-comparison-roots > div + div { border-inline-start: 1px solid var(--line); }
+.folder-comparison-roots dt { font-weight: 650; }
+.folder-comparison-roots dd { margin: 4px 0 0; font-family: var(--mono); color: var(--dialog-muted); }
+.folder-comparison-options, .folder-comparison-pages { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
+.folder-comparison-problems { margin: 0; padding-inline-start: 20px; overflow-wrap: anywhere; }
+.folder-comparison-table { width: 100%; border-collapse: collapse; text-align: start; table-layout: fixed; }
+.folder-comparison-table :is(th, td) {
+  text-align: start; vertical-align: top; padding: 6px 8px;
+  border-bottom: 1px solid var(--line); overflow-wrap: anywhere;
+}
+.folder-comparison-table thead th { background: var(--raised); }
+.folder-comparison-table thead th:first-child { width: 40%; }
+.folder-comparison-table tbody th { font-family: var(--mono); font-weight: normal; }
+.folder-comparison-table small { display: block; color: var(--dialog-muted); }
+@media (max-width: 540px) {
+  .folder-comparison-roots { grid-template-columns: minmax(0, 1fr); }
+  .folder-comparison-roots > div + div { border-inline-start: 0; border-top: 1px solid var(--line); }
+  .folder-comparison-table :is(th, td) { padding-inline: 4px; }
+}
 .git-tools-review, .git-tools-review dl { display: grid; gap: 12px; }
 .git-tools-review dl { margin: 0; overflow-wrap: anywhere; }
 .git-tools-review dt { color: var(--muted); font-weight: 600; }

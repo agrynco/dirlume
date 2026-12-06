@@ -304,7 +304,7 @@ export async function testCommandIcons(page, native = false) {
   await tools.waitFor();
   await checkShortcutColumn(tools, true);
   assert.deepEqual(await tools.locator(".menu-entry-label").allTextContents(), [
-    "Git View", "Git Changes", "Compare files", "Analyze space", "Environment variables", "Command history", "User Menu",
+    "Git View", "Git Changes", "Compare files", "Compare folders", "Analyze space", "Environment variables", "Command history", "User Menu",
     ...(native ? ["MCP server"] : []),
   ]);
   assert.ok(await tools.evaluate((element) => {

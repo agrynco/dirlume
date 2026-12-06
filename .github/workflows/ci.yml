@@ -157,6 +157,9 @@ jobs:
       - name: Verify LAN number matching dialogs
         if: github.event.action != 'closed'
         run: node scripts/lan-pairing-smoke.mjs
+      - name: Verify folder comparison across file panes
+        if: github.event.action != 'closed'
+        run: node scripts/folder-comparison-smoke.mjs
       - name: Verify the optional status bar
         if: github.event.action != 'closed'
         run: node scripts/status-bar-smoke.mjs

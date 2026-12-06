@@ -137,6 +137,7 @@ export const commands = {
   growLeft: { label: "Move pane divider right", key: "Ctrl+ArrowRight" },
   zoomFont: { label: "Font zoom with mouse wheel", key: "Ctrl+Wheel" },
   compare: { label: "Compare files", key: "Shift+F11" },
+  compareFolders: { label: "Compare folders", key: "" },
   terminal: { label: "Show or hide file panels", key: "Ctrl+O" },
   toggleTerminal: { label: "Toggle terminal", key: "F12" },
   pasteTerminalText: { label: "Paste text into terminal", key: "Ctrl+V" },
