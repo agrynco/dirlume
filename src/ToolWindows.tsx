@@ -24,14 +24,14 @@ import { ExtensionViewerWindow, type ExtensionWindowData } from "./ExtensionView
 import { hasThemedWindowFrame, WindowControls, WindowTitleBar } from "./WindowControls";
 import { WindowResizeMarker } from "./ResizeGrip";
 import { FolderComparisonDialog } from "./FolderComparisonDialog";
-import type { FolderComparisonRoots } from "./folderComparison";
+import type { FolderComparisonWindow } from "./folderComparison";
 
 const HelpDialog = lazy(() => import("./HelpDialog"));
 
 export function ToolWindow({ initialPreferences, comparison, folderComparison, diagram, gitDiff, extensionView, optionsPage }: {
   initialPreferences: Preferences;
   comparison?: { left: NamedFile; right: NamedFile };
-  folderComparison?: FolderComparisonRoots;
+  folderComparison?: FolderComparisonWindow;
   diagram?: DiagramWindowData;
   gitDiff?: GitDiffTarget | GitInspectionTarget;
   extensionView?: ExtensionWindowData;
@@ -139,8 +139,8 @@ export function ToolWindow({ initialPreferences, comparison, folderComparison, d
       comparison ? <CompareDialog {...comparison} standalone
       previousShortcut={shortcuts.previousChange} nextShortcut={shortcuts.nextChange} swapShortcut={shortcuts.swap}
       onDirtyChange={(dirty) => { void reportDirty(dirty).catch(() => {}); }} onClose={close} /> :
-      folderComparison ? <FolderComparisonDialog roots={folderComparison} standalone onClose={close}
-        onCompareFile={(path) => emitTo("main", "dirlume:compare-folder-file", path)} /> :
+      folderComparison ? <FolderComparisonDialog roots={folderComparison.roots} standalone onClose={close}
+        onCompareFile={(path) => emitTo("main", "dirlume:compare-folder-file", { key: folderComparison.key, label: windowHandle?.label, path })} /> :
       <Settings standalone initialPage={optionsPage} preferences={preferences} onClose={close} onPick={pickFromDesktop} onChange={async (draft) => {
       const next = readPreferences();
       for (const key of Object.keys(draft) as (keyof Preferences)[]) {

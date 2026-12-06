@@ -100,7 +100,7 @@ import type { FeaturePage } from "./featureOptions";
 import { applyAppearance, fileTypeIndex, isLightTheme, resolveAppearance, selectAppearance, useSystemTheme } from "./appearance";
 import { TextWindow, CompareDialog } from "./TextTools";
 import { FolderComparisonDialog } from "./FolderComparisonDialog";
-import { folderComparisonFiles, isComparisonFolder, type FolderComparisonRoots } from "./folderComparison";
+import { fileComparisonKey, folderComparisonFiles, folderComparisonKey, isComparisonFolder, type FolderComparisonRoots } from "./folderComparison";
 import { ImageDocument } from "./ImageDocument";
 import { ImageEditor, type ImageEditorHandle } from "./ImageEditor";
 import { canEditImage, imageType } from "./ImageViewport";
@@ -496,6 +496,9 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   const followSystem = preferences.theme === "system" && preferences.activeScheme === null;
   const [modal, setModal] = useState<Modal | null>(null);
   const [folderComparison, setFolderComparison] = useState<FolderComparisonRoots | null>(null);
+  const [folderWindows, setFolderWindows] = useState<FolderComparisonRoots[]>([]);
+  const desktopFolderComparisons = useRef(new Map<string, { roots: FolderComparisonRoots; requests: number }>());
+  const desktopFileComparisons = useRef(new Map<string, { requests: number; returnTo?: string }>());
   const [reopenedLocks, setReopenedLocks] = useState(() => administrator ? administratorWorkspace?.lockingPaths : undefined);
   const [localAppearancePick, setLocalAppearancePick] = useState<((pick: AppearancePick | null) => void) | null>(null);
   const [fileMenu, setFileMenu] = useState<{ side: Side; x: number; y: number; entry?: Entry; git?: GitFileContext;
@@ -617,12 +620,12 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       panes, connections: connected.current, documents, analyzers: [analysisPanes.left?.root, analysisPanes.right?.root],
       attachedTerminals: Object.values(attachedTerminals).map((terminal) => terminal?.place),
       comparisons: modal?.kind === "compare" ? [...comparisons, modal] : comparisons,
-      folderComparison,
+      folderComparisons: folderComparison ? [...folderWindows, folderComparison] : folderWindows,
       transfer: modal?.kind === "transfer" ? modal.transfer : undefined,
     });
     for (const [key, place] of retained.current) if (!next.has(key)) disconnect(place);
     retained.current = next;
-  }, [panes, documents, comparisons, folderComparison, modal, analysisPanes, attachedTerminals]);
+  }, [panes, documents, comparisons, folderComparison, folderWindows, modal, analysisPanes, attachedTerminals]);
   const pane = panes[active];
   const markedNames = {
     left: useMemo(() => new Set(panes.left.marked), [panes.left.marked]),
@@ -4764,41 +4767,61 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     }
   }
 
-  function openFolderComparison(roots: FolderComparisonRoots) {
-    setFolderComparison(roots);
-    if (isTauri()) {
-      void api.openFolderComparisonWindow(roots)
-        .catch((error: unknown) => setStatus({ text: describeError(error), error: true }))
-        .finally(() => setFolderComparison(null));
+  async function openFolderComparison(roots: FolderComparisonRoots) {
+    if (!isTauri()) { setFolderComparison(roots); return; }
+    const key = folderComparisonKey(roots);
+    const existing = desktopFolderComparisons.current.get(key);
+    const owner = existing ?? { roots, requests: 0 };
+    if (!existing) {
+      desktopFolderComparisons.current.set(key, owner);
+      setFolderWindows((open) => [...open, roots]);
     }
-  }
-
-  async function openFileComparison(comparison: { left: NamedFile; right: NamedFile }, fromFolder = false) {
-    if (!isTauri()) { setModal({ kind: "compare", ...comparison }); return; }
-    setComparisons((open) => [...open, comparison]);
+    owner.requests++;
     try {
-      await api.openToolWindow(t("Compare files"), undefined, comparison);
+      await api.openFolderComparisonWindow({ key, roots: owner.roots });
     } catch (error) {
       setStatus({ text: describeError(error), error: true });
     } finally {
-      setComparisons((open) => open.filter((pair) => pair !== comparison));
-      if (fromFolder) {
-        const windows = await getAllWebviewWindows().catch(() => []);
-        void windows.find(({ label }) => label === "compare-folders")?.setFocus().catch(() => {});
+      if (--owner.requests === 0) {
+        desktopFolderComparisons.current.delete(key);
+        setFolderWindows((open) => open.filter((pair) => pair !== owner.roots));
       }
     }
   }
 
-  function compareFolderFile(path: string) {
-    if (typeof path !== "string") return;
-    const files = folderComparison && folderComparisonFiles(folderComparison, path);
-    if (files) return openFileComparison(files, true);
+  async function openFileComparison(comparison: { left: NamedFile; right: NamedFile }, returnTo?: string) {
+    if (!isTauri()) { setModal({ kind: "compare", ...comparison }); return; }
+    const key = fileComparisonKey(comparison);
+    const owner = desktopFileComparisons.current.get(key) ?? { requests: 0 };
+    owner.requests++;
+    owner.returnTo = returnTo;
+    desktopFileComparisons.current.set(key, owner);
+    const retainedFiles = { ...comparison, key };
+    setComparisons((open) => [...open, retainedFiles]);
+    try {
+      await api.openToolWindow(t("Compare files"), undefined, retainedFiles);
+    } catch (error) {
+      setStatus({ text: describeError(error), error: true });
+    } finally {
+      setComparisons((open) => open.filter((pair) => pair !== retainedFiles));
+      if (--owner.requests === 0) {
+        desktopFileComparisons.current.delete(key);
+        const windows = owner.returnTo ? await getAllWebviewWindows().catch(() => []) : [];
+        const target = windows.find(({ label }) => label === owner.returnTo) ?? getCurrentWindow();
+        void target.setFocus().catch(() => {});
+      }
+    }
   }
 
-  const onCompareFolderFile = useEffectEvent(compareFolderFile);
+  const onCompareFolderFile = useEffectEvent((request: { key: string; label: string; path: string }) => {
+    if (!request || typeof request.path !== "string" || typeof request.label !== "string" || !request.label.startsWith("compare-folders-")) return;
+    const owner = desktopFolderComparisons.current.get(request.key);
+    const files = owner && folderComparisonFiles(owner.roots, request.path);
+    if (files) void openFileComparison(files, request.label);
+  });
   useEffect(() => {
     if (!isTauri()) return;
-    const listening = listen<string>("dirlume:compare-folder-file", ({ payload }) => void onCompareFolderFile(payload));
+    const listening = listen<{ key: string; label: string; path: string }>("dirlume:compare-folder-file", ({ payload }) => onCompareFolderFile(payload));
     return () => { void listening.then((stop) => stop()).catch(() => {}); };
   }, []);
 
@@ -6108,7 +6131,10 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       {modal?.kind === "compare" && <CompareDialog left={modal.left} right={modal.right}
         previousShortcut={shortcuts.previousChange} nextShortcut={shortcuts.nextChange} swapShortcut={shortcuts.swap} onClose={() => setModal(null)} />}
       {folderComparison && !isTauri() && <FolderComparisonDialog roots={folderComparison} onClose={() => setFolderComparison(null)}
-        onCompareFile={compareFolderFile} />}
+        onCompareFile={(path) => {
+          const files = folderComparisonFiles(folderComparison, path);
+          if (files) void openFileComparison(files);
+        }} />}
       {modal?.kind === "mkdir" && <NewFolderDialog directory={placePath(modal.place)} showHidden={preferences.hidden}
         virtual={modal.place.kind === "collection" ? modal.place.folders.length ? "folder" : "collection" : undefined}
         archive={modal.place.kind === "archive" ? modal.place : undefined}

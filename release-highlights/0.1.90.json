@@ -4,6 +4,7 @@
     "File panes use a colored Git icon with a keyboard-accessible tooltip when Git status is unavailable.",
     "Drag local or remote folders to the Drives and places bar for quick access in both panes. Right-click a folder button to remove it from the bar.",
     "Compare files remembers its position, size, and maximized state across comparisons and restarts.",
-    "Compare files starts with focus in the comparison and uses compact Apply and Options icons. Options stays open while you toggle checkboxes."
+    "Compare files starts with focus in the comparison and uses compact Apply and Options icons. Options stays open while you toggle checkboxes.",
+    "Reopen the same file or folder pair to restore its comparison window and keep the scan or edits in progress."
   ]
 }

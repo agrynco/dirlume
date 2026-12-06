@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openMainMenu } from "./menu-header-smoke.mjs";
 import { editPaneAddress } from "./pane-address-smoke.mjs";
-import { checkComparisonOptionToggles, closeToolWindow, openToolWindow } from "./tool-window-smoke.mjs";
+import { checkComparisonOptionToggles, closeToolWindow, hideComparisonOptions, openToolWindow, showComparisonOptions } from "./tool-window-smoke.mjs";
 import { nativeToolWindowAction } from "./git-diff-native-smoke.mjs";
 
 export async function testFolderComparisonWindow({ main, root, startDesktop, exitDesktop, pid }) {
@@ -23,13 +23,25 @@ export async function testFolderComparisonWindow({ main, root, startDesktop, exi
     await address.press("Enter");
     await main.locator(`#${side}-files`).getByRole("option", { name: item }).waitFor();
   }
-  async function openFromPanes() {
-    for (const side of ["left", "right"]) {
-      await navigate(side, join(root, `folder-comparison-${side}`, "nested"), /^initial\.txt/);
-      await main.locator(`#${side}-files`).getByRole("option", { name: /^initial\.txt/ }).click();
+  async function selectPair(name, reversed = false) {
+    const sides = ["left", "right"];
+    for (const [index, side] of sides.entries()) {
+      const folder = sides[reversed ? 1 - index : index];
+      const item = new RegExp(`^${name}\\.txt`);
+      await navigate(side, join(root, `folder-comparison-${folder}`, "nested"), item);
+      await main.locator(`#${side}-files`).getByRole("option", { name: item }).click();
     }
+  }
+  async function openFromPanes() {
+    await selectPair("initial");
     const files = await openMainMenu(main, "Files");
     return openToolWindow(main, () => files.getByRole("menuitem", { name: "Compare", exact: true }).click(), title);
+  }
+  async function restore(tool, action) {
+    const count = tool.context().pages().length;
+    await action();
+    await tool.waitForFunction(async () => !await window.__TAURI_INTERNALS__.invoke("plugin:window|is_minimized"), null, { polling: 100 });
+    assert.equal(tool.context().pages().length, count, "Reopening the same pair reuses its native window.");
   }
 
   for (const side of ["left", "right"]) {
@@ -70,11 +82,63 @@ export async function testFolderComparisonWindow({ main, root, startDesktop, exi
   await viewer.getByRole("button", { name: "Maximize window", exact: true }).waitFor();
   assertBounds(saved);
   await checkComparisonOptionToggles(viewer);
+  const comparison = viewer.getByRole("dialog", { name: "Compare files", exact: true });
+  await showComparisonOptions(comparison);
+  await comparison.getByLabel("Layout", { exact: true }).selectOption("side-by-side");
+  await hideComparisonOptions(comparison);
   windowAction("resize");
   const updated = windowBounds();
-  await closeToolWindow(viewer);
+  assert.equal(updated.owned, false, "Windows can list the comparison independently of the main window.");
+  const headings = await difference.locator(".comparison-head > span[data-tooltip]").evaluateAll((items) => items.map((item) => item.dataset.tooltip));
+  await viewer.getByRole("button", { name: "Apply to left", exact: true }).click();
+  const edited = difference.locator('[data-diff-side="left"]').getByText("right file content", { exact: true });
+  await edited.waitFor();
+  windowAction("minimize");
+  assert.equal(String(windowAction("state")).trim(), "Minimized");
+  await main.locator("#left-files").getByRole("option", { name: /^nested/ }).click();
+  windowAction("restore");
+  assert.equal(windowBounds().state, "Normal");
+  await edited.waitFor();
+  windowAction("minimize");
+  await restore(viewer, () => action.press("Enter"));
+  assert.equal(windowBounds().state, "Normal");
+  await edited.waitFor();
+  windowAction("maximize");
+  windowAction("minimize");
+  await selectPair("fixture", true);
+  const files = await openMainMenu(main, "Files");
+  await restore(viewer, () => files.getByRole("menuitem", { name: "Compare", exact: true }).click());
+  assert.equal(windowBounds().state, "Maximized");
+  assert.deepEqual(await difference.locator(".comparison-head > span[data-tooltip]").evaluateAll((items) => items.map((item) => item.dataset.tooltip)), headings);
+  await edited.waitFor();
+  const separate = await openFromPanes();
+  assert.notEqual(separate, viewer);
+  await closeToolWindow(separate);
+  windowAction("restore");
+  await closeToolWindow(viewer, async () => {
+    await viewer.keyboard.press("Escape");
+    await viewer.getByRole("dialog", { name: "Unsaved changes", exact: true }).getByRole("button", { name: "Discard changes", exact: true }).click();
+  });
   assert.ok(await dialog.getByLabel("Show matching files").isChecked());
   await action.waitFor();
+  nativeToolWindowAction(pid(), "Compare folders", "minimize");
+  for (const [side, folder] of [["left", "right"], ["right", "left"]]) await navigate(side, join(root, `folder-comparison-${folder}`), /^nested/);
+  const folders = await openMainMenu(main, "Files");
+  await restore(folderWindow, () => folders.getByRole("menuitem", { name: "Compare folders", exact: true }).click());
+  assert.ok(await dialog.getByLabel("Show matching files").isChecked());
+  await action.waitFor();
+
+  await selectPair("fixture", true);
+  const distinct = await openMainMenu(main, "Files");
+  const secondFolder = await openToolWindow(main, () => distinct.getByRole("menuitem", { name: "Compare folders", exact: true }).click(), "Compare folders");
+  await secondFolder.getByRole("button", { name: "Compare", exact: true }).click();
+  await secondFolder.getByLabel("Show matching files").check();
+  const secondRow = secondFolder.getByRole("row").filter({ has: secondFolder.getByRole("rowheader", { name: "fixture.txt", exact: true }) });
+  const secondViewer = await openToolWindow(secondFolder, () => secondRow.getByRole("button", { name: "Compare file", exact: true }).click(), title);
+  await secondViewer.getByLabel("File differences", { exact: true }).locator('[data-diff-side="left"]')
+    .getByText("right file content", { exact: true }).waitFor();
+  await closeToolWindow(secondViewer);
+  await closeToolWindow(secondFolder, () => secondFolder.locator(".dialog-footer").getByRole("button", { name: "Close", exact: true }).click());
   await closeToolWindow(folderWindow, () => dialog.locator(".dialog-footer").getByRole("button", { name: "Close", exact: true }).click());
   await exitDesktop(main);
   main = await startDesktop();
@@ -89,6 +153,6 @@ export async function testFolderComparisonWindow({ main, root, startDesktop, exi
   assert.ok(x >= area.x - 3 && y >= area.y - 3, JSON.stringify(bounds));
   assert.ok(x + width <= area.x + area.width + 3 && y + height <= area.y + area.height + 3, JSON.stringify(bounds));
   await closeToolWindow(visible);
-  console.log("Verified Compare files placement across both launch contexts and restart, maximized restore, and the missing-display fallback.");
+  console.log("Verified Compare files placement, independent taskbar windows, reuse across launch contexts and reversed pairs, multiple folder results, unsaved edits, and restart.");
   return main;
 }

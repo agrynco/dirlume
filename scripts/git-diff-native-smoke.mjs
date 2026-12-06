@@ -23,6 +23,7 @@ switch ($env:DIRLUME_TEST_DIFF_ACTION) {
   "minimize" { $window.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Minimized) }
   "maximize" { $window.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Maximized) }
   "restore" { $window.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Normal) }
+  "state" { [string]$window.Current.WindowVisualState }
   "resize" {
     $transform = $element.GetCurrentPattern([System.Windows.Automation.TransformPattern]::Pattern)
     $bounds = $element.Current.BoundingRectangle
@@ -34,12 +35,15 @@ switch ($env:DIRLUME_TEST_DIFF_ACTION) {
     Add-Type -Namespace DirlumeTest -Name WindowDpi -MemberDefinition @'
 [DllImport("user32.dll")]
 public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+[DllImport("user32.dll")]
+public static extern IntPtr GetWindow(IntPtr window, uint relation);
 '@
     [void][DirlumeTest.WindowDpi]::SetThreadDpiAwarenessContext([IntPtr](-4))
     $bounds = $element.Current.BoundingRectangle
     $rect = [Drawing.Rectangle]::FromLTRB([int]$bounds.Left,[int]$bounds.Top,[int]$bounds.Right,[int]$bounds.Bottom)
     $area = [Windows.Forms.Screen]::FromRectangle($rect).WorkingArea
     @{x=$bounds.X;y=$bounds.Y;width=$bounds.Width;height=$bounds.Height;state=[string]$window.Current.WindowVisualState;
+      owned=([DirlumeTest.WindowDpi]::GetWindow([IntPtr]$element.Current.NativeWindowHandle,4) -ne [IntPtr]::Zero);
       area=@{x=$area.X;y=$area.Y;width=$area.Width;height=$area.Height}} | ConvertTo-Json -Compress
   }
   "close" { $window.Close() }
