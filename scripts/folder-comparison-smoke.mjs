@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { openMainMenu } from "./menu-header-smoke.mjs";
+import { closeToolWindow } from "./tool-window-smoke.mjs";
 
 const browser = await chromium.launch({ channel: "chrome" });
 const location = (root, protocol = "local", connection = protocol) => ({ root, protocol, connection });
@@ -24,7 +25,9 @@ let comparisonReadError;
 const pageErrors = [];
 context.on("page", (view) => view.on("pageerror", (error) => pageErrors.push(error.message)));
 page.on("pageerror", (error) => pageErrors.push(error.message));
-const prefix = /Windows/.test(await page.evaluate(() => navigator.userAgent)) ? "C:/fixture" : "/fixture";
+const userAgent = await page.evaluate(() => navigator.userAgent);
+const prefix = /Windows/.test(userAgent) ? "C:/fixture" : "/fixture";
+const themedFrame = /Windows|Linux/.test(userAgent);
 await context.route("http://dirlume.test/**", (route) => {
   const path = new URL(route.request().url()).pathname;
   return route.fulfill({ path: resolve("dist", path === "/" ? "index.html" : "." + path) });
@@ -166,10 +169,6 @@ const footerAtBottom = () => dialog.evaluate((element) => {
   const footer = element.querySelector(".dialog-footer").getBoundingClientRect();
   return Math.abs(element.getBoundingClientRect().bottom - footer.bottom) <= 2;
 });
-async function close(view, action) {
-  await Promise.all([view.waitForEvent("close"), action()]);
-}
-
 async function openPair(path, activation = "click") {
   const action = button(row(path), "Compare file");
   const [view] = await Promise.all([context.waitForEvent("page"), activation === "click" ? action.click() : action.press("Enter")]);
@@ -271,13 +270,13 @@ try {
       if (root.protocol === "local") assert.equal(pair[side].place.path.replaceAll("\\", "/"), `${prefix}/${side}/nested`);
       else assert.deepEqual(pair[side].place.segments, [side, "nested"]);
     }
-    await close(view, () => button(comparison, "Close window").click());
+    await closeToolWindow(view);
     assert.equal(await dialog.getByLabel("Show matching files").isChecked(), true);
     await row("same.txt").waitFor();
     if (process.env.DIRLUME_FOLDER_COMPARISON_SCREENSHOT && roots === scenarios.at(-1)) {
       await folderPage.screenshot({ path: process.env.DIRLUME_FOLDER_COMPARISON_SCREENSHOT });
     }
-    await close(folderPage, () => button(dialog.locator(".dialog-footer"), "Close").click());
+    await closeToolWindow(folderPage, () => button(dialog.locator(".dialog-footer"), "Close").click());
   }
 
   await prepare([local[0], location("right", "SFTP")]);
@@ -285,8 +284,8 @@ try {
   await button(dialog, "Compare").click();
   await dialog.getByText(/^Comparison complete/).waitFor();
   const originalHeight = (await dialog.boundingBox()).height;
-  await dialog.locator('.tool-window-resize-edge[data-resize-edge="s"]').waitFor();
-  assert.equal(await dialog.locator(".tool-window-resize-edge").count(), 7);
+  await dialog.locator(".window-resize-marker").waitFor();
+  assert.equal(await dialog.locator(".tool-window-resize-edge").count(), themedFrame ? 7 : 0);
   await folderPage.setViewportSize({ width: 880, height: 620 });
   assert.ok((await dialog.boundingBox()).height < originalHeight - 50, "The results window can be resized shorter.");
   const body = dialog.locator(".folder-comparison-results");
@@ -302,7 +301,7 @@ try {
     const { view, comparison } = await openPair("file-99.txt");
     await comparison.getByText(new RegExp(`Could not read the ${side} file\\.`)).waitFor();
     const scroll = await body.evaluate((element) => element.scrollTop);
-    await close(view, () => button(comparison, "Close window").click());
+    await closeToolWindow(view);
     assert.equal(await body.evaluate((element) => element.scrollTop), scroll);
     assert.equal(await dialog.locator(".folder-comparison-pages [role=status]").textContent(), resultPage);
   }
