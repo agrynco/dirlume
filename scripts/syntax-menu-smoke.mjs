@@ -16,6 +16,7 @@ export async function testSyntaxMenu(userAgent) {
       const path = /Windows/i.test(navigator.userAgent) ? "C:\\fixture\\nginx\\conf.d" : "/fixture/nginx/conf.d";
       const entry = { name: "source.txt", directory: false, link: false, hidden: false, size: 30, modified: null };
       const site = { ...entry, name: "example.com" };
+      const siteLink = { ...site, name: "linked.conf", link: true };
       const siteText = [
         "server {",
         "  listen 443 ssl; # HTTPS",
@@ -91,8 +92,12 @@ export async function testSyntaxMenu(userAgent) {
           if (command === "ftp_profiles") return [];
           if (command === "ssh_profiles") return [{ id: "ssh", label: "SSH fixture", host: "fixture", port: 22 }];
           if (command === "connect_ssh") return { kind: "connected", id: 1, address: "fixture", origin: "sftp://fixture",
-            segments: ["etc", "nginx", "sites-enabled"], listing: { entries: [site], omitted: 0, elevated: false } };
+            segments: ["etc", "nginx", "sites-enabled"], listing: { entries: [site, siteLink], omitted: 0, elevated: false } };
           if (command === "read_ssh_text") return { text: siteText, encoding: "utf8", revision: "1" };
+          if (command === "save_ssh_text") {
+            window.linkSave = args;
+            throw "The SSH file changed on the server. Reopen it before saving.";
+          }
           return null;
         },
       };
@@ -201,6 +206,24 @@ export async function testSyntaxMenu(userAgent) {
       assert.deepEqual(await site.locator(".syntax-string").allTextContents(), ['"site: ', '#1"']);
     }
     await site.getByRole("button", { name: "Close document", exact: true }).click();
+
+    const link = right.getByRole("option", { name: /^linked\.conf/ });
+    const linkEditor = page.getByRole("region", { name: "linked.conf", exact: true });
+    await link.click();
+    await right.press("F4");
+    const linkInput = linkEditor.getByLabel("Edit linked.conf", { exact: true });
+    await linkInput.waitFor();
+    await linkEditor.getByText("Automatic (Nginx)", { exact: true }).waitFor();
+    await linkEditor.getByRole("button", { name: "Close document", exact: true }).click();
+    await link.click({ button: "right" });
+    await page.getByRole("menuitem", { name: /^Edit\b/ }).click();
+    await linkInput.fill("server { listen 8080; }");
+    await linkInput.press(primary + "+s");
+    await linkEditor.getByRole("alert").getByText("The SSH file changed on the server. Reopen it before saving.", { exact: true }).waitFor();
+    assert.match(await linkInput.textContent(), /listen 8080/);
+    assert.deepEqual(await page.evaluate(() => window.linkSave.segments), ["etc", "nginx", "sites-enabled", "linked.conf"]);
+    await linkEditor.getByRole("button", { name: "Close document", exact: true }).click();
+    await page.getByRole("button", { name: "Discard changes", exact: true }).click();
 
     await page.getByRole("button", { name: "Locations for left pane", exact: true }).click();
     await pickSource(sourcePicker(page, "left"), "Home");

@@ -4900,27 +4900,40 @@ fn ftp_text_revision(entry: &suppaftp::list::File, bytes: &[u8]) -> String {
     format!("{:?}:{}", entry.modified(), URL_SAFE_NO_PAD.encode(digest))
 }
 
-fn ssh_text_revision(entry: &ssh::Entry, bytes: &[u8]) -> String {
-    let digest = ring::digest::digest(&ring::digest::SHA256, bytes);
-    format!("{:?}:{}", entry.revision(), URL_SAFE_NO_PAD.encode(digest))
+fn ssh_text_target_revision(target: &ssh::TextTarget) -> String {
+    let digest = ring::digest::digest(&ring::digest::SHA256, format!("{target:?}").as_bytes());
+    URL_SAFE_NO_PAD.encode(digest)
+}
+
+fn ssh_text_revision(target: &ssh::TextTarget, entry: &ssh::Entry, bytes: &[u8]) -> String {
+    let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
+    digest.update(format!("{:?}\0", entry.revision()).as_bytes());
+    digest.update(bytes);
+    format!(
+        "{}:{}",
+        ssh_text_target_revision(target),
+        URL_SAFE_NO_PAD.encode(digest.finish())
+    )
 }
 
 fn load_ssh_text(
     session: &mut ssh::Session,
     segments: &[String],
+    target: &ssh::TextTarget,
 ) -> ssh::SftpResult<(TextDocument, ssh::Entry)> {
-    let before = session.regular(segments)?;
+    let before = session.regular(&target.segments)?;
     let length = remote_transfer::Entry::size(&before)
         .ok_or("The SSH server did not report the file size.")?;
     if length > TEXT_LIMIT {
         return Err("Text files can be at most 8 MiB.".into());
     }
-    let bytes = session.read_limited(segments, 0, length)?;
-    if session.regular(segments)? != before {
+    let bytes = session.read_limited(&target.segments, 0, length)?;
+    if session.regular(&target.segments)? != before {
         return Err("The SSH file changed while it was being opened.".into());
     }
+    session.verify_text_target(segments, target)?;
     let mut document = decode_text(bytes.as_slice())?;
-    document.revision = Some(ssh_text_revision(&before, &bytes));
+    document.revision = Some(ssh_text_revision(target, &before, &bytes));
     Ok((document, before))
 }
 
@@ -4935,7 +4948,8 @@ async fn read_ssh_text(
     let connection = state.connection(id)?;
     blocking(move || {
         connection.text_operation(sudo_password, true, |session| {
-            load_ssh_text(session, &segments).map(|(document, _)| document)
+            let target = session.text_target(&segments)?;
+            load_ssh_text(session, &segments, &target).map(|(document, _)| document)
         })
     })
     .await
@@ -4983,23 +4997,33 @@ async fn save_ssh_text(
     let connection = state.connection(id)?;
     blocking(move || {
         let (encoding, revision) = connection.text_operation(sudo_password, false, |session| {
-            let (document, original) = load_ssh_text(session, &segments)?;
-            let changed = "The SSH file changed on the server. Reopen it before saving.";
+            let target = session
+                .text_target(&segments)
+                .map_err(|error| match error {
+                    ssh::SftpFailure::PathUnavailable(_) => ssh::TEXT_CHANGED.into(),
+                    error => error,
+                })?;
+            if revision.split_once(':').map(|(target, _)| target)
+                != Some(&ssh_text_target_revision(&target))
+            {
+                return Err(ssh::TEXT_CHANGED.into());
+            }
+            let (document, original) = load_ssh_text(session, &segments, &target)?;
             if document.revision.as_deref() != Some(revision.as_str()) {
-                return Err(changed.into());
+                return Err(ssh::TEXT_CHANGED.into());
             }
             let bytes = encode_text(document.encoding, &text);
-            session.replace_text(&segments, &original, bytes.as_slice(), |session| {
-                if load_ssh_text(session, &segments)?.0.revision == document.revision {
-                    Ok(())
-                } else {
-                    Err(changed.into())
+            session.replace_text(&target.segments, &original, bytes.as_slice(), |session| {
+                session.verify_text_target(&segments, &target)?;
+                if load_ssh_text(session, &segments, &target)?.0.revision != document.revision {
+                    return Err(ssh::TEXT_CHANGED.into());
                 }
+                Ok(())
             })?;
             let revision = session
-                .regular(&segments)
+                .regular(&target.segments)
                 .ok()
-                .map(|entry| ssh_text_revision(&entry, &bytes));
+                .map(|entry| ssh_text_revision(&target, &entry, &bytes));
             Ok((document.encoding, revision))
         })?;
         Ok(TextDocument {

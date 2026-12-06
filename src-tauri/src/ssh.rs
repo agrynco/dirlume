@@ -48,7 +48,7 @@ use profiles::{
     Authentication, Config, ConnectionSettings, DraftHost, Endpoint, HostKey, ProfileInput,
     SavedHost, SavedProfile,
 };
-pub(crate) use session::{Entry, Session};
+pub(crate) use session::{Entry, Session, TextTarget, TEXT_CHANGED};
 pub(crate) use terminal::{open_shell, RemoteTerminal};
 
 const TIMEOUT: Duration = Duration::from_secs(15);
