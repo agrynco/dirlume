@@ -7,12 +7,11 @@ import { ArrowDown, Binary, Brackets, ChevronDown, CodeXml, Copy, FileType, Maxi
 import { api, describeError, documentPath, isPermissionError, textEncodingLabels, writableTextPlace, type NamedFile, type TextPages, type TextPoint } from "./api";
 import { Button } from "./Button";
 import CodeSurface, { runStructureCommand, separateUndoGroup } from "./CodeSurface";
-import { Dialog } from "./Dialog";
 import { DeletedDocumentNotice } from "./DeletedDocumentNotice";
 import { HexViewer } from "./HexViewer";
 import { errorText, locale, t } from "./i18n";
-import { Message } from "./Message";
 import { SudoDialog } from "./SudoDialog";
+import { UnsavedTextDialog } from "./UnsavedTextDialog";
 import { bindingMatches, eventShortcut, showShortcut, type Bindings } from "./preferences";
 import { normalized, preferredLineEnding, restoreLineEndings } from "./textFormat";
 import { applyTextChanges, compareTextPoints, containsTextPoint, makeTextBuffer, textOffsetAt, textPointAt, type TextWindowBuffer } from "./textWindow";
@@ -172,15 +171,17 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
   }
 
   async function perform(operation: () => Promise<void>, reportInDialog = false) {
-    if (busy || processing.current) return;
+    if (busy || processing.current) return false;
     processing.current = true;
     setBusy(true);
     setError("");
     try {
       await operation();
+      return true;
     } catch (failure) {
       if (reportInDialog) throw failure;
       setError(describeError(failure));
+      return false;
     } finally {
       processing.current = false;
       setBusy(false);
@@ -255,9 +256,9 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
     if (view) (editSurface ? view.contentDOM : view.scrollDOM).focus({ preventScroll: true });
   }
 
-  async function save(sudoPassword?: string) {
-    if (!editSurface || !writable || !dirty || missingFromDisk) return;
-    await perform(async () => {
+  async function save(sudoPassword?: string, closeAfterSaving = false) {
+    if (!(closeAfterSaving ? editing : editSurface) || !writable || !dirty || missingFromDisk || busy || processing.current) return;
+    const saved = await perform(async () => {
       const { head } = selection();
       await rememberCurrentEdit();
       const saved = await api.saveTextPages(info.id, sudoPassword);
@@ -265,9 +266,15 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
       setInfo(saved);
       setDirtyPages(false);
       onSaved();
-      const caret = { ...head, page: Math.min(head.page, saved.pageCount - 1) };
-      await showWindow(windowStart(caret.page, saved), { anchor: caret, head: caret, focus: true }, saved);
+      if (!closeAfterSaving) {
+        const caret = { ...head, page: Math.min(head.page, saved.pageCount - 1) };
+        await showWindow(windowStart(caret.page, saved), { anchor: caret, head: caret, focus: true }, saved);
+      }
     }, sudoPassword !== undefined);
+    if (closeAfterSaving) {
+      if (saved) onClose();
+      else keepDraft();
+    }
   }
 
   function close() {
@@ -495,13 +502,8 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
     {syntaxOpen && <SyntaxPicker syntax={syntax} editing={editSurface}
       onSelect={(choice) => { setSyntax(choice); setSyntaxOpen(false); }}
       onClose={() => setSyntaxOpen(false)} />}
-    {confirm && createPortal(<Dialog title={t("Unsaved changes")} tone="warning" onClose={keepDraft}>
-      <div className="dialog-body"><p><Message text="Discard the unsaved changes to {0}?"><strong>{file.name}</strong></Message></p></div>
-      <footer className="dialog-footer">
-        <Button type="button" data-initial-focus onClick={keepDraft}>{t("Keep editing")}</Button>
-        <Button type="button" className="alert-confirm" onClick={onClose}>{t("Discard changes")}</Button>
-      </footer>
-    </Dialog>, owner.body)}
+    {confirm && createPortal(<UnsavedTextDialog name={file.name} saving={busy} canSave={editing && dirty && writable && !missingFromDisk}
+      onKeepEditing={keepDraft} onDiscard={onClose} onSave={() => void save(undefined, true)} />, owner.body)}
     {sudo && file.place.kind === "ssh" && <SudoDialog operation="save" address={file.place.address} path={path}
       onClose={() => setSudo(false)} onConfirm={save} />}
   </section>;

@@ -1,6 +1,7 @@
 {
   "version": "0.1.94",
   "highlights": [
-    "The text Editor dims Save when the document matches its saved version."
+    "The text Editor dims Save when the document matches its saved version.",
+    "Choose Save and close in the text Editor's Unsaved changes dialog."
   ]
 }

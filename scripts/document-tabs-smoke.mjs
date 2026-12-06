@@ -287,6 +287,56 @@ async function testSaveAvailability(page) {
   console.log("Verified disabled text-editor Save before changes, after saving, and after Undo in both themes.");
 }
 
+async function testSaveAndClose(page) {
+  const list = page.getByRole("listbox", { name: "left files", exact: true });
+  const unsaved = page.getByRole("dialog", { name: "Unsaved changes", exact: true });
+  const button = (scope, name) => scope.getByRole("button", { name, exact: true });
+  for (const name of ["save-and-close.txt", "paged-save-and-close.txt"]) {
+    const editor = page.getByRole("region", { name, exact: true });
+    const contents = editor.getByLabel(`Edit ${name}`, { exact: true });
+    const open = async () => {
+      await list.locator(`[data-tooltip="${name}"]`).click();
+      await list.press("F4");
+      await contents.waitFor();
+    };
+    const close = () => button(editor, "Close document").click();
+
+    await open();
+    await close();
+    await editor.waitFor({ state: "hidden" });
+    assert.equal(await unsaved.count(), 0);
+    await open();
+    await contents.fill("Discarded draft");
+    await close();
+    await unsaved.getByText(`What would you like to do with the unsaved changes to ${name}?`, { exact: true }).waitFor();
+    assert.ok(await button(unsaved, "Keep editing").evaluate((node) => node === document.activeElement));
+    await button(unsaved, "Keep editing").click();
+    assert.equal(await contents.textContent(), "Discarded draft");
+    await close();
+    await button(unsaved, "Discard changes").click();
+    await editor.waitFor({ state: "hidden" });
+    await open();
+    assert.equal(await contents.textContent(), "Original text");
+
+    await contents.fill("The saved draft");
+    await page.evaluate(() => { window.saveAndCloseFixture.failNext = true; });
+    await close();
+    await button(unsaved, "Save and close").click();
+    await unsaved.waitFor({ state: "hidden" });
+    await editor.getByRole("alert").getByText("Fixture write failed.", { exact: true }).waitFor();
+    assert.equal(await contents.textContent(), "The saved draft");
+    await close();
+    await button(unsaved, "Save and close").click();
+    await editor.waitFor({ state: "hidden" });
+    await open();
+    assert.equal(await contents.textContent(), "The saved draft");
+    await close();
+    await editor.waitFor({ state: "hidden" });
+  }
+  await page.evaluate(() => { window.fixtureDocumentWrites = 0; });
+  console.log("Verified Save and close, Keep editing, Discard changes, and retry after a write failure in both text editors.");
+}
+
 async function testBottomStrip(page) {
   const windows = await page.evaluate(() => /Windows/.test(navigator.userAgent));
   const separator = windows ? "\\" : "/";
@@ -712,6 +762,15 @@ export async function testBrowser(userAgent) {
     });
     await page.addInitScript((files) => {
       window.fixtureDocumentWrites = 0;
+      const closeSave = window.saveAndCloseFixture = { failNext: false };
+      const pagedName = "paged-save-and-close.txt";
+      const pagedInfo = { id: 974, encoding: "utf8", length: 9 * 1024 * 1024, pageCount: 1 };
+      let pagedDraft;
+      function failSave() {
+        if (!closeSave.failNext) return;
+        closeSave.failNext = false;
+        throw "Fixture write failed.";
+      }
       const path = /Windows/.test(navigator.userAgent) ? "C:\\fixture" : "/fixture";
       const removed = new Set();
       const blocked = new Set();
@@ -759,20 +818,40 @@ export async function testBrowser(userAgent) {
             files[args.path.split(/[/\\\\]/).at(-1)] = args.text;
           }
           if (command === "read_text") return { text: files[args.name], encoding: "utf8" };
+          if (command === "open_local_text_pages" && args.name === pagedName) {
+            pagedDraft = files[pagedName];
+            return pagedInfo;
+          }
+          if (command === "read_text_window" && args.id === pagedInfo.id) return [{ firstLine: 1, text: pagedDraft }];
+          if (command === "edit_text_page" && args.id === pagedInfo.id) {
+            pagedDraft = args.text;
+            return pagedDraft !== files[pagedName];
+          }
+          if (command === "save_text_pages" && args.id === pagedInfo.id) {
+            failSave();
+            files[pagedName] = pagedDraft;
+            return pagedInfo;
+          }
           if (command === "read_bytes") {
             const data = Array.from(new TextEncoder().encode(files[args.name] ?? ""));
             return { length: data.length, data };
           }
           if (command === "file_icons") return [];
-          if (command === "save_text") window.fixtureDocumentWrites++;
+          if (command === "save_text") {
+            failSave();
+            files[args.name] = args.text;
+            window.fixtureDocumentWrites++;
+          }
           return null;
         },
       };
     }, { ...files, "context.md": guide, "save-availability.txt": "Saved text", [longName]: guide,
+      "save-and-close.txt": "Original text", "paged-save-and-close.txt": "Original text",
       ...Object.fromEntries([...reorderNames, "trash-open.txt", "remove-draft.txt", "keep-failed.txt",
         "external-clean.txt", "external-draft.txt"].map((name) => [name, name])) });
     await page.goto("http://dirlume.test/");
     await testSaveAvailability(page);
+    await testSaveAndClose(page);
     await testDocumentTabs(page);
     await testBottomStrip(page);
     for (const keys of [["Ctrl+Shift+F6"], []]) {

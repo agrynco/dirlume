@@ -2317,6 +2317,7 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "These files contain too many differences to compare.": ["У цих файлах забагато відмінностей для порівняння.", "В этих файлах слишком много различий для сравнения."],
   "Choose files shorter than 20,000 lines.": ["Виберіть файли, у яких менше ніж 20 000 рядків.", "Выберите файлы, в которых меньше 20 000 строк."],
   "Discard the unsaved changes to {0}?": ["Відкинути незбережені зміни у файлі «{0}»?", "Отменить несохранённые изменения в файле «{0}»?"],
+  "What would you like to do with the unsaved changes to {0}?": ["Що зробити з незбереженими змінами у файлі «{0}»?", "Что сделать с несохранёнными изменениями в файле «{0}»?"],
   "Transfer stopped": ["Передавання зупинено", "Передача остановлена"],
   "Transfer canceled": ["Передавання скасовано", "Передача отменена"],
   "Estimating time remaining…": ["Оцінюємо залишок часу…", "Оцениваем оставшееся время…"],

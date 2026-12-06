@@ -16,6 +16,7 @@ import { DeletedDocumentNotice } from "./DeletedDocumentNotice";
 import { DialogDisclosure, DialogIconButton } from "./DialogActions";
 import { LogViewer } from "./DiagnosticLog";
 import { SudoDialog } from "./SudoDialog";
+import { UnsavedTextDialog } from "./UnsavedTextDialog";
 import { HexViewer } from "./HexViewer";
 import { isMarkdownFile, type MarkdownPosition } from "./markdown";
 import type { TaskMarker } from "./MarkdownPreview";
@@ -602,7 +603,7 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
     }
   }
 
-  async function write(updated: string, sudoPassword?: string) {
+  async function write(updated: string, sudoPassword?: string, closeAfterSaving = false) {
     if (!document || diskBusy.current || !writable) return;
     diskBusy.current = true;
     diskOperation.current++;
@@ -616,21 +617,23 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
       setDeniedWrite(null);
       onSaved();
       // A small document can cross the paging threshold after an edit.
-      if (updated.length >= 2 * 1024 * 1024) await openPaged(sudoPassword).catch(() => false);
+      if (closeAfterSaving) onClose();
+      else if (updated.length >= 2 * 1024 * 1024) await openPaged(sudoPassword).catch(() => false);
     } catch (error) {
       const message = describeError(error);
       setError(message);
       if (sudoPassword !== undefined) throw error;
       if (file.place.kind === "ssh" && isPermissionError(message)) setDeniedWrite(updated);
+      if (closeAfterSaving) keepDraft();
     } finally {
       diskBusy.current = false;
       setSaving(false);
     }
   }
 
-  async function save(sudoPassword?: string) {
+  async function save(sudoPassword?: string, closeAfterSaving = false) {
     if (!document || !dirty || missingFromDisk) return;
-    await write(restoreLineEndings(document.text, text, preferredLineEnding(file)), sudoPassword);
+    await write(restoreLineEndings(document.text, text, preferredLineEnding(file)), sudoPassword, closeAfterSaving);
   }
 
   function toggleTask({ start, end }: TaskMarker, checked: boolean) {
@@ -1065,13 +1068,8 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
           } else if (editing) await save(password);
           else if (deniedWrite !== null) await write(deniedWrite, password);
         }} />}
-      {confirm && createPortal(<Dialog title={t("Unsaved changes")} tone="warning" onClose={keepDraft}>
-        <div className="dialog-body"><p><Message text="Discard the unsaved changes to {0}?"><strong>{file.name}</strong></Message></p></div>
-        <footer className="dialog-footer">
-          <Button type="button" data-initial-focus onClick={keepDraft}>{t("Keep editing")}</Button>
-          <Button type="button" className="alert-confirm" onClick={onClose}>{t("Discard changes")}</Button>
-        </footer>
-      </Dialog>, owner.body)}
+      {confirm && createPortal(<UnsavedTextDialog name={file.name} saving={saving} canSave={dirty && writable && !missingFromDisk}
+        onKeepEditing={keepDraft} onDiscard={onClose} onSave={() => void save(undefined, true)} />, owner.body)}
       {active && externalChange && !missingFromDisk && !confirm && !saving && <Dialog title={t("File changed on disk")} tone="warning" onClose={keepEditing}
         footer={<>
           <Button type="button" data-initial-focus disabled={reloadingDisk} onClick={keepEditing}>{t("Keep editing")}</Button>
