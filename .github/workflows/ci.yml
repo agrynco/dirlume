@@ -145,6 +145,9 @@ jobs:
       - name: Verify Folder shortcuts search
         if: github.event.action != 'closed'
         run: node scripts/folder-shortcut-search-smoke.mjs
+      - name: Verify customizable folder buttons in both panes
+        if: github.event.action != 'closed'
+        run: node scripts/places-bar-smoke.mjs
       - name: Verify file-pane Quick search highlights
         if: github.event.action != 'closed'
         run: node scripts/file-quick-search-smoke.mjs
