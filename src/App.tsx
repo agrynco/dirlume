@@ -13,6 +13,8 @@ import { clampSplit, SplitDivider } from "./SplitDivider";
 import { timestampSeconds, useTimestamps } from "./useTimestamps";
 import { commandHistoryGroups, commandHistoryParts, historyLimit, readCommandHistory, saveCommandHistory, type CommandEntry } from "./commandHistory";
 import { Fragment, lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type PointerEvent } from "react";
+import { flushSync } from "react-dom";
+import type { TerminalMcpHandle } from "./terminalMcp";
 import {
   Archive, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, ArrowUpDown, ArrowUpRight, Bookmark, Braces, Calculator,
   CheckSquare, CircleHelp, ClipboardCopy, ClipboardPaste, Coffee, Columns2, Columns3, Copy, Eye, EyeOff, FileClock, FileDiff,
@@ -568,6 +570,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   const exitConfirmed = useRef(false);
   const busy = modal?.kind === "transfer";
   const [terminals, setTerminals] = useState<Record<string, TerminalSession>>({});
+  const mcpTerminals = useRef(new Map<number, TerminalMcpHandle>());
   const [attachedTerminals, setAttachedTerminals] = useState<Partial<Record<Side, { sourceKey: string; place: SshPlace }>>>({});
   const [fileOpensVisible, setFileOpensVisible] = useState(false);
   const fileOpens = useFileOpens();
@@ -745,6 +748,12 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   const terminalShown = terminalVisible || compactTerminal;
   const visibleTerminalKey = useRef<string | null>(null);
   visibleTerminalKey.current = terminalShown && !fileOpensVisible && activeDocument === null ? terminalKey : null;
+  const mcpTerminalSelection = useRef<{ id?: number; location: string; revision: number }>({ location: "", revision: 0 });
+  const mcpTerminalId = visibleTerminalKey.current ? terminal?.id : undefined;
+  const mcpTerminalLocation = mcpTerminalId !== undefined && terminalPlace ? placePath(terminalPlace) : "";
+  if (mcpTerminalSelection.current.id !== mcpTerminalId || mcpTerminalSelection.current.location !== mcpTerminalLocation) {
+    mcpTerminalSelection.current = { id: mcpTerminalId, location: mcpTerminalLocation, revision: mcpTerminalSelection.current.revision + 1 };
+  }
   const ftp = pane.place?.kind === "ftp" ? pane.place : undefined;
   const archive = pane.place?.kind === "archive" ? pane.place : undefined;
   const fileServer = isFileServer(pane.place) ? pane.place : undefined;
@@ -5685,7 +5694,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
         }), showDocumentInFiles)}
       <Suspense fallback={terminalPlaceholder}>
         {Object.entries(terminals).map(([key, session]) => (
-          <TerminalPanel key={session.id} session={session}
+          <TerminalPanel key={session.id} session={session} mcpTerminals={mcpTerminals.current}
             directory={key === terminalKey && terminalPlace && !processPanels[active] ? placePath(terminalPlace) : null}
             directoryRequest={key === terminalKey ? gitView?.terminal?.request : undefined}
             visible={key === terminalKey && terminalShown && !fileOpensVisible && activeDocument === null}
@@ -6507,6 +6516,20 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       <McpRequests ready={ready} context={{
         active, panes, preferences, shortcuts: folderShortcuts, remote: routeLocation, refresh,
         canConfirm: !modal && !helpRequest,
+        activate: (side) => {
+          if (!panesAvailable || paneCovered(side) || processPanels[side] || modal || helpRequest) {
+            throw new Error("Show the requested file pane before switching to it through MCP.");
+          }
+          flushSync(() => setActive(side));
+          document.getElementById(side + "-files")?.focus({ preventScroll: true });
+        },
+        terminal: () => {
+          const { id, revision } = mcpTerminalSelection.current;
+          const handle = id === undefined ? undefined : mcpTerminals.current.get(id);
+          if (!terminal || !handle || terminal.id !== id) return undefined;
+          return { handle, revision, session: { sessionId: terminal.id, kind: terminal.kind,
+            address: terminal.kind === "ssh" ? terminal.address : undefined } };
+        },
         view: openMcpFileView,
         load: async (side, destination) => {
           let opened: Place | null = null;

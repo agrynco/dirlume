@@ -1,0 +1,6 @@
+{
+  "version": "0.1.92",
+  "highlights": [
+    "MCP clients can switch file panes, read the active Terminal, and request a command with approval in Dirlume."
+  ]
+}
