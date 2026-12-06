@@ -29,6 +29,9 @@ pub trait DownloadSession: Session {
         true
     }
     fn children(&mut self, segments: &[String]) -> Result<Vec<Self::Entry>>;
+    fn skip_symbolic_link(&mut self, _entry: &Self::Entry, _root: bool) -> bool {
+        false
+    }
     fn matches_file(&mut self, segments: &[String], expected: &Self::Entry) -> Result<bool> {
         Ok(self.stat(segments)?.as_ref() == Some(expected))
     }
@@ -80,7 +83,12 @@ pub fn download<S: DownloadSession>(
         .map_err(message)?;
     let target = parent.join(target.file_name().ok_or("Enter a destination name.")?);
     let name = segments.last().ok_or("Choose a source item.")?;
-    let entry = download_entry(session, segments)?;
+    let entry = session
+        .stat(segments)?
+        .ok_or("The source item no longer exists.")?;
+    if !include_entry(session, &entry, true)? {
+        return Ok(false);
+    }
     let Some(plan) =
         local_transfer::plan_target(&target, Incoming::remote(&entry), None, options, &mut ask)
             .map_err(message)?
@@ -106,17 +114,16 @@ pub fn download<S: DownloadSession>(
         .map_err(message)
 }
 
-fn download_entry<S: DownloadSession>(session: &mut S, segments: &[String]) -> Result<S::Entry> {
-    let entry = session
-        .stat(segments)?
-        .ok_or("The source item no longer exists.")?;
-    validate_entry(&entry)?;
-    Ok(entry)
-}
-
-fn validate_entry(entry: &impl Entry) -> Result<()> {
+fn include_entry<S: DownloadSession>(
+    session: &mut S,
+    entry: &S::Entry,
+    root: bool,
+) -> Result<bool> {
+    if session.skip_symbolic_link(entry, root) {
+        return Ok(false);
+    }
     if entry.is_directory() || entry.is_file() {
-        Ok(())
+        Ok(true)
     } else {
         Err("Choose regular files and folders without symbolic links.".to_owned())
     }
@@ -210,7 +217,9 @@ impl<S: DownloadSession> Download<'_, S> {
             let children = self.session.children(segments)?;
             let mut downloaded = Vec::new();
             for entry in children {
-                validate_entry(&entry)?;
+                if !include_entry(self.session, &entry, false)? {
+                    continue;
+                }
                 let name = local::name_component(entry.name()).map_err(message)?;
                 let child = child(segments, entry.name());
                 local_transfer::verify_folder(&prepared.target.path, folder).map_err(message)?;
@@ -255,7 +264,9 @@ impl<S: DownloadSession> Download<'_, S> {
             fs::create_dir(target).map_err(message)?;
             let children = self.session.children(segments)?;
             for entry in &children {
-                validate_entry(entry)?;
+                if !include_entry(self.session, entry, false)? {
+                    continue;
+                }
                 let child = child(segments, entry.name());
                 let destination =
                     target.join(local::name_component(entry.name()).map_err(message)?);
@@ -431,6 +442,174 @@ pub fn upload<S: UploadSession>(
 mod tests {
     use super::*;
     use crate::local_transfer::Policy;
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum DownloadKind {
+        File,
+        Directory,
+        Link,
+        Unsupported,
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    struct DownloadEntry(&'static str, DownloadKind);
+
+    impl Entry for DownloadEntry {
+        fn name(&self) -> &str {
+            self.0
+        }
+        fn is_file(&self) -> bool {
+            self.1 == DownloadKind::File
+        }
+        fn is_directory(&self) -> bool {
+            self.1 == DownloadKind::Directory
+        }
+        fn size(&self) -> Option<u64> {
+            self.is_file().then_some(3)
+        }
+        fn modified(&self) -> Option<SystemTime> {
+            None
+        }
+    }
+
+    #[derive(Default)]
+    struct DownloadFixture {
+        skip_links: bool,
+        skipped: Vec<(&'static str, bool)>,
+        unsupported: bool,
+        denied: bool,
+    }
+
+    impl Session for DownloadFixture {
+        const SOURCE: &'static str = "fixture";
+        type Entry = DownloadEntry;
+
+        fn stat(&mut self, segments: &[String]) -> Result<Option<Self::Entry>> {
+            match segments.first().map(String::as_str) {
+                Some("sites-enabled") => Ok(Some(DownloadEntry(
+                    "sites-enabled",
+                    DownloadKind::Directory,
+                ))),
+                Some("dangling") => Ok(Some(DownloadEntry("dangling", DownloadKind::Link))),
+                _ => unreachable!(),
+            }
+        }
+    }
+
+    impl DownloadSession for DownloadFixture {
+        fn children(&mut self, segments: &[String]) -> Result<Vec<Self::Entry>> {
+            use DownloadKind::*;
+            match segments.last().map(String::as_str) {
+                Some("sites-enabled") => Ok(vec![
+                    DownloadEntry("site.conf", File),
+                    DownloadEntry("file-link", Link),
+                    DownloadEntry("directory-link", Link),
+                    DownloadEntry("nested", Directory),
+                ]),
+                Some("nested") if self.denied => Err("Permission denied.".to_owned()),
+                Some("nested") => Ok(vec![
+                    DownloadEntry("cycle", Link),
+                    DownloadEntry("dangling", Link),
+                    DownloadEntry(
+                        "nested.conf",
+                        if self.unsupported { Unsupported } else { File },
+                    ),
+                ]),
+                _ => panic!("The download entered a symbolic link."),
+            }
+        }
+
+        fn skip_symbolic_link(&mut self, entry: &Self::Entry, root: bool) -> bool {
+            if self.skip_links && entry.1 == DownloadKind::Link {
+                self.skipped.push((entry.0, root));
+                true
+            } else {
+                false
+            }
+        }
+
+        fn download(
+            &mut self,
+            segments: &[String],
+            output: &mut fs::File,
+            mut progress: impl FnMut(u64) -> Result<()>,
+        ) -> Result<()> {
+            use std::io::Write;
+            assert!(matches!(
+                segments.last().map(String::as_str),
+                Some("site.conf" | "nested.conf")
+            ));
+            output.write_all(b"new").map_err(message)?;
+            progress(3)
+        }
+    }
+
+    #[test]
+    fn download_skips_only_symbolic_links_before_staging_or_merging() {
+        let fixture = tempfile::tempdir().unwrap();
+        let mut remote = DownloadFixture::default();
+        let run = |remote: &mut DownloadFixture, source: &str, name: &str| {
+            download(
+                remote,
+                &[source.to_owned()],
+                &fixture.path().join(name),
+                &Options {
+                    moving: false,
+                    policy: Policy::Ask,
+                    ask_read_only: false,
+                    copy: Default::default(),
+                },
+                |_, _, _| Ok(()),
+                |_| panic!("Unexpected conflict"),
+                |_, _| {},
+            )
+        };
+        assert!(run(&mut remote, "sites-enabled", "unchanged")
+            .unwrap_err()
+            .contains("without symbolic links"));
+        assert!(!fixture.path().join("unchanged").exists());
+
+        remote.skip_links = true;
+        let existing = fixture.path().join("merged");
+        fs::create_dir_all(existing.join("nested")).unwrap();
+        fs::write(existing.join("file-link"), b"untouched").unwrap();
+        for target in ["fresh", "merged"] {
+            remote.skipped.clear();
+            assert!(run(&mut remote, "sites-enabled", target).unwrap());
+            assert_eq!(
+                remote.skipped,
+                [
+                    ("file-link", false),
+                    ("directory-link", false),
+                    ("cycle", false),
+                    ("dangling", false)
+                ]
+            );
+            let target = fixture.path().join(target);
+            assert_eq!(fs::read(target.join("site.conf")).unwrap(), b"new");
+            assert_eq!(fs::read(target.join("nested/nested.conf")).unwrap(), b"new");
+            assert!(!target.join("directory-link").exists());
+            assert!(!target.join("nested/cycle").exists());
+            assert!(!target.join("nested/dangling").exists());
+        }
+        assert!(!fixture.path().join("fresh/file-link").exists());
+        assert_eq!(fs::read(existing.join("file-link")).unwrap(), b"untouched");
+        remote.skipped.clear();
+        assert!(!run(&mut remote, "dangling", "link-only").unwrap());
+        assert_eq!(remote.skipped, [("dangling", true)]);
+        assert!(!fixture.path().join("link-only").exists());
+
+        remote.denied = true;
+        assert_eq!(
+            run(&mut remote, "sites-enabled", "denied").unwrap_err(),
+            "Permission denied."
+        );
+        assert!(!fixture.path().join("denied").exists());
+        remote.denied = false;
+        remote.unsupported = true;
+        assert!(run(&mut remote, "sites-enabled", "unsupported").is_err());
+        assert!(!fixture.path().join("unsupported").exists());
+    }
 
     #[derive(PartialEq)]
     struct TestEntry(bool);

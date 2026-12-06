@@ -1353,6 +1353,8 @@ struct TransferRequest {
     #[serde(default)]
     retry: bool,
     #[serde(default)]
+    skip_symbolic_links: bool,
+    #[serde(default)]
     copy_options: local::CopyOptions,
 }
 
@@ -1407,6 +1409,11 @@ fn rejects_retired_kswitcher_transfers_without_using_local_paths() {
 enum TransferOutcome {
     Completed,
     Skipped,
+    SymbolicLinksSkipped {
+        count: usize,
+        completed: bool,
+        source_link: bool,
+    },
     SourceRetained {
         destination: String,
         source: String,
@@ -2365,6 +2372,7 @@ pub(crate) fn verify_ssh_moves(remote: &mut ssh::Session, local_root: &Path, rem
         policy: Policy::Ask,
         ask_read_only: false,
         retry: false,
+        skip_symbolic_links: false,
         copy_options: Default::default(),
     };
     let mut ask = |_| panic!("Unexpected transfer decision.");
@@ -3398,7 +3406,8 @@ async fn transfer_item(
                     if request.moving {
                         return remote.move_to_local(segments, &target, &options, progress, ask);
                     }
-                    return remote_transfer::download(
+                    remote.skipped_links = request.skip_symbolic_links.then(Default::default);
+                    let completed = remote_transfer::download(
                         &mut remote,
                         segments,
                         &target,
@@ -3406,8 +3415,17 @@ async fn transfer_item(
                         progress,
                         ask,
                         committed,
-                    )
-                    .map(transfer_outcome);
+                    )?;
+                    return Ok(
+                        match remote.skipped_links.filter(|skipped| skipped.count > 0) {
+                            Some(skipped) => TransferOutcome::SymbolicLinksSkipped {
+                                count: skipped.count,
+                                completed,
+                                source_link: skipped.source_link,
+                            },
+                            None => transfer_outcome(completed),
+                        },
+                    );
                 }
             }
             if let (Some(source), Some(mut local)) = (source, local) {
@@ -3588,6 +3606,11 @@ async fn transfer_item(
             let (outcome, error, known_change) = match &result {
                 Ok(TransferOutcome::Completed) => ("completed", None, true),
                 Ok(TransferOutcome::Skipped) => ("skipped", None, false),
+                Ok(TransferOutcome::SymbolicLinksSkipped { completed, .. }) => (
+                    if *completed { "completed" } else { "skipped" },
+                    None,
+                    *completed,
+                ),
                 Ok(TransferOutcome::SourceRetained {
                     error,
                     destination,

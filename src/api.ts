@@ -865,6 +865,7 @@ export type TransferConflict = {
   incoming: TransferEntryDetails | null; existing: TransferEntryDetails;
 };
 export type TransferOutcome = { kind: "completed" | "skipped" }
+  | { kind: "symbolic_links_skipped"; count: number; completed: boolean; sourceLink: boolean }
   | { kind: "source_retained"; destination: string; source: string; error: string };
 export type TransferProgress = { file: string; path?: string; bytes: number; total: number | null };
 export type TransferSudoRequest = { kind: "sudo_required"; ticket: string; address: string; path: string };
@@ -1370,7 +1371,7 @@ export const api = {
     archiveDestination?: Pick<ArchivePlace, "id" | "segments">;
     googleDriveDestination?: { profile: string; parent: string };
     kswitcherDestination?: string; kswitcherBroker?: boolean; multiple: boolean; moving: boolean;
-    policy: ConflictPolicy; askReadOnly: boolean; retry?: boolean; copyOptions?: CopyOptions;
+    policy: ConflictPolicy; askReadOnly: boolean; retry?: boolean; copyOptions?: CopyOptions; skipSymbolicLinks?: boolean;
   }, output: Channel<TransferEvent>) => {
     const { source, destination, multiple, policy, askReadOnly, copyOptions } = request;
     if (source.kind !== "extension") return invoke<TransferOutcome>("transfer_item", { id, request, output });

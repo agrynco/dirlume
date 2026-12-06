@@ -1,0 +1,6 @@
+{
+  "version": "0.1.88",
+  "highlights": [
+    "Turn on Skip symbolic links when copying from SFTP to a local folder. Continue copying regular files and folders, then review the skipped-link count in the transfer summary."
+  ]
+}

@@ -118,6 +118,13 @@ pub(super) struct SshTransfer<'a> {
     read_only: bool,
     transfer: &'a TransferSession,
     output: &'a Channel<TransferEvent>,
+    pub(super) skipped_links: Option<SkippedLinks>,
+}
+
+#[derive(Default)]
+pub(super) struct SkippedLinks {
+    pub(super) count: usize,
+    pub(super) source_link: bool,
 }
 
 enum RemoteOriginal {
@@ -238,6 +245,7 @@ impl<'a> SshTransfer<'a> {
             read_only,
             transfer,
             output,
+            skipped_links: None,
         })
     }
 
@@ -365,6 +373,16 @@ impl DownloadSession for SshTransfer<'_> {
 
     fn children(&mut self, segments: &[String]) -> Result<Vec<Self::Entry>> {
         self.operation(segments, |session| session.children(segments))
+    }
+
+    fn skip_symbolic_link(&mut self, entry: &Self::Entry, root: bool) -> bool {
+        if let Some(skipped) = self.skipped_links.as_mut().filter(|_| entry.is_symlink()) {
+            skipped.count += 1;
+            skipped.source_link |= root;
+            true
+        } else {
+            false
+        }
     }
 
     fn download(

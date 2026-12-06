@@ -17,15 +17,18 @@ async function fixture(browser, remote = false, { platform = "Windows NT 10.0; W
   const windows = platform.startsWith("Windows");
   const home = windows ? "C:\\source" : "/source";
   const target = windows ? "D:\\target" : "/target";
-  await page.addInitScript(({ home, target, remote, language }) => {
+  const remoteTarget = remote === true || remote === "both";
+  const remoteSource = remote === "both" || remote === "download";
+  await page.addInitScript(({ home, target, remote, remoteTarget, remoteSource, language }) => {
     if (language) localStorage.setItem("dirlume.preferences.v1", JSON.stringify({ language }));
     const pane = (path) => ({ place: { kind: "local", path, parent: null } });
     localStorage.setItem("dirlume.workspace.v1", JSON.stringify({
-      panels: { left: pane(home), right: pane(remote ? home : target) }, active: "left", split: 50, documents: [],
+      panels: { left: pane(home), right: pane(remoteTarget ? home : target) }, active: "left", split: 50, documents: [],
     }));
     const entries = ["a.bin", "b.bin", "c.bin"].map((name) =>
       ({ name, directory: false, link: false, hidden: false, size: 600_000, modified: null }));
     entries.push({ ...entries[0], name: "folder", directory: true, size: null });
+    if (remote === "download") entries.push({ ...entries[0], name: "link", link: true, size: null });
     window.transferFixture = {
       requests: [], decisions: [], current: null,
       progress(bytes, total = 600_000) {
@@ -51,7 +54,7 @@ async function fixture(browser, remote = false, { platform = "Windows NT 10.0; W
           case "ftp_profiles": return [];
           case "ssh_profiles": return [
             { id: "fixture", label: "Fixture", host: "fixture.example", port: 22 },
-            ...(remote === "both" ? [{ id: "origin", label: "Source server", host: "origin.example", port: 22 }] : []),
+            ...(remoteSource ? [{ id: "origin", label: "Source server", host: "origin.example", port: 22 }] : []),
           ];
           case "connect_ssh":
             if (args.id === "origin") return { kind: "connected", id: 13, address: "Source server", origin: "sftp://origin.example",
@@ -73,22 +76,22 @@ async function fixture(browser, remote = false, { platform = "Windows NT 10.0; W
         }
       },
     };
-  }, { home, target, remote, language });
+  }, { home, target, remote, remoteTarget, remoteSource, language });
   await page.goto("http://dirlume.test/", { waitUntil: "domcontentloaded" });
   const right = page.getByRole("region", { name: "right pane", exact: true });
-  if (remote) {
+  if (remoteTarget) {
     await button(right, "Locations for right pane").press("Enter");
     await button(right, "NetBox").press("Enter");
     await right.getByRole("option", { name: /^Fixture/ }).dispatchEvent("dblclick", { button: 0 });
   }
   await page.waitForFunction((path) => document.getElementById("right-path")?.dataset.path === path &&
-    document.getElementById("right-files")?.getAttribute("aria-busy") === "false", remote ? "/incoming" : target);
-  if (remote) {
+    document.getElementById("right-files")?.getAttribute("aria-busy") === "false", remoteTarget ? "/incoming" : target);
+  if (remoteTarget) {
     // Opening the connection schedules focus on the right pane for the next frame.
     await page.evaluate(() => new Promise((ready) => requestAnimationFrame(ready)));
     await page.waitForFunction(() => document.activeElement?.id === "right-files");
   }
-  if (remote === "both") {
+  if (remoteSource) {
     const left = page.getByRole("region", { name: "left pane", exact: true });
     await button(left, "Locations for left pane").press("Enter");
     await button(left, "NetBox").press("Enter");
@@ -99,7 +102,7 @@ async function fixture(browser, remote = false, { platform = "Windows NT 10.0; W
   return page;
 }
 
-async function start(page, names, move = false, policy = "ask", direct = false) {
+async function openTransfer(page, names, move = false) {
   const source = page.locator('#left-files[aria-busy="false"]');
   await page.locator("dialog[open]").waitFor({ state: "hidden" });
   const row = (name, attributes = "") => source.locator(`[role="option"][data-tooltip=${JSON.stringify(name)}]${attributes}`);
@@ -126,6 +129,11 @@ async function start(page, names, move = false, policy = "ask", direct = false) 
     }));
     throw new Error(`Could not open ${verb} for ${names.join(", ")}: ${JSON.stringify(workspace)}`, { cause: error });
   }
+  return setup;
+}
+
+async function start(page, names, move = false, policy = "ask", direct = false, skipLinks) {
+  const setup = await openTransfer(page, names, move);
   if (policy !== "ask") {
     const choice = setup.getByRole("combobox", { name: "Existing files", exact: true });
     await choice.selectOption({ label: "Overwrite all" });
@@ -136,6 +144,13 @@ async function start(page, names, move = false, policy = "ask", direct = false) 
     const option = setup.getByLabel("Copy directly between servers", { exact: true });
     assert.equal(await option.isChecked(), false);
     await option.check();
+  }
+  const linkOption = setup.getByRole("checkbox", { name: "Skip symbolic links", exact: true });
+  if (skipLinks === undefined) {
+    assert.equal(await linkOption.count(), 0);
+  } else {
+    assert.equal(await linkOption.isChecked(), false);
+    if (skipLinks) await linkOption.check();
   }
   await button(setup, move ? "Move" : "Copy").press("Enter");
   await waitForSource(page, names[0]);
@@ -155,6 +170,51 @@ function report(page, bytes, total = 600_000) {
 
 function complete(page) {
   return page.evaluate(() => window.transferFixture.current.resolve({ kind: "completed" }));
+}
+
+async function verifySkipSymbolicLinks(browser) {
+  const page = await fixture(browser, "download", { mockClock: false });
+  try {
+    const setup = await openTransfer(page, ["link"]);
+    assert.equal(await setup.getByRole("checkbox", { name: "Skip symbolic links", exact: true }).isChecked(), false);
+    await button(setup, "Copy").press("Enter");
+    await setup.getByRole("alert").getByText("Choose files or folders without symbolic links.", { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => window.transferFixture.requests.length), 0);
+    await button(setup, "Cancel").click();
+
+    await start(page, ["folder"], false, "ask", false, false);
+    assert.equal(await page.evaluate(() => window.transferFixture.current.request.skipSymbolicLinks), undefined);
+    const stopped = dialog(page, "Transfer stopped");
+    const unsupported = "Choose regular files and folders without symbolic links.";
+    await page.evaluate((error) => window.transferFixture.current.reject(new Error(error)), unsupported);
+    await stopped.getByText(unsupported, { exact: true }).waitFor();
+    await button(stopped, "Cancel").click();
+
+    await start(page, ["folder"], false, "ask", false, true);
+    assert.equal(await page.evaluate(() => window.transferFixture.current.request.skipSymbolicLinks), true);
+    await page.evaluate(() => window.transferFixture.current.reject(new Error("Permission denied.")));
+    await stopped.getByText("Permission denied.", { exact: true }).waitFor();
+    await button(stopped, "Retry").click();
+    await waitForSource(page, "folder", true);
+    assert.equal(await page.evaluate(() => window.transferFixture.current.request.skipSymbolicLinks), true);
+    await page.evaluate(() => window.transferFixture.current.resolve({
+      kind: "symbolic_links_skipped", count: 4, completed: true, sourceLink: false,
+    }));
+    const summary = dialog(page, "Transfer complete");
+    await summary.getByText("Symbolic links skipped: 4", { exact: true }).waitFor();
+    await button(summary, "Done").click();
+
+    await start(page, ["link"], false, "ask", false, true);
+    await page.evaluate(() => window.transferFixture.current.resolve({
+      kind: "symbolic_links_skipped", count: 1, completed: false, sourceLink: true,
+    }));
+    await summary.getByText("Nothing was copied.", { exact: true }).waitFor();
+    await summary.getByText("Symbolic links skipped: 1", { exact: true }).waitFor();
+    if (process.env.DIRLUME_SFTP_LINKS_SCREENSHOT) await page.screenshot({ path: process.env.DIRLUME_SFTP_LINKS_SCREENSHOT });
+    console.log("Verified opt-in SFTP symbolic-link skipping, retry settings, skipped-link counts, and the link-only summary.");
+  } finally {
+    await page.close();
+  }
 }
 
 async function verifyCopyCheckboxes(browser) {
@@ -367,6 +427,7 @@ try {
   await complete(relay);
   await copyProgress.waitFor({ state: "hidden" });
   await relay.close();
+  await verifySkipSymbolicLinks(browser);
   console.log("Verified opt-in direct SSH copy, same-server copy, confirmation before fallback, both relay legs, and a fresh ETA on upload.");
   console.log("Verified delayed, byte-based, stalled, conflict-paused, and retried transfer estimates in rendered Copy and Move dialogs.");
 } finally {

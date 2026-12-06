@@ -593,6 +593,7 @@ async fn copies_google_drive_files_and_nested_folders_in_both_directions() {
                 policy: local_transfer::Policy::Skip,
                 ask_read_only: true,
                 retry: false,
+                skip_symbolic_links: false,
                 copy_options: Default::default(),
             };
             fn run(

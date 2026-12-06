@@ -606,6 +606,7 @@ fn relay_moves_across_ftp_archive_and_dirlume_server() {
             policy: Policy::Ask,
             ask_read_only: true,
             retry: false,
+            skip_symbolic_links: false,
             copy_options: Default::default(),
         };
         Relay {
@@ -716,6 +717,7 @@ pub(crate) fn verify_file_server_relays(
             policy,
             ask_read_only: true,
             retry: false,
+            skip_symbolic_links: false,
             copy_options: Default::default(),
         };
         Relay {
