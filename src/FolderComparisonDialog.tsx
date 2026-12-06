@@ -4,16 +4,17 @@ import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import { compareFolders, type FolderComparisonRoots, type FolderComparisonRow } from "./folderComparison";
 import { errorText, t } from "./i18n";
-import { formatDate, formatSize, type Side } from "./panes";
+import { formatSize, type Side } from "./panes";
+import { useTimestamps } from "./useTimestamps";
 
 const pageSize = 100;
 const sides = ["left", "right"] as const;
 const sideLabel = { left: "Left", right: "Right" } as const;
 
-function metadata(item: FolderComparisonRow[Side]) {
+function metadata(item: FolderComparisonRow[Side], timestamp: string | null) {
   if (!item) return "–";
-  if (item.directory) return t("Folder");
-  return <>{formatSize(item.size)} <small>{formatDate(item.modified, "timestampWithSeconds")}</small></>;
+  return <>{item.directory ? t("Folder") : formatSize(item.size)}
+    {(!item.directory || timestamp) && <small>{timestamp ?? "–"}</small>}</>;
 }
 
 export function FolderComparisonDialog({ roots, onClose }: { roots: FolderComparisonRoots; onClose: () => void }) {
@@ -45,6 +46,8 @@ export function FolderComparisonDialog({ roots, onClose }: { roots: FolderCompar
   }
 
   const rows = useMemo(() => result?.rows.filter((row) => showMatches || !row.matches) ?? [], [result, showMatches]);
+  const visibleRows = rows.slice(page * pageSize, (page + 1) * pageSize);
+  const timestampLabel = useTimestamps(visibleRows.flatMap(({ left, right }) => [left?.modified, right?.modified]));
   const incomplete = result && (result.cancelled || result.problems.length > 0);
   function showPage(next: number) {
     setPage(next);
@@ -89,8 +92,9 @@ export function FolderComparisonDialog({ roots, onClose }: { roots: FolderCompar
         <table className="folder-comparison-table" aria-label={t("Folder comparison results")}>
           <thead><tr><th scope="col">{t("Relative path")}</th><th scope="col">{t("Left")}</th>
             <th scope="col">{t("Right")}</th><th scope="col">{t("Result")}</th></tr></thead>
-          <tbody>{rows.slice(page * pageSize, (page + 1) * pageSize).map((row) => <tr key={row.path}>
-            <th scope="row">{row.path}</th><td>{metadata(row.left)}</td><td>{metadata(row.right)}</td>
+          <tbody>{visibleRows.map((row) => <tr key={row.path}>
+            <th scope="row">{row.path}</th>
+            {sides.map((side) => <td key={side}>{metadata(row[side], timestampLabel(row[side]?.modified))}</td>)}
             <td>{row.matches ? t("Size and modification time match") : row.findings.map((finding) => <div key={finding}>{t(finding)}</div>)}</td>
           </tr>)}</tbody>
         </table>
