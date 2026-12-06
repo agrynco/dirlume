@@ -14,9 +14,11 @@ import { timestampSeconds, useTimestamps } from "./useTimestamps";
 import { commandHistoryGroups, commandHistoryParts, historyLimit, readCommandHistory, saveCommandHistory, type CommandEntry } from "./commandHistory";
 import { Fragment, lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type PointerEvent } from "react";
 import {
-  ArrowLeftRight, Bookmark, Braces, CheckSquare, ClipboardCopy, ClipboardPaste, Coffee, Copy, Eye, EyeOff, FileDiff,
-  FileClock, FilePlus, Folder, FolderPlus, FolderTree, Calculator, CircleHelp, GitBranch, GitCompareArrows, History, LockKeyhole, Moon, Pencil, Plug, Redo2, RefreshCw,
-  ScanEye, Search, Settings2, ShieldAlert, Sun, Terminal as TerminalIcon, TextCursorInput, Trash2, Undo2, Wrench, type LucideIcon,
+  Archive, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, ArrowUpDown, ArrowUpRight, Bookmark, Braces, Calculator,
+  CheckSquare, CircleHelp, ClipboardCopy, ClipboardPaste, Coffee, Columns2, Columns3, Copy, Eye, EyeOff, FileClock, FileDiff,
+  FilePlus, Folder, FolderPlus, FolderTree, GitBranch, GitCompareArrows, HardDrive, History, Link2, LockKeyhole, Moon, Pencil,
+  Plug, Redo2, RefreshCw, Rows3, ScanEye, Search, Settings2, ShieldAlert, Sun, Table, TableProperties, Terminal as TerminalIcon,
+  TextCursorInput, Trash2, Undo2, Users, Wrench, type LucideIcon,
 } from "lucide-react";
 import { Channel, isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -126,6 +128,13 @@ import type { EditorTarget } from "./editorProject";
 import { resizeViewFont } from "./viewFonts";
 import { useFontZoom } from "./useFontZoom";
 import { remoteShellScriptCommand, shellArgument, shellScriptCommand } from "./shell";
+
+const panelModeIcons: Record<PanelModeId, LucideIcon> = {
+  brief: Columns3, medium: Columns2, full: TableProperties, wide: Rows3,
+  owners: Users, links: Link2, alternativeFull: Table,
+};
+
+const paneNavigationIcons = { back: ArrowLeft, forward: ArrowRight, parent: ArrowUp, refresh: RefreshCw } as const;
 
 const TerminalPanel = lazy(() => import("./TerminalPanel"));
 const HelpDialog = lazy(() => import("./HelpDialog"));
@@ -5165,13 +5174,16 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     return { label, disabled, shortcut: keyLabel(command), run: () => perform(command) };
   }
 
+  const commandWithIcon = (Icon: LucideIcon, command: Command, disabled = false, label?: string) =>
+    ({ ...menuCommand(command, disabled, label), Icon });
+
   function paneMenu(side: Side): MenuGroup {
     const target = panes[side];
     const parent = parentAction(side);
     const available = panesAvailable && !paneCovered(side) && !target.loading;
     function inPane(command: "back" | "forward" | "parent" | "refresh", disabled: boolean) {
       return {
-        ...menuCommand(command, !available || disabled),
+        ...commandWithIcon(paneNavigationIcons[command], command, !available || disabled),
         run: () => {
           focus(side);
           if (command === "parent") parent?.();
@@ -5186,21 +5198,22 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
         ...panelModeIds.map((id) => ({
           id,
           label: panelModeName(id, preferences.panelModes),
+          Icon: panelModeIcons[id],
           translated: true,
           checked: !analysisPanes[side] && !diskPanes[side] && preferences.selectedPanelModes[side] === id,
           shortcut: keyLabel(panelModeCommand(id)),
           disabled: !canSelectPanelMode(side),
           run: () => setPanelMode(side, id),
         })),
-        { ...menuCommand("analyzeSpace", !canSelectPanelMode(side) || !canAnalyze(target.place), "Space Analyzer"),
+        { ...commandWithIcon(FolderTree, "analyzeSpace", !canSelectPanelMode(side) || !canAnalyze(target.place), "Space Analyzer"),
           checked: Boolean(analysisPanes[side]), run: () => {
             if (analysisPanes[side]) focus(side);
             else if (canAnalyze(target.place)) openSpaceAnalyzer(side, target.place);
           } },
-        { ...menuCommand("diskInformation", !diskSide && (!canSelectPanelMode(side, true) || !diskTarget(side))),
+        { ...commandWithIcon(HardDrive, "diskInformation", !diskSide && (!canSelectPanelMode(side, true) || !diskTarget(side))),
           checked: diskSide === opposite(side), run: () => toggleDiskInformation(side) },
-        { ...menuCommand("sortMenu", !canSelectPanelMode(side)), separatorBefore: true, run: () => showSortMenu(side) },
-        menuCommand(side === "left" ? "leftLocations" : "rightLocations", activeDocument !== null, "Sources"),
+        { ...commandWithIcon(ArrowUpDown, "sortMenu", !canSelectPanelMode(side)), separatorBefore: true, run: () => showSortMenu(side) },
+        commandWithIcon(HardDrive, side === "left" ? "leftLocations" : "rightLocations", activeDocument !== null, "Sources"),
         inPane("back", !processPanels[side] && !target.search && target.position <= 0),
         inPane("forward", !processPanels[side] && target.position >= target.history.length - 1),
         inPane("parent", !parent),
@@ -5209,8 +5222,6 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     };
   }
 
-  const commandWithIcon = (Icon: LucideIcon, command: Command, disabled = false, label?: string) =>
-    ({ ...menuCommand(command, disabled, label), Icon });
   const commandSearchItems = standardFileActions.filter(({ command }) => command !== "compare" && command !== "mark")
     .map(({ Icon, command, disabled, label }) => ({ ...commandWithIcon(Icon, command, disabled || !filesAvailable || !!catalog, label), section: "File operations" }));
   const primaryCommands = [
@@ -5244,15 +5255,15 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   const menuGroups: MenuGroup[] = [
     paneMenu("left"),
     { label: "Files", items: [
-      ...fileActions.map(({ command, label, disabled }) => menuCommand(command, (!analysis && !filesAvailable) || disabled, label)),
+      ...fileActions.map(({ Icon, command, label, disabled }) => commandWithIcon(Icon, command, (!analysis && !filesAvailable) || disabled, label)),
       commandWithIcon(FolderTree, "compareFolders", !comparisonFolders),
-      menuCommand("openInSystem", !canOpenInSystem),
-      menuCommand("createArchive", !filesAvailable || !local || !current || !!pane.search, "Create archive"),
-      menuCommand("attributes", !filesAvailable || !currentItem || busy),
-      ...(windowsClient ? [menuCommand("lockingProcesses", !!previewSide || !filesAvailable || currentItem?.place.kind !== "local" || busy)] : []),
-      menuCommand("copyClipboard", !filesAvailable || currentItem?.place.kind !== "local"),
-      menuCommand("pasteClipboard", !filesAvailable || !local || !!pane.search),
-      ...(permanentDelete || archive ? [] : [menuCommand("delete", !filesAvailable || !local && !remoteTrash ||
+      commandWithIcon(ArrowUpRight, "openInSystem", !canOpenInSystem),
+      commandWithIcon(Archive, "createArchive", !filesAvailable || !local || !current || !!pane.search, "Create archive"),
+      commandWithIcon(Settings2, "attributes", !filesAvailable || !currentItem || busy),
+      ...(windowsClient ? [commandWithIcon(LockKeyhole, "lockingProcesses", !!previewSide || !filesAvailable || currentItem?.place.kind !== "local" || busy)] : []),
+      commandWithIcon(ClipboardCopy, "copyClipboard", !filesAvailable || currentItem?.place.kind !== "local"),
+      commandWithIcon(ClipboardPaste, "pasteClipboard", !filesAvailable || !local || !!pane.search),
+      ...(permanentDelete || archive ? [] : [commandWithIcon(Trash2, "delete", !filesAvailable || !local && !remoteTrash ||
         !!pane.search && !localSearchRoot(pane) || !current || busy)]),
       ...fileUtilityCommands.map((action, index) => ({ ...action, separatorBefore: index === 0 })),
     ] },
@@ -5268,7 +5279,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
         ...fileUtilityCommands.map((action) => ({ ...action, section: "Files" })),
         ...updateCommands.map((action) => ({ ...action, section: "Help" })),
       ] } },
-    { label: "Options", items: [menuCommand("settings"), menuCommand("hidden")] },
+    { label: "Options", items: [commandWithIcon(Settings2, "settings"), commandWithIcon(preferences.hidden ? Eye : EyeOff, "hidden")] },
     paneMenu("right"),
     { label: "Help", items: [menuCommand("help"),
       ...(installedRelease ? [{ label: "What's new", run: () => setModal({ kind: "whatsNew" }) }] : []),
