@@ -40,7 +40,7 @@ await page.addInitScript((prefix) => {
       active: "left", split: 50, terminalHeight: 32, activeDocument: null, documents: [] }));
   }
   const file = (name, size = 10, modified = 500) => ({ name, size, modified, hidden: false, directory: false, link: false });
-  const folder = (name, link = false) => ({ ...file(name, null, null), directory: true, link });
+  const folder = (name, link = false, modified = null) => ({ ...file(name, null, modified), directory: true, link });
   const listingFor = (parts) => {
     const [root, child] = parts;
     const left = root === "left";
@@ -53,7 +53,7 @@ await page.addInitScript((prefix) => {
       file(left ? "left-only.txt" : "right-only.txt"),
       file("updated.txt", left ? 100 : 50, left ? 800 : 600), file("size-only.txt", left ? 33 : 55),
       file("unknown-time.txt", 10, left ? null : 500), file("same.txt"),
-      left ? folder("type-changed") : file("type-changed"), folder("nested"), folder("linked", true),
+      left ? folder("type-changed", false, 800) : file("type-changed"), folder("nested"), folder("linked", true),
     ] };
   };
   window.isTauri = true;
@@ -64,6 +64,9 @@ await page.addInitScript((prefix) => {
     invoke: async (command, args = {}) => {
       fixture.operations.push(command);
       switch (command) {
+        case "format_timestamps":
+          return args.timestamps.map((timestamp) => args.style === "date_time"
+            ? `01.01.1970, 00:${String(Math.floor(timestamp / 60)).padStart(2, "0")}` : null);
         case "locations": return [{ path: prefix + "/left", label: "Home" }];
         case "begin_netbox_request": return `request-${++fixture.request}`;
         case "connect_ftp":
@@ -146,6 +149,12 @@ try {
     }
     await dialog.getByLabel("Show matching files").check();
     await row("same.txt").getByText("Size and modification time match", { exact: true }).waitFor();
+    for (const [path, column, stamp] of [
+      ["updated.txt", 0, "01.01.1970, 00:13"], ["updated.txt", 1, "01.01.1970, 00:10"],
+      ["type-changed", 0, "01.01.1970, 00:13"], ["unknown-time.txt", 0, "–"],
+    ]) {
+      await row(path).getByRole("cell").nth(column).locator("small").getByText(stamp, { exact: true }).waitFor();
+    }
     const { reads, operations } = await trace();
     for (const { root, protocol } of roots) {
       const command = protocol === "local" ? "list_directory" : protocol === "SFTP" ? "list_ssh" : "list_ftp";
