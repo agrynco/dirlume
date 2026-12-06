@@ -2008,9 +2008,16 @@ kbd { background: var(--raised); border-radius: 3px; color: var(--muted); paddin
 }
 .dialog-body p { margin-block: 0; overflow-wrap: anywhere; }
 .dialog-modeless:has(> .folder-comparison) {
-  width: min(850px, calc(100vw - 36px)); max-height: calc(100vh - 64px);
+  width: min(850px, calc(100vw - 36px)); min-height: 0; max-height: calc(100vh - 64px);
 }
-.folder-comparison { display: grid; align-content: start; gap: 12px; }
+.dialog:has(> .folder-comparison) > .dialog-heading { flex: none; }
+.dialog:has(> .folder-comparison) > .dialog-footer { flex: none; }
+.folder-comparison { display: flex; flex: 1; flex-direction: column; min-height: 0; gap: 12px; overflow: hidden; }
+.folder-comparison > :not(.folder-comparison-results) { flex: none; }
+.folder-comparison-results { flex: 1 1 auto; min-height: 0; overflow: auto; }
+.folder-comparison-results:empty { display: none; }
+.folder-comparison-status { flex: 1 1 13ch; min-width: 0; color: var(--dialog-muted); text-align: start; }
+.folder-comparison > [role="alert"] { color: var(--danger); }
 .folder-comparison-roots {
   display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
   margin: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised);
@@ -2020,16 +2027,28 @@ kbd { background: var(--raised); border-radius: 3px; color: var(--muted); paddin
 .folder-comparison-roots dt { font-weight: 650; }
 .folder-comparison-roots dd { margin: 4px 0 0; font-family: var(--mono); color: var(--dialog-muted); }
 .folder-comparison-options, .folder-comparison-pages { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 16px; }
+.folder-comparison-scan-action { margin-inline-start: auto; }
 .folder-comparison-problems { margin: 0; padding-inline-start: 20px; overflow-wrap: anywhere; }
 .folder-comparison-table { width: 100%; border-collapse: collapse; text-align: start; table-layout: fixed; }
 .folder-comparison-table :is(th, td) {
   text-align: start; vertical-align: top; padding: 6px 8px;
   border-bottom: 1px solid var(--line); overflow-wrap: anywhere;
 }
-.folder-comparison-table thead th { background: var(--raised); }
-.folder-comparison-table thead th:first-child { width: 40%; }
+.folder-comparison-table thead th { position: sticky; top: 0; z-index: 1; background: var(--raised); }
+.folder-comparison-table thead th:first-child { width: 37%; }
+.folder-comparison-table thead th:last-child { width: 26%; }
 .folder-comparison-table tbody th { font-family: var(--mono); font-weight: normal; }
 .folder-comparison-table small { display: block; color: var(--dialog-muted); }
+.folder-comparison-findings { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
+.folder-comparison-findings > [role="img"] {
+  display: inline-grid; inline-size: 24px; block-size: 24px; place-items: center;
+  border-radius: var(--radius); color: var(--ink); background: var(--raised);
+}
+.folder-comparison-findings svg { width: 15px; height: 15px; }
+.folder-comparison-findings > button { display: inline-flex; align-items: center; gap: 5px; }
+.folder-comparison-findings > [role="img"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.folder-comparison-findings [data-side="left"], .folder-comparison-table [data-finding-side="left"] { background: var(--panel-selection); }
+.folder-comparison-findings [data-side="right"], .folder-comparison-table [data-finding-side="right"] { background: var(--added); }
 @media (max-width: 540px) {
   .folder-comparison-roots { grid-template-columns: minmax(0, 1fr); }
   .folder-comparison-roots > div + div { border-inline-start: 0; border-top: 1px solid var(--line); }

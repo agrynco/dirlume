@@ -1,9 +1,11 @@
-import { describeError, isFileServer, type Entry, type FileServerPlace, type Place } from "./api";
+import { describeError, isFileServer, type Entry, type FileServerPlace, type NamedFile, type Place } from "./api";
 import { childPlace, readPlace, type Side } from "./panes";
 
 export type ComparisonFolder = Extract<Place, { kind: "local" }> | FileServerPlace;
 export type FolderComparisonRoots = Record<Side, ComparisonFolder>;
-type Metadata = Pick<Entry, "directory" | "size" | "modified">;
+type Metadata = Pick<Entry, "directory" | "link" | "size" | "modified">;
+export type FolderFinding = "Left only" | "Right only" | "File and folder differ" | "Left is newer" | "Right is newer" |
+  "Modification time unavailable" | "File size unavailable" | "Sizes differ";
 
 interface FolderScan {
   entries: Map<string, Metadata>;
@@ -15,7 +17,7 @@ export interface FolderComparisonRow {
   path: string;
   left?: Metadata;
   right?: Metadata;
-  findings: string[];
+  findings: FolderFinding[];
   matches: boolean;
 }
 
@@ -34,13 +36,26 @@ function missingFrom(scan: FolderScan, path: string) {
   return false;
 }
 
-function compareEntries(left: Metadata | undefined, right: Metadata | undefined) {
+export function folderComparisonFiles(roots: FolderComparisonRoots, path: string) {
+  const parts = path.split("/");
+  if (parts.some((part) => !part || part === "." || part === "..")) return null;
+  const name = parts.pop()!;
+  function file(root: ComparisonFolder): NamedFile | null {
+    const place = parts.reduce<Place>((directory, segment) => isComparisonFolder(directory) ? childPlace(directory, segment) : directory, root);
+    return isComparisonFolder(place) ? { place, name } : null;
+  }
+  const left = file(roots.left);
+  const right = file(roots.right);
+  return left && right ? { left, right } : null;
+}
+
+function compareEntries(left: Metadata | undefined, right: Metadata | undefined): FolderFinding[] {
   if (!left) return ["Right only"];
   if (!right) return ["Left only"];
   if (left.directory !== right.directory) return ["File and folder differ"];
   if (left.directory) return [];
 
-  const findings = [];
+  const findings: FolderFinding[] = [];
   if (left.modified === null || right.modified === null) findings.push("Modification time unavailable");
   else if (left.modified !== right.modified) findings.push(left.modified > right.modified ? "Left is newer" : "Right is newer");
   if (left.size === null || right.size === null) findings.push("File size unavailable");
@@ -69,7 +84,7 @@ export async function compareFolders(roots: FolderComparisonRoots, recursive: bo
         for (const { name, directory, link, size, modified } of listing.entries) {
           if (name === "." || name === "..") continue;
           const path = relative ? `${relative}/${name}` : name;
-          entries.set(path, { directory, size: size ?? null, modified: modified ?? null });
+          entries.set(path, { directory, link, size: size ?? null, modified: modified ?? null });
           if (recursive && directory && !link) {
             const child = childPlace(opened, name);
             if (isComparisonFolder(child)) pending.push({ place: child, relative: path });

@@ -147,6 +147,10 @@ struct ToolWindowSize {
 }
 
 #[tauri::command]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each tool supplies its own optional payload"
+)]
 async fn open_tool_window(
     main: WebviewWindow,
     title: String,
@@ -155,6 +159,7 @@ async fn open_tool_window(
     initial_page: Option<String>,
     diagram: Option<DiagramWindowData>,
     git_diff: Option<serde_json::Value>,
+    folder_comparison: Option<serde_json::Value>,
 ) -> Result<()> {
     launch_tool_window(
         main,
@@ -165,6 +170,7 @@ async fn open_tool_window(
         diagram,
         git_diff,
         None,
+        folder_comparison,
     )
     .await
 }
@@ -174,7 +180,7 @@ pub(crate) async fn open_extension_window(
     title: String,
     data: serde_json::Value,
 ) -> Result<()> {
-    launch_tool_window(main, title, None, None, None, None, None, Some(data)).await
+    launch_tool_window(main, title, None, None, None, None, None, Some(data), None).await
 }
 
 #[expect(
@@ -190,6 +196,7 @@ async fn launch_tool_window(
     diagram: Option<DiagramWindowData>,
     git_diff: Option<serde_json::Value>,
     extension_view: Option<serde_json::Value>,
+    folder_comparison: Option<serde_json::Value>,
 ) -> Result<()> {
     let git_inspection = git_diff.as_ref().is_some_and(|data| {
         matches!(
@@ -229,6 +236,7 @@ async fn launch_tool_window(
             "extension-view-{}",
             NEXT_WINDOW.fetch_add(1, Ordering::Relaxed)
         ),
+        _ if folder_comparison.is_some() => "compare-folders".to_owned(),
         _ => "options".to_owned(),
     };
     if let Some(window) = app.get_webview_window(&label) {
@@ -289,7 +297,10 @@ async fn launch_tool_window(
         config.visible = false;
     }
     let mut builder = WebviewWindowBuilder::from_config(app, &config).map_err(message)?;
-    let wait_for_close = comparison.is_some() || diagram.is_some() || extension_view.is_some();
+    let wait_for_close = comparison.is_some()
+        || diagram.is_some()
+        || extension_view.is_some()
+        || folder_comparison.is_some();
     if let Some(comparison) = comparison {
         builder = builder
             .parent(&main)
@@ -302,6 +313,9 @@ async fn launch_tool_window(
         builder = builder.initialization_script(format!("window.__dirlumeGitDiff = {git_diff};"));
     } else if let Some(view) = extension_view {
         builder = builder.initialization_script(format!("window.__dirlumeExtensionView = {view};"));
+    } else if let Some(roots) = folder_comparison {
+        builder =
+            builder.initialization_script(format!("window.__dirlumeFolderComparison = {roots};"));
     } else if let Some(page) = initial_page {
         let page = serde_json::to_string(&page).map_err(message)?;
         builder = builder.initialization_script(format!("window.__dirlumeOptionsPage = {page};"));

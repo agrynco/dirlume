@@ -1,0 +1,6 @@
+{
+  "version": "0.1.89",
+  "highlights": [
+    "Compare folders opens in a separate window with regional timestamps, result icons, and a Compare file action that opens the existing text diff."
+  ]
+}

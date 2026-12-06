@@ -12,6 +12,7 @@ import { api, type NamedFile, windowsClient } from "./api";
 import { installDiagnosticListeners, reportReactError } from "./diagnostics";
 import { setLanguage } from "./i18n";
 import { readDiagramWindow } from "./diagramWindow";
+import type { FolderComparisonRoots } from "./folderComparison";
 import { isFeaturePage } from "./featureOptions";
 import { acceptWindowsPreferences, normalizePreferences, readPreferences, restoreWindowsPreferences, trackControlKeys } from "./preferences";
 import { installTooltips } from "./tooltips";
@@ -31,16 +32,18 @@ document.addEventListener("click", (event) => {
 const label = isTauri() ? getCurrentWindow().label : "main";
 const tool = window as Window & {
   __dirlumeComparison?: { left: NamedFile; right: NamedFile };
+  __dirlumeFolderComparison?: FolderComparisonRoots;
   __dirlumeGitDiff?: GitDiffTarget | GitInspectionTarget;
   __dirlumeExtensionView?: ExtensionWindowData;
   __dirlumeOptionsPage?: string;
 };
 const comparison = tool.__dirlumeComparison;
+const folderComparison = tool.__dirlumeFolderComparison;
 const gitDiff = tool.__dirlumeGitDiff;
 const extensionView = tool.__dirlumeExtensionView;
 const optionsPage = tool.__dirlumeOptionsPage;
 const diagram = readDiagramWindow();
-const toolWindow = label === "options" || Boolean(comparison || diagram || gitDiff || extensionView);
+const toolWindow = label === "options" || Boolean(comparison || folderComparison || diagram || gitDiff || extensionView);
 const windowsStartup = windowsClient && isTauri() && !diagram ? api.windowsStartup().catch(() => null) : Promise.resolve(null);
 void windowsStartup.then(async (startup) => {
   const [settings, workspace] = await Promise.all([
@@ -56,11 +59,11 @@ void windowsStartup.then(async (startup) => {
     onRecoverableError: reportReactError,
     onUncaughtError: reportReactError,
   }).render(<>
-    {toolWindow ? <ToolWindow initialPreferences={preferences} comparison={comparison} diagram={diagram} gitDiff={gitDiff} extensionView={extensionView}
+    {toolWindow ? <ToolWindow initialPreferences={preferences} comparison={comparison} folderComparison={folderComparison} diagram={diagram} gitDiff={gitDiff} extensionView={extensionView}
       optionsPage={optionsPage && isFeaturePage(optionsPage) ? optionsPage : undefined} /> :
       <App initialPreferences={preferences} initialWorkspace={workspace} portableUpdateError={settings?.updateError} windowsSettingsError={settings?.settingsError}
         administrator={startup?.administrator} administratorWorkspace={startup?.workspace} administratorWorkspaceUnavailable={startup?.workspaceUnavailable} />}
-    {label !== "options" && !diagram && !gitDiff && !extensionView && isTauri() && <NativeAppearancePicker />}
+    {label !== "options" && !folderComparison && !diagram && !gitDiff && !extensionView && isTauri() && <NativeAppearancePicker />}
     {label === "main" && !diagram && isTauri() && <IncomingLanPairing />}
   </>);
 });
