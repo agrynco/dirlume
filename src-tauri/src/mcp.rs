@@ -398,16 +398,47 @@ impl Session {
         targets: Vec<String>,
         destinations: Vec<String>,
     ) -> Result<()> {
-        let (accept, reply) = oneshot::channel();
-        let _request = self.show_request(
-            Pending::Approval(accept),
-            "mcp-approval",
+        self.approve_request(
             json!({ "action": action, "targets": targets, "destinations": destinations }),
-        )?;
+        )
+        .await
+    }
+
+    async fn approve_request(&self, details: Value) -> Result<()> {
+        let (accept, reply) = oneshot::channel();
+        let _request = self.show_request(Pending::Approval(accept), "mcp-approval", details)?;
         if !self.await_reply(reply).await? || self.stopped.is_cancelled() {
             return Err("The request was declined.".to_owned());
         }
         Ok(())
+    }
+
+    async fn run_terminal(&self, args: Value) -> Result<Value> {
+        let command = args["command"]
+            .as_str()
+            .ok_or("Enter a Terminal command.")?;
+        if command.trim().is_empty()
+            || command.len() > 2048
+            || command.chars().any(|character| {
+                (character.is_control() && !matches!(character, '\n' | '\t'))
+                    || matches!(
+                        character,
+                        '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{206f}'
+                    )
+            })
+        {
+            return Err("Enter a command up to 2048 bytes without terminal control or direction markers.".to_owned());
+        }
+        let (plan, terminal) = self
+            .action("run_terminal_command", args.clone(), "prepare", None)
+            .await?;
+        self.approve_request(
+            json!({ "action": "terminal", "command": command, "terminal": terminal }),
+        )
+        .await?;
+        self.action("run_terminal_command", Value::Null, "commit", Some(plan))
+            .await
+            .map(|(_, result)| result)
     }
 
     async fn action(
@@ -470,6 +501,7 @@ impl Session {
             .map_err(|_| "Another MCP request is pending in Dirlume.")?;
         let args = Value::Object(arguments);
         match name {
+            "run_terminal_command" => self.run_terminal(args).await,
             "rename_item" => self.change_files(name, "rename", args).await,
             "transfer_items" if args["operation"] == "move" => {
                 self.change_files(name, "move", args).await

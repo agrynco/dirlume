@@ -12,9 +12,12 @@ import { itemSource, nextTransferId } from "./TransferDialog";
 import { invalidateDirectories, rememberedDirectory } from "./netboxDirectories";
 import { searchSettings } from "./settingsSearch";
 import { changeVisualSettings, listVisualSettings } from "./visualSettings";
+import type { TerminalMcpHandle, TerminalMcpTarget } from "./terminalMcp";
 
 export type McpAction = { id: string; tool: string; arguments: Record<string, unknown>; phase: "prepare" | "commit" | "run"; plan: string | null };
-export type McpApproval = { id: string; action: "permanent" | "trash" | "terminate" | "move" | "rename"; targets: string[]; destinations: string[] };
+export type McpApproval = { id: string } & (
+  { action: "permanent" | "trash" | "terminate" | "move" | "rename"; targets: string[]; destinations: string[] } |
+  { action: "terminal"; command: string; terminal: TerminalMcpTarget });
 export type McpCollectionReference = Pick<Entry, "name" | "directory"> & { directoryPath: string };
 export type McpFileView = "viewer" | "quickView";
 
@@ -28,6 +31,8 @@ export interface McpContext {
   shortcuts: FolderShortcuts;
   load: (side: Side, place: Place) => Promise<Place | null>;
   view: (side: Side, name: string, mode: McpFileView) => string;
+  activate: (side: Side) => void;
+  terminal: () => { session: Omit<TerminalMcpTarget, "directory">; handle: TerminalMcpHandle; revision: number } | undefined;
   canConfirm: boolean;
   remote: (side: Side, place: RemotePlace, listing: Listing) => void;
   selection: (side: Side, names: string[]) => void;
@@ -125,6 +130,30 @@ function unchangedLocation(current: Place | null, expected: FileLocation) {
   }
 }
 
+function activeTerminal(context: McpContext) {
+  const terminal = context.terminal();
+  if (!terminal) throw new Error("There is no active Terminal session.");
+  return terminal;
+}
+
+export function prepareMcpTerminalCommand({ arguments: args }: McpAction, context: McpContext) {
+  if (!context.canConfirm) throw new Error("Close the current dialog to review the MCP request.");
+  const { session, handle, revision } = activeTerminal(context);
+  const prompt = handle.prompt();
+  const command = args.command;
+  if (typeof command !== "string" || !command.trim()) throw new Error("Enter a Terminal command.");
+  return {
+    target: { ...session, directory: prompt.directory },
+    apply: async (current: McpContext) => {
+      const live = current.terminal();
+      if (!current.canConfirm || live?.handle !== handle || live.revision !== revision) {
+        throw new Error("The Terminal session or working directory changed. Submit a new MCP request.");
+      }
+      return handle.run(command, prompt);
+    },
+  };
+}
+
 export async function prepareMcpFileChange({ tool, arguments: args }: McpAction, context: McpContext): Promise<McpFileChange> {
   const side = args.side === "right" ? "right" : "left";
   const source = context.panes[side].place;
@@ -210,6 +239,13 @@ export async function executeMcp({ tool, arguments: args }: McpAction, context: 
       return { active: context.active, panes: Object.fromEntries(Object.entries(context.panes).map(([side, state]) =>
         [side, { source: state.place?.kind ?? null, path: state.place ? placePath(state.place) : null,
           selected: state.selected, marked: state.marked }])) };
+    case "switch_pane":
+      context.activate(side);
+      return { active: side };
+    case "read_terminal": {
+      const terminal = activeTerminal(context);
+      return { ...terminal.session, ...terminal.handle.read() };
+    }
     case "create_collection":
       return context.createCollection(string("name"), args.references as McpCollectionReference[]);
     case "navigate_pane": {

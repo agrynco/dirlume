@@ -7,6 +7,7 @@ import { close, withServer } from "./server-smoke.mjs";
 import { closeToolWindow, openOptionsWindow } from "./tool-window-smoke.mjs";
 import { openCommandTools } from "./menu-header-smoke.mjs";
 import { openSourcePicker, pickSource } from "./pane-source-smoke-helpers.mjs";
+import { testMcpTerminal } from "./mcp-terminal-smoke.mjs";
 
 const collectionRows = (page, side) => page.locator(`#${side}-files`);
 const reviewCollection = (page, side) => collectionRows(page, side).getByRole("option", { name: "MCP change review", exact: true });
@@ -141,6 +142,7 @@ export async function testMcp({ page, root, startDesktop, exitDesktop, pid }) {
   const tools = (await rpc("tools/list")).result.tools;
   assert.ok(tools.some((tool) => tool.name === "delete_items" && tool.annotations.destructiveHint));
   assert.ok(tools.some((tool) => tool.name === "search_settings" && tool.annotations.readOnlyHint));
+  await testMcpTerminal({ page, call, data, source, target });
   const settingsState = () => page.evaluate(async () => ({
     preferences: (await window.__TAURI_INTERNALS__.invoke("read_windows_settings"))?.preferences ?? null,
     optionsLocation: localStorage.getItem("dirlume.options-location"),
@@ -211,6 +213,7 @@ export async function testMcp({ page, root, startDesktop, exitDesktop, pid }) {
   await page.locator("#left-files").getByRole("option", { name: /^example\.txt/ }).waitFor();
   await data("open_viewer", { side: "left", name: "example.txt" });
   const viewer = page.getByRole("region", { name: "example.txt", exact: true });
+  assert.match((await call("read_terminal")).result.content[0].text, /no active Terminal session/);
   await button(viewer, "Close document").click();
   await page.locator("#left-files").waitFor();
   await data("open_quick_view", { side: "left", name: "example.txt" });
