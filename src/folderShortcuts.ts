@@ -26,6 +26,7 @@ const placesBarKey = "dirlume.places-bar.v1";
 export interface PlacesBar {
   hidden: string[];
   shortcuts: FolderShortcut[];
+  order: string[];
 }
 
 export function normalizeFolderPath(path: string, paired: boolean, remote = false): string | null {
@@ -185,10 +186,11 @@ export function readPlacesBar(): PlacesBar {
     if (saved) {
       const hidden = Array.isArray(saved.hidden) ? [...new Set(saved.hidden.filter((label) => typeof label === "string"))] : [];
       const shortcuts = Array.isArray(saved.shortcuts) ? saved.shortcuts.map(savedShortcut).filter((entry) => entry !== null) : [];
-      return { hidden, shortcuts: [...new Map(shortcuts.map((entry) => [folderShortcutKey(entry), entry])).values()] };
+      const order = Array.isArray(saved.order) ? [...new Set(saved.order.filter((key) => typeof key === "string"))] : [];
+      return { hidden, order, shortcuts: [...new Map(shortcuts.map((entry) => [folderShortcutKey(entry), entry])).values()] };
     }
   } catch { /* Use the default places when the saved state is unavailable. */ }
-  return { hidden: [], shortcuts: [] };
+  return { hidden: [], shortcuts: [], order: [] };
 }
 
 export function persistPlacesBar(places: PlacesBar) {

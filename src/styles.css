@@ -334,6 +334,17 @@ button:focus-visible { outline-color: var(--button-highlight); }
   pointer-events: none; white-space: pre-wrap; overflow-wrap: anywhere;
 }
 
+.folder-drag-preview {
+  position: fixed; z-index: 101; inset: 0 auto auto 0; pointer-events: none;
+  align-items: center; gap: 7px; max-width: min(22rem, calc(100vw - 12px));
+  padding: 5px 9px; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface); color: var(--ink); box-shadow: 0 3px 10px var(--overlay);
+  font: .9em/1.3 var(--ui-font);
+}
+.folder-drag-preview:not([hidden]) { display: flex; }
+.folder-drag-preview > svg { flex: none; width: 1.05em; height: 1.05em; color: var(--folder); }
+.folder-drag-preview > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .app {
   --actionbar-height: 44px; --document-bar-height: 38px;
   display: grid; grid-template-rows: auto minmax(0, 1fr) auto var(--actionbar-height) auto 28px; height: 100%;
@@ -3134,6 +3145,13 @@ button.color-swatch {
 .drive-bar button:focus-visible { outline-offset: -2px; }
 .drive-bar button > span { max-inline-size: 20ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .drive-bar[data-drop-active] { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: var(--radius); }
+.drive-bar > button[data-insert-place] { position: relative; }
+.drive-bar > button[data-insert-place]::after {
+  content: ""; pointer-events: none; position: absolute; z-index: 1; inset-block: 0;
+  width: 3px; background: var(--accent); border-radius: 2px; box-shadow: 0 0 0 1px var(--surface);
+}
+.drive-bar > button[data-insert-place="before"]::after { inset-inline-start: -1px; }
+.drive-bar > button[data-insert-place="after"]::after { inset-inline-end: -1px; }
 .drive-bar-empty { align-self: center; padding-inline: 6px; color: var(--panel-muted); }
 .preview-toolbar .preview-drive-hover { display: inline-flex; align-items: center; gap: 5px; }
 .pane-details {

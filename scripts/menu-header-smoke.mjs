@@ -276,6 +276,53 @@ async function checkShortcutColumn(menu, requireFlush = false) {
   if (requireFlush) assert.ok(layout.trailing <= 16 + layout.scrollbar, JSON.stringify(layout));
 }
 
+async function testWorkspaceMenuIcons(page, names = ["Left", "Files", "Right", "Options"]) {
+  const bar = page.locator(".topbar > .main-menu");
+  const list = page.locator("#left-files");
+  const actionIcons = await page.locator(".actionbar button[data-command]").evaluateAll((buttons) => buttons.map((button) => [
+    button.querySelector("span")?.textContent, button.querySelector("svg")?.getAttribute("class"),
+  ]));
+  assert.ok(actionIcons.length > 0);
+  const groupRows = [];
+  for (const name of names) {
+    await list.focus();
+    if (!await bar.isVisible()) await page.keyboard.press("F9");
+    await bar.getByRole("menuitem", { name, exact: true }).click();
+    const menu = bar.getByRole("menu", { name, exact: true });
+    await menu.waitFor();
+    const rows = await menu.locator("[data-menu-item]").evaluateAll((items) => items.map((item) => {
+      const icon = item.querySelector(".menu-entry-icon");
+      const label = item.querySelector(".menu-entry-label");
+      const labelBounds = label.getBoundingClientRect();
+      const check = item.querySelector(".menu-entry-check");
+      return {
+        text: label.textContent, icon: icon?.querySelector("svg")?.getAttribute("class"),
+        hidden: icon?.getAttribute("aria-hidden"), extraFocus: !!icon?.querySelector("[tabindex]"),
+        iconX: icon?.getBoundingClientRect().left, gap: labelBounds.left - (icon?.getBoundingClientRect().right ?? labelBounds.left),
+        labelX: labelBounds.left, fits: item.scrollWidth <= item.clientWidth,
+        checked: item.getAttribute("aria-checked") === "true", separateCheck: !check || check.getBoundingClientRect().left >= labelBounds.right - 1,
+      };
+    }));
+    assert.ok(rows.length >= 2 && rows.every((row) => row.icon && row.hidden === "true" && !row.extraFocus &&
+      row.gap >= 4 && row.fits && row.separateCheck), JSON.stringify({ name, rows }));
+    assert.equal(new Set(rows.map(({ iconX }) => iconX)).size, 1);
+    assert.equal(new Set(rows.map(({ labelX }) => labelX)).size, 1);
+    if (await menu.locator("kbd").count()) await checkShortcutColumn(menu);
+    const first = menu.locator('[data-menu-item="0"]');
+    await first.press("ArrowDown");
+    assert.equal(await menu.locator('[data-menu-item="1"]').evaluate((row) => document.activeElement === row), true);
+    await page.keyboard.press("Escape");
+    await menu.waitFor({ state: "hidden" });
+    assert.equal(await list.evaluate((element) => element === document.activeElement), true);
+    groupRows.push(rows);
+  }
+  const [left, files, right, options] = groupRows;
+  assert.deepEqual(left.map(({ text, icon }) => [text, icon]), right.map(({ text, icon }) => [text, icon]));
+  assert.ok(left.some(({ checked }) => checked) && right.some(({ checked }) => checked));
+  assert.equal(options.length, 2);
+  for (const [text, icon] of actionIcons) assert.equal(files.find((row) => row.text === text)?.icon, icon, text);
+}
+
 export async function testCommandIcons(page, native = false) {
   const files = page.getByRole("listbox", { name: "left files", exact: true });
   await files.focus();
@@ -371,7 +418,7 @@ export async function testCommandIcons(page, native = false) {
     await helpMenu.getByRole("menuitem", { name: "Check for updates", exact: true }).waitFor();
   }
   const other = await openMainMenu(page, "Options");
-  assert.equal(await other.locator(".menu-entry-icon").count(), 0);
+  assert.equal(await other.locator(".menu-entry-icon").count(), 2);
   await page.keyboard.press("Escape");
 }
 
@@ -580,9 +627,9 @@ async function checkNestedMenu(page) {
 
 async function checkCommandTranslations(page) {
   await page.setViewportSize({ width: 530, height: 600 });
-  for (const [language, commandsName, toolsName, searchName, commandName] of [
-    ["uk", "Команди", "Інструменти", "Знайти команду", "Порівняти файли"],
-    ["ru", "Команды", "Инструменты", "Найти команду", "Сравнить файлы"],
+  for (const [language, commandsName, toolsName, searchName, commandName, names] of [
+    ["uk", "Команди", "Інструменти", "Знайти команду", "Порівняти файли", ["Ліва", "Файли", "Права", "Налаштування"]],
+    ["ru", "Команды", "Инструменты", "Найти команду", "Сравнить файлы", ["Левая", "Файлы", "Правая", "Настройки"]],
   ]) {
     await page.evaluate((language) => {
       const key = "dirlume.preferences.v1";
@@ -605,6 +652,7 @@ async function checkCommandTranslations(page) {
     await bar.getByRole("searchbox", { name: searchName, exact: true }).fill(commandName.toLocaleLowerCase());
     await commands.getByRole("menuitem", { name: commandName, exact: true }).waitFor();
     assert.equal(await tools.isVisible(), false);
+    await testWorkspaceMenuIcons(page, names);
   }
 }
 
@@ -641,10 +689,12 @@ export async function testBrowserHeader(userAgent) {
     await page.goto("http://dirlume.test/");
     await checkMenuPreference(page);
     await testHeaderMenus(page);
+    await testWorkspaceMenuIcons(page);
     await testCommandIcons(page);
     await checkWorkspaceCommands(page);
     await page.setViewportSize({ width: 630, height: 600 });
     await page.emulateMedia({ colorScheme: "dark" });
+    await testWorkspaceMenuIcons(page);
     await testCommandIcons(page);
     await page.setViewportSize({ width: 1120, height: 730 });
     await page.locator('#left-files [data-tooltip="note.txt"]').click();

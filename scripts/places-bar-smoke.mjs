@@ -3,18 +3,20 @@ import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 
 const browser = await chromium.launch({ channel: "chrome" });
-const page = await browser.newPage({ viewport: { width: 1200, height: 720 }, locale: "en-US" });
+const viewport = { width: 1500, height: 720 };
+const page = await browser.newPage({ viewport, locale: "en-US" });
 page.setDefaultTimeout(12000);
 const windows = await page.evaluate(() => navigator.userAgent.includes("Windows"));
 const root = windows ? "C:/fixture/left" : "/fixture/left";
 const drive = windows ? "C:" : "/";
+const secondDrive = windows ? "D:" : "/mnt";
 const errors = [];
 page.on("pageerror", (error) => errors.push(error.message));
 await page.route("http://dirlume.test/**", (route) => {
   const path = new URL(route.request().url()).pathname;
   return route.fulfill({ path: resolve("dist", path === "/" ? "index.html" : "." + path) });
 });
-await page.addInitScript(({ root, drive }) => {
+await page.addInitScript(({ root, drive, secondDrive }) => {
   const place = { kind: "local", path: root, parent: root.slice(0, root.lastIndexOf("/")) };
   const pane = { place, history: [place], position: 0, marked: [], filter: "" };
   localStorage.setItem("dirlume.workspace.v1", JSON.stringify({ panels: {
@@ -36,6 +38,7 @@ await page.addInitScript(({ root, drive }) => {
           { label: "Home", path: root, userFolder: true },
           { label: "Documents", path: `${root}/Documents`, userFolder: true },
           { label: drive, path: drive === "C:" ? "C:/" : "/", userFolder: false },
+          { label: secondDrive, path: secondDrive === "D:" ? "D:/" : "/mnt", userFolder: false },
         ];
         case "list_directory": {
           const path = args.path.replaceAll("\\", "/");
@@ -51,11 +54,12 @@ await page.addInitScript(({ root, drive }) => {
       }
     },
   };
-}, { root, drive });
+}, { root, drive, secondDrive });
 
 const bar = (side) => page.getByRole("navigation", { name: `Drives and places for ${side} pane`, exact: true });
 const button = (side, name) => bar(side).getByRole("button", { name, exact: true });
 const row = (side, name) => page.locator(`#${side}-files`).locator(`[role="option"][data-tooltip=${JSON.stringify(name)}]`);
+const preview = page.locator(".folder-drag-preview");
 const ready = (side, path) => page.waitForFunction(([side, expected]) => {
   const location = document.querySelector(`#${side}-path`)?.dataset.path?.replaceAll("\\", "/");
   return location === expected && document.getElementById(`${side}-files`)?.getAttribute("aria-busy") === "false";
@@ -70,9 +74,87 @@ async function drag(side, name, target, addsFolder = true) {
   await page.mouse.move(from.x + 44, from.y + from.height / 2);
   await page.mouse.down();
   await page.mouse.move(to.x + Math.min(100, to.width / 2), to.y + to.height / 2, { steps: 8 });
-  if (addsFolder) await page.waitForFunction((side) => document.querySelector(`[data-places-drop="${side}"]`)?.hasAttribute("data-drop-active"), target);
+  if (addsFolder) {
+    await preview.waitFor();
+    assert.equal(await preview.innerText(), name);
+    assert.equal(await preview.locator("svg.lucide-folder").count(), 1);
+    await page.waitForFunction((side) => document.querySelector(`[data-places-drop="${side}"]`)?.hasAttribute("data-drop-active"), target);
+  } else await preview.waitFor({ state: "hidden" });
   await page.mouse.up();
+  await preview.waitFor({ state: "hidden" });
   assert.equal(await page.getByRole("dialog", { name: "Copy", exact: true }).count(), 0);
+}
+
+async function testFolderPreview() {
+  const source = row("left", "Local project");
+  await source.click();
+  await preview.waitFor({ state: "hidden" });
+  const from = await source.boundingBox();
+  assert.ok(from);
+  const start = async () => {
+    await page.mouse.move(from.x + 44, from.y + from.height / 2);
+    await page.mouse.down();
+    await preview.waitFor({ state: "hidden" });
+    await page.mouse.move(from.x + 60, from.y + from.height / 2);
+    await preview.waitFor();
+    assert.equal(await source.getAttribute("aria-selected"), "true");
+    assert.equal(await preview.innerText(), "Local project");
+  };
+  await start();
+  const first = await preview.boundingBox();
+  await page.mouse.move(200, 400);
+  const moved = await preview.boundingBox();
+  assert.ok(first && moved && first.x !== moved.x && first.y !== moved.y);
+  assert.ok(moved.x >= 200 && moved.x <= 220 && moved.y >= 400 && moved.y <= 420);
+  assert.equal(await preview.evaluate((preview) => getComputedStyle(preview).pointerEvents), "none");
+  await page.mouse.move(viewport.width - 2, viewport.height - 10);
+  const edge = await preview.boundingBox();
+  assert.ok(edge && edge.x >= 0 && edge.y >= 0 && edge.x + edge.width <= viewport.width && edge.y + edge.height <= viewport.height);
+  await page.mouse.up();
+  await preview.waitFor({ state: "hidden" });
+
+  await start();
+  const target = await bar("right").boundingBox();
+  assert.ok(target);
+  await page.mouse.move(target.x + 32, target.y + target.height / 2);
+  await bar("right").locator("xpath=self::*[@data-drop-active]").waitFor();
+  await page.keyboard.press("Escape");
+  await preview.waitFor({ state: "hidden" });
+  await page.mouse.up();
+  assert.equal(await button("right", "Local project").count(), 0);
+  assert.equal(await page.getByRole("dialog", { name: "Copy", exact: true }).count(), 0);
+}
+
+async function orderIs(...names) {
+  for (const side of ["left", "right"]) assert.deepEqual(await bar(side).getByRole("button").allTextContents(), names);
+}
+
+async function reorder(side, name, targetName, edge, cancel) {
+  const source = button(side, name);
+  const target = button(side, targetName);
+  await source.scrollIntoViewIfNeeded();
+  await target.scrollIntoViewIfNeeded();
+  const from = await source.boundingBox();
+  const to = await target.boundingBox();
+  assert.ok(from && to);
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x + (edge === "before" ? 4 : to.width - 4), to.y + to.height / 2, { steps: 6 });
+  const marker = bar(side).locator("[data-insert-place]");
+  await marker.waitFor();
+  await preview.waitFor();
+  assert.equal(await marker.innerText(), targetName);
+  assert.equal(await marker.getAttribute("data-insert-place"), edge);
+  assert.equal(await preview.innerText(), name);
+  if (cancel === "escape") await page.keyboard.press("Escape");
+  if (cancel === "outside") {
+    await page.mouse.move(200, 410);
+    await marker.waitFor({ state: "hidden" });
+    assert.equal(await preview.isVisible(), true);
+  }
+  await page.mouse.up();
+  await marker.waitFor({ state: "hidden" });
+  await preview.waitFor({ state: "hidden" });
 }
 
 async function remove(side, name) {
@@ -87,12 +169,24 @@ try {
   await ready("left", root);
   await ready("right", "/remote");
   for (const side of ["left", "right"]) await button(side, drive).waitFor();
+  await testFolderPreview();
+  await orderIs("Home", "Documents", drive, secondDrive);
+  await reorder("right", "Documents", "Home", "before");
+  await orderIs("Documents", "Home", drive, secondDrive);
+  await reorder("left", "Documents", secondDrive, "after", "escape");
+  await orderIs("Documents", "Home", drive, secondDrive);
+  await reorder("left", "Documents", secondDrive, "after", "outside");
+  await orderIs("Documents", "Home", drive, secondDrive);
   await remove("right", "Documents");
   await row("left", "Documents").waitFor();
   await drag("left", "regular.txt", "right", false);
   assert.equal(await button("right", "regular.txt").count(), 0);
   await drag("left", "Local project", "left");
   await button("right", "Local project").waitFor();
+  await reorder("left", "Local project", secondDrive, "before");
+  await orderIs("Home", drive, "Local project", secondDrive);
+  await reorder("right", "Local project", secondDrive, "after");
+  await orderIs("Home", drive, secondDrive, "Local project");
   await drag("left", "Local project", "right");
   for (const side of ["left", "right"]) assert.equal(await button(side, "Local project").count(), 1);
   await drag("right", "Server project", "left");
@@ -102,11 +196,14 @@ try {
   await button("right", "Local project").click();
   await ready("right", `${root}/Local project`);
   await remove("left", "Local project");
+  await reorder("right", "Server project", "Home", "before");
+  await orderIs("Server project", "Home", drive, secondDrive);
   assert.ok(await page.evaluate(() => window.placesCommands.every((command) => !/^(transfer_|delete_|move_|copy_)/.test(command))));
 
   await page.reload();
   await ready("left", root);
   await ready("right", "/remote");
+  await orderIs("Server project", "Home", drive, secondDrive);
   for (const side of ["left", "right"]) {
     await button(side, "Server project").waitFor();
     assert.equal(await button(side, "Local project").count(), 0);
@@ -118,7 +215,7 @@ try {
   await drag("left", "Documents", "left");
   for (const side of ["left", "right"]) await button(side, "Documents").waitFor();
   assert.deepEqual(errors, []);
-  console.log("Verified adding, removing, and restoring places in both panes, local and SFTP shortcuts, deduplication, and persistence without file transfers.");
+  console.log("Verified folder drag previews and shared place ordering, insertion markers, cancellation, and persistence.");
 } finally {
   await browser.close();
 }

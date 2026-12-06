@@ -1,0 +1,8 @@
+{
+  "version": "0.1.91",
+  "highlights": [
+    "A folder icon and name now follow the pointer as you drag a folder from a file pane.",
+    "Drag folder buttons to reorder the Drives and places bar. Both panes remember the order.",
+    "The Files, Left, Right, and Options menus show icons for every action and view mode."
+  ]
+}
