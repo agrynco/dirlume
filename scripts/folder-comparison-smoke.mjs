@@ -54,6 +54,7 @@ await page.addInitScript((prefix) => {
       file("updated.txt", left ? 100 : 50, left ? 800 : 600), file("size-only.txt", left ? 33 : 55),
       file("unknown-time.txt", 10, left ? null : 500), file("same.txt"),
       left ? folder("type-changed") : file("type-changed"), folder("nested"), folder("linked", true),
+      ...(fixture.many ? Array.from({ length: 110 }, (_, index) => file(`file-${index}.txt`, left ? 20 : 10)) : []),
     ] };
   };
   window.isTauri = true;
@@ -65,6 +66,8 @@ await page.addInitScript((prefix) => {
       fixture.operations.push(command);
       switch (command) {
         case "locations": return [{ path: prefix + "/left", label: "Home" }];
+        case "format_timestamps": return args.timestamps.map((value) => args.style === "date"
+          ? "06.12.2026" : value === 800 ? "9:31" : value === 600 ? "9:29" : "9:00");
         case "begin_netbox_request": return `request-${++fixture.request}`;
         case "connect_ftp":
         case "connect_ssh": {
@@ -101,6 +104,10 @@ const button = (scope, name) => scope.getByRole("button", { name, exact: true })
 const dialog = page.getByRole("dialog", { name: "Compare folders", exact: true });
 const row = (path) => dialog.getByRole("row").filter({ has: page.getByRole("rowheader", { name: path, exact: true }) });
 const trace = () => page.evaluate(() => ({ reads: window.comparisonFixture.reads, operations: window.comparisonFixture.operations }));
+const footerAtBottom = () => dialog.evaluate((element) => {
+  const footer = element.querySelector(".dialog-footer").getBoundingClientRect();
+  return Math.abs(element.getBoundingClientRect().bottom - footer.bottom) <= 2;
+});
 async function prepare(roots, opener = "search") {
   await page.evaluate((roots) => sessionStorage.setItem("comparison-roots", JSON.stringify(roots)), roots);
   await page.reload({ waitUntil: "domcontentloaded" });
@@ -132,12 +139,21 @@ try {
   await page.goto("http://dirlume.test/");
   for (const [index, roots] of scenarios.entries()) {
     await prepare(roots, ["files", "context"][index] ?? "search");
+    assert.ok(await footerAtBottom(), "The footer sits at the bottom during setup.");
     for (const { root, protocol, connection } of roots) {
       await dialog.getByText((protocol === "local" ? prefix : "") + "/" + root, { exact: true }).waitFor();
       if (protocol !== "local") await dialog.locator("dt").filter({ hasText: connection }).first().waitFor();
     }
     await button(dialog, "Compare").click();
     await dialog.getByText(/^Comparison complete/).waitFor();
+    assert.ok(await footerAtBottom(), "The footer sits at the bottom after scanning.");
+    await row("updated.txt").getByText("06.12.2026, 9:31", { exact: true }).waitFor();
+    await row("updated.txt").getByText("06.12.2026, 9:29", { exact: true }).waitFor();
+    if (index === 0) {
+      const paneRow = page.locator("#left-files").getByRole("option", { name: /^updated/ });
+      await paneRow.getByText("06.12.2026", { exact: true }).waitFor();
+      await paneRow.getByText("9:31", { exact: true }).waitFor();
+    }
     for (const [path, finding] of [["left-only.txt", "Left only"], ["right-only.txt", "Right only"],
       ["updated.txt", "Left is newer"], ["updated.txt", "Sizes differ"], ["size-only.txt", "Sizes differ"],
       ["unknown-time.txt", "Modification time unavailable"], ["type-changed", "File and folder differ"],
@@ -163,6 +179,23 @@ try {
   }
 
   await prepare([local[0], location("right", "SFTP")]);
+  await page.evaluate(() => { window.comparisonFixture.many = true; });
+  await button(dialog, "Compare").click();
+  await dialog.getByText(/^Comparison complete/).waitFor();
+  const originalHeight = (await dialog.boundingBox()).height;
+  const grip = await dialog.locator('[data-resize-edge="se"]').boundingBox();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2 - 100, { steps: 4 });
+  await page.mouse.up();
+  assert.ok((await dialog.boundingBox()).height < originalHeight - 50, "The results window can be resized shorter.");
+  const body = dialog.locator(".folder-comparison");
+  assert.ok(await body.evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+    return element.scrollTop > 0;
+  }), "A long result scrolls within the comparison.");
+  assert.ok(await footerAtBottom(), "Scrolling results keeps the footer at the bottom.");
+  await page.evaluate(() => Object.assign(window.comparisonFixture, { many: false, reads: [] }));
   await dialog.getByLabel("Include subfolders").uncheck();
   await button(dialog, "Compare").click();
   await dialog.getByText(/^Comparison complete/).waitFor();
@@ -179,6 +212,7 @@ try {
   await page.evaluate(() => Object.assign(window.comparisonFixture, { denied: false, slow: true, reads: [] }));
   await button(dialog, "Compare").click();
   await dialog.getByText(/^Scanning Right/).waitFor();
+  assert.ok(await footerAtBottom(), "The footer sits at the bottom while scanning.");
   await page.waitForFunction(() => !!window.comparisonFixture.release);
   assert.equal(await dialog.getAttribute("aria-modal"), null);
   await button(dialog, "Cancel scan").click();
