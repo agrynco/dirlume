@@ -6,7 +6,7 @@ import { EditorView, type Command as EditorCommand } from "@codemirror/view";
 import { ArrowDown, Binary, Brackets, ChevronDown, CodeXml, Copy, FileType, Maximize2, Pilcrow, Search, Settings2, WandSparkles, X } from "lucide-react";
 import { api, describeError, documentPath, isPermissionError, textEncodingLabels, writableTextPlace, type NamedFile, type TextPages, type TextPoint } from "./api";
 import { Button } from "./Button";
-import CodeSurface, { runStructureCommand } from "./CodeSurface";
+import CodeSurface, { runStructureCommand, separateUndoGroup } from "./CodeSurface";
 import { Dialog } from "./Dialog";
 import { DeletedDocumentNotice } from "./DeletedDocumentNotice";
 import { HexViewer } from "./HexViewer";
@@ -261,6 +261,7 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
       const { head } = selection();
       await rememberCurrentEdit();
       const saved = await api.saveTextPages(info.id, sudoPassword);
+      separateUndoGroup(editor.current);
       setInfo(saved);
       setDirtyPages(false);
       onSaved();

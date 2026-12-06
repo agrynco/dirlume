@@ -241,6 +241,52 @@ export async function testDocumentTabs(page, folder, navigate) {
   console.log("Verified same-tab Markdown F6, independent drafts, read-only Preview, and detached mode switching.");
 }
 
+async function testSaveAvailability(page) {
+  const name = "save-availability.txt";
+  const list = page.getByRole("listbox", { name: "left files", exact: true });
+  const editor = page.getByRole("region", { name, exact: true });
+  const content = editor.getByLabel(`Edit ${name}`, { exact: true });
+  const save = editor.locator(".document-shortcuts").getByRole("button", { name: /\bSave$/ });
+  const primary = await page.evaluate(() => /Macintosh/.test(navigator.userAgent) ? "Meta" : "Control");
+  const writes = () => page.evaluate(() => window.fixtureDocumentWrites);
+  const dimmed = () => save.evaluate((button) => {
+    const style = getComputedStyle(button);
+    return Number(style.opacity) < 0.75 && style.borderTopStyle !== "dashed";
+  });
+  await list.locator(`[data-tooltip="${name}"]`).click();
+  await list.press("F4");
+  await editor.getByText("Saved text", { exact: true }).waitFor();
+  for (const [index, colorScheme] of ["light", "dark"].entries()) {
+    await page.emulateMedia({ colorScheme });
+    await page.waitForFunction((theme) => document.documentElement.dataset.theme === theme, colorScheme);
+    assert.ok(await save.isDisabled() && await dimmed());
+    await content.press(`${primary}+s`);
+    assert.equal(await writes(), index);
+    await content.press("End");
+    await page.keyboard.insertText(` ${colorScheme}`);
+    await save.locator("xpath=self::button[not(@disabled)]").waitFor();
+    assert.equal(await dimmed(), false);
+    await save.click();
+    await save.locator("xpath=self::button[@disabled]").waitFor();
+    assert.equal(await writes(), index + 1);
+    assert.ok(await dimmed());
+    const savedText = await content.textContent();
+    await content.press("End");
+    await page.keyboard.insertText(" unsaved edit");
+    await save.locator("xpath=self::button[not(@disabled)]").waitFor();
+    await content.press(`${primary}+z`);
+    assert.equal(await content.textContent(), savedText);
+    await save.locator("xpath=self::button[@disabled]").waitFor();
+    await content.press(`${primary}+s`);
+    assert.equal(await writes(), index + 1);
+  }
+  await editor.getByRole("button", { name: "Close document", exact: true }).click();
+  await editor.waitFor({ state: "hidden" });
+  await page.emulateMedia({ colorScheme: null });
+  await page.evaluate(() => { window.fixtureDocumentWrites = 0; });
+  console.log("Verified disabled text-editor Save before changes, after saving, and after Undo in both themes.");
+}
+
 async function testBottomStrip(page) {
   const windows = await page.evaluate(() => /Windows/.test(navigator.userAgent));
   const separator = windows ? "\\" : "/";
@@ -722,10 +768,11 @@ export async function testBrowser(userAgent) {
           return null;
         },
       };
-    }, { ...files, "context.md": guide, [longName]: guide,
+    }, { ...files, "context.md": guide, "save-availability.txt": "Saved text", [longName]: guide,
       ...Object.fromEntries([...reorderNames, "trash-open.txt", "remove-draft.txt", "keep-failed.txt",
         "external-clean.txt", "external-draft.txt"].map((name) => [name, name])) });
     await page.goto("http://dirlume.test/");
+    await testSaveAvailability(page);
     await testDocumentTabs(page);
     await testBottomStrip(page);
     for (const keys of [["Ctrl+Shift+F6"], []]) {
