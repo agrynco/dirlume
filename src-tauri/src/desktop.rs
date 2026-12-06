@@ -213,13 +213,17 @@ async fn launch_tool_window(
         return Err("Open this window from the main Dirlume window.".into());
     }
     let app = main.app_handle();
-    let placement = git_diff.as_ref().map(|_| {
-        if git_inspection {
-            window_placement::WindowKind::GitInspection
-        } else {
-            window_placement::WindowKind::GitDiff
-        }
-    });
+    let placement = if comparison.is_some() {
+        Some(window_placement::WindowKind::FileComparison)
+    } else {
+        git_diff.as_ref().map(|_| {
+            if git_inspection {
+                window_placement::WindowKind::GitInspection
+            } else {
+                window_placement::WindowKind::GitDiff
+            }
+        })
+    };
     static NEXT_WINDOW: AtomicU32 = AtomicU32::new(1);
     let label = match (&comparison, &diagram, &git_diff) {
         (Some(_), _, _) => format!("compare-{}", NEXT_WINDOW.fetch_add(1, Ordering::Relaxed)),

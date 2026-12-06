@@ -6,6 +6,7 @@ use tauri::{LogicalSize, Manager, PhysicalPosition, PhysicalSize, WebviewWindow,
 #[derive(Clone, Copy)]
 pub(super) enum WindowKind {
     Main,
+    FileComparison,
     GitDiff,
     GitInspection,
 }
@@ -14,6 +15,7 @@ impl WindowKind {
     fn file_name(self) -> &'static str {
         match self {
             Self::Main => "main-window-placement.json",
+            Self::FileComparison => "compare-files-placement.json",
             Self::GitDiff => "git-diff-placement.json",
             Self::GitInspection => "git-inspection-placement.json",
         }
@@ -22,7 +24,9 @@ impl WindowKind {
     fn minimum(self) -> LogicalSize<f64> {
         match self {
             Self::Main => LogicalSize::new(760.0, 460.0),
-            Self::GitDiff | Self::GitInspection => LogicalSize::new(600.0, 380.0),
+            Self::FileComparison | Self::GitDiff | Self::GitInspection => {
+                LogicalSize::new(600.0, 380.0)
+            }
         }
     }
 }
@@ -257,7 +261,9 @@ pub(super) fn restore_and_track(anchor: &WebviewWindow, window: &WebviewWindow, 
     let state = Mutex::new(placement);
     let tracked = window.clone();
     window.on_window_event(move |event| {
-        if matches!(kind, WindowKind::Main) && matches!(event, WindowEvent::Destroyed) {
+        if matches!(kind, WindowKind::Main | WindowKind::FileComparison)
+            && matches!(event, WindowEvent::Destroyed)
+        {
             if let Ok(placement) = state.lock() {
                 let _ = save(&path, &placement);
             }

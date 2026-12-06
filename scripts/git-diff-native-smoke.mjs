@@ -12,7 +12,12 @@ $condition = [System.Windows.Automation.AndCondition]::new(
   [System.Windows.Automation.PropertyCondition]::new($ui::ProcessIdProperty, [int]$env:DIRLUME_TEST_DIFF_PROCESS)
 )
 $element = $ui::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Children, $condition)
-if (!$element) { throw "The native Git diff window was not found." }
+if (!$element) {
+  $ownedWindow = [System.Windows.Automation.AndCondition]::new($condition,
+    [System.Windows.Automation.PropertyCondition]::new($ui::ControlTypeProperty, [System.Windows.Automation.ControlType]::Window))
+  $element = $ui::RootElement.FindFirst([System.Windows.Automation.TreeScope]::Descendants, $ownedWindow)
+}
+if (!$element) { throw "The native tool window was not found." }
 $window = $element.GetCurrentPattern([System.Windows.Automation.WindowPattern]::Pattern)
 switch ($env:DIRLUME_TEST_DIFF_ACTION) {
   "minimize" { $window.SetWindowVisualState([System.Windows.Automation.WindowVisualState]::Minimized) }
@@ -25,12 +30,28 @@ switch ($env:DIRLUME_TEST_DIFF_ACTION) {
     $transform.Resize(624, 410)
   }
   "bounds" {
+    Add-Type -AssemblyName System.Drawing,System.Windows.Forms
+    Add-Type -Namespace DirlumeTest -Name WindowDpi -MemberDefinition @'
+[DllImport("user32.dll")]
+public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+'@
+    [void][DirlumeTest.WindowDpi]::SetThreadDpiAwarenessContext([IntPtr](-4))
     $bounds = $element.Current.BoundingRectangle
-    @{x=$bounds.X;y=$bounds.Y;width=$bounds.Width;height=$bounds.Height;state=[string]$window.Current.WindowVisualState} | ConvertTo-Json -Compress
+    $rect = [Drawing.Rectangle]::FromLTRB([int]$bounds.Left,[int]$bounds.Top,[int]$bounds.Right,[int]$bounds.Bottom)
+    $area = [Windows.Forms.Screen]::FromRectangle($rect).WorkingArea
+    @{x=$bounds.X;y=$bounds.Y;width=$bounds.Width;height=$bounds.Height;state=[string]$window.Current.WindowVisualState;
+      area=@{x=$area.X;y=$area.Y;width=$area.Width;height=$area.Height}} | ConvertTo-Json -Compress
   }
   "close" { $window.Close() }
 }
 `;
+
+export function nativeToolWindowAction(processId, title, action) {
+  return execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", nativeWindowAction], {
+    windowsHide: true, timeout: 12_000,
+    env: { ...process.env, DIRLUME_TEST_DIFF_TITLE: title, DIRLUME_TEST_DIFF_PROCESS: String(processId), DIRLUME_TEST_DIFF_ACTION: action },
+  });
+}
 
 export async function testNativeGitDiffWindow(main, root, processId, navigate) {
   const repository = join(root, "diff-window-repo");
@@ -53,11 +74,7 @@ export async function testNativeGitDiffWindow(main, root, processId, navigate) {
   await write("Working line " + "long change ".repeat(60) + "End of working line");
   await writeFile(join(repository, folder, "other.txt"), "Another file\n");
 
-  const windowAction = async (action, windowTitle = title) => execFileSync("powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-Command", nativeWindowAction], {
-      windowsHide: true, timeout: 12_000,
-      env: { ...process.env, DIRLUME_TEST_DIFF_TITLE: windowTitle, DIRLUME_TEST_DIFF_PROCESS: String(processId), DIRLUME_TEST_DIFF_ACTION: action },
-    });
+  const windowAction = async (action, windowTitle = title) => nativeToolWindowAction(processId, windowTitle, action);
   const open = async (trigger, windowTitle = title) => {
     const [tool] = await Promise.all([main.context().waitForEvent("page", { timeout: 20000 }), trigger()]);
     tool.setDefaultTimeout(8000);

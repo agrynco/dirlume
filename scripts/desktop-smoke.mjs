@@ -2598,7 +2598,7 @@ try {
   if (process.env.CI || process.env.DIRLUME_VERIFY_WINDOWS_ENVIRONMENT === "1") await testTerminalEnvironment(page);
   await testCompareWorker(page, temp);
   await testCompareLayouts(page, temp);
-  await testFolderComparisonWindow(page, temp);
+  page = await testFolderComparisonWindow({ main: page, root: temp, startDesktop, exitDesktop, pid: () => child.pid });
   await testCommandCompletion(page, temp, dockerCompletionFixture);
   page = await testNewFolder({ page, startDesktop, exitDesktop, root: temp });
   await testShortcutFields(page);
