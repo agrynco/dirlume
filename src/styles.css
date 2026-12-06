@@ -334,6 +334,17 @@ button:focus-visible { outline-color: var(--button-highlight); }
   pointer-events: none; white-space: pre-wrap; overflow-wrap: anywhere;
 }
 
+.folder-drag-preview {
+  position: fixed; z-index: 101; inset: 0 auto auto 0; pointer-events: none;
+  align-items: center; gap: 7px; max-width: min(22rem, calc(100vw - 12px));
+  padding: 5px 9px; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface); color: var(--ink); box-shadow: 0 3px 10px var(--overlay);
+  font: .9em/1.3 var(--ui-font);
+}
+.folder-drag-preview:not([hidden]) { display: flex; }
+.folder-drag-preview > svg { flex: none; width: 1.05em; height: 1.05em; color: var(--folder); }
+.folder-drag-preview > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .app {
   --actionbar-height: 44px; --document-bar-height: 38px;
   display: grid; grid-template-rows: auto minmax(0, 1fr) auto var(--actionbar-height) auto 28px; height: 100%;

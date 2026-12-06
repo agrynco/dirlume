@@ -14,7 +14,7 @@ import { commandHistoryGroups, commandHistoryParts, historyLimit, readCommandHis
 import { Fragment, lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type PointerEvent } from "react";
 import {
   ArrowLeftRight, Bookmark, Braces, CheckSquare, ClipboardCopy, ClipboardPaste, Coffee, Copy, Eye, EyeOff, FileDiff,
-  FileClock, FilePlus, FolderPlus, FolderTree, Calculator, CircleHelp, GitBranch, GitCompareArrows, History, LockKeyhole, Moon, Pencil, Plug, Redo2, RefreshCw,
+  FileClock, FilePlus, Folder, FolderPlus, FolderTree, Calculator, CircleHelp, GitBranch, GitCompareArrows, History, LockKeyhole, Moon, Pencil, Plug, Redo2, RefreshCw,
   ScanEye, Search, Settings2, ShieldAlert, Sun, Terminal as TerminalIcon, TextCursorInput, Trash2, Undo2, Wrench, type LucideIcon,
 } from "lucide-react";
 import { Channel, isTauri } from "@tauri-apps/api/core";
@@ -24,7 +24,7 @@ import { getAllWebviewWindows } from "@tauri-apps/api/webviewWindow";
 import { listen } from "@tauri-apps/api/event";
 import { api, connectFtpLocation, describeError, documentPath, folderLabel, isFileServer, isLockError, isPermissionError, kswitcherPath, placePath, smbHost, watchDirectory, writableTextPlace, windowsClient, type ArchivePlace, type ArchivePreparation, type Entry, type FtpPlace, type KSwitcherPlace, type Listing, type NamedFile, type Operation, type Place, type QuickLocation, type RemoteArchiveSource, type RemotePlace, type SizeResult, type SshPlace } from "./api";
 import { extensionApi, googleDriveSignInRequired, retiredKSwitcherLan, smbLocation, uncParts, type AdministratorWorkspace, type ConnectionSource, type ExtensionChoice, type ExtensionConnection, type FileLocation, type GoogleDrivePlace, type SavedConnection, type SshHostVerification } from "./api";
-import { connectExtension, extensionDisconnected, extensionEntry, extensionRowKey } from "./panes";
+import { connectExtension, entryLabel, extensionDisconnected, extensionEntry, extensionRowKey } from "./panes";
 import type { ExtensionLinkAction } from "./ExtensionViewerWindow";
 import { isFileLocation, isFilePlace, isLanGroupPlace, isWritableServerPlace, supportsFileTree, type TreePlace, type WritableServerPlace } from "./api";
 import type { GitFileContext, GitFileLaunch } from "./api";
@@ -600,7 +600,8 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   const measureId = useRef(0);
   const scans = useRef<Record<Side, { id: number; controller?: AbortController } | null>>({ left: null, right: null });
   const drag = useRef<{ side: Side; source: Transfer["source"]; items: Transfer["items"]; shortcuts: FolderShortcut[];
-    pointer: number; x: number; y: number; moving: boolean } | null>(null);
+    folder?: string; pointer: number; x: number; y: number; moving: boolean } | null>(null);
+  const dragPreview = useRef<HTMLDivElement>(null);
   const [dropTarget, setDropTarget] = useState<Side | null>(null);
   const [placesDropTarget, setPlacesDropTarget] = useState<Side | null>(null);
   const latest = useRef(panes);
@@ -2294,6 +2295,12 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   }
 
   function documentKeys(event: KeyboardEvent) {
+    if (event.key === "Escape" && drag.current?.moving) {
+      event.preventDefault();
+      event.stopPropagation();
+      stopDrag();
+      return;
+    }
     if (modal || helpTopic || event.defaultPrevented || event.nativeEvent.isComposing) return;
     if ((event.target as HTMLElement).closest("dialog[open]")) return;
     const shortcut = eventShortcut(event);
@@ -3653,7 +3660,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       return shortcut ? [{ ...shortcut, title: entry.googleDrive?.name ?? entry.extension?.name ?? entry.name }] : [];
     });
     drag.current = { side, source: state.place, items, shortcuts, pointer: event.pointerId,
-      x: event.clientX, y: event.clientY, moving: false };
+      folder: entry.directory ? entryLabel(entry) : undefined, x: event.clientX, y: event.clientY, moving: false };
   }
 
   function placesSide(x: number, y: number): Side | null {
@@ -3679,13 +3686,32 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       event.currentTarget.setPointerCapture(event.pointerId);
       current.moving = true;
     }
+    if (current.folder !== undefined) positionDragPreview(current.folder, event.clientX, event.clientY);
     const bar = placesSide(event.clientX, event.clientY);
     setPlacesDropTarget(current.shortcuts.length ? bar : null);
     setDropTarget(bar ? null : dropSide(event.clientX, event.clientY, current.source.kind === "local", current.side));
   }
 
+  function positionDragPreview(folder: string, x: number, y: number) {
+    const preview = dragPreview.current;
+    if (!preview) return;
+    if (preview.hidden) {
+      preview.querySelector("span")!.textContent = folder;
+      preview.hidden = false;
+    }
+    const width = preview.offsetWidth;
+    const height = preview.offsetHeight;
+    const gap = 12;
+    const edge = 6;
+    const left = x + gap + width <= window.innerWidth - edge ? x + gap : x - gap - width;
+    const top = y + gap + height <= window.innerHeight - edge ? y + gap : y - gap - height;
+    const fit = (start: number, size: number, viewport: number) => Math.max(edge, Math.min(start, viewport - size - edge));
+    preview.style.transform = `translate(${fit(left, width, window.innerWidth)}px, ${fit(top, height, window.innerHeight)}px)`;
+  }
+
   function stopDrag() {
     drag.current = null;
+    if (dragPreview.current) dragPreview.current.hidden = true;
     setDropTarget(null);
     setPlacesDropTarget(null);
   }
@@ -5352,6 +5378,9 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
         if (hasTerminalShortcutFocus(event.target) && !hasTerminalShortcutFocus(event.relatedTarget)) setTerminalInputFocused(false);
       }}
       onPointerMove={moveDrag} onPointerUp={finishDrag} onPointerCancel={stopDrag} onLostPointerCapture={stopDrag}>
+      <div className="folder-drag-preview" ref={dragPreview} hidden aria-hidden="true">
+        <Folder /><span dir="auto" />
+      </div>
       <header className={windowsClient && isTauri() ? "topbar window-titlebar" : "topbar"} data-help-topic="workspace"
         data-menu-position={preferences.mainMenuAlignment} data-tauri-drag-region={windowsClient && isTauri() ? "deep" : undefined}>
         <div className="brand">
