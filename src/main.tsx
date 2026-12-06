@@ -12,7 +12,7 @@ import { api, type NamedFile, windowsClient } from "./api";
 import { installDiagnosticListeners, reportReactError } from "./diagnostics";
 import { setLanguage } from "./i18n";
 import { readDiagramWindow } from "./diagramWindow";
-import type { FolderComparisonRoots } from "./folderComparison";
+import type { FolderComparisonWindow } from "./folderComparison";
 import { isFeaturePage } from "./featureOptions";
 import { acceptWindowsPreferences, normalizePreferences, readPreferences, restoreWindowsPreferences, trackControlKeys } from "./preferences";
 import { installTooltips } from "./tooltips";
@@ -32,7 +32,7 @@ document.addEventListener("click", (event) => {
 const label = isTauri() ? getCurrentWindow().label : "main";
 const tool = window as Window & {
   __dirlumeComparison?: { left: NamedFile; right: NamedFile };
-  __dirlumeFolderComparison?: FolderComparisonRoots;
+  __dirlumeFolderComparison?: FolderComparisonWindow;
   __dirlumeGitDiff?: GitDiffTarget | GitInspectionTarget;
   __dirlumeExtensionView?: ExtensionWindowData;
   __dirlumeOptionsPage?: string;

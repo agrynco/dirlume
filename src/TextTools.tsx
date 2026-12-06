@@ -5,7 +5,7 @@ import { createPortal } from "react-dom";
 import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import type { ChangeSet, Text } from "@codemirror/state";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Binary, Bookmark, Brackets, CircleAlert, CodeXml, Copy, Eye,
-  FileType, ListEnd, ListStart, ListTree, Maximize2, Pencil, Pilcrow, Redo2, Save, ScanText, Search, Settings2,
+  ArrowLeftToLine, ArrowRightToLine, FileType, ListEnd, ListStart, ListTree, Maximize2, Pencil, Pilcrow, Redo2, Save, ScanText, Search, Settings2,
   Undo2, WandSparkles, X, type LucideIcon } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { isTauri } from "@tauri-apps/api/core";
@@ -1156,7 +1156,6 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
   const [layout, setLayout] = useState<CompareLayout>(() => compareOption(compareLayoutKey, "side-by-side") === "unified"
     ? "unified" : "side-by-side");
   const [swapped, setSwapped] = useState(false);
-  const [initialEditor, setInitialEditor] = useState<CompareSide>("left");
   const [connectors, setConnectors] = useState(() => compareOption(compareConnectorsKey, "true") === "true");
   const [collapse, setCollapse] = useState(() => compareOption(compareCollapseKey, "false") === "true");
   const [wrap, setWrap] = useState(() => compareOption(compareWrapKey, "true") === "true");
@@ -1170,6 +1169,7 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
   const [ratio, setRatio] = useState(50);
   const [current, setCurrent] = useState(0);
   const [comparison, setComparison] = useState<{ documents: { left: string; right: string }; whitespace: boolean; result: DiffResult } | null>(null);
+  const initialContent = useRef<HTMLDivElement>(null);
   const output = useRef<HTMLDivElement>(null);
   const horizontalScroll = useRef<HTMLDivElement>(null);
   const result = comparison?.documents === documents && comparison.whitespace === whitespace ? comparison.result : null;
@@ -1182,6 +1182,10 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
     ...block, rows: block.rows.map(({ left, right }) => ({ left: right, right: left })),
   })) : computed?.blocks, [computed, swapped]);
   const scrollRevision = useMemo(() => [displayedBlocks, collapse, expanded], [displayedBlocks, collapse, expanded]);
+  useLayoutEffect(() => {
+    const content = initialContent.current;
+    if (computed && content && content.ownerDocument.activeElement === content) output.current?.focus({ preventScroll: true });
+  }, [computed]);
   const hasChanges = dirty.length > 0;
   const reportDirty = useRef(onDirtyChange);
   reportDirty.current = onDirtyChange;
@@ -1327,10 +1331,6 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
   const split = layout === "side-by-side";
   const columns = { "--comparison-columns": `minmax(0, ${ratio}fr) var(--comparison-gutter) minmax(0, ${100 - ratio}fr)` } as CSSProperties;
   const failure = error || (result && "error" in result ? result.error : "");
-  const applyActions = [
-    { label: t("Apply to left"), disabled: !activeGroup?.ranges, run: () => merge(rightFile, leftFile) },
-    { label: t("Apply to right"), disabled: !activeGroup?.ranges, run: () => merge(leftFile, rightFile) },
-  ];
   function handleSwap(event: KeyboardEvent<HTMLElement>) {
     if (!split || saving || confirm || event.nativeEvent.isComposing || !bindingMatches(swapShortcut, eventShortcut(event))) return;
     event.preventDefault();
@@ -1351,8 +1351,7 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
       jump(previous ? -1 : 1);
     }
   }
-  const content = <>
-      <div className="comparison-toolbar">
+  const toolbar = <div className="comparison-toolbar">
         <div className="dialog-action-group">
           <DialogIconButton label={t("Previous")} disabled={!groups} shortcut={showShortcut(previousShortcut[0])}
             onClick={() => jump(-1)}><ArrowUp /></DialogIconButton>
@@ -1360,12 +1359,13 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
             onClick={() => jump(1)}><ArrowDown /></DialogIconButton>
           <span>{current ? t("{0} / {1}", current, groups) : countText(groups, "change")}</span>
         </div>
-        {files && <><div className="comparison-apply-inline dialog-actions">
-          <Button type="button" disabled={applyActions[0].disabled} onClick={applyActions[0].run}><ArrowLeft aria-hidden="true" /> {applyActions[0].label}</Button>
-          <Button type="button" disabled={applyActions[1].disabled} onClick={applyActions[1].run}>{applyActions[1].label} <ArrowRight aria-hidden="true" /></Button>
-        </div>
-        <DialogDisclosure className="comparison-apply-menu" label={t("Apply")} actions={applyActions} /></>}
-        <DialogDisclosure className="comparison-options" label={t("Options")}>
+        {files && <div className="dialog-action-group">
+          <DialogIconButton label={t("Apply to left")} disabled={!activeGroup?.ranges} data-tooltip-on-focus="true"
+            onClick={() => merge(rightFile, leftFile)}><ArrowLeftToLine /></DialogIconButton>
+          <DialogIconButton label={t("Apply to right")} disabled={!activeGroup?.ranges} data-tooltip-on-focus="true"
+            onClick={() => merge(leftFile, rightFile)}><ArrowRightToLine /></DialogIconButton>
+        </div>}
+        <DialogDisclosure className="comparison-options" label={t("Options")} icon={files ? <Settings2 /> : undefined}>
           <label className="comparison-layout">{t("Layout")}
             <select aria-label={t("Layout")} value={layout} onChange={(event) => {
               const next = event.target.value as CompareLayout;
@@ -1376,10 +1376,8 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
               <option value="side-by-side">{t("Side-by-side")}</option>
             </select>
           </label>
-          {files && <label className="field-checkbox"><input type="checkbox" checked={editing} disabled={!documents} onChange={(event) => {
-            setInitialEditor(leftFile);
-            setEditing(event.target.checked);
-          }} /><span>{t("Edit files")}</span></label>}
+          {files && <label className="field-checkbox"><input type="checkbox" checked={editing} disabled={!documents}
+            onChange={(event) => setEditing(event.target.checked)} /><span>{t("Edit files")}</span></label>}
           {split && <label className="field-checkbox"><input type="checkbox" checked={connectors} onChange={(event) => {
             setConnectors(event.target.checked);
             saveCompareOption(compareConnectorsKey, String(event.target.checked));
@@ -1396,7 +1394,8 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
           }} /><span>{t("Collapse unchanged sections")}</span></label>
         </DialogDisclosure>
         {readOnly?.toolbarExtra}
-      </div>
+      </div>;
+  const comparisonContent = <>
       {failure && <p className="dialog-error" role="alert">{errorText(failure)}</p>}
       {!documents && !failure && <div className="dialog-body">{t("Loading…")}</div>}
       {documents && !result && !failure && <div className="dialog-body" role="status">{t("Comparing…")}</div>}
@@ -1405,7 +1404,7 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
           aria-label={t(side === leftFile ? "Left file" : "Right file")}>
           <div className="comparison-editor-name" data-tooltip={documentPath(files[side])}>{files[side].name}{dirty.includes(side) ? " *" : ""}</div>
           <Suspense fallback={<div className="dialog-body">{t("Loading editor…")}</div>}>
-            <CodeSurface file={files[side]} editing locked={saving} active={editing && side === initialEditor}
+            <CodeSurface file={files[side]} editing locked={saving} active={editing} focusOnActivate={false}
               value={documents[side]} onChange={(text) => {
                 setDocuments((previous) => previous && { ...previous, [side]: text });
                 setCurrent(0);
@@ -1438,6 +1437,8 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
           revision={scrollRevision} layout={layout} />}
       </>}
   </>;
+  const content = <>{toolbar}{files ? <div className="comparison-content" ref={initialContent} data-initial-focus tabIndex={-1}
+    role="region" aria-label={t("Comparison content")}>{comparisonContent}</div> : comparisonContent}</>;
   if (readOnly) return <div className="file-comparison-embedded" data-font-zoom="compare" data-help-topic="compare"
     onKeyDown={handleNavigation} onKeyDownCapture={handleSwap}>
     {content}

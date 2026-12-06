@@ -38,7 +38,9 @@ export async function openToolWindow(main, trigger, title) {
   await tool.getByRole("dialog", { name: title, exact: true }).waitFor();
   const label = await tool.evaluate(() => window.__TAURI_INTERNALS__.metadata.currentWindow.label);
   await main.waitForFunction((label) => window.__TAURI_INTERNALS__.invoke("plugin:window|is_visible", { label }), label);
-  await checkResizeMarker(tool.locator(".dialog-window > .window-resize-marker"));
+  if (!await tool.evaluate(() => window.__TAURI_INTERNALS__.invoke("plugin:window|is_maximized"))) {
+    await checkResizeMarker(tool.locator(".dialog-window > .window-resize-marker"));
+  }
   await checkToolTitlebar(tool, title);
   return tool;
 }
@@ -62,6 +64,73 @@ export async function showComparisonOptions(dialog) {
 export async function hideComparisonOptions(dialog) {
   const trigger = dialog.getByRole("button", { name: "Options", exact: true });
   if (await trigger.getAttribute("aria-expanded") === "true") await trigger.press("Escape");
+}
+
+export async function checkComparisonOptionsIcon(tool, activation) {
+  const dialog = tool.getByRole("dialog", { name: "Compare files", exact: true });
+  const trigger = dialog.getByRole("button", { name: "Options", exact: true });
+  assert.equal(await trigger.textContent(), "");
+  assert.equal(await trigger.locator("svg").count(), 1);
+  const hint = tool.getByRole("tooltip", { name: "Options", exact: true });
+  await trigger.hover();
+  await hint.waitFor();
+  await tool.mouse.move(0, 0);
+  await trigger.focus();
+  await hint.waitFor();
+  if (activation === "keyboard") await trigger.press("Enter");
+  else await trigger.click();
+  await dialog.getByLabel("Layout", { exact: true }).waitFor();
+  assert.equal(await trigger.getAttribute("aria-expanded"), "true");
+  await tool.keyboard.press("Escape");
+  assert.equal(await trigger.getAttribute("aria-expanded"), "false");
+  assert.ok(await trigger.evaluate((element) => document.activeElement === element));
+}
+
+export async function checkComparisonOptionToggles(tool) {
+  const dialog = tool.getByRole("dialog", { name: "Compare files", exact: true });
+  const trigger = await showComparisonOptions(dialog);
+  const options = dialog.getByRole("group", { name: "Options", exact: true });
+  const layout = options.getByLabel("Layout", { exact: true });
+  const previousLayout = await layout.inputValue();
+  await layout.selectOption("side-by-side");
+  for (const name of ["Edit files", "Show change connectors", "Show whitespace changes", "Wrap long lines", "Collapse unchanged sections"]) {
+    const checkbox = options.getByRole("checkbox", { name, exact: true });
+    await checkbox.evaluate((input) => {
+      input.dataset.testChanges = "0";
+      input.addEventListener("change", () => { input.dataset.testChanges = String(Number(input.dataset.testChanges) + 1); });
+    });
+    const previous = await checkbox.isChecked();
+    let changes = 0;
+    for (const target of [options.getByText(name, { exact: true }), checkbox]) {
+      for (const expected of [!previous, previous]) {
+        await target.click();
+        assert.equal(await trigger.getAttribute("aria-expanded"), "true", `${name} keeps Options open.`);
+        assert.equal(await checkbox.isChecked(), expected, `${name} toggles from both starting states.`);
+        assert.equal(await checkbox.getAttribute("data-test-changes"), String(++changes));
+      }
+    }
+  }
+  const edit = options.getByRole("checkbox", { name: "Edit files", exact: true });
+  await edit.press("Space");
+  assert.ok(await edit.isChecked());
+  assert.ok(await edit.evaluate((element) => document.activeElement === element));
+  await edit.press("Space");
+  assert.equal(await edit.isChecked(), false);
+  await edit.press("Tab");
+  const connectors = options.getByRole("checkbox", { name: "Show change connectors", exact: true });
+  assert.ok(await connectors.evaluate((element) => document.activeElement === element));
+  const connectionsShown = await connectors.isChecked();
+  await connectors.press("Space");
+  assert.equal(await connectors.isChecked(), !connectionsShown);
+  await connectors.press("Space");
+  assert.equal(await connectors.isChecked(), connectionsShown);
+  await layout.selectOption(previousLayout);
+  await edit.press("Escape");
+  assert.equal(await trigger.getAttribute("aria-expanded"), "false");
+  assert.ok(await trigger.evaluate((element) => document.activeElement === element));
+  await trigger.click();
+  await dialog.locator(".comparison-toolbar > .dialog-action-group > span").click();
+  assert.equal(await trigger.getAttribute("aria-expanded"), "false");
 }
 
 export async function closeToolWindow(tool, trigger = () => tool.keyboard.press("Escape")) {

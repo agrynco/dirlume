@@ -146,6 +146,17 @@ struct ToolWindowSize {
     height: f64,
 }
 
+fn comparison_window_label(prefix: &str, payload: &serde_json::Value, next: &AtomicU32) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+
+    if let Some(key) = payload.get("key").and_then(serde_json::Value::as_str) {
+        let mut hash = DefaultHasher::new();
+        key.hash(&mut hash);
+        return format!("{prefix}-{:016x}", hash.finish());
+    }
+    format!("{prefix}-{}", next.fetch_add(1, Ordering::Relaxed))
+}
+
 #[tauri::command]
 #[expect(
     clippy::too_many_arguments,
@@ -213,16 +224,20 @@ async fn launch_tool_window(
         return Err("Open this window from the main Dirlume window.".into());
     }
     let app = main.app_handle();
-    let placement = git_diff.as_ref().map(|_| {
-        if git_inspection {
-            window_placement::WindowKind::GitInspection
-        } else {
-            window_placement::WindowKind::GitDiff
-        }
-    });
+    let placement = if comparison.is_some() {
+        Some(window_placement::WindowKind::FileComparison)
+    } else {
+        git_diff.as_ref().map(|_| {
+            if git_inspection {
+                window_placement::WindowKind::GitInspection
+            } else {
+                window_placement::WindowKind::GitDiff
+            }
+        })
+    };
     static NEXT_WINDOW: AtomicU32 = AtomicU32::new(1);
     let label = match (&comparison, &diagram, &git_diff) {
-        (Some(_), _, _) => format!("compare-{}", NEXT_WINDOW.fetch_add(1, Ordering::Relaxed)),
+        (Some(pair), _, _) => comparison_window_label("compare", pair, &NEXT_WINDOW),
         (_, Some(_), _) => format!("diagram-{}", NEXT_WINDOW.fetch_add(1, Ordering::Relaxed)),
         (_, _, Some(_)) => {
             let prefix = if git_inspection {
@@ -236,15 +251,21 @@ async fn launch_tool_window(
             "extension-view-{}",
             NEXT_WINDOW.fetch_add(1, Ordering::Relaxed)
         ),
-        _ if folder_comparison.is_some() => "compare-folders".to_owned(),
-        _ => "options".to_owned(),
+        _ => folder_comparison.as_ref().map_or_else(
+            || "options".to_owned(),
+            |pair| comparison_window_label("compare-folders", pair, &NEXT_WINDOW),
+        ),
     };
+    static LAUNCH: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let launch = LAUNCH.lock().await;
     if let Some(window) = app.get_webview_window(&label) {
         if let Some(page) = initial_page {
             app.emit_to(label.as_str(), "dirlume:options-page", page)
                 .map_err(message)?;
         }
-        window.unminimize().map_err(message)?;
+        if window.is_minimized().unwrap_or(false) {
+            window.unminimize().map_err(message)?;
+        }
         window.show().map_err(message)?;
         return window.set_focus().map_err(message);
     }
@@ -293,6 +314,9 @@ async fn launch_tool_window(
     config.maximizable = true;
     config.minimizable = true;
     config.closable = true;
+    if comparison.is_some() || folder_comparison.is_some() {
+        config.skip_taskbar = false;
+    }
     if placement.is_some() {
         config.visible = false;
     }
@@ -302,10 +326,8 @@ async fn launch_tool_window(
         || extension_view.is_some()
         || folder_comparison.is_some();
     if let Some(comparison) = comparison {
-        builder = builder
-            .parent(&main)
-            .map_err(message)?
-            .initialization_script(format!("window.__dirlumeComparison = {comparison};"));
+        builder =
+            builder.initialization_script(format!("window.__dirlumeComparison = {comparison};"));
     } else if let Some(diagram) = diagram {
         let diagram = serde_json::to_string(&diagram).map_err(message)?;
         builder = builder.initialization_script(format!("window.__dirlumeDiagram = {diagram};"));
@@ -321,12 +343,7 @@ async fn launch_tool_window(
         builder = builder.initialization_script(format!("window.__dirlumeOptionsPage = {page};"));
     }
     let window = builder.build().map_err(message)?;
-    if let Some(placement) = placement {
-        window_placement::restore_and_track(&main, &window, placement);
-        window.show().map_err(message)?;
-        let _ = window.set_focus();
-    }
-    if wait_for_close {
+    let closed = wait_for_close.then(|| {
         let (closed, receiver) = tokio::sync::oneshot::channel();
         let closed = Mutex::new(Some(closed));
         window.on_window_event(move |event| {
@@ -336,9 +353,16 @@ async fn launch_tool_window(
                 }
             }
         });
-        if app.get_webview_window(window.label()).is_some() {
-            let _ = receiver.await;
-        }
+        receiver
+    });
+    if let Some(placement) = placement {
+        window_placement::restore_and_track(&main, &window, placement);
+        window.show().map_err(message)?;
+        let _ = window.set_focus();
+    }
+    drop(launch);
+    if let Some(receiver) = closed {
+        let _ = receiver.await;
     }
     Ok(())
 }

@@ -6,7 +6,7 @@ import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
 import { createPortal } from "react-dom";
 import {
   ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, Check, ChevronDown, ChevronRight, File, Folder, Ruler,
-  Activity, GitBranch, HardDrive, Link2, List, ListTree, LoaderCircle, RefreshCw, Search, Server, TriangleAlert, X,
+  Activity, GitBranch, Link2, List, ListTree, LoaderCircle, RefreshCw, Search, Server, TriangleAlert, X,
 } from "lucide-react";
 import { api, describeError, folderLabel, googleDriveSignInRequired, supportsFileTree, placeAddress, smbHost, windowsClient, type ComputerDrive, type ConnectionSource, type DiskSpace, type Entry, type FileLocation, type PanelMetadataRequest, type Place, type QuickLocation } from "./api";
 import { entryLabel, folderMeasurement, formatDate, formatSize, paneCursorIndex, paneItem, type FilePaneView, type PaneState, type Side, type SortColumn } from "./panes";
@@ -24,6 +24,8 @@ import { SpaceControl } from "./SpaceControl";
 import { canAnalyze, type Metric, type SpacePlace } from "./spaceScan";
 import { useRightClickSelection } from "./useRightClickSelection";
 import { gitChangeLabel, gitChangeMarker, gitPanePath, type GitPaneListing } from "./gitPane";
+import { DrivesAndPlaces } from "./DrivesAndPlaces";
+import type { FolderShortcut, PlacesBar } from "./folderShortcuts";
 
 function sizeLabel(bytes: number, incomplete?: boolean, formatter?: Intl.NumberFormat) {
   const value = formatter ? formatter.format(bytes) : formatSize(bytes);
@@ -79,6 +81,10 @@ export interface PaneProps {
   folderSizes: { active: boolean; branchActive: boolean; scanning: boolean; error?: string; metric: Metric; support: boolean; setMetric: (metric: Metric) => void };
   onFolderSizes: () => void;
   locations: QuickLocation[];
+  placesBar: PlacesBar;
+  placesDropTarget: boolean;
+  onOpenPlaceShortcut: (shortcut: FolderShortcut) => void;
+  onRemovePlace: (shortcut: FolderShortcut | string) => void;
   rename?: { name: string; rowKey: string; onSave: (name: string) => Promise<void>; onCancel: () => void };
   activate: () => void;
   onRow: (entry: Entry, range: boolean, mark: boolean) => void;
@@ -164,7 +170,7 @@ function InlineRenameField({ name, onSave, onCancel }: NonNullable<PaneProps["re
 
 export function Pane({ side, active, covered, preserveScroll, layout, modeId, mode, sortAvailable, sortPending, onGroupLayout, onPage, showHidden, addressPlace,
   rightClickSelection, pane, entries: availableEntries, fileTypes, fileView, onFileView, onTreeBranch, folderSizes, onFolderSizes, locations, rename, activate, onRow,
-  onRightClickMark, onQuickMatch, onOpen, fileOpenFeedback, onPath, onLocalLocation,
+  onRightClickMark, onQuickMatch, onOpen, fileOpenFeedback, onPath, onLocalLocation, placesBar, placesDropTarget, onOpenPlaceShortcut, onRemovePlace,
   onHistory, onParent, onRefresh, onFilter, onSort, sourceMenu, fontSize, onCloseResults, onRevealResult,
   onStartDrag, dropTarget, processView, onProcesses, processContextMenuShortcut, fileContextMenuShortcut, onShowExecutable, onProcessFeedback,
   onContext, onCancelFolderOperation, cancelFolderShortcut,
@@ -484,21 +490,12 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
       {aligned && <span>{markedQuickSearchName(text, ranges, entry.directory ? dot : dot + 1)}</span>}
     </span>;
   }
-  // The drive bar highlights the most specific quick location that contains the current folder.
-  const comparablePath = (value: string) => windowsClient ? value.replace(/[\\/]+$/, "").toLocaleLowerCase() : value.replace(/\/+$/, "");
-  const currentLocation = localFolder ? locations.reduce<QuickLocation | undefined>((best, location) => {
-    const base = comparablePath(location.path);
-    const folder = comparablePath(localFolder);
-    const separator = windowsClient ? /[\\/]/ : /\//;
-    const inside = folder === base || (folder.startsWith(base) &&
-      (base === "" || base.endsWith(":") || separator.test(folder.charAt(base.length))));
-    return inside && (!best || base.length > comparablePath(best.path).length) ? location : best;
-  }, undefined) : undefined;
   const localView = pane.place?.kind === "local" && !pane.loading;
   const collectionView = pane.place?.kind === "collection" && !pane.loading;
   const driveView = pane.place?.kind === "googleDrive" && !pane.loading;
   const treeView = !pane.search && !pane.loading && supportsFileTree(pane.place);
-  const showPlaces = !processView && !search && locations.length > 0;
+  const showPlaces = !environment && !processView && !search && (locations.length > 0 || placesBar.shortcuts.length > 0);
+  const gitStatusHint = gitUnavailable && !gitListing ? t("Git status unavailable") : undefined;
   const viewControls = !catalog && !environment && !processView && !search && pane.place && <div className="pane-view-toolbar" data-help-topic="paneViews">
       <div className="pane-view-modes" role="group" aria-label={t("File pane view")}>
           <Button type="button" aria-pressed={!tree} disabled={!treeView} onClick={() => onFileView("list")}>
@@ -531,14 +528,8 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
       aria-label={t(side === "left" ? "left pane" : "right pane")}
       onPointerDown={activate} onFocus={activate}>
       <header className={`pane-heading${(showPlaces || catalog || localFolder && !host) && !processView && !search ? " local-heading" : ""}`}>
-        {showPlaces && <nav className="drive-bar" data-help-topic="paneSources" aria-label={t(side === "left" ? "Drives and places for left pane" : "Drives and places for right pane")}>
-          {locations.map((location) => (
-            <Button key={location.path} type="button" data-tooltip={location.path} aria-pressed={location === currentLocation}
-              onClick={() => onLocalLocation(location)}>
-              {/^[a-z]:$/i.test(location.label) ? <HardDrive aria-hidden="true" /> : <Folder aria-hidden="true" />}{t(location.label)}
-            </Button>
-          ))}
-        </nav>}
+        {showPlaces && <DrivesAndPlaces side={side} locations={locations} place={pane.place} places={placesBar} dropTarget={placesDropTarget}
+          onOpenLocation={onLocalLocation} onOpenShortcut={onOpenPlaceShortcut} onRemove={onRemovePlace} />}
         <div className="pane-title">
           {processView ? <Activity /> : search ? <Search /> : isRemote ? <Server /> : <Folder />}
           <h2 data-tooltip={pane.search?.query.mask ?? title}>{title}</h2>
@@ -584,11 +575,13 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
           place={addressPlace ?? pane.place} trail={pane.addressTrail} showHidden={showHidden}
           onNavigate={onPath} onNavigateAncestor={onPathAncestor} onOpenConnections={onOpenConnections}
           onCopy={onCopyPath} focusFiles={() => list.current?.focus()} />
-        {!processView && (gitListing || gitUnavailable) && <div className="pane-git-branch" data-help-topic="gitView">
+        {!processView && (gitListing || gitUnavailable) && <div className="pane-git-branch" data-help-topic="gitView"
+          data-git-unavailable={gitStatusHint ? true : undefined} role={gitStatusHint ? "img" : undefined} tabIndex={gitStatusHint ? 0 : undefined}
+          aria-label={gitStatusHint} data-tooltip={gitStatusHint} data-tooltip-on-focus={gitStatusHint ? "true" : undefined}>
           <GitBranch aria-hidden="true" />{gitListing ? <span dir="auto" data-tooltip={gitListing.status.root}>
             {gitListing.status.headRef?.replace(/^refs\/heads\//, "") ??
               t("Detached HEAD {0}", gitListing.status.head?.slice(0, 7) ?? "")}
-            {!gitListing.status.head && <> · {t("No commits yet")}</>}</span> : <span>{t("Git status unavailable")}</span>}
+            {!gitListing.status.head && <> · {t("No commits yet")}</>}</span> : null}
         </div>}
         {sourceMenu}
       </div>

@@ -1,8 +1,9 @@
-import { describeError, isFileServer, type Entry, type FileServerPlace, type NamedFile, type Place } from "./api";
-import { childPlace, readPlace, type Side } from "./panes";
+import { describeError, isFileServer, windowsClient, type Entry, type FilePlace, type FileServerPlace, type NamedFile, type Place } from "./api";
+import { childPlace, placeKey, readPlace, type Side } from "./panes";
 
 export type ComparisonFolder = Extract<Place, { kind: "local" }> | FileServerPlace;
 export type FolderComparisonRoots = Record<Side, ComparisonFolder>;
+export type FolderComparisonWindow = { key: string; roots: FolderComparisonRoots };
 type Metadata = Pick<Entry, "directory" | "link" | "size" | "modified">;
 export type FolderFinding = "Left only" | "Right only" | "File and folder differ" | "Left is newer" | "Right is newer" |
   "Modification time unavailable" | "File size unavailable" | "Sizes differ";
@@ -23,6 +24,33 @@ export interface FolderComparisonRow {
 
 export function isComparisonFolder(place: Place | null): place is ComparisonFolder {
   return place?.kind === "local" || isFileServer(place);
+}
+
+function comparisonPlaceKey(place: FilePlace): string {
+  // Use the saved endpoint identity so two sessions to the same location can share a viewer.
+  if (isFileServer(place)) return JSON.stringify([place.kind, place.profileId, place.origin, place.segments]);
+  if (place.kind === "server") return JSON.stringify([place.kind, place.groupPeer, place.origin, place.share, place.segments]);
+  if (place.kind === "archive") {
+    const source = place.remoteArchive
+      ? [comparisonPlaceKey(place.remoteArchive.folder), place.remoteArchive.name]
+      : windowsClient ? place.path.replaceAll("/", "\\").toLowerCase() : place.path;
+    return JSON.stringify([place.kind, source, place.segments]);
+  }
+  return placeKey(place);
+}
+
+function comparisonFileKey({ place, name, driveItem, extension }: NamedFile) {
+  if (place.kind === "googleDrive") return JSON.stringify([place.kind, place.id, driveItem]);
+  if (place.kind === "extension") return JSON.stringify([place.kind, place.plugin, place.source, place.connection, extension?.reference]);
+  return JSON.stringify([comparisonPlaceKey(place), windowsClient && place.kind === "local" ? name.toLowerCase() : name]);
+}
+
+export function fileComparisonKey(pair: Record<Side, NamedFile>) {
+  return JSON.stringify([comparisonFileKey(pair.left), comparisonFileKey(pair.right)].sort());
+}
+
+export function folderComparisonKey(roots: FolderComparisonRoots) {
+  return JSON.stringify([comparisonPlaceKey(roots.left), comparisonPlaceKey(roots.right)].sort());
 }
 
 function missingFrom(scan: FolderScan, path: string) {

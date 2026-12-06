@@ -10,7 +10,7 @@ interface WorkspaceOwners {
   connections: Record<Side, Resource | null>;
   documents: DocumentOwner[];
   comparisons: Comparison[];
-  folderComparison?: Record<Side, Place> | null;
+  folderComparisons?: Iterable<Record<Side, Place>>;
   transfer?: Transfer;
   analyzers?: readonly (Place | undefined)[];
   attachedTerminals?: readonly (Place | undefined)[];
@@ -33,7 +33,7 @@ export function workspaceResources(owners: WorkspaceOwners) {
     tab.forward?.forEach(({ file }) => retain(file.place));
   }
   for (const pair of owners.comparisons) { retain(pair.left.place); retain(pair.right.place); }
-  if (owners.folderComparison) Object.values(owners.folderComparison).forEach(retain);
+  for (const roots of owners.folderComparisons ?? []) { retain(roots.left); retain(roots.right); }
   owners.analyzers?.forEach(retain);
   owners.attachedTerminals?.forEach(retain);
   if (owners.transfer) {

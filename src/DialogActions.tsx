@@ -24,8 +24,8 @@ export function RowOrderActions({ up, down, remove, first, last, onMove, onRemov
 
 type MenuAction = { label: string; run: () => void; disabled?: boolean };
 
-export function DialogDisclosure({ label, actions, children, className }: {
-  label: string; actions?: readonly MenuAction[]; children?: ReactNode; className?: string;
+export function DialogDisclosure({ label, icon, actions, children, className }: {
+  label: string; icon?: ReactNode; actions?: readonly MenuAction[]; children?: ReactNode; className?: string;
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);
@@ -50,6 +50,14 @@ export function DialogDisclosure({ label, actions, children, className }: {
   }, [open]);
 
   return <div ref={root} className={`dialog-disclosure${className ? ` ${className}` : ""}`}
+    onPointerDown={(event) => {
+      if (!open || actions || event.button !== 0 || !(event.target instanceof HTMLElement)) return;
+      const control = event.target.closest("label")?.control;
+      if (control instanceof HTMLInputElement && control.type === "checkbox" && event.target !== control) {
+        // Keep focus inside the disclosure until the label forwards its click to the checkbox.
+        event.preventDefault();
+      }
+    }}
     onBlur={(event) => {
       if (!helpIsOpen() && event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
     }}
@@ -72,12 +80,13 @@ export function DialogDisclosure({ label, actions, children, className }: {
       }
     }}>
     <Button ref={trigger} type="button" id={`${id}-trigger`} aria-haspopup={actions ? "menu" : undefined}
+      className={icon ? "dialog-icon-button" : undefined} aria-label={icon ? label : undefined} data-tooltip-on-focus={icon ? "true" : undefined}
       aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}
       onKeyDown={(event) => {
         if (open || !actions || event.key !== "ArrowDown") return;
         event.preventDefault();
         setOpen(true);
-      }}>{label}<ChevronDown aria-hidden="true" /></Button>
+      }}>{icon ? <span aria-hidden="true">{icon}</span> : <>{label}<ChevronDown aria-hidden="true" /></>}</Button>
     <Panel ref={panel} id={id} className="dialog-disclosure-panel" role={actions ? "menu" : "group"}
       aria-labelledby={`${id}-trigger`} hidden={!open}>
       {actions?.map(({ label, disabled, run }) => <MenuEntry key={label} tabIndex={-1} disabled={disabled}

@@ -21,6 +21,12 @@ export interface FolderShortcut {
 export type FolderShortcuts = FolderShortcut[][];
 
 const storageKey = "dirlume.folder-shortcuts.v1";
+const placesBarKey = "dirlume.places-bar.v1";
+
+export interface PlacesBar {
+  hidden: string[];
+  shortcuts: FolderShortcut[];
+}
 
 export function normalizeFolderPath(path: string, paired: boolean, remote = false): string | null {
   if (path.includes("\0")) return null;
@@ -171,4 +177,20 @@ export function readFolderShortcuts(): FolderShortcuts {
 
 export function persistFolderShortcuts(shortcuts: FolderShortcuts) {
   localStorage.setItem(storageKey, JSON.stringify(shortcuts));
+}
+
+export function readPlacesBar(): PlacesBar {
+  try {
+    const saved = JSON.parse(localStorage.getItem(placesBarKey) ?? "null") as PlacesBar | null;
+    if (saved) {
+      const hidden = Array.isArray(saved.hidden) ? [...new Set(saved.hidden.filter((label) => typeof label === "string"))] : [];
+      const shortcuts = Array.isArray(saved.shortcuts) ? saved.shortcuts.map(savedShortcut).filter((entry) => entry !== null) : [];
+      return { hidden, shortcuts: [...new Map(shortcuts.map((entry) => [folderShortcutKey(entry), entry])).values()] };
+    }
+  } catch { /* Use the default places when the saved state is unavailable. */ }
+  return { hidden: [], shortcuts: [] };
+}
+
+export function persistPlacesBar(places: PlacesBar) {
+  localStorage.setItem(placesBarKey, JSON.stringify(places));
 }

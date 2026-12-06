@@ -124,7 +124,7 @@ function visibleBookmarkLine(view: EditorView) {
   return first;
 }
 
-export default function CodeSurface({ file, editing, viewingDraft = false, locked, active, fontSize, readingWidth, value, onChange, indentationShortcuts,
+export default function CodeSurface({ file, editing, viewingDraft = false, locked, active, focusOnActivate = true, fontSize, readingWidth, value, onChange, indentationShortcuts,
   textTabWidth = defaultTextTabWidth, showTextWhitespace = false,
   ref, syntaxOverride = "auto", onSyntaxInfo, onSourceStatus, bookmarkLines, onBookmarkLine, bookmarkJump, onBookmarkResult,
   firstLine = 1, showLineNumbers = true, wrapLines = true, onEditorView, showSearchSelection = false, searchQuery = "", allowFolding = false, pageStart, partialEnd = false,
@@ -134,6 +134,7 @@ export default function CodeSurface({ file, editing, viewingDraft = false, locke
   viewingDraft?: boolean;
   locked: boolean;
   active: boolean;
+  focusOnActivate?: boolean;
   fontSize?: number;
   readingWidth?: number;
   textTabWidth?: number;
@@ -397,10 +398,10 @@ export default function CodeSurface({ file, editing, viewingDraft = false, locke
 
   useEffect(() => {
     const view = editor.current;
-    if (!active || !view) return;
+    if (!active || !focusOnActivate || !view) return;
     if (editSurface) view.focus();
     else if (viewingDraft || view.dom.ownerDocument.activeElement === view.dom.closest(".text-window")) view.scrollDOM.focus({ preventScroll: true });
-  }, [active, editSurface, viewingDraft]);
+  }, [active, editSurface, viewingDraft, focusOnActivate]);
 
   useEffect(() => {
     const view = editor.current;

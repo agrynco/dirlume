@@ -670,12 +670,12 @@ try {
           case "git_pane_status": {
             await initialStatus;
             const ssh = args.source.kind === "ssh";
-            if (ssh && window.fixture.fail) throw "unreadable";
+            if (window.fixture.fail) throw "unreadable";
             if (!ssh && window.fixture.reviewError) throw window.fixture.reviewError;
             if (!ssh && ![root, nested].includes(args.source.directory)) throw "notRepository";
             if (!ssh && window.fixture.delay) await new Promise((resolve) => { window.fixture.release = resolve; });
             return { root: ssh ? "/remote" : root, prefix: args.source.directory === nested ? "folder/" : "",
-              headRef: ssh ? "refs/heads/remote-topic" : "refs/heads/local-main",
+              headRef: window.fixture.detached ? null : ssh ? "refs/heads/remote-topic" : "refs/heads/local-main",
               head: window.fixture.unborn ? null : head, metadata: null, changes: window.fixture.clean ? [] : window.fixture.reviewTree ? [...changes, ...treeChanges] : window.fixture.reviewExtra
                 ? [...changes, change("untracked", "?", "elsewhere/added-after-refresh.txt")] : window.fixture.colorRows
                   ? [...changes, change("untracked", "?", "LICENSE"), change("unstaged", "M", "added.txt")] : changes };
@@ -772,10 +772,37 @@ try {
     await button(history, "Close").click();
     await page.waitForFunction(() => document.activeElement?.id === "right-files");
     await page.evaluate(() => { window.fixture.fail = true; });
-    await button(right, "Refresh folder").click();
-    await right.getByText("Git status unavailable", { exact: true }).waitFor();
+    for (const pane of [right, left]) {
+      await button(pane, "Refresh folder").click();
+      const icon = pane.getByRole("img", { name: "Git status unavailable", exact: true });
+      await icon.waitFor();
+      assert.equal(await icon.textContent(), "");
+      assert.equal(await icon.getAttribute("tabindex"), "0");
+      await icon.hover();
+      await page.getByRole("tooltip", { name: "Git status unavailable", exact: true }).waitFor();
+      await page.mouse.move(0, 0);
+      await icon.focus();
+      await page.getByRole("tooltip", { name: "Git status unavailable", exact: true }).waitFor();
+      const colors = await icon.evaluate((element) => {
+        const theme = document.documentElement.dataset.theme;
+        const values = ["light", "dark"].map((base) => {
+          document.documentElement.dataset.theme = base;
+          const style = getComputedStyle(element);
+          return { ink: style.color, warning: style.getPropertyValue("--danger").trim(), muted: style.getPropertyValue("--panel-muted").trim() };
+        });
+        document.documentElement.dataset.theme = theme;
+        return values;
+      });
+      assert.notEqual(colors[0].ink, colors[1].ink);
+      assert.ok(colors.every(({ warning, muted }) => warning && warning !== muted));
+    }
     await remoteNote.waitFor();
-    await page.evaluate(() => { window.fixture.delay = true; });
+    await page.evaluate(() => { window.fixture.fail = false; window.fixture.detached = true; });
+    for (const pane of [right, left]) {
+      await button(pane, "Refresh folder").click();
+      await pane.getByText(/^Detached HEAD [a-z0-9]+$/).waitFor();
+    }
+    await page.evaluate(() => { window.fixture.detached = false; window.fixture.delay = true; });
     await button(left, "Refresh folder").click();
     await page.waitForFunction(() => !!window.fixture.release);
     const openLocation = async (label, pathKey) => {

@@ -61,7 +61,7 @@ import { FolderShortcutsDialog, type FolderShortcutScreen } from "./FolderShortc
 import { FileBookmarksDialog } from "./FileBookmarksDialog";
 import { bookmarkFile, bookmarkKey, bookmarksForFile, fileBookmarkKey, readFileBookmarks, replaceLineBookmarks, saveFileBookmarks,
   type BookmarkJump, type FileBookmark, type LineFileBookmark } from "./fileBookmarks";
-import { persistFolderShortcuts, readFolderShortcuts, shortcutFromPlace, shortcutFromRecent, type FolderGroup, type FolderShortcut } from "./folderShortcuts";
+import { folderShortcutKey, persistFolderShortcuts, persistPlacesBar, readFolderShortcuts, readPlacesBar, shortcutFromPlace, shortcutFromRecent, type FolderGroup, type FolderShortcut, type PlacesBar } from "./folderShortcuts";
 import type { HelpTopic } from "./helpTopics";
 import { TerminalShortcutHint } from "./TerminalShortcutHint";
 import { FileOpenFeedback, FileOpensTerminal, useFileOpens } from "./FileOpens";
@@ -100,7 +100,7 @@ import type { FeaturePage } from "./featureOptions";
 import { applyAppearance, fileTypeIndex, isLightTheme, resolveAppearance, selectAppearance, useSystemTheme } from "./appearance";
 import { TextWindow, CompareDialog } from "./TextTools";
 import { FolderComparisonDialog } from "./FolderComparisonDialog";
-import { folderComparisonFiles, isComparisonFolder, type FolderComparisonRoots } from "./folderComparison";
+import { fileComparisonKey, folderComparisonFiles, folderComparisonKey, isComparisonFolder, type FolderComparisonRoots } from "./folderComparison";
 import { ImageDocument } from "./ImageDocument";
 import { ImageEditor, type ImageEditorHandle } from "./ImageEditor";
 import { canEditImage, imageType } from "./ImageViewport";
@@ -496,6 +496,9 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   const followSystem = preferences.theme === "system" && preferences.activeScheme === null;
   const [modal, setModal] = useState<Modal | null>(null);
   const [folderComparison, setFolderComparison] = useState<FolderComparisonRoots | null>(null);
+  const [folderWindows, setFolderWindows] = useState<FolderComparisonRoots[]>([]);
+  const desktopFolderComparisons = useRef(new Map<string, { roots: FolderComparisonRoots; requests: number }>());
+  const desktopFileComparisons = useRef(new Map<string, { requests: number; returnTo?: string }>());
   const [reopenedLocks, setReopenedLocks] = useState(() => administrator ? administratorWorkspace?.lockingPaths : undefined);
   const [localAppearancePick, setLocalAppearancePick] = useState<((pick: AppearancePick | null) => void) | null>(null);
   const [fileMenu, setFileMenu] = useState<{ side: Side; x: number; y: number; entry?: Entry; git?: GitFileContext;
@@ -584,6 +587,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     (windowsSettingsError ? errorText(windowsSettingsError) : undefined);
   const [status, setStatus] = useState<WorkspaceStatus>({ text: startupError ?? "Ready", error: !!startupError });
   const [folderShortcuts, setFolderShortcuts] = useState(readFolderShortcuts);
+  const [placesBar, setPlacesBar] = useState(readPlacesBar);
   const request = useRef({ left: 0, right: 0 });
   const foregroundRevision = useRef({ left: 0, right: 0 });
   const pendingListings = useRef<Partial<Record<Side, { controller: AbortController; background: boolean }>>>({});
@@ -595,8 +599,10 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   const nextSession = useRef(0);
   const measureId = useRef(0);
   const scans = useRef<Record<Side, { id: number; controller?: AbortController } | null>>({ left: null, right: null });
-  const drag = useRef<{ side: Side; source: Transfer["source"]; items: Transfer["items"]; pointer: number; x: number; y: number; moving: boolean } | null>(null);
+  const drag = useRef<{ side: Side; source: Transfer["source"]; items: Transfer["items"]; shortcuts: FolderShortcut[];
+    pointer: number; x: number; y: number; moving: boolean } | null>(null);
   const [dropTarget, setDropTarget] = useState<Side | null>(null);
+  const [placesDropTarget, setPlacesDropTarget] = useState<Side | null>(null);
   const latest = useRef(panes);
   const terminalSessions = useRef(terminals);
   terminalSessions.current = terminals;
@@ -614,12 +620,12 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       panes, connections: connected.current, documents, analyzers: [analysisPanes.left?.root, analysisPanes.right?.root],
       attachedTerminals: Object.values(attachedTerminals).map((terminal) => terminal?.place),
       comparisons: modal?.kind === "compare" ? [...comparisons, modal] : comparisons,
-      folderComparison,
+      folderComparisons: folderComparison ? [...folderWindows, folderComparison] : folderWindows,
       transfer: modal?.kind === "transfer" ? modal.transfer : undefined,
     });
     for (const [key, place] of retained.current) if (!next.has(key)) disconnect(place);
     retained.current = next;
-  }, [panes, documents, comparisons, folderComparison, modal, analysisPanes, attachedTerminals]);
+  }, [panes, documents, comparisons, folderComparison, folderWindows, modal, analysisPanes, attachedTerminals]);
   const pane = panes[active];
   const markedNames = {
     left: useMemo(() => new Set(panes.left.marked), [panes.left.marked]),
@@ -3599,14 +3605,60 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     openTransfer(kind, source, transferItems(side, selected, useMarks), target, false, side);
   }
 
+  function savePlacesBar(next: PlacesBar) {
+    try {
+      persistPlacesBar(next);
+      setPlacesBar(next);
+    } catch (error) {
+      setStatus({ text: describeError(error), error: true });
+    }
+  }
+
+  function removePlace(item: FolderShortcut | string) {
+    if (typeof item === "string") savePlacesBar({ ...placesBar, hidden: [...placesBar.hidden, item] });
+    else savePlacesBar({ ...placesBar, shortcuts: placesBar.shortcuts.filter((shortcut) => folderShortcutKey(shortcut) !== folderShortcutKey(item)) });
+  }
+
+  function addPlaces(shortcuts: FolderShortcut[]) {
+    const hidden = new Set(placesBar.hidden);
+    const entries = new Map(placesBar.shortcuts.map((shortcut) => [folderShortcutKey(shortcut), shortcut]));
+    const defaults = new Map(locations.filter((location) => location.userFolder).map((location) => [
+      folderShortcutKey(shortcutFromPlace(localPath(location.path))!), location.label,
+    ]));
+    for (const shortcut of shortcuts) {
+      const key = folderShortcutKey(shortcut);
+      const builtIn = defaults.get(key);
+      if (builtIn) hidden.delete(builtIn);
+      else if (!entries.has(key)) entries.set(key, shortcut);
+    }
+    if (hidden.size !== placesBar.hidden.length || entries.size !== placesBar.shortcuts.length) {
+      savePlacesBar({ hidden: [...hidden], shortcuts: [...entries.values()] });
+    }
+  }
+
   function startDrag(side: Side, entry: Entry, event: PointerEvent) {
     if (!event.isPrimary || event.button !== 0 || event.pointerType === "touch") return;
     const state = panes[side];
     if (!isFilePlace(state.place) || state.loading || modal) return;
     const items = transferItems(side, entry, state.marked.includes(entry.name));
     if (!items.length) return;
-    drag.current = { side, source: state.place, items, pointer: event.pointerId,
+    const shortcuts = items.flatMap(({ place, entry }) => {
+      if (!entry.directory || entry.name === "..") return [];
+      const target = place.kind === "googleDrive" ? entry.googleDrive && {
+        ...place, folders: [...place.folders, { id: entry.googleDrive.id, name: entry.googleDrive.name }],
+      } : place.kind === "extension" ? entry.extension && {
+        ...place, folders: [...place.folders, { id: entry.extension.reference, name: entry.extension.name }],
+      } : childPlace(place, entry.name);
+      const shortcut = target && shortcutFromPlace(target);
+      return shortcut ? [{ ...shortcut, title: entry.googleDrive?.name ?? entry.extension?.name ?? entry.name }] : [];
+    });
+    drag.current = { side, source: state.place, items, shortcuts, pointer: event.pointerId,
       x: event.clientX, y: event.clientY, moving: false };
+  }
+
+  function placesSide(x: number, y: number): Side | null {
+    const side = document.elementFromPoint(x, y)?.closest<HTMLElement>("[data-places-drop]")?.dataset.placesDrop;
+    return side === "left" || side === "right" ? side : null;
   }
 
   function dropSide(x: number, y: number, local: boolean, source?: Side): Side | null {
@@ -3627,12 +3679,15 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       event.currentTarget.setPointerCapture(event.pointerId);
       current.moving = true;
     }
-    setDropTarget(dropSide(event.clientX, event.clientY, current.source.kind === "local", current.side));
+    const bar = placesSide(event.clientX, event.clientY);
+    setPlacesDropTarget(current.shortcuts.length ? bar : null);
+    setDropTarget(bar ? null : dropSide(event.clientX, event.clientY, current.source.kind === "local", current.side));
   }
 
   function stopDrag() {
     drag.current = null;
     setDropTarget(null);
+    setPlacesDropTarget(null);
   }
 
   const handleNativeDrop = useEffectEvent(async (payload: DragDropEvent) => {
@@ -3731,6 +3786,10 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     const payload = drag.current;
     if (!payload || payload.pointer !== event.pointerId) return;
     stopDrag();
+    if (payload.moving && placesSide(event.clientX, event.clientY)) {
+      if (payload.shortcuts.length) addPlaces(payload.shortcuts);
+      return;
+    }
     const side = payload.moving ? dropSide(event.clientX, event.clientY, payload.source.kind === "local", payload.side) : null;
     if (!side) return;
     openTransfer("copy", payload.source, payload.items, panes[side].place,
@@ -4708,41 +4767,61 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     }
   }
 
-  function openFolderComparison(roots: FolderComparisonRoots) {
-    setFolderComparison(roots);
-    if (isTauri()) {
-      void api.openFolderComparisonWindow(roots)
-        .catch((error: unknown) => setStatus({ text: describeError(error), error: true }))
-        .finally(() => setFolderComparison(null));
+  async function openFolderComparison(roots: FolderComparisonRoots) {
+    if (!isTauri()) { setFolderComparison(roots); return; }
+    const key = folderComparisonKey(roots);
+    const existing = desktopFolderComparisons.current.get(key);
+    const owner = existing ?? { roots, requests: 0 };
+    if (!existing) {
+      desktopFolderComparisons.current.set(key, owner);
+      setFolderWindows((open) => [...open, roots]);
     }
-  }
-
-  async function openFileComparison(comparison: { left: NamedFile; right: NamedFile }, fromFolder = false) {
-    if (!isTauri()) { setModal({ kind: "compare", ...comparison }); return; }
-    setComparisons((open) => [...open, comparison]);
+    owner.requests++;
     try {
-      await api.openToolWindow(t("Compare files"), undefined, comparison);
+      await api.openFolderComparisonWindow({ key, roots: owner.roots });
     } catch (error) {
       setStatus({ text: describeError(error), error: true });
     } finally {
-      setComparisons((open) => open.filter((pair) => pair !== comparison));
-      if (fromFolder) {
-        const windows = await getAllWebviewWindows().catch(() => []);
-        void windows.find(({ label }) => label === "compare-folders")?.setFocus().catch(() => {});
+      if (--owner.requests === 0) {
+        desktopFolderComparisons.current.delete(key);
+        setFolderWindows((open) => open.filter((pair) => pair !== owner.roots));
       }
     }
   }
 
-  function compareFolderFile(path: string) {
-    if (typeof path !== "string") return;
-    const files = folderComparison && folderComparisonFiles(folderComparison, path);
-    if (files) return openFileComparison(files, true);
+  async function openFileComparison(comparison: { left: NamedFile; right: NamedFile }, returnTo?: string) {
+    if (!isTauri()) { setModal({ kind: "compare", ...comparison }); return; }
+    const key = fileComparisonKey(comparison);
+    const owner = desktopFileComparisons.current.get(key) ?? { requests: 0 };
+    owner.requests++;
+    owner.returnTo = returnTo;
+    desktopFileComparisons.current.set(key, owner);
+    const retainedFiles = { ...comparison, key };
+    setComparisons((open) => [...open, retainedFiles]);
+    try {
+      await api.openToolWindow(t("Compare files"), undefined, retainedFiles);
+    } catch (error) {
+      setStatus({ text: describeError(error), error: true });
+    } finally {
+      setComparisons((open) => open.filter((pair) => pair !== retainedFiles));
+      if (--owner.requests === 0) {
+        desktopFileComparisons.current.delete(key);
+        const windows = owner.returnTo ? await getAllWebviewWindows().catch(() => []) : [];
+        const target = windows.find(({ label }) => label === owner.returnTo) ?? getCurrentWindow();
+        void target.setFocus().catch(() => {});
+      }
+    }
   }
 
-  const onCompareFolderFile = useEffectEvent(compareFolderFile);
+  const onCompareFolderFile = useEffectEvent((request: { key: string; label: string; path: string }) => {
+    if (!request || typeof request.path !== "string" || typeof request.label !== "string" || !request.label.startsWith("compare-folders-")) return;
+    const owner = desktopFolderComparisons.current.get(request.key);
+    const files = owner && folderComparisonFiles(owner.roots, request.path);
+    if (files) void openFileComparison(files, request.label);
+  });
   useEffect(() => {
     if (!isTauri()) return;
-    const listening = listen<string>("dirlume:compare-folder-file", ({ payload }) => void onCompareFolderFile(payload));
+    const listening = listen<{ key: string; label: string; path: string }>("dirlume:compare-folder-file", ({ payload }) => onCompareFolderFile(payload));
     return () => { void listening.then((stop) => stop()).catch(() => {}); };
   }, []);
 
@@ -5205,6 +5284,8 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
         else void load(side, filesystemPlace(path));
       }}
       onLocalLocation={(location) => openPaneSource(side, location)}
+      placesBar={placesBar} placesDropTarget={placesDropTarget === side}
+      onOpenPlaceShortcut={(shortcut) => { void openFolderShortcut(side, shortcut); }} onRemovePlace={removePlace}
       onPathAncestor={(place) => {
         showProcesses(side, false);
         if (trees[side].enabled && supportsFileTree(place)) void navigateTree(side, place, true);
@@ -6050,7 +6131,10 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       {modal?.kind === "compare" && <CompareDialog left={modal.left} right={modal.right}
         previousShortcut={shortcuts.previousChange} nextShortcut={shortcuts.nextChange} swapShortcut={shortcuts.swap} onClose={() => setModal(null)} />}
       {folderComparison && !isTauri() && <FolderComparisonDialog roots={folderComparison} onClose={() => setFolderComparison(null)}
-        onCompareFile={compareFolderFile} />}
+        onCompareFile={(path) => {
+          const files = folderComparisonFiles(folderComparison, path);
+          if (files) void openFileComparison(files);
+        }} />}
       {modal?.kind === "mkdir" && <NewFolderDialog directory={placePath(modal.place)} showHidden={preferences.hidden}
         virtual={modal.place.kind === "collection" ? modal.place.folders.length ? "folder" : "collection" : undefined}
         archive={modal.place.kind === "archive" ? modal.place : undefined}
