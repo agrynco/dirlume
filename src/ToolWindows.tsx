@@ -23,12 +23,15 @@ import { gitInspectionTitle, type GitInspectionTarget } from "./gitInspection";
 import { ExtensionViewerWindow, type ExtensionWindowData } from "./ExtensionViewerWindow";
 import { hasThemedWindowFrame, WindowControls, WindowTitleBar } from "./WindowControls";
 import { WindowResizeMarker } from "./ResizeGrip";
+import { FolderComparisonDialog } from "./FolderComparisonDialog";
+import type { FolderComparisonRoots } from "./folderComparison";
 
 const HelpDialog = lazy(() => import("./HelpDialog"));
 
-export function ToolWindow({ initialPreferences, comparison, diagram, gitDiff, extensionView, optionsPage }: {
+export function ToolWindow({ initialPreferences, comparison, folderComparison, diagram, gitDiff, extensionView, optionsPage }: {
   initialPreferences: Preferences;
   comparison?: { left: NamedFile; right: NamedFile };
+  folderComparison?: FolderComparisonRoots;
   diagram?: DiagramWindowData;
   gitDiff?: GitDiffTarget | GitInspectionTarget;
   extensionView?: ExtensionWindowData;
@@ -51,12 +54,12 @@ export function ToolWindow({ initialPreferences, comparison, diagram, gitDiff, e
   });
   const inspection = gitDiff && "kind" in gitDiff && gitDiff.kind !== "commit" ? gitDiff : undefined;
   const gitText = inspection?.kind === "blame" || inspection?.kind === "revision";
-  const [help, setHelp] = useHelpShortcut(shortcuts.help, extensionView ? "extensions" : diagram || gitText ? "viewer" : gitDiff ? "gitView" : comparison ? "compare" : "general",
+  const [help, setHelp] = useHelpShortcut(shortcuts.help, extensionView ? "extensions" : diagram || gitText ? "viewer" : gitDiff ? "gitView" : comparison || folderComparison ? "compare" : "general",
     () => extensionView ? { plugin: extensionView.place.plugin, topic: extensionView.place.help } : undefined);
   const { scheme, theme } = resolveAppearance(preferences, useSystemTheme());
   const title = extensionView ? extensionView.view.title : inspection ? gitInspectionTitle(inspection) : gitDiff ?
     gitDiffTitle(gitDiff.path, "kind" in gitDiff && gitDiff.kind === "commit" ? gitDiff.commit : undefined) :
-    t(diagram ? "Mermaid diagram" : comparison ? "Compare files" : "Options");
+    t(diagram ? "Mermaid diagram" : comparison ? "Compare files" : folderComparison ? "Compare folders" : "Options");
   const windowHandle = isTauri() ? getCurrentWindow() : null;
 
   useLayoutEffect(() => {
@@ -90,7 +93,7 @@ export function ToolWindow({ initialPreferences, comparison, diagram, gitDiff, e
         }
       }).catch(() => {});
     };
-    if (!comparison && !diagram && !gitDiff && !extensionView) {
+    if (!comparison && !folderComparison && !diagram && !gitDiff && !extensionView) {
       window.addEventListener("resize", saveSize);
     }
     const sync = (event: StorageEvent) => {
@@ -102,10 +105,10 @@ export function ToolWindow({ initialPreferences, comparison, diagram, gitDiff, e
     };
     window.addEventListener("storage", sync);
     return () => {
-      if (!comparison && !diagram && !gitDiff && !extensionView) window.removeEventListener("resize", saveSize);
+      if (!comparison && !folderComparison && !diagram && !gitDiff && !extensionView) window.removeEventListener("resize", saveSize);
       window.removeEventListener("storage", sync);
     };
-  }, [comparison, diagram, gitDiff, extensionView]);
+  }, [comparison, folderComparison, diagram, gitDiff, extensionView]);
 
   const reportDirty = (dirty: boolean) => emitTo("main", "dirlume:comparison-dirty", { label: windowHandle?.label, dirty });
   const close = () => {
@@ -136,6 +139,8 @@ export function ToolWindow({ initialPreferences, comparison, diagram, gitDiff, e
       comparison ? <CompareDialog {...comparison} standalone
       previousShortcut={shortcuts.previousChange} nextShortcut={shortcuts.nextChange} swapShortcut={shortcuts.swap}
       onDirtyChange={(dirty) => { void reportDirty(dirty).catch(() => {}); }} onClose={close} /> :
+      folderComparison ? <FolderComparisonDialog roots={folderComparison} standalone onClose={close}
+        onCompareFile={(path) => emitTo("main", "dirlume:compare-folder-file", path)} /> :
       <Settings standalone initialPage={optionsPage} preferences={preferences} onClose={close} onPick={pickFromDesktop} onChange={async (draft) => {
       const next = readPreferences();
       for (const key of Object.keys(draft) as (keyof Preferences)[]) {
