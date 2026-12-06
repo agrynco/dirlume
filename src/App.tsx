@@ -1,6 +1,7 @@
 import { workspaceResources, type Resource } from "./workspaceResources";
 import appIcon from "../src-tauri/icons/128x128.png";
 import { Button } from "./Button";
+import { placesReorderTarget } from "./DrivesAndPlaces";
 import { MenuEntry } from "./Menu";
 import { DocumentTabSurface, useDocumentTabs } from "./DocumentTabs";
 import { WindowControls } from "./WindowControls";
@@ -599,9 +600,13 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   const nextSession = useRef(0);
   const measureId = useRef(0);
   const scans = useRef<Record<Side, { id: number; controller?: AbortController } | null>>({ left: null, right: null });
-  const drag = useRef<{ side: Side; source: Transfer["source"]; items: Transfer["items"]; shortcuts: FolderShortcut[];
-    folder?: string; pointer: number; x: number; y: number; moving: boolean } | null>(null);
+  const drag = useRef<({
+    kind: "files"; source: Transfer["source"]; items: Transfer["items"]; shortcuts: FolderShortcut[];
+  } | { kind: "place"; key: string }) & {
+    side: Side; folder?: string; pointer: number; x: number; y: number; moving: boolean;
+  } | null>(null);
   const dragPreview = useRef<HTMLDivElement>(null);
+  const placeMarker = useRef<HTMLButtonElement | null>(null);
   const [dropTarget, setDropTarget] = useState<Side | null>(null);
   const [placesDropTarget, setPlacesDropTarget] = useState<Side | null>(null);
   const latest = useRef(panes);
@@ -3623,7 +3628,11 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
 
   function removePlace(item: FolderShortcut | string) {
     if (typeof item === "string") savePlacesBar({ ...placesBar, hidden: [...placesBar.hidden, item] });
-    else savePlacesBar({ ...placesBar, shortcuts: placesBar.shortcuts.filter((shortcut) => folderShortcutKey(shortcut) !== folderShortcutKey(item)) });
+    else {
+      const key = folderShortcutKey(item);
+      savePlacesBar({ ...placesBar, order: placesBar.order.filter((entry) => entry !== key),
+        shortcuts: placesBar.shortcuts.filter((shortcut) => folderShortcutKey(shortcut) !== key) });
+    }
   }
 
   function addPlaces(shortcuts: FolderShortcut[]) {
@@ -3639,7 +3648,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       else if (!entries.has(key)) entries.set(key, shortcut);
     }
     if (hidden.size !== placesBar.hidden.length || entries.size !== placesBar.shortcuts.length) {
-      savePlacesBar({ hidden: [...hidden], shortcuts: [...entries.values()] });
+      savePlacesBar({ ...placesBar, hidden: [...hidden], shortcuts: [...entries.values()] });
     }
   }
 
@@ -3659,8 +3668,13 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       const shortcut = target && shortcutFromPlace(target);
       return shortcut ? [{ ...shortcut, title: entry.googleDrive?.name ?? entry.extension?.name ?? entry.name }] : [];
     });
-    drag.current = { side, source: state.place, items, shortcuts, pointer: event.pointerId,
+    drag.current = { kind: "files", side, source: state.place, items, shortcuts, pointer: event.pointerId,
       folder: entry.directory ? entryLabel(entry) : undefined, x: event.clientX, y: event.clientY, moving: false };
+  }
+
+  function startPlaceReorder(side: Side, key: string, folder: string, event: PointerEvent<HTMLButtonElement>) {
+    if (!event.isPrimary || event.button !== 0 || event.pointerType === "touch" || modal) return;
+    drag.current = { kind: "place", side, key, folder, pointer: event.pointerId, x: event.clientX, y: event.clientY, moving: false };
   }
 
   function placesSide(x: number, y: number): Side | null {
@@ -3687,6 +3701,13 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       current.moving = true;
     }
     if (current.folder !== undefined) positionDragPreview(current.folder, event.clientX, event.clientY);
+    if (current.kind === "place") {
+      const target = placesReorderTarget(current.side, current.key, event.clientX, event.clientY);
+      if (placeMarker.current && placeMarker.current !== target?.marker) delete placeMarker.current.dataset.insertPlace;
+      if (target) target.marker.dataset.insertPlace = target.edge;
+      placeMarker.current = target?.marker ?? null;
+      return;
+    }
     const bar = placesSide(event.clientX, event.clientY);
     setPlacesDropTarget(current.shortcuts.length ? bar : null);
     setDropTarget(bar ? null : dropSide(event.clientX, event.clientY, current.source.kind === "local", current.side));
@@ -3712,6 +3733,8 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   function stopDrag() {
     drag.current = null;
     if (dragPreview.current) dragPreview.current.hidden = true;
+    if (placeMarker.current) delete placeMarker.current.dataset.insertPlace;
+    placeMarker.current = null;
     setDropTarget(null);
     setPlacesDropTarget(null);
   }
@@ -3812,6 +3835,11 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     const payload = drag.current;
     if (!payload || payload.pointer !== event.pointerId) return;
     stopDrag();
+    if (payload.kind === "place") {
+      const target = payload.moving && placesReorderTarget(payload.side, payload.key, event.clientX, event.clientY);
+      if (target) savePlacesBar({ ...placesBar, order: target.order });
+      return;
+    }
     if (payload.moving && placesSide(event.clientX, event.clientY)) {
       if (payload.shortcuts.length) addPlaces(payload.shortcuts);
       return;
@@ -5312,6 +5340,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       onLocalLocation={(location) => openPaneSource(side, location)}
       placesBar={placesBar} placesDropTarget={placesDropTarget === side}
       onOpenPlaceShortcut={(shortcut) => { void openFolderShortcut(side, shortcut); }} onRemovePlace={removePlace}
+      onStartPlaceReorder={(key, name, event) => startPlaceReorder(side, key, name, event)}
       onPathAncestor={(place) => {
         showProcesses(side, false);
         if (trees[side].enabled && supportsFileTree(place)) void navigateTree(side, place, true);
