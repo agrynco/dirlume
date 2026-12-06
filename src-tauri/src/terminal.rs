@@ -30,6 +30,7 @@ $global:DirlumeSelectionAvailable = ''
 $global:DirlumeSelectionCount = 0
 $global:DirlumeDirectoryCapability = ''
 $global:DirlumeDirectoryResult = ''
+$global:DirlumeMcpCompletion = ''
 if ($dirlumeReadLine) {
     $insertBinding = Get-PSReadLineKeyHandler -Bound | Where-Object Key -eq 'Insert' | Select-Object -First 1
     if (!$insertBinding) {
@@ -97,6 +98,21 @@ function global:Send-DirlumeCommand([string]$line) {
         $global:DirlumeCommandCount++
         $global:DirlumeLatestCommand = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($line))
         [Console]::Title = '{0}:command:{1}:{2}' -f $env:DIRLUME_PROMPT_TOKEN, $global:DirlumeCommandCount, $global:DirlumeLatestCommand
+    }
+}
+function global:Invoke-DirlumeMcpCommand([string]$DirlumeMcpId, [string]$DirlumeMcpDirectory, [string]$DirlumeMcpText) {
+    if ((Microsoft.PowerShell.Management\Get-Location).ProviderPath -cne $DirlumeMcpDirectory) {
+        $global:DirlumeMcpCompletion = "$($DirlumeMcpId):changed"
+        return
+    }
+    [Console]::Title = "$($env:DIRLUME_PROMPT_TOKEN):mcp-start:$DirlumeMcpId"
+    try {
+        . ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($DirlumeMcpText))))
+        if ($?) { $global:DirlumeMcpCompletion = "$($DirlumeMcpId):success" }
+        else { $global:DirlumeMcpCompletion = "$($DirlumeMcpId):error" }
+    } catch {
+        Write-Error -ErrorRecord $_ -ErrorAction Continue
+        $global:DirlumeMcpCompletion = "$($DirlumeMcpId):error"
     }
 }
 function global:Invoke-DirlumeDnsFlush([string]$program, [string]$option) {
@@ -198,8 +214,9 @@ function global:prompt {
     }
     $settingsBytes = [Text.Encoding]::UTF8.GetBytes((Microsoft.PowerShell.Utility\ConvertTo-Json $settings -Compress))
     $settingsMarker = if ($settingsBytes.Length -le 12288) { [Convert]::ToBase64String($settingsBytes) }
-    [Console]::Title = '{0}:{1}:{2}:{3}:{4}:{5}:{6}::{7}:{8}:{9}:{10}' -f $env:DIRLUME_PROMPT_TOKEN, $global:DirlumePromptCount, $path, $global:DirlumeCommandCount, $global:DirlumeLatestCommand, $editor, $settingsMarker, $global:DirlumeInsertModeKey, $global:DirlumeSelectionAvailable, $global:DirlumeDirectoryCapability, $global:DirlumeDirectoryResult
+    [Console]::Title = '{0}:{1}:{2}:{3}:{4}:{5}:{6}::{7}:{8}:{9}:{10}:{11}' -f $env:DIRLUME_PROMPT_TOKEN, $global:DirlumePromptCount, $path, $global:DirlumeCommandCount, $global:DirlumeLatestCommand, $editor, $settingsMarker, $global:DirlumeInsertModeKey, $global:DirlumeSelectionAvailable, $global:DirlumeDirectoryCapability, $global:DirlumeDirectoryResult, $global:DirlumeMcpCompletion
     $global:DirlumeDirectoryResult = ''
+    $global:DirlumeMcpCompletion = ''
     $text
 }
 "#;

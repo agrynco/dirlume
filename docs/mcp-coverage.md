@@ -6,7 +6,7 @@ A connected local MCP client uses the same workspace and configured access as th
 
 | Operation | Tools and limits |
 | --- | --- |
-| Workspace and listings | `workspace` reads both panes. `list_directory` and `select_items` address entries in a filesystem source. |
+| Workspace and listings | `workspace` reads both panes. `switch_pane` activates the visible left or right file pane. `list_directory` and `select_items` address entries in a filesystem source. |
 | Navigate | `navigate_pane` uses the existing pane loader. Local and SMB locations use desktop paths. Connected FTP/FTPS, SSH/SFTP, Dirlume Server, and archives accept slash-prefixed paths within the current source. The response reports the opened location. Google Drive, Collections, and extensions use their desktop pickers and ID-based navigation. |
 | View | `open_viewer` and `open_quick_view` address an exact name in the visible file listing. The desktop's format and source availability applies. Quick View uses the opposite pane and can be closed in the desktop. Google Drive duplicate display names can be addressed by their displayed listing entry ID. |
 | File text and metadata | `read_text`, `save_text`, and `item_properties` use the selected source. Saves require a matching revision. `create_entry` creates local items. |
@@ -15,9 +15,12 @@ A connected local MCP client uses the same workspace and configured access as th
 | Connections | `list_ftp_profiles`, `connect_ftp_profile`, and `connect_dirlume_server` expose saved FTP profiles and Dirlume Server invitations. Profile creation, SMB credentials, SSH host acceptance, LAN pairing and permissions, and Google Drive sign-in are desktop controls. |
 | Collections and shortcuts | `create_collection` adds local path references. `list_folder_shortcuts` and `bookmark_folder` expose numbered groups. Moving, sorting, editing, deleting, and opening bookmark entries are desktop controls. |
 | Processes | `list_processes` inspects active processes. `find_locking_processes` uses the Windows locking-process API. `terminate_processes` requires confirmation of the displayed process IDs. |
+| Embedded Terminal | `read_terminal` returns the active local or SSH terminal's rendered text and retained scrollback. `run_terminal_command` requests approval for the exact command, session, and working directory before submitting it to an idle prompt in that session. |
 | Options and appearance | `search_settings` searches Options. `list_visual_settings`, `set_visual_settings`, `list_appearance_schemes`, `create_color_scheme`, and `tune_color_scheme` expose the documented appearance settings. Other settings, archive import and export, theme previews, and keyboard shortcut editing are desktop controls. |
 
 The confirmation applies to one request and its displayed targets. Declining, dismissing the dialog, timing out, or starting an action without an available dialog leaves the files untouched. A changed target needs another request.
+
+Terminal reads and pane switching do not open a confirmation. Terminal commands require a fresh approval and a supported, idle shell with a known working directory. If the terminal or directory changes before submission, send a new request. The response contains rendered output and a completion status. POSIX shells also report the exit code when available. After 50 seconds a long-running command returns the output available so far and can continue in Terminal. Large output or evicted scrollback can be truncated.
 
 ## Registered desktop commands
 
@@ -25,7 +28,7 @@ The confirmation applies to one request and its displayed targets. Declining, di
 
 | Desktop command | MCP coverage |
 | --- | --- |
-| Switch pane | Desktop UI |
+| Switch pane | `switch_pane` |
 | Swap panes | Desktop UI |
 | Previous item | Desktop UI |
 | Next item | Desktop UI |
@@ -211,4 +214,4 @@ The confirmation applies to one request and its displayed targets. Declining, di
 
 Generated shortcut families follow the same coverage. Drive shortcuts, panel modes, and sort modes operate in the desktop UI. Adding a numbered folder group maps to `bookmark_folder`, and inspecting a group's contents maps to `list_folder_shortcuts`.
 
-The Git repository controls, terminal command and session controls, native system menus, image editing, document window placement, the release and update controls, the user menu, and extension management are accessed through the desktop UI. The application keeps those actions visible through their existing menus and settings.
+The Git repository controls, terminal session controls, native system menus, image editing, document window placement, the release and update controls, the user menu, and extension management are accessed through the desktop UI. The application keeps those actions visible through their existing menus and settings.

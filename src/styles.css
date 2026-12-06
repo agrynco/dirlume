@@ -2386,6 +2386,15 @@ button.donation-button:hover:not(:disabled) { background: color-mix(in srgb, var
 .mcp-approval-paths li + li { margin-block-start: 8px; }
 .mcp-approval-destination { display: block; }
 .mcp-approval-label { color: var(--dialog-muted); }
+.mcp-terminal-approval { display: grid; gap: 10px; min-width: 0; }
+.mcp-terminal-approval dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 10px; margin: 0; }
+.mcp-terminal-approval dt { color: var(--dialog-muted); }
+.mcp-terminal-approval dd { margin: 0; overflow-wrap: anywhere; }
+.mcp-terminal-approval pre {
+  margin: 0; padding: 9px 11px; max-block-size: min(40vh, 22rem); overflow: auto;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised);
+  font: .94em/1.5 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
+}
 @media (max-width: 360px) { .about-actions { grid-template-columns: minmax(0, 1fr); } }
 .dialog-tabs { display: flex; gap: 4px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
 .settings-layout {

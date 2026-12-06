@@ -4,7 +4,7 @@ import { MenuEntry } from "./Menu";
 import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import { Channel } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Terminal, type IBufferRange, type ITerminalOptions, type ITheme } from "@xterm/xterm";
+import { Terminal, type IBufferRange, type IMarker, type ITerminalOptions, type ITheme } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { X } from "lucide-react";
@@ -17,6 +17,7 @@ import { bindingMatches, eventShortcut } from "./preferences";
 import { CommandSuggestions, commandSuggestions, moveSuggestion, type CommandSuggestion } from "./CommandSuggestions";
 import { createTerminalSnippetTicket, replaceTerminalRange, replaceTerminalSnippet, trackTerminalDraft, type TerminalDraft } from "./terminalDraft";
 import { createTerminalCommandHighlight } from "./terminalCommandHighlight";
+import { terminalBufferText, terminalMcpCommand, type TerminalMcpCompletion, type TerminalMcpHandle, type TerminalMcpPrompt } from "./terminalMcp";
 import { showTooltipAtPointer } from "./tooltips";
 import "@xterm/xterm/css/xterm.css";
 
@@ -90,7 +91,7 @@ function terminalAppearance(compact: boolean): ITerminalOptions {
 export default function TerminalPanel({ session, directory, directoryRequest, visible, compact, theme, scheme, fontSize, pendingCommands, watchEnvironment,
   history, copyShortcut, pasteShortcut, pasteOnRightClick, onClipboardError, onTerminalError, onDisconnected,
   onCommandsQueued, rowHeight, onCommandSubmitted, onDirectoryChange, focusRequested, focusHint, onFileOpens,
-  returnShortcut, onReturnToPane, onPromptKey, onDraftSubmitted, onRestart, onRunFinished, onClose }: {
+  returnShortcut, onReturnToPane, onPromptKey, onDraftSubmitted, onRestart, onRunFinished, onClose, mcpTerminals }: {
   session: TerminalSession;
   directory: string | null;
   directoryRequest?: number;
@@ -122,6 +123,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
   onRestart?: () => void;
   onRunFinished?: () => void;
   onClose: () => void;
+  mcpTerminals: Map<number, TerminalMcpHandle>;
 }) {
   const remoteTerminal = session.kind === "ssh";
   const menuRun = session.kind === "local" && !!session.userMenu;
@@ -255,6 +257,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     let tracksPrompt = true;
     let draft = false;
     let currentDirectory: string | null = session.path;
+    let directoryRevision = 0;
     let nextDirectory: string | null = null;
     let followingPane = false;
     let queued = Promise.resolve();
@@ -290,6 +293,8 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     const submitted = new Map<string, { original: string; pending: number }>();
     const applicationQueue: TerminalInvocation[] = [];
     const draftQueue: (TerminalDraftInput | string)[] = [];
+    let mcpCommand: { id: string; start?: IMarker; column: number; timer: number;
+      resolve: (result: TerminalMcpCompletion) => void; reject: (error: Error) => void } | null = null;
     // Keep the accessibility receiver beside the xterm input so a request
     // can only target the terminal that owns focus.
     const snippetInput = windowsClient && !menuRun && term.textarea?.parentElement
@@ -514,6 +519,8 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     function endSession(reason: string, error: unknown, writeFailed = false, disconnected = false) {
       if (closed || stopped) return;
       closed = true;
+      if (mcpCommand?.start) finishMcpCommand("closed");
+      else rejectMcpCommand(new Error(reason));
       bashHighlight?.cancel();
       clearTimeout(startupTimer);
       if (quietDirectory) clearTimeout(quietDirectory.timer);
@@ -545,6 +552,77 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     function decode(value: string) {
       return decoder.decode(Uint8Array.from(atob(value), (byte) => byte.charCodeAt(0)));
     }
+
+    function activeCursor() {
+      const buffer = term.buffer.active;
+      return { line: buffer.baseY + buffer.cursorY, column: buffer.cursorX };
+    }
+
+    function readMcpTerminal() {
+      const active = term.buffer.active;
+      const last = (length: number) => ({ line: length - 1, column: term.cols });
+      const start = { line: 0, column: 0 };
+      const text = terminalBufferText(active, start, last(active.length));
+      if (active.type === "normal") return { ...text, directory: currentDirectory };
+      const normal = term.buffer.normal;
+      const scrollback = terminalBufferText(normal, start, last(normal.length));
+      return { text: scrollback.text + "\n" + text.text, truncated: scrollback.truncated || text.truncated, directory: currentDirectory };
+    }
+
+    function mcpPrompt(): TerminalMcpPrompt {
+      if (!opened || closed || stopped || !clipboard.current.visible || !tracksPrompt || !currentDirectory) {
+        throw new Error("There is no active Terminal session with a known working directory.");
+      }
+      if (!atPrompt || draft || quietDirectory || nextDirectory !== null || applicationQueue.length || draftQueue.length || mcpCommand) {
+        throw new Error("Wait for an empty Terminal prompt before requesting a command.");
+      }
+      return { directory: currentDirectory, revision: directoryRevision };
+    }
+
+    function takeMcpCommand() {
+      const command = mcpCommand;
+      mcpCommand = null;
+      if (command) clearTimeout(command.timer);
+      return command;
+    }
+
+    function rejectMcpCommand(error: Error) {
+      const command = takeMcpCommand();
+      command?.start?.dispose();
+      command?.reject(error);
+    }
+
+    function finishMcpCommand(status: TerminalMcpCompletion["status"], exitCode: number | null = null) {
+      const command = takeMcpCommand();
+      if (!command) return;
+      const capture = command.start && term.buffer.active.type === "normal"
+        ? terminalBufferText(term.buffer.normal, { line: command.start.line, column: command.column }, activeCursor())
+        : { text: "", truncated: Boolean(command.start) };
+      command.start?.dispose();
+      command.resolve({ status, exitCode, output: capture.text, truncated: capture.truncated });
+    }
+
+    function runMcpCommand(command: string, expected: TerminalMcpPrompt) {
+      const live = mcpPrompt();
+      if (expected.revision !== live.revision || expected.directory !== live.directory) {
+        throw new Error("The Terminal session or working directory changed. Submit a new MCP request.");
+      }
+      const id = crypto.getRandomValues(new Uint32Array(4)).join("-");
+      const text = internalPrefix + terminalMcpCommand(encode(command), live.directory, promptToken, id, windows);
+      if (/\p{Cc}/u.test(live.directory) || new TextEncoder().encode(text).length > 3900) {
+        throw new Error("The command and working directory are too long or contain unsupported characters.");
+      }
+      return new Promise<TerminalMcpCompletion>((resolve, reject) => {
+        const timer = window.setTimeout(() => finishMcpCommand("running"), 50_000);
+        mcpCommand = { id, column: 0, timer, resolve, reject };
+        menuInFlight = true;
+        term.scrollToBottom();
+        send(text + "\r", true, (error) => endSession(t("This terminal session has closed."), error, true));
+      });
+    }
+
+    const mcpHandle = { read: readMcpTerminal, prompt: mcpPrompt, run: runMcpCommand };
+    if (!menuRun) mcpTerminals.set(session.id, mcpHandle);
 
     function reportCommand(text: string) {
       if (!text.startsWith(internalPrefix)) {
@@ -660,14 +738,28 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       }
       const separator = title.indexOf(":", promptPrefix.length);
       if (separator < 0) return false;
-      if (quietDirectory && quietDirectory.phase !== "prompt") return true;
+      const kind = title.slice(promptPrefix.length, separator);
       const path = title.slice(separator + 1);
+      if (kind.startsWith("mcp-")) {
+        const [id, code] = path.split(":");
+        const command = mcpCommand;
+        if (!command || command.id !== id) return true;
+        if (kind === "mcp-start" && !command.start) {
+          command.start = term.registerMarker(0);
+          command.column = activeCursor().column;
+        } else if (kind === "mcp-changed") {
+          rejectMcpCommand(new Error("The Terminal session or working directory changed. Submit a new MCP request."));
+        } else if (kind === "mcp-exit" && /^\d+$/.test(code ?? "")) {
+          finishMcpCommand(code === "0" ? "success" : "error", Number(code));
+        }
+        return true;
+      }
+      if (quietDirectory && quietDirectory.phase !== "prompt") return true;
       const previousDirectory = currentDirectory;
       const previousSearchPath = sshSearchPath;
       const previousEnvironmentMarker = environmentMarker;
       let directoryDeferred = false;
       try {
-        const kind = title.slice(promptPrefix.length, separator);
         if (kind === "selection" && windows) {
           const [sequence, encoded] = path.split(":");
           if (encoded !== undefined && /^\d+$/.test(sequence)) finishSelection(decode(encoded));
@@ -679,9 +771,10 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
           else recordMarker(path);
           return true;
         }
-        const [directory, sequence, encoded, editor, searchPath, unixEnvironment, modeKey, selection, quiet, directoryResult] = path.split(":");
+        const [directory, sequence, encoded, editor, searchPath, unixEnvironment, modeKey, selection, quiet, directoryResult, mcpId, mcpStatus] = path.split(":");
         if (encoded) recordMarker(encoded, sequence);
         currentDirectory = directory ? decode(directory) : null;
+        if (currentDirectory !== previousDirectory) directoryRevision++;
         editorSupported = windows ? editor === "powershell" : editor === "bash" || editor === "zsh";
         insertModeSupported = editorSupported && modeKey === "overwrite";
         promptSelectionSupported = windows && editorSupported && selection === "selection";
@@ -689,6 +782,11 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
           quietDirectorySupported = quiet === "directory";
           directoryDeferred = directoryResult === "deferred";
           if (directoryResult && !directoryDeferred) reportError.current(decode(directoryResult));
+          if (mcpCommand && mcpId === mcpCommand.id) {
+            if (mcpStatus === "changed") {
+              rejectMcpCommand(new Error("The Terminal session or working directory changed. Submit a new MCP request."));
+            } else if (mcpStatus === "success" || mcpStatus === "error") finishMcpCommand(mcpStatus);
+          }
         }
         if (!insertModeSupported) overwrite = false;
         sshSearchPath = remote && searchPath !== undefined ? decode(searchPath) : null;
@@ -731,7 +829,11 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       return true;
     }
     const titles = [0, 2].map((code) => term.parser.registerOscHandler(code, prompt));
-    moveTo.current = (path) => { nextDirectory = path; synchronize(); };
+    moveTo.current = (path) => {
+      if (path !== null && path !== currentDirectory) directoryRevision++;
+      nextDirectory = path;
+      synchronize();
+    };
     const decodeOutput = (data: string) => Uint8Array.from(atob(data), (byte) => byte.charCodeAt(0));
     function receiveOutput(message: TerminalOutput) {
       if (stopped || closed) return;
@@ -1045,6 +1147,9 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     resize.observe(surface);
     return () => {
       stopped = true;
+      if (mcpTerminals.get(session.id) === mcpHandle) mcpTerminals.delete(session.id);
+      if (mcpCommand?.start) finishMcpCommand("closed");
+      else rejectMcpCommand(new Error("This terminal session has closed."));
       finishOutputWrite?.();
       finishSelection("");
       clearTimeout(startupTimer);
@@ -1075,7 +1180,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       term.dispose();
       closeSession();
     };
-  }, [session, rowHeight, suggestionId]);
+  }, [session, rowHeight, suggestionId, mcpTerminals]);
 
   useEffect(() => {
     if (!visible) { suspendSuggestions.current(); setMenu(null); return; }
