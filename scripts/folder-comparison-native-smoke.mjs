@@ -64,6 +64,7 @@ export async function testFolderComparisonWindow({ main, root, startDesktop, exi
   const difference = viewer.getByLabel("File differences", { exact: true });
   await difference.getByText("left file content", { exact: true }).waitFor();
   await difference.getByText("right file content", { exact: true }).waitFor();
+  await viewer.waitForFunction(() => document.activeElement?.classList.contains("comparison"));
   assert.equal(windowBounds().state, "Maximized");
   windowAction("restore");
   await viewer.getByRole("button", { name: "Maximize window", exact: true }).waitFor();
