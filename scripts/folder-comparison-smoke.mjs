@@ -119,7 +119,7 @@ async function prepare(roots, opener = "search") {
     await page.getByRole("menu", { name: "File actions", exact: true })
       .getByRole("menuitem", { name: "Compare folders", exact: true }).click();
   } else {
-    await page.locator("#left-files").press("Control+Shift+k");
+    await openMainMenu(page, "Commands");
     const search = page.getByRole("searchbox", { name: "Find a command", exact: true });
     await search.fill("Compare folders");
     await search.press("Enter");
