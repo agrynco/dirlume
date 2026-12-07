@@ -54,6 +54,8 @@ const diagnosticsLayer = StateField.define({
 export type SourceStatus = { line: number; column: number; canUndo: boolean; canRedo: boolean };
 export type SourceActions = {
   selection: () => string;
+  documentText: () => string;
+  applyEdit: (changes: ChangeSet) => void;
   selectAll: () => void;
   undo: () => void;
   redo: () => void;
@@ -210,6 +212,12 @@ export default function CodeSurface({ file, editing, viewingDraft = false, locke
 
   useImperativeHandle(ref, () => ({
     selection: () => editor.current?.state.sliceDoc(editor.current.state.selection.main.from, editor.current.state.selection.main.to) ?? "",
+    documentText: () => editor.current?.state.doc.toString() ?? "",
+    applyEdit: (changes) => {
+      const view = editor.current;
+      if (!view || view.state.readOnly || changes.empty || changes.length !== view.state.doc.length) return;
+      view.dispatch({ changes, annotations: isolateHistory.of("full"), scrollIntoView: true });
+    },
     selectAll: () => { if (editor.current) { selectAll(editor.current); editor.current.focus(); } },
     undo: () => { if (editor.current) { undo(editor.current); editor.current.focus(); } },
     separateUndoGroup: () => separateUndoGroup(editor.current),

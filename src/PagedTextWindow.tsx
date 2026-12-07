@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { cursorCharLeft, cursorCharRight, cursorLineDown, cursorLineUp, cursorPageDown, cursorPageUp,
   selectCharLeft, selectCharRight, selectLineDown, selectLineUp, selectPageDown, selectPageUp } from "@codemirror/commands";
 import { EditorView, type Command as EditorCommand } from "@codemirror/view";
-import { ArrowDown, Binary, Brackets, ChevronDown, CodeXml, Copy, FileType, Maximize2, Pilcrow, Search, Settings2, WandSparkles, X } from "lucide-react";
+import { ArrowDown, Binary, Braces, Brackets, ChevronDown, CodeXml, Copy, FileType, Maximize2, Pilcrow, Search, Settings2, WandSparkles, X } from "lucide-react";
 import { api, describeError, documentPath, isPermissionError, textEncodingLabels, writableTextPlace, type NamedFile, type TextPages, type TextPoint } from "./api";
 import { Button } from "./Button";
 import CodeSurface, { runStructureCommand, separateUndoGroup } from "./CodeSurface";
@@ -304,6 +304,8 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
   const openEncoding = () => setEncodingOpen(true);
   const searchShortcut = showShortcut(shortcuts.documentSearch[0]);
   const hexShortcut = showShortcut(shortcuts.viewAsHex[0]);
+  const hasJsonSyntax = !hex && !logSource && (syntax === "JSON" || syntaxInfo?.detected === "JSON");
+  const showJsonPagingError = () => setError("JSON formatting requires the whole document. This file is open in pages.");
   const groups: MenuGroup[] = [{ label: "Navigate", items: [
     ...(!hex ? [{ label: "Search", Icon: Search, shortcut: searchShortcut, run: openSearch }] : []),
     ...(editSurface ? [
@@ -324,6 +326,8 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
     { label: "Automatic", Icon: WandSparkles, run: () => setSyntax("auto") },
     { label: "Plain text", Icon: FileType, run: () => setSyntax("plain") },
     { label: "Choose syntax…", Icon: CodeXml, run: () => setSyntaxOpen(true) },
+    ...(hasJsonSyntax ? [{ label: "Format JSON", Icon: Braces, shortcut: showShortcut(shortcuts.documentFormatJson[0]),
+      separatorBefore: true, run: showJsonPagingError }] : []),
   ] }] : [])];
 
   const syntaxLabel = syntax === "auto" ? (logSource ? "JSON Lines" : t("Automatic ({0})", syntaxInfo?.detected ?? t("Plain text"))) :
@@ -405,6 +409,7 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
         hasViewerModes && bindingMatches(shortcuts.viewAsHex, shortcut) ? () => { if (!event.repeat) toggleHex(); } :
         !hex && bindingMatches(shortcuts.documentSearch, shortcut) ? openSearch :
         !hex && bindingMatches(shortcuts.documentWhitespace, shortcut) ? () => { if (!event.repeat) onToggleTextWhitespace(); } :
+        hasJsonSyntax && bindingMatches(shortcuts.documentFormatJson, shortcut) ? showJsonPagingError :
         editSurface && event.target !== searchField.current && bindingMatches(shortcuts.documentMatchDelimiter, shortcut) ?
           () => runStructureCommand(editor.current, "documentMatchDelimiter") :
         editSurface && event.target !== searchField.current && bindingMatches(shortcuts.documentExpandSelection, shortcut) ?

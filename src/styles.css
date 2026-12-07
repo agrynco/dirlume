@@ -1745,7 +1745,7 @@ button.menu-entry {
 .document-shortcuts button { min-height: 25px; }
 .document-shortcuts button:hover:not(:disabled) { background: color-mix(in srgb, currentColor 14%, transparent); }
 .document-shortcuts button:focus-visible { outline-color: currentColor; }
-.syntax-toolbar { display: flex; align-items: center; gap: 6px; font-size: .85em; }
+.syntax-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: .85em; }
 .syntax-toolbar > button {
   display: inline-block; max-width: min(210px, 33vw); min-height: 23px; padding: 2px 6px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
