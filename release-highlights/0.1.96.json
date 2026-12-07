@@ -2,6 +2,7 @@
   "version": "0.1.96",
   "highlights": [
     "Format JSON in Viewer or Editor while preserving number spelling, strings, and key order.",
-    "Use text context menus for clipboard actions and code navigation in Viewer and Editor."
+    "Use text context menus for clipboard actions and code navigation in Viewer and Editor.",
+    "See highlights from skipped stable versions before and after updating Dirlume."
   ]
 }

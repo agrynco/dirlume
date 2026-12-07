@@ -2089,6 +2089,9 @@ kbd { background: var(--raised); border-radius: 3px; color: var(--muted); paddin
 }
 .dialog[data-tone="warning"] .git-tools-review dl > :first-child dt { color: var(--ink); }
 .release-notes { display: grid; gap: 10px; overflow-wrap: anywhere; }
+.release-note-version { display: grid; gap: 6px; }
+.release-note-version + .release-note-version { border-block-start: 1px solid var(--line); padding-block-start: 10px; }
+.release-note-version h3 { margin: 0; font-size: 1em; }
 .release-notes ul { margin: 0; padding-inline-start: 1.4em; }
 .release-notes li + li { margin-top: 4px; }
 .release-notes a { color: var(--accent); justify-self: start; }

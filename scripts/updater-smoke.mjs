@@ -35,9 +35,20 @@ const target = `${targetName}-${architecture}`;
 const product = "Dirlume Updater Smoke";
 const identifier = "io.github.agrynco.dirlume.updater-smoke";
 const installedVersion = "0.0.1";
-const nextVersion = "0.0.2";
+const nextVersion = "0.0.4";
 const nextHighlights = ["A new feature in the destination version.", "A fix in the destination version."];
 const nextNotes = ["## What's new", "", ...nextHighlights.map((line) => "- " + line)].join("\n");
+const history = [
+  { version: "0.0.3", highlights: ["A change from the newer skipped release."] },
+  { version: "0.0.2", highlights: ["A change from the older skipped release."] },
+];
+const releaseArchive = [
+  { version: installedVersion, highlights: ["A change from the installed release."] },
+  history[1],
+  { version: "0.0.3-rc.1", highlights: ["A prerelease change."] },
+  history[0],
+  { version: nextVersion, highlights: nextHighlights },
+];
 const testDebian = linux && process.env.DIRLUME_TEST_DEBIAN_UPGRADE === "1";
 const scratch = await realpath(tmpdir());
 const work = await mkdtemp(join(scratch, "dirlume-updater-"));
@@ -186,7 +197,7 @@ async function build(version, publicKey, privateKey) {
     plugins: { updater: { pubkey: publicKey, requireSignedVersion: true, windows: { installMode: "quiet" } } },
   }));
   const highlights = join(work, `highlights-${version}.json`);
-  await writeFile(highlights, version === nextVersion ? JSON.stringify({ version, highlights: nextHighlights }) : "null");
+  await writeFile(highlights, version === nextVersion ? JSON.stringify(releaseArchive) : "null");
   run(process.execPath, [cli, "build", "--ci", "--bundles", testDebian ? "appimage,deb" : bundle, "--features", "ui-automation", "--config", configFile, "--", "--locked"], {
     env: {
       ...process.env, CARGO_TARGET_DIR: cargoTarget,
@@ -353,12 +364,14 @@ try {
   const url = `http://127.0.0.1:${server.address().port}/package`;
   async function exercise(executable, target, signature, { tampered = false, replacementFailure = false } = {}) {
     reject = tampered;
-    const metadata = { version: nextVersion, ...(!tampered ? { notes: nextNotes } : {}), platforms: { [target]: { url, signature } } };
+    const metadata = { version: nextVersion, ...(!tampered ? { notes: nextNotes, releaseHistory: releaseArchive } : {}),
+      platforms: { [target]: { url, signature } } };
     const previousDownloads = downloads;
     await rm(phaseFile, { force: true });
     await writeFile(documentFile, "Document mode fixture");
     await writeFile(fixtureFile, JSON.stringify({
       result: resultFile, phase: phaseFile, expected: nextVersion, reject, metadata,
+      expected_history: tampered ? [] : history,
       replacement_failure: replacementFailure,
       check_clipboard: process.env.CI === "true" && !target.endsWith("-portable"),
       check_screen_color: !!macInput,
@@ -384,7 +397,8 @@ try {
     await rm(phaseFile, { force: true });
     await writeFile(fixtureFile, JSON.stringify({
       result: resultFile, phase: phaseFile, expected: nextVersion, reject: false,
-      metadata: { version: nextVersion, notes: nextNotes },
+      metadata: { version: nextVersion, notes: nextNotes, releaseHistory: releaseArchive },
+      expected_history: history,
       ...extra,
     }));
     child = startApp(executable);
@@ -435,7 +449,7 @@ try {
     await mkdir(another);
     for (const name of ["Dirlume.exe", ".dirlume-portable", settings]) await copyFile(join(moved, name), join(another, name));
     const independentCopy = join(another, "Dirlume.exe");
-    await checkLaunch(independentCopy, { offline_launch: true }, nextVersion);
+    await checkLaunch(independentCopy, { offline_launch: true, expected_history: [] }, nextVersion);
     console.log("Verified that a separate Windows Portable copy shows its own offline release highlights.");
     assert.equal(await readFile(join(moved, "LICENSE"), "utf8"), nextVersion);
     assert.equal((await portablePreferences(moved)).mainMenuAlignment, "right");
