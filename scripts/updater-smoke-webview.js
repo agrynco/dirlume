@@ -1,5 +1,5 @@
 async ({ upgraded, reject, portable, replacementFailure, checkClipboard, checkScreenColor, fixtureDirectory,
-  version, highlights, restartCheck, offlineLaunch, debian }) => {
+  version, highlights, previousHighlights, restartCheck, offlineLaunch, debian }) => {
   const invoke = (command, args) => window.__TAURI_INTERNALS__.invoke(command, args);
   const report = (error) => invoke("updater_fixture_result", { error });
   const record = (phase) => invoke("updater_fixture_phase", { phase });
@@ -276,13 +276,19 @@ async ({ upgraded, reject, portable, replacementFailure, checkClipboard, checkSc
   const currentDialog = (title) => [...document.querySelectorAll("dialog[open]")]
     .find((dialog) => dialog.querySelector("h2")?.textContent === title);
   const dialogButton = (dialog, label) => [...dialog.querySelectorAll("button")].find((button) => button.textContent.trim() === label);
-  function verifyNotes(dialog, expectedVersion, notes) {
-    const section = dialog.querySelector(".release-notes");
-    const link = section?.querySelector("a");
-    const actual = [...(section?.querySelectorAll("li") ?? [])].map((line) => line.textContent);
-    if (link?.href !== `https://github.com/agrynco/dirlume/releases/tag/v${expectedVersion}` ||
-        JSON.stringify(actual) !== JSON.stringify(notes ?? [])) {
-      throw new Error(`Wrong release notes in ${dialog.querySelector("h2")?.textContent} for ${expectedVersion}.`);
+  function verifyNotes(dialog, expectedVersion, notes, history = []) {
+    const expected = [{ version: expectedVersion, highlights: notes ?? [] }, ...history].map((release) => ({
+      version: release.version,
+      highlights: release.highlights,
+      link: `https://github.com/agrynco/dirlume/releases/tag/v${release.version}`,
+    }));
+    const actual = [...dialog.querySelectorAll(".release-note-version")].map((section) => ({
+      version: section.querySelector("h3")?.textContent,
+      highlights: [...section.querySelectorAll("li")].map((line) => line.textContent),
+      link: section.querySelector("a")?.href,
+    }));
+    if (JSON.stringify(actual) !== JSON.stringify(expected)) {
+      throw new Error(`Wrong release notes in ${dialog.querySelector("h2")?.textContent}: ${JSON.stringify(actual)}. Expected ${JSON.stringify(expected)}.`);
     }
   }
   async function openMenuItem(group, label) {
@@ -300,14 +306,14 @@ async ({ upgraded, reject, portable, replacementFailure, checkClipboard, checkSc
   }
   async function confirmInstalledHighlights() {
     const first = await waitFor("offline What's new after upgrading", () => currentDialog("What's new"));
-    verifyNotes(first, version, highlights);
+    verifyNotes(first, version, highlights, previousHighlights);
     await closeDialog(first);
     if ((await invoke("installed_release")).showOnStartup) throw new Error("What's new was not acknowledged.");
   }
-  async function reopenHighlights(expectedVersion, notes) {
+  async function reopenHighlights(expectedVersion, notes, history) {
     await openMenuItem("Help", "What's new");
     const reopened = await waitFor("What's new from Help", () => currentDialog("What's new"));
-    verifyNotes(reopened, expectedVersion, notes);
+    verifyNotes(reopened, expectedVersion, notes, history);
     await closeDialog(reopened);
   }
   try {
@@ -320,7 +326,7 @@ async ({ upgraded, reject, portable, replacementFailure, checkClipboard, checkSc
       await waitFor("the restarted file panes", () => document.querySelector("#left-pane"));
       const release = await invoke("installed_release");
       if (release.showOnStartup || currentDialog("What's new")) throw new Error("What's new repeated on restart.");
-      await reopenHighlights(version, highlights);
+      await reopenHighlights(version, highlights, previousHighlights);
       await report(null);
       return;
     }
@@ -329,7 +335,7 @@ async ({ upgraded, reject, portable, replacementFailure, checkClipboard, checkSc
         await confirmInstalledHighlights();
       } else {
         const offer = await waitFor("the Debian download offer", () => currentDialog("Update available"));
-        verifyNotes(offer, version, highlights);
+        verifyNotes(offer, version, highlights, previousHighlights);
         if (!dialogButton(offer, "Download Debian package") || !offer.querySelector("code")?.textContent.startsWith("sudo apt install ./")) {
           throw new Error("The Debian update lost its download action or installation command.");
         }
@@ -340,7 +346,7 @@ async ({ upgraded, reject, portable, replacementFailure, checkClipboard, checkSc
     }
     if (upgraded) {
       await confirmInstalledHighlights();
-      await reopenHighlights(version, highlights);
+      await reopenHighlights(version, highlights, previousHighlights);
       await waitFor("the saved pane font size", () => document.querySelector("#left-pane")?.style.getPropertyValue("--view-font-size") === "23px");
       await waitFor("the migrated menu position", () => document.querySelector('.topbar[data-menu-position="right"]') &&
         JSON.parse(localStorage.getItem(preferenceKey) ?? "{}").mainMenuAlignment === "right");
@@ -410,13 +416,13 @@ async ({ upgraded, reject, portable, replacementFailure, checkClipboard, checkSc
       await report(null);
       return;
     }
-    verifyNotes(offer, version, highlights);
+    verifyNotes(offer, version, highlights, previousHighlights);
     await closeDialog(offer, "Later");
     const installed = await invoke("installed_release");
     await reopenHighlights(installed.version, installed.highlights);
     await openMenuItem("Help", "Check for updates");
     const manualOffer = await waitFor("the manual update offer", () => currentDialog("Update available"));
-    verifyNotes(manualOffer, version, highlights);
+    verifyNotes(manualOffer, version, highlights, previousHighlights);
     const install = dialogButton(manualOffer, "Install and restart");
     const preferences = JSON.parse(localStorage.getItem(preferenceKey) ?? "{}");
     preferences.viewFontSizes = { ...preferences.viewFontSizes, left: 23 };

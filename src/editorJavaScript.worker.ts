@@ -1,7 +1,7 @@
 import ts from "typescript-language-service";
 import type { CodeRequest, CodeResponse, CodeSymbol } from "./editorAnalysis";
 
-function analyze({ source, sources, root, ignoreCase, offset, diagnostics }: CodeRequest): CodeResponse {
+function analyze({ source, sources, root, ignoreCase, offset, navigation = "implementation", diagnostics }: CodeRequest): CodeResponse {
   const key = (path: string) => ignoreCase ? path.toLowerCase() : path;
   const files = new Map([...sources, source].map((file) => [key(file.path), file]));
   const snapshots = new Map([...files].map(([path, { text }]) => [path, ts.ScriptSnapshot.fromString(text)]));
@@ -39,9 +39,12 @@ function analyze({ source, sources, root, ignoreCase, offset, diagnostics }: Cod
       const root = service.getNavigationTree(source.path);
       return { symbols: root.childItems?.map(symbol).sort((left, right) => left.offset - right.offset) ?? [], targets: [] };
     }
-    const known = service.getImplementationAtPosition(source.path, offset)
-      ?.filter(({ fileName }) => files.has(key(fileName)));
-    const locations = known?.length ? known : service.getDefinitionAtPosition(source.path, offset) ?? [];
+    const implementations = navigation === "implementation" ? service.getImplementationAtPosition(source.path, offset)
+      ?.filter(({ fileName }) => files.has(key(fileName))) : undefined;
+    const locations = navigation === "usages"
+      ? service.findReferences(source.path, offset)?.flatMap(({ definition, references }) => references.filter((reference) =>
+        !reference.isDefinition && (reference.fileName !== definition.fileName || reference.textSpan.start !== definition.textSpan.start))) ?? []
+      : implementations?.length ? implementations : service.getDefinitionAtPosition(source.path, offset) ?? [];
     const targets = locations.flatMap((target) => {
       const file = files.get(key(target.fileName));
       return file ? [{ path: file.path, offset: target.textSpan.start, label: "name" in target ? target.name : undefined }] : [];

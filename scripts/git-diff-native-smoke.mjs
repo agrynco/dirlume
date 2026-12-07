@@ -359,7 +359,7 @@ export async function testNativeGitDiffWindow(main, root, processId, navigate) {
   assert.equal(contextDiff.isClosed(), false);
   assert.equal(blame.isClosed(), false);
   const snapshot = await inspector(() => button(previewPane, "Show revision").click(), `Show revision · ${file} · ${commit.slice(0, 12)}`);
-  const revisionText = snapshot.getByLabel("File revision text", { exact: true });
+  const revisionText = snapshot.getByRole("region", { name: "File revision text", exact: true }).locator(".cm-scroller");
   assert.match(await revisionText.textContent(), /Committed target line/);
   await closeToolWindow(snapshot, () => revisionText.press("F10"));
   await main.bringToFront();

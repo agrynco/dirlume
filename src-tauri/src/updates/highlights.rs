@@ -1,6 +1,7 @@
 use std::{
+    collections::BTreeMap,
     fs::{self, OpenOptions},
-    io,
+    io::{self, Write},
     path::{Path, PathBuf},
 };
 
@@ -18,7 +19,14 @@ const MAX_HIGHLIGHT_LENGTH: usize = 240;
 pub struct InstalledRelease {
     version: String,
     highlights: Vec<String>,
+    previous_highlights: Vec<VersionedHighlights>,
     show_on_startup: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq, Serialize)]
+pub struct VersionedHighlights {
+    pub version: String,
+    pub highlights: Vec<String>,
 }
 
 fn valid_highlights(highlights: Vec<String>) -> Vec<String> {
@@ -48,25 +56,58 @@ pub(super) fn release_highlights(body: Option<&str>) -> Vec<String> {
     )
 }
 
-fn product_version(app: &AppHandle) -> Version {
+pub(super) fn product_version(app: &AppHandle) -> Version {
     let mut version = app.package_info().version.clone();
     version.build = BuildMetadata::EMPTY;
     version
 }
 
-fn bundled_highlights(document: &str, installed: &Version) -> Vec<String> {
+fn bundled_releases(document: &str) -> Vec<VersionedHighlights> {
     #[derive(Deserialize)]
-    struct VersionedHighlights {
-        version: String,
-        highlights: Vec<String>,
+    #[serde(untagged)]
+    enum Bundle {
+        History(Vec<VersionedHighlights>),
+        Single(VersionedHighlights),
     }
-    let Some(release) = serde_json::from_str::<VersionedHighlights>(document)
+    match serde_json::from_str::<Bundle>(document) {
+        Ok(Bundle::History(releases)) => releases,
+        Ok(Bundle::Single(release)) => vec![release],
+        Err(_) => Vec::new(),
+    }
+}
+
+fn highlights_for(releases: &[VersionedHighlights], version: &Version) -> Vec<String> {
+    let version = version.to_string();
+    releases
+        .iter()
+        .find(|release| release.version == version)
+        .map(|release| valid_highlights(release.highlights.clone()))
+        .unwrap_or_default()
+}
+
+pub(super) fn stable_version(tag: &str) -> Option<Version> {
+    Version::parse(tag)
         .ok()
-        .filter(|release| release.version == installed.to_string())
-    else {
-        return Vec::new();
-    };
-    valid_highlights(release.highlights)
+        .filter(|version| version.pre.is_empty() && version.build.is_empty())
+}
+
+pub(super) fn previous_highlights(
+    releases: Vec<VersionedHighlights>,
+    from: &Version,
+    destination: &Version,
+) -> Vec<VersionedHighlights> {
+    let mut history = BTreeMap::new();
+    for mut release in releases {
+        let Some(version) = stable_version(&release.version) else {
+            continue;
+        };
+        if !version.cmp_precedence(from).is_gt() || !version.cmp_precedence(destination).is_lt() {
+            continue;
+        }
+        release.highlights = valid_highlights(release.highlights);
+        history.entry(version).or_insert(release);
+    }
+    history.into_values().rev().collect()
 }
 
 fn history_directory(app: &AppHandle) -> Result<PathBuf, tauri::Error> {
@@ -127,18 +168,82 @@ fn acknowledge(directory: &Path, version: &Version) -> io::Result<()> {
     }
 }
 
+fn previous_run(directory: &Path, installed: &Version) -> io::Result<Option<Version>> {
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let mut previous = None;
+    for entry in entries {
+        let entry = entry?;
+        if !entry.file_type()?.is_file() {
+            continue;
+        }
+        if let Some(version) = entry.file_name().to_str().and_then(stable_version) {
+            if version < *installed && previous.as_ref().is_none_or(|old| version > *old) {
+                previous = Some(version);
+            }
+        }
+    }
+    Ok(previous)
+}
+
+fn record_run(directory: &Path, installed: &Version) -> io::Result<Option<Version>> {
+    if !installed.pre.is_empty() {
+        return Ok(None);
+    }
+    let runs = directory.join("installed");
+    let name = installed.to_string();
+    let record = runs.join(&name);
+    match fs::read_to_string(&record) {
+        Ok(previous) => return Ok(stable_version(&previous)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
+    }
+
+    // An existing acknowledgment for this version predates the range history.
+    let from = if directory.join(&name).is_file() {
+        None
+    } else {
+        previous_run(&runs, installed)?.max(previous_run(directory, installed)?)
+    };
+    fs::create_dir_all(&runs)?;
+    let mut temporary = tempfile::NamedTempFile::new_in(&runs)?;
+    if let Some(version) = &from {
+        write!(temporary, "{version}")?;
+    }
+    temporary.as_file().sync_all()?;
+    match temporary.persist_noclobber(&record) {
+        Ok(_) => Ok(from),
+        Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
+            fs::read_to_string(&record).map(|previous| stable_version(&previous))
+        }
+        Err(error) => Err(error.error),
+    }
+}
+
 #[tauri::command]
 pub async fn installed_release(app: AppHandle) -> InstalledRelease {
     let version = product_version(&app);
-    let highlights = bundled_highlights(BUNDLED, &version);
-    let show_on_startup = !highlights.is_empty()
-        && history_directory(&app)
-            .ok()
-            .and_then(|directory| is_unseen(&directory, &version).ok())
+    let releases = bundled_releases(BUNDLED);
+    let highlights = highlights_for(&releases, &version);
+    let directory = history_directory(&app).ok();
+    let from = directory
+        .as_deref()
+        .and_then(|path| record_run(path, &version).ok().flatten());
+    let previous_highlights = from
+        .map(|from| previous_highlights(releases, &from, &version))
+        .unwrap_or_default();
+    let show_on_startup = (!highlights.is_empty() || !previous_highlights.is_empty())
+        && directory
+            .as_deref()
+            .and_then(|path| is_unseen(path, &version).ok())
             .unwrap_or(false);
     InstalledRelease {
         version: version.to_string(),
         highlights,
+        previous_highlights,
         show_on_startup,
     }
 }
@@ -147,9 +252,6 @@ pub async fn installed_release(app: AppHandle) -> InstalledRelease {
 pub async fn acknowledge_release(app: AppHandle) -> Result<(), &'static str> {
     const FAILED: &str = "Could not save your What's new preference.";
     let version = product_version(&app);
-    if bundled_highlights(BUNDLED, &version).is_empty() {
-        return Ok(());
-    }
     acknowledge(&history_directory(&app).map_err(|_| FAILED)?, &version).map_err(|_| FAILED)
 }
 
@@ -160,12 +262,13 @@ mod tests {
     #[test]
     fn only_reads_bundled_highlights_for_the_installed_product() {
         let bundled = r#"{"version":"1.2.3","highlights":["The installed version."]}"#;
+        let parsed = bundled_releases(bundled);
         assert_eq!(
-            bundled_highlights(bundled, &Version::new(1, 2, 3)),
+            highlights_for(&parsed, &Version::new(1, 2, 3)),
             ["The installed version."]
         );
-        assert!(bundled_highlights(bundled, &Version::new(1, 2, 4)).is_empty());
-        assert!(bundled_highlights("null", &Version::new(1, 2, 3)).is_empty());
+        assert!(highlights_for(&parsed, &Version::new(1, 2, 4)).is_empty());
+        assert!(bundled_releases("null").is_empty());
     }
 
     #[test]
@@ -179,6 +282,56 @@ mod tests {
         assert!(release_highlights(Some("## Downloads\n- Installer")).is_empty());
         assert!(release_highlights(None).is_empty());
         assert!(release_highlights(Some("## What's new\n- \t")).is_empty());
+    }
+
+    #[test]
+    fn picks_only_available_stable_highlights_between_versions() {
+        let entry = |version: &str, highlights: &[&str]| VersionedHighlights {
+            version: version.to_owned(),
+            highlights: highlights.iter().map(|line| (*line).to_owned()).collect(),
+        };
+        let releases = vec![
+            entry("1.2.0", &["The running release"]),
+            entry("1.3.0", &["First skipped release"]),
+            entry("1.4.0-rc.1", &["Prerelease"]),
+            entry("1.4.0+42", &["Build"]),
+            entry("1.4.0", &["Second skipped release"]),
+            entry("1.4.1", &[]),
+            entry("1.5.0", &["Destination"]),
+            entry("1.6.0", &["Newer than destination"]),
+        ];
+        let destination = Version::new(1, 5, 0);
+        assert_eq!(
+            previous_highlights(releases.clone(), &Version::new(1, 2, 0), &destination),
+            [
+                entry("1.4.1", &[]),
+                entry("1.4.0", &["Second skipped release"]),
+                entry("1.3.0", &["First skipped release"]),
+            ]
+        );
+        assert!(previous_highlights(releases, &Version::new(1, 4, 1), &destination).is_empty());
+    }
+
+    #[test]
+    fn records_upgrade_sources_across_restarts_and_reads_old_acknowledgments() {
+        let scratch = tempfile::tempdir().unwrap();
+        let one = Version::new(1, 2, 0);
+        let two = Version::new(1, 5, 0);
+        let three = Version::new(1, 6, 0);
+        let legacy = scratch.path().join("legacy");
+        let fresh = scratch.path().join("fresh");
+        assert_eq!(record_run(&fresh, &one).unwrap(), None);
+        assert_eq!(record_run(&fresh, &two).unwrap(), Some(one.clone()));
+        acknowledge(&fresh, &two).unwrap();
+        assert!(!is_unseen(&fresh, &two).unwrap());
+        assert_eq!(record_run(&fresh, &two).unwrap(), Some(one.clone()));
+        assert_eq!(record_run(&fresh, &three).unwrap(), Some(two.clone()));
+        acknowledge(&legacy, &one).unwrap();
+        assert_eq!(record_run(&legacy, &two).unwrap(), Some(one));
+        assert_eq!(
+            record_run(&scratch.path().join("other"), &two).unwrap(),
+            None
+        );
     }
 
     #[test]

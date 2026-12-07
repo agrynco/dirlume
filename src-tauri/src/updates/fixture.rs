@@ -5,6 +5,7 @@ use tauri::{webview::PageLoadPayload, AppHandle, LogicalSize, Manager, PhysicalP
 
 use crate::desktop::{message, Result as DesktopResult};
 
+use super::highlights::{previous_highlights, stable_version, VersionedHighlights};
 use super::{restore_update, PendingUpdate, UpdateOffer, MANIFEST_FAILED};
 
 #[derive(Deserialize)]
@@ -25,6 +26,8 @@ pub struct UpdateFixture {
     offline_launch: bool,
     #[serde(default)]
     debian_url: Option<String>,
+    #[serde(default)]
+    expected_history: Vec<VersionedHighlights>,
     metadata: serde_json::Value,
 }
 
@@ -57,11 +60,16 @@ impl UpdateFixture {
         if self.offline_launch || app.package_info().version.to_string() == self.expected {
             return Ok(None);
         }
+        let to = stable_version(&self.expected).ok_or(MANIFEST_FAILED)?;
+        let history =
+            serde_json::from_value(self.metadata["releaseHistory"].clone()).unwrap_or_default();
+        let previous_highlights = previous_highlights(history, &app.package_info().version, &to);
         if let Some(url) = self.debian_url {
             return Ok(Some(UpdateOffer::Debian {
                 version: self.expected,
                 url,
                 highlights,
+                previous_highlights,
             }));
         }
         let Some(mut update) = restore_update(app, "https://localhost/latest.json", self.metadata)
@@ -76,7 +84,9 @@ impl UpdateFixture {
             return Err(MANIFEST_FAILED);
         }
         update.no_proxy = true;
-        pending.offer(update, highlights).map(Some)
+        pending
+            .offer(update, highlights, previous_highlights)
+            .map(Some)
     }
 }
 
@@ -108,6 +118,7 @@ pub fn page_loaded(webview: &Webview, payload: &PageLoadPayload<'_>) {
         "fixtureDirectory": fixture.result.parent(),
         "version": fixture.expected,
         "highlights": fixture.metadata["notes"].as_str().map(|body| super::release_highlights(Some(body))),
+        "previousHighlights": fixture.expected_history,
         "restartCheck": fixture.restart_check,
         "offlineLaunch": fixture.offline_launch,
         "debian": fixture.debian_url.is_some(),

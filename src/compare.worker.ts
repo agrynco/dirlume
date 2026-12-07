@@ -142,7 +142,7 @@ async function highlightSyntax(blocks: DiffBlock[], side: "left" | "right", text
     ]);
     const document = Text.of(source.split("\n"));
     const syntax: SyntaxSpan[][] = [];
-    for (const { from, to, style } of sourceHighlight(support.language.parser.parse(source), identifiers)) {
+    for (const { from, to, style } of sourceHighlight(support.language.parser.parse(source), identifiers, language.name)) {
       let line = document.lineAt(from);
       while (line.from < to) {
         const start = Math.max(0, from - line.from);

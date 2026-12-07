@@ -948,8 +948,9 @@ export interface ProcessInfo extends ProcessId {
 export type McpConnection = { endpoint: string; token: string };
 
 export type ReleaseHighlights = { version: string; highlights: string[] };
-export type InstalledRelease = ReleaseHighlights & { showOnStartup: boolean };
-export type AppUpdate = ReleaseHighlights & ({ kind: "install" } | { kind: "debian"; url: string });
+type ReleaseNotesHistory = ReleaseHighlights & { previousHighlights?: ReleaseHighlights[] };
+export type InstalledRelease = ReleaseNotesHistory & { showOnStartup: boolean };
+export type AppUpdate = ReleaseNotesHistory & ({ kind: "install" } | { kind: "debian"; url: string });
 export type UpdateProgress = { downloaded: number; total: number | null };
 
 export type AdministratorWorkspace = {

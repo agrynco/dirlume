@@ -1,6 +1,5 @@
 use std::{
     env, fs, io,
-    io::ErrorKind,
     path::{Path, PathBuf},
 };
 
@@ -9,7 +8,7 @@ fn main() {
     let mut version =
         env::var("CARGO_PKG_VERSION").expect("Cargo must provide the product version");
     if env::var_os("CARGO_FEATURE_DESKTOP").is_some() {
-        bundle_release_highlights(&version);
+        bundle_release_highlights();
         bundle_google_drive_oauth_client()
             .expect("Could not prepare the Google Drive OAuth client");
         panic_source_manifest().expect("Could not prepare the panic source manifest");
@@ -88,7 +87,7 @@ fn panic_source_manifest() -> io::Result<()> {
     fs::write(output.join("panic-sources.txt"), paths.join("\n"))
 }
 
-fn bundle_release_highlights(version: &str) {
+fn bundle_release_highlights() {
     let directory = PathBuf::from("../release-highlights");
     println!("cargo:rerun-if-changed={}", directory.display());
     println!("cargo:rerun-if-env-changed=DIRLUME_UPDATER_HIGHLIGHTS_FIXTURE");
@@ -101,11 +100,30 @@ fn bundle_release_highlights(version: &str) {
         println!("cargo:rerun-if-changed={}", source.display());
         fs::read(source).expect("Could not read the updater fixture highlights")
     } else {
-        match fs::read(directory.join(format!("{version}.json"))) {
-            Ok(bytes) => bytes,
-            Err(error) if error.kind() == ErrorKind::NotFound => b"null".to_vec(),
-            Err(error) => panic!("Could not read release highlights: {error}"),
+        let mut entries: Vec<_> = fs::read_dir(directory)
+            .expect("Could not read the release highlights directory")
+            .collect::<Result<_, _>>()
+            .expect("Could not list release highlights");
+        entries.sort_unstable_by_key(|entry| entry.file_name());
+        let mut releases = Vec::new();
+        for path in entries.into_iter().map(|entry| entry.path()) {
+            if !path.is_file() || path.extension().is_none_or(|extension| extension != "json") {
+                continue;
+            }
+            let data = fs::read(&path).expect("Could not read release highlights");
+            if let Ok(release) = serde_json::from_slice::<serde_json::Value>(&data) {
+                if release.get("version").and_then(serde_json::Value::as_str)
+                    == path.file_stem().and_then(|stem| stem.to_str())
+                    && release
+                        .get("highlights")
+                        .and_then(serde_json::Value::as_array)
+                        .is_some_and(|items| items.iter().all(serde_json::Value::is_string))
+                {
+                    releases.push(release);
+                }
+            }
         }
+        serde_json::to_vec(&releases).expect("Could not bundle release highlight history")
     };
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("Cargo must provide OUT_DIR"));
     fs::write(output.join("release-highlights.json"), contents)

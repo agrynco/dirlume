@@ -7,6 +7,7 @@ import { ComparisonFilePath } from "./ComparisonFilePath";
 import { Dialog } from "./Dialog";
 import { GitActionButtons } from "./GitActions";
 import { openGitInspection } from "./gitInspection";
+import { GitRevisionSource } from "./GitRevisionSource";
 import { gitComparisonFile, gitComparisonPath } from "./gitPane";
 import { t } from "./i18n";
 import { ReadOnlyFileComparison, type ComparisonShortcuts } from "./TextTools";
@@ -107,7 +108,7 @@ export function GitFileVersions({ root, left, right, shortcuts, showRevision = f
       onClose={() => setDocument(false)} footer={<Button onClick={() => setDocument(false)}>{t("Close")}</Button>}>
       <div className="dialog-body">
         {rightHeading}
-        <pre className="git-patch" tabIndex={0} aria-label={t("File revision text")}>{versions.right.content.text}</pre>
+        <GitRevisionSource file={rightFile} text={versions.right.content.text} />
       </div>
     </Dialog>}
   </div>;

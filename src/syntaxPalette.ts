@@ -1,7 +1,7 @@
 import { HighlightStyle } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 
-export const syntaxPalette = HighlightStyle.define([
+const syntaxPalette = HighlightStyle.define([
   { tag: [tags.comment, tags.docComment], class: "syntax-comment" },
   { tag: [tags.keyword, tags.controlKeyword, tags.operatorKeyword, tags.definitionKeyword, tags.modifier], class: "syntax-keyword" },
   { tag: [tags.string, tags.special(tags.string), tags.attributeValue, tags.regexp, tags.escape], class: "syntax-string" },
@@ -15,3 +15,10 @@ export const syntaxPalette = HighlightStyle.define([
   { tag: tags.constant(tags.variableName), class: "identifier-constant" },
   { tag: tags.invalid, class: "syntax-invalid" },
 ]);
+
+const basePalette = [syntaxPalette];
+const shellPalette = [...basePalette, HighlightStyle.define([{ tag: tags.variableName, class: "syntax-property" }])];
+
+export function sourceSyntaxPalette(language: string) {
+  return language === "Shell" || language === "PowerShell" ? shellPalette : basePalette;
+}

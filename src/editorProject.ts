@@ -1,5 +1,6 @@
+import { Text } from "@codemirror/state";
 import { api, documentPath, readPlaceText, smbHost, windowsClient, type NamedFile } from "./api";
-import { editorLanguage, runCodeAnalysis } from "./editorAnalysis";
+import { editorLanguage, runCodeAnalysis, type CodeNavigation } from "./editorAnalysis";
 import { normalized } from "./textFormat";
 
 const skipFolders = new Set([".git", ".hg", ".svn", "node_modules", "bin", "obj", "dist", "build", "coverage"]);
@@ -9,11 +10,12 @@ const byteBudget = 16 * 1024 * 1024;
 const normalizedPath = (path: string) => path.replaceAll("\\", "/");
 const folderPath = (path: string, name: string) => normalizedPath(path).replace(/\/$/, "") + "/" + name;
 
-export async function editorProjectTargets(file: NamedFile, text: string, offset: number, signal: AbortSignal) {
+export async function editorProjectTargets(file: NamedFile, text: string, offset: number, signal: AbortSignal, navigation: CodeNavigation = "implementation") {
   const language = editorLanguage(file.name);
   const place = file.place.kind === "local" && !smbHost(file.place) && !file.place.smb ? file.place : null;
   const source = { path: place ? normalizedPath(documentPath(file)) : "/" + file.name, text };
   const mapped = new Map([[source.path, file]]);
+  const contents = new Map([[source.path, text]]);
   const sources: { path: string; text: string }[] = [];
   let root = source.path.slice(0, source.path.lastIndexOf("/")) || "/";
   if (place && language) {
@@ -56,17 +58,27 @@ export async function editorProjectTargets(file: NamedFile, text: string, offset
             const candidate = slice[position];
             remaining -= Math.max(candidate.size, result.text.length * 2);
             if (remaining < 0) break;
-            sources.push({ path: candidate.path, text: normalized(result.text) });
+            const text = normalized(result.text);
+            sources.push({ path: candidate.path, text });
             mapped.set(candidate.path, candidate.file);
+            contents.set(candidate.path, text);
           }
         }
       }
     }
   }
-  const { targets } = await runCodeAnalysis({ source, sources, root, ignoreCase: Boolean(place) && windowsClient, offset }, signal);
+  const { targets } = await runCodeAnalysis({ source, sources, root, ignoreCase: Boolean(place) && windowsClient, offset, navigation }, signal);
+  const documents = new Map<string, Text>();
   return targets.flatMap(({ path, offset, label }) => {
     const target = mapped.get(path);
-    return target ? [{ file: target, offset, label }] : [];
+    if (!target) return [];
+    let document = documents.get(path);
+    if (!document) {
+      document = Text.of((contents.get(path) ?? "").split("\n"));
+      documents.set(path, document);
+    }
+    const line = document.lineAt(Math.min(offset, document.length));
+    return [{ file: target, offset, label, line: line.number, preview: line.text.trim() }];
   });
 }
 
