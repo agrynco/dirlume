@@ -231,7 +231,7 @@ The Viewer refreshes an open local file when it changes on disk. The Editor offe
 
 Use **Ctrl+Wheel** over the main interface, either file pane, a file pane dialog such as **Folder shortcuts**, **Options**, the Terminal, the compact terminal, **Compare files**, or a document view to change its text size. Related dialogs share the same adjustment. The file panes, text Viewer, Hex Viewer, Editor, and Markdown preview each remember their own size. Adjustments persist and appear in **Appearance → View font sizes**, where clearing a value restores the inherited size. **Keyboard shortcuts** lets you reassign or disable **Font zoom with mouse wheel**. An imported font that is unavailable uses its current inherited fallback and keeps its saved name.
 
-Drag marked files and folders into the other local pane to open the transfer dialog. Select **Move instead of copying** to move local items. Both local panes watch their folders, and connected sources are refreshed periodically.
+Drag marked files and folders into the other local pane to open the transfer dialog. Select **Move instead of copying** to move local items. On Windows, drag local items out of Dirlume and drop them into File Explorer or another app that accepts files. In Explorer, hold **Ctrl** to copy or **Shift** to move. Both local panes watch their folders, and connected sources are refreshed periodically.
 
 Open either pane's sources with **Alt+F1** or **Alt+F2**, then choose **Processes** or press **0** to view running processes, CPU usage, and memory. Click a column heading to sort, or use **Alt+Letter** to search by process name. Windows shows executable icons when they are available. **F8** asks before ending marked processes.
 

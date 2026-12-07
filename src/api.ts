@@ -1147,6 +1147,7 @@ export const api = {
   copyText: (text: string) => invoke<void>("copy_path", { path: text }),
   clipboardText: () => invoke<string>("clipboard_text"),
   droppedFiles: (paths: string[]) => invoke<{ directory: string; entry: Entry }[]>("dropped_files", { paths }),
+  windowsDragFiles: (items: { directory: string; name: string }[]) => invoke<boolean>("windows_drag_files", { items }),
   listLocal: (path: string, background?: BackgroundListing) => invoke<LocalListing>("list_directory", { path }, undefined, background),
   searchLocalFileText: (directory: string, name: string, text: string, signal: AbortSignal) =>
     netBoxRequest(signal, (request) => invoke<boolean>("search_local_file_text", { directory, name, text, request })),
