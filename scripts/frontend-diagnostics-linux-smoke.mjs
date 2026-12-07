@@ -15,6 +15,8 @@ await mkdir(join(root, "cache"));
 const endpoint = `http://127.0.0.1:${await port()}`;
 const driver = spawn("WebKitWebDriver", [`--port=${new URL(endpoint).port}`], { env: {
   ...process.env, TAURI_WEBVIEW_AUTOMATION: "true", GDK_BACKEND: "x11",
+  // WebKit's GPU subprocess can write this cache during driver teardown.
+  MESA_SHADER_CACHE_DISABLE: "true",
   DIRLUME_TEST_SKIP_UPDATE_CHECK: "1", XDG_DATA_HOME: join(root, "data"),
   XDG_CONFIG_HOME: join(root, "config"), XDG_CACHE_HOME: join(root, "cache"),
 } });
@@ -111,5 +113,5 @@ try {
 } finally {
   if (session) await command(`/session/${session}`, undefined, "DELETE").catch(() => {});
   await close(driver);
-  await rm(root, { recursive: true, force: true });
+  await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
