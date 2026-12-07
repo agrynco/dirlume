@@ -1486,7 +1486,9 @@ button.menu-entry {
 .git-inspection-window > .git-pane-inspection { flex: 1; overflow: auto; }
 .git-inspection-window > .git-working-comparison-result { flex: 1; }
 .git-inspection-window > .git-file-version-heading { flex: none; border-block-end: 1px solid var(--line); }
-.git-revision-text { background: var(--document-bg); color: var(--document-ink); font-size: var(--font-zoom-viewer, var(--document-size)); }
+.git-revision-text { display: flex; flex: 1; min-height: 0; min-width: 0; --view-font-size: var(--font-zoom-viewer, var(--document-size)); }
+.git-revision-text > .code-surface { margin: 0; }
+.dialog-body > .git-revision-text { max-height: 58vh; }
 .git-diff-status { overflow-wrap: anywhere; }
 .git-diff-paths { margin-inline-start: auto; }
 .git-diff-paths .dialog-disclosure-panel:not([hidden]) { width: min(26rem, calc(100vw - 20px)); max-width: none; }

@@ -2,15 +2,14 @@ import { t } from "./i18n";
 import { useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from "react";
 import { cursorDocEnd, cursorDocStart, cursorMatchingBracket, defaultKeymap, history, historyKeymap, isolateHistory, redo,
   redoDepth, selectAll, selectParentSyntax, undo, undoDepth } from "@codemirror/commands";
-import { bracketMatching, forceParsing, HighlightStyle, syntaxHighlighting, syntaxTree, unfoldAll } from "@codemirror/language";
+import { bracketMatching, forceParsing, syntaxHighlighting, syntaxTree, unfoldAll } from "@codemirror/language";
 import { Annotation, Compartment, EditorState, Prec, StateEffect, StateField, Transaction, type ChangeSet, type Text } from "@codemirror/state";
 import { Decoration, drawSelection, EditorView, gutter, GutterMarker, highlightActiveLine, highlightWhitespace, keymap, lineNumbers,
   MatchDecorator, ViewPlugin, type Command, type ViewUpdate } from "@codemirror/view";
-import { tags } from "@lezer/highlight";
 import type { NamedFile } from "./api";
 import { detectLanguage, languageChoices } from "./syntaxCatalog";
 import { sourceFolding } from "./syntaxFolding";
-import { syntaxPalette } from "./syntaxPalette";
+import { sourceSyntaxPalette } from "./syntaxPalette";
 import { hasIdentifierParser, type IdentifierSpan } from "./identifierRoles";
 import { requestIdentifierSpans } from "./sourceHighlight";
 import { documentEditors } from "./documentOwner";
@@ -22,7 +21,6 @@ import type { EditorFinding, EditorJump, SourceRange } from "./editorAnalysis";
 type IndentationShortcuts = Pick<Bindings, "documentInsertTab" | "documentOutdent">;
 type StructureCommand = "documentMatchDelimiter" | "documentExpandSelection";
 
-const palette = syntaxHighlighting(syntaxPalette);
 const externalEdit = Annotation.define<boolean>();
 const changeFindings = StateEffect.define<readonly EditorFinding[]>();
 const changeIdentifiers = StateEffect.define<readonly IdentifierSpan[]>();
@@ -289,7 +287,7 @@ export default function CodeSurface({ file, editing, viewingDraft = false, locke
       state: EditorState.create({
         doc: latest.current.value,
         extensions: [
-          palette, identifierDecorations, languageSlot.of([]), editSlot.of([]), labelSlot.of([]), bookmarkSlot.of([]),
+          identifierDecorations, languageSlot.of([]), editSlot.of([]), labelSlot.of([]), bookmarkSlot.of([]),
           lineNumberSlot.of(showLineNumbers ? lineNumbers({ formatNumber: (line) => String(line + latest.current.firstLine - 1) }) : []),
           searchSelectionSlot.of([]),
           whitespaceSlot.of([]), wrappingSlot.of(wrapLines ? EditorView.lineWrapping : []),
@@ -520,11 +518,9 @@ export default function CodeSurface({ file, editing, viewingDraft = false, locke
     void language?.load().then(
       (support) => {
         if (canceled) return;
-        const variables = language.name === "Shell" ? syntaxHighlighting(HighlightStyle.define([
-          { tag: tags.variableName, class: "syntax-property" },
-        ], { scope: support.language })) : [];
         view.dispatch({ effects: languageSlot.reconfigure([
-          allowFolding ? sourceFolding(support, partialEnd) : support, variables, editing ? bracketMatching() : [],
+          allowFolding ? sourceFolding(support, partialEnd) : support,
+          sourceSyntaxPalette(language.name).map((style) => syntaxHighlighting(style)), editing ? bracketMatching() : [],
         ]) });
       },
       () => { if (!canceled) setUnavailable(true); },
