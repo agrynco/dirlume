@@ -6,7 +6,9 @@ import { GitBlameViewer } from "./GitBlameViewer";
 import { ChangeDetails, gitError, type InspectCommit } from "./GitCommitDetails";
 import { GitPaneInspection, gitDiffTitle } from "./GitPaneInspection";
 import { openGitInspection, type GitInspectionTarget } from "./gitInspection";
+import { GitRevisionSource } from "./GitRevisionSource";
 import { GitRevisionReader } from "./GitWorkingComparison";
+import { gitComparisonFile } from "./gitPane";
 import { t } from "./i18n";
 import type { ComparisonShortcuts } from "./TextTools";
 
@@ -43,7 +45,7 @@ function RevisionText({ target }: { target: Extract<GitInspectionTarget, { kind:
     </header>
     {error ? <p role="alert" className="git-file-feedback">{t("Could not read the file revision. Check that the revision is available locally.")}</p> :
       !content ? <p role="status" className="git-file-feedback">{t("Reading change…")}</p> :
-      content.state === "available" ? <pre className="git-patch git-revision-text" tabIndex={0} aria-label={t("File revision text")}>{content.text}</pre> :
+      content.state === "available" ? <GitRevisionSource file={gitComparisonFile(root, path)} text={content.text} /> :
       <p className="git-file-feedback">{t(content.state === "missing" ? "File absent at this revision." :
         content.state === "binary" ? "This revision contains binary data." : "This file revision exceeds the preview limit.")}</p>}
   </>;

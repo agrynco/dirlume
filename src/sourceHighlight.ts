@@ -1,7 +1,7 @@
-import { highlightTree, type Highlighter } from "@lezer/highlight";
+import { highlightTree } from "@lezer/highlight";
 import type { Tree } from "@lezer/common";
 import { hasIdentifierParser, type IdentifierSpan } from "./identifierRoles";
-import { syntaxPalette } from "./syntaxPalette";
+import { sourceSyntaxPalette } from "./syntaxPalette";
 
 type StyledSpan = { from: number; to: number; style: string };
 let worker: Worker | undefined;
@@ -29,9 +29,9 @@ export function requestIdentifierSpans(source: string, language: string): Promis
   return result;
 }
 
-export function sourceHighlight(tree: Tree, roles: readonly IdentifierSpan[], palette: Highlighter | readonly Highlighter[] = syntaxPalette): StyledSpan[] {
+export function sourceHighlight(tree: Tree, roles: readonly IdentifierSpan[], language: string): StyledSpan[] {
   const base: StyledSpan[] = [];
-  highlightTree(tree, palette, (from, to, style) => base.push({ from, to, style }));
+  highlightTree(tree, sourceSyntaxPalette(language), (from, to, style) => base.push({ from, to, style }));
   if (!roles.length) return base;
   const result: StyledSpan[] = [];
   let index = 0;

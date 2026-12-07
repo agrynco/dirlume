@@ -28,11 +28,14 @@ export async function testIdentifierRoles(browser) {
       return route.fulfill({ path: resolve("dist", path === "/" ? "index.html" : "." + path) });
     });
     await page.addInitScript((source) => {
-      const files = { "symbols.cs": source, "symbols.md": "```csharp\n" + source + "\n```\n" };
+      const files = { "symbols.cs": source, "symbols.md": "```csharp\n" + source + "\n```\n",
+        "before.sh": 'echo "$HOME"\necho "old"\n', "after.sh": 'echo "$HOME"\necho "new"\n',
+      };
       const path = /Windows/.test(navigator.userAgent) ? "C:\\fixture" : "/fixture";
-      localStorage.setItem("dirlume.preferences.v1", JSON.stringify({ theme: "system", systemLightScheme: "custom:roles", schemes: [{
+      localStorage.setItem("dirlume.preferences.v1", JSON.stringify({ theme: "system", systemLightScheme: "custom:roles", showTitlebarScheme: true, schemes: [{
         id: "roles", name: "Role colors", base: "light", fonts: {}, colors: {
           "identifier-class": "#294e76", "editor-identifier-class": "#742c4d", "identifier-interface": "#31683c",
+          "syntax-property": "#1e4a7b",
         },
       }] }));
       window.__TAURI_INTERNALS__ = {
@@ -84,6 +87,44 @@ export async function testIdentifierRoles(browser) {
     await role(window, "enum-member", "Ready").first().waitFor();
     await close(window);
 
+    const color = (token) => token.evaluate((node) => getComputedStyle(node).color);
+    const shellVariable = (scope) => scope.locator(".syntax-property").filter({ hasText: /^(?:\$)?HOME$/ }).first();
+    const right = page.locator("#right-files");
+    const scheme = page.getByRole("combobox", { name: "Color scheme", exact: true });
+    const schemeColors = new Set();
+    for (const appearance of ["custom:roles", "light", "dark"]) {
+      await scheme.selectOption(appearance);
+      window = await open("before.sh", "F3");
+      const viewerColor = await color(shellVariable(window));
+      schemeColors.add(viewerColor);
+      if (appearance === "custom:roles") assert.equal(viewerColor, "rgb(30, 74, 123)");
+      await close(window);
+      window = await open("before.sh", "F4");
+      assert.equal(await color(shellVariable(window)), viewerColor);
+      await close(window);
+      await select("before.sh");
+      await left.press("Control+q");
+      assert.equal(await color(shellVariable(page.locator(".quick-view-source"))), viewerColor);
+      await left.press("Control+q");
+      await right.locator('[data-tooltip="after.sh"]').click();
+      await right.press("Shift+F11");
+      const comparison = page.getByRole("dialog", { name: "Compare files", exact: true });
+      assert.equal(await color(shellVariable(comparison)), viewerColor);
+      await comparison.getByRole("button", { name: "Options", exact: true }).click();
+      const layout = comparison.getByRole("combobox", { name: "Layout", exact: true });
+      for (const mode of ["unified", "side-by-side"]) {
+        await layout.selectOption(mode);
+        const difference = comparison.getByLabel("File differences", { exact: true });
+        await difference.locator(".diff-text mark").first().waitFor();
+        assert.equal(await color(shellVariable(comparison)), viewerColor);
+        assert.equal(await difference.getAttribute("data-layout"), mode);
+      }
+      await comparison.getByRole("button", { name: "Options", exact: true }).press("Escape");
+      await comparison.press("Escape");
+      await comparison.waitFor({ state: "hidden" });
+    }
+    assert.equal(schemeColors.size, 3);
+
     const assets = await readdir("dist/assets");
     const workerPath = (name) => "/assets/" + assets.find((file) => file.startsWith(`${name}.worker-`) && file.endsWith(".js"));
     const workerRequest = (url, request) => page.evaluate(({ url, request }) => new Promise((resolve, reject) => {
@@ -110,6 +151,22 @@ export async function testIdentifierRoles(browser) {
       const colored = fragments(side).filter(({ syntax }) => syntax?.includes("identifier-enum-member"));
       assert.ok(colored.some(({ text }) => text === name) || colored.map(({ text }) => text).join("").includes(name), side);
     }
-    console.log("Verified identifier roles and scheme overrides in the Editor, Viewer, Quick View, Markdown, and comparison worker.");
+    const multiline = '/* Header\n * old text\n */\nconst note = `first\nold text\nlast`;';
+    const changed = await workerRequest(workerPath("compare"), {
+      left: multiline, right: multiline.replaceAll("old", "new"), whitespace: true,
+      files: { left: { ...file, name: "old.ts" }, right: { ...file, name: "new.ts" } },
+    });
+    for (const [number, syntax] of [[2, "syntax-comment"], [5, "syntax-string"]]) {
+      const row = changed.blocks.flatMap(({ rows }) => rows).find(({ right }) => right?.number === number);
+      assert.ok(row.right.fragments.some((fragment) => fragment.changed && fragment.syntax?.includes(syntax)), syntax);
+      assert.ok(row.left.fragments.some((fragment) => fragment.changed && fragment.syntax?.includes(syntax)), syntax);
+    }
+    const unknown = await workerRequest(workerPath("compare"), {
+      left: multiline, right: multiline.replaceAll("old", "new"), whitespace: true,
+      files: { left: { ...file, name: "old.unknown" }, right: { ...file, name: "new.unknown" } },
+    });
+    assert.ok(unknown.blocks.every(({ rows }) => rows.every(({ left, right }) =>
+      [left, right].every((line) => !line?.fragments?.some(({ syntax }) => syntax)))));
+    console.log("Verified shared source colors and scheme overrides across document and comparison views, including shell fallbacks and multiline edits.");
   } finally { await page.close(); }
 }

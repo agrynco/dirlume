@@ -838,7 +838,7 @@ try {
   assert.equal(await revisionPreview.getByText("Late response for another row").count(), 0);
   await button(revisionPreview, "Show revision").click();
   const revisionDocument = page.getByRole("dialog", { name: "Show revision" });
-  assert.equal(await revisionDocument.getByLabel("File revision text").textContent(), "Original line");
+  assert.equal(await revisionDocument.getByRole("region", { name: "File revision text" }).locator(".cm-content").textContent(), "Original line");
   await revisionDocument.press("Escape");
   assert.equal(await renamed.getAttribute("aria-selected"), "true");
   await button(revisionPreview, "Compare with revision…").click();
