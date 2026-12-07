@@ -25,6 +25,20 @@
   font-display: swap;
 }
 :root, [data-theme] {
+  --identifier-class: #92deef;
+  --identifier-interface: #a9e6b4;
+  --identifier-struct: #80e0ca;
+  --identifier-enum: #f2ca89;
+  --identifier-record: #bee3a0;
+  --identifier-delegate: #e0bbff;
+  --identifier-type-parameter: #f6b7d3;
+  --identifier-enum-member: #ffd99a;
+  --identifier-function: #ffe09b;
+  --identifier-property: #b3d0ff;
+  --identifier-field: #8bd9ea;
+  --identifier-parameter: #f5c0da;
+  --identifier-local: #c7d8ef;
+  --identifier-constant: #e0b8ff;
   color-scheme: dark;
   scrollbar-color: auto;
   --canvas: #10161e;
@@ -2691,6 +2705,20 @@ button.color-swatch {
   font: var(--view-font-size, var(--document-size, var(--mono-size)))/1.65 var(--document-font, var(--mono)); tab-size: 4;
 }
 [data-text-surface="viewer"] {
+  --document-identifier-class: var(--viewer-identifier-class);
+  --document-identifier-interface: var(--viewer-identifier-interface);
+  --document-identifier-struct: var(--viewer-identifier-struct);
+  --document-identifier-enum: var(--viewer-identifier-enum);
+  --document-identifier-record: var(--viewer-identifier-record);
+  --document-identifier-delegate: var(--viewer-identifier-delegate);
+  --document-identifier-type-parameter: var(--viewer-identifier-type-parameter);
+  --document-identifier-enum-member: var(--viewer-identifier-enum-member);
+  --document-identifier-function: var(--viewer-identifier-function);
+  --document-identifier-property: var(--viewer-identifier-property);
+  --document-identifier-field: var(--viewer-identifier-field);
+  --document-identifier-parameter: var(--viewer-identifier-parameter);
+  --document-identifier-local: var(--viewer-identifier-local);
+  --document-identifier-constant: var(--viewer-identifier-constant);
   --document-bg: var(--viewer-text-bg);
   --document-ink: var(--viewer-ink);
   --document-font: var(--viewer-font);
@@ -2705,6 +2733,20 @@ button.color-swatch {
   --document-syntax-property: var(--viewer-syntax-property);
 }
 [data-text-surface="editor"] {
+  --document-identifier-class: var(--editor-identifier-class);
+  --document-identifier-interface: var(--editor-identifier-interface);
+  --document-identifier-struct: var(--editor-identifier-struct);
+  --document-identifier-enum: var(--editor-identifier-enum);
+  --document-identifier-record: var(--editor-identifier-record);
+  --document-identifier-delegate: var(--editor-identifier-delegate);
+  --document-identifier-type-parameter: var(--editor-identifier-type-parameter);
+  --document-identifier-enum-member: var(--editor-identifier-enum-member);
+  --document-identifier-function: var(--editor-identifier-function);
+  --document-identifier-property: var(--editor-identifier-property);
+  --document-identifier-field: var(--editor-identifier-field);
+  --document-identifier-parameter: var(--editor-identifier-parameter);
+  --document-identifier-local: var(--editor-identifier-local);
+  --document-identifier-constant: var(--editor-identifier-constant);
   --document-bg: var(--editor-bg);
   --document-ink: var(--editor-ink);
   --document-font: var(--editor-font);
@@ -2897,6 +2939,38 @@ button.color-swatch {
 .syntax-comment { color: var(--document-syntax-comment, var(--syntax-comment)); }
 .syntax-type { color: var(--document-syntax-type, var(--syntax-type)); }
 .syntax-property { color: var(--document-syntax-property, var(--syntax-property)); }
+/* Keep source roles readable on the base surface and on added and removed lines. */
+:is([data-theme="light"], [data-theme="lavender"], [data-theme="sunrise"]) {
+  --identifier-class: #096279;
+  --identifier-interface: #38652c;
+  --identifier-struct: #006450;
+  --identifier-enum: #6b4311;
+  --identifier-record: #4f5b16;
+  --identifier-delegate: #6d3482;
+  --identifier-type-parameter: #8a3260;
+  --identifier-enum-member: #784618;
+  --identifier-function: #745304;
+  --identifier-property: #2859a1;
+  --identifier-field: #0a6073;
+  --identifier-parameter: #833352;
+  --identifier-local: #32496d;
+  --identifier-constant: #69368a;
+}
+.identifier-class { color: var(--document-identifier-class, var(--identifier-class)); }
+.identifier-interface { color: var(--document-identifier-interface, var(--identifier-interface)); }
+.identifier-struct { color: var(--document-identifier-struct, var(--identifier-struct)); }
+.identifier-enum { color: var(--document-identifier-enum, var(--identifier-enum)); }
+.identifier-record { color: var(--document-identifier-record, var(--identifier-record)); }
+.identifier-delegate { color: var(--document-identifier-delegate, var(--identifier-delegate)); }
+.identifier-type-parameter { color: var(--document-identifier-type-parameter, var(--identifier-type-parameter)); }
+.identifier-enum-member { color: var(--document-identifier-enum-member, var(--identifier-enum-member)); }
+.identifier-function { color: var(--document-identifier-function, var(--identifier-function)); }
+.identifier-property { color: var(--document-identifier-property, var(--identifier-property)); }
+.identifier-field { color: var(--document-identifier-field, var(--identifier-field)); }
+.identifier-parameter { color: var(--document-identifier-parameter, var(--identifier-parameter)); }
+.identifier-local { color: var(--document-identifier-local, var(--identifier-local)); }
+.identifier-constant { color: var(--document-identifier-constant, var(--identifier-constant)); }
+.identifier-semantic :is([class*="syntax-"], [class*="identifier-"]) { color: inherit; }
 .syntax-invalid { color: var(--danger); }
 .mermaid-figure { margin: 16px 0; }
 .mermaid-tools {

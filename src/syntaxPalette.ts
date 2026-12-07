@@ -8,5 +8,10 @@ export const syntaxPalette = HighlightStyle.define([
   { tag: [tags.number, tags.bool, tags.null, tags.atom], class: "syntax-number" },
   { tag: [tags.typeName, tags.className, tags.tagName, tags.heading], class: "syntax-type" },
   { tag: [tags.propertyName, tags.attributeName, tags.function(tags.variableName), tags.standard(tags.variableName)], class: "syntax-property" },
+  { tag: tags.className, class: "syntax-type identifier-class" },
+  { tag: [tags.function(tags.variableName), tags.function(tags.propertyName)], class: "syntax-property identifier-function" },
+  { tag: tags.definition(tags.propertyName), class: "syntax-property identifier-property" },
+  { tag: tags.local(tags.variableName), class: "identifier-local" },
+  { tag: tags.constant(tags.variableName), class: "identifier-constant" },
   { tag: tags.invalid, class: "syntax-invalid" },
 ]);

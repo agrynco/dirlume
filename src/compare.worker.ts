@@ -1,8 +1,7 @@
 import { Text } from "@codemirror/state";
-import { highlightTree } from "@lezer/highlight";
 import { diffChars, diffLines } from "diff";
 import type { NamedFile } from "./api";
-import { syntaxPalette } from "./syntaxPalette";
+import { sourceHighlight } from "./sourceHighlight";
 import { normalized } from "./textFormat";
 
 export interface CompareRequest {
@@ -137,11 +136,13 @@ async function highlightSyntax(blocks: DiffBlock[], side: "left" | "right", text
     const { detectLanguage } = await import("./syntaxCatalog");
     const language = detectLanguage(file);
     if (!language) return;
-    const support = await language.load();
     const source = normalized(text);
+    const [support, identifiers] = await Promise.all([language.load(),
+      import("./identifierSyntax").then(({ classifyIdentifiers }) => classifyIdentifiers(source, language.name)).catch(() => []),
+    ]);
     const document = Text.of(source.split("\n"));
     const syntax: SyntaxSpan[][] = [];
-    highlightTree(support.language.parser.parse(source), syntaxPalette, (from, to, style) => {
+    for (const { from, to, style } of sourceHighlight(support.language.parser.parse(source), identifiers)) {
       let line = document.lineAt(from);
       while (line.from < to) {
         const start = Math.max(0, from - line.from);
@@ -150,7 +151,7 @@ async function highlightSyntax(blocks: DiffBlock[], side: "left" | "right", text
         if (line.to >= to || line.number === document.lines) break;
         line = document.line(line.number + 1);
       }
-    });
+    }
     for (const block of blocks) for (const row of block.rows) {
       const line = row[side];
       if (line && syntax[line.number]) colorFragments(line, syntax[line.number]);
