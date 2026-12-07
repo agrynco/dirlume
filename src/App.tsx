@@ -3826,6 +3826,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     const gitListing = multiple ? undefined : gitPanes[side]?.listing;
     const path = entry && item && !item.entry.directory && gitListing ? gitPanePath(gitListing, entry) : undefined;
     const paneGit = path !== undefined && gitListing ? { source: gitListing.source, root: gitListing.status.root, path,
+      remoteOrigin: place?.kind === "ssh" ? place.origin : undefined,
       head: gitListing.status.head, previousPath: gitListing.files.get(path)?.find(({ status }) => status === "R")?.previousPath ?? undefined } : undefined;
     const menu = { side, x, y, entry, paneGit };
     function stillCurrent() {

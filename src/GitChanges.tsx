@@ -3,11 +3,12 @@ import { Archive, ArrowDownToLine, ArrowUpFromLine, Eye, FileDiff, GitCommitHori
 import { api, type GitBulkPlan, type GitChangeGroup, type GitDiscardPlan, type GitHunkPlan, type GitIndexAction, type GitIndexSnapshot, type GitWorkingChange, type GitWorkingDiff,
   type GitWorkingIndex, type NamedFile } from "./api";
 import { Button } from "./Button";
+import { ComparisonFilePath } from "./ComparisonFilePath";
 import { Dialog } from "./Dialog";
 import { GitActionButtons, useGitMenu, type GitAction } from "./GitActions";
 import { bookmarkFile } from "./fileBookmarks";
 import { GitStashes } from "./GitStashes";
-import { gitChangeGroups as groupLabels, gitChangeId as changeId, gitChangePath as changeLabel, gitChangeStatus } from "./gitPane";
+import { gitChangeGroups as groupLabels, gitChangeId as changeId, gitChangePath as changeLabel, gitChangeStatus, gitComparisonFile, gitComparisonPath } from "./gitPane";
 import { ReadOnlyFileComparison, type ComparisonShortcuts } from "./TextTools";
 import { writeError, writeErrors, writeFailure } from "./gitWriteError";
 import { imageType } from "./ImageViewport";
@@ -53,12 +54,12 @@ function Preview({ root, change, actions, fileActions, unavailable, compareShort
     </div>
     {error ? <p className="pane-empty git-error" role="alert">{t("Could not read this change.")}</p> :
       !diff ? <p className="pane-empty" role="status">{t("Reading change…")}</p> :
-      <WorkingFileComparison diff={diff} change={change} compareShortcuts={compareShortcuts} commands={commands} />}
+      <WorkingFileComparison root={root} diff={diff} change={change} compareShortcuts={compareShortcuts} commands={commands} />}
   </>;
 }
 
-export function WorkingFileComparison({ diff, change, compareShortcuts, commands = [] }: {
-  diff: GitWorkingDiff; change: GitWorkingChange; compareShortcuts?: ComparisonShortcuts; commands?: GitAction[];
+export function WorkingFileComparison({ root, diff, change, compareShortcuts, commands = [] }: {
+  root: string; diff: GitWorkingDiff; change: GitWorkingChange; compareShortcuts?: ComparisonShortcuts; commands?: GitAction[];
 }) {
   const menu = useGitMenu();
   const { left: before, right: after } = diff.versions ?? {};
@@ -69,10 +70,13 @@ export function WorkingFileComparison({ diff, change, compareShortcuts, commands
     const beforeLabel = change.group === "staged" ? diff.unborn ? "Empty tree" : "HEAD" :
       change.group === "unstaged" ? "Index" : "Empty tree";
     const afterLabel = change.group === "staged" ? "Index" : "Working file";
-    const heading = (label: string, path: string) => <div className="git-file-version-heading"><strong>{t(label)}</strong><span>{path}</span></div>;
+    const side = (content: typeof before, label: string, path: string) => {
+      const fullPath = gitComparisonPath(root, path);
+      return { text: content.state === "available" ? content.text : "", file: gitComparisonFile(root, path),
+        heading: <div className="git-file-version-heading"><strong>{t(label)}</strong><ComparisonFilePath key={fullPath} path={fullPath} /></div> };
+    };
     return <ReadOnlyFileComparison {...compareShortcuts} markIdentical={before.state === "available" && after.state === "available"}
-      left={{ text: before.state === "available" ? before.text : "", heading: heading(beforeLabel, change.previousPath ?? change.path) }}
-      right={{ text: after.state === "available" ? after.text : "", heading: heading(afterLabel, change.path) }} />;
+      left={side(before, beforeLabel, change.previousPath ?? change.path)} right={side(after, afterLabel, change.path)} />;
   }
   return <pre className="git-patch" tabIndex={0} aria-label={t("Inline diff")} {...menu(commands, changeLabel(change))}><code>
     {(diff.patch ?? "").match(/[^\n]*\n|[^\n]+$/g)?.map((line, index) =>
@@ -493,7 +497,7 @@ export function GitChanges({ side, root, refresh, selected, onSelect, header, pa
       {patchReview.kind === "discard" ? <>
         <p>{t(patchReview.plan.review.change.group === "untracked" ?
           "Remove this untracked file from the working tree." : "Restore the working file from the index. Staged changes are preserved.")}</p>
-        <WorkingFileComparison diff={patchReview.plan.diff} change={patchReview.plan.review.change} compareShortcuts={compareShortcuts} />
+        <WorkingFileComparison root={root} diff={patchReview.plan.diff} change={patchReview.plan.review.change} compareShortcuts={compareShortcuts} />
       </> : <>
         <label className="field">{t("Hunk")}
           <select value={hunk} onChange={(event) => setHunk(Number(event.target.value))}>

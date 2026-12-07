@@ -578,10 +578,14 @@ try {
   assert.equal(await page.getByRole("dialog").count(), 0);
   await renamedCommitPath.dblclick();
   const commitDiff = page.getByRole("dialog", { name: "Show diff · new.ts · aaaaaaaaaaaa", exact: true });
-  for (const content of ["First parent", "old/Dockerfile", "src/Api/Controllers/new.ts"]) {
+  for (const content of ["First parent", "Selected revision"]) {
     await commitDiff.getByText(content, { exact: true }).waitFor();
   }
   const renamedDiff = commitDiff.getByLabel("File differences", { exact: true });
+  const revisionHeaders = renamedDiff.locator(".comparison-path-label");
+  const repositoryRoot = await branches.locator(".git-repository > span").textContent();
+  assert.deepEqual((await revisionHeaders.allTextContents()).map((path) => path.replaceAll("\\", "/")),
+    ["old/Dockerfile", "src/Api/Controllers/new.ts"].map((path) => repositoryRoot.replaceAll("\\", "/") + "/" + path));
   await renamedDiff.locator(".syntax-keyword").filter({ hasText: /^FROM$/ }).waitFor();
   await renamedDiff.locator(".syntax-keyword").filter({ hasText: /^const$/ }).waitFor();
   assert.match(await renamedDiff.textContent(), /old committed name/);

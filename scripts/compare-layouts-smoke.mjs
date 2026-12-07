@@ -58,6 +58,9 @@ export async function testCompareLayouts(page, root) {
   const differences = () => currentDialog().getByLabel("File differences", { exact: true });
   let list = differences();
   const active = list.locator(".diff-block.current");
+  const comparisonPaths = async () => (await list.locator(".comparison-path-label").allTextContents()).map((path) => path.replaceAll("\\", "/"));
+  const originalPath = join(left, "original.txt").replaceAll("\\", "/");
+  const revisedPath = join(right, "revised.txt").replaceAll("\\", "/");
 
   await list.waitFor();
   const comparisonOptions = await showComparisonOptions(dialog);
@@ -142,7 +145,7 @@ export async function testCompareLayouts(page, root) {
   assert.deepEqual(await active.locator(".diff-text").allTextContents(), ["switch = 100;", longLine, "switch = 999;"]);
   await hideComparisonOptions(dialog);
   await list.press("Control+u");
-  assert.deepEqual(await list.locator(".comparison-head span[data-tooltip]").allTextContents(), ["original.txt", "revised.txt"]);
+  assert.deepEqual(await comparisonPaths(), [originalPath, revisedPath]);
   await list.press("F8");
   assert.equal(await active.getAttribute("data-change"), "2");
   await list.press("F7");
@@ -184,7 +187,7 @@ export async function testCompareLayouts(page, root) {
   await showComparisonOptions(dialog);
   await layout().selectOption("side-by-side");
   await list.press("Control+u");
-  assert.deepEqual(await list.locator(".comparison-head span[data-tooltip]").allTextContents(), ["revised.txt", "original.txt"]);
+  assert.deepEqual(await comparisonPaths(), [revisedPath, originalPath]);
   assert.deepEqual(await list.locator('[data-change="1"] mark').allTextContents(), ["999", "100"]);
   await dialog.evaluate((node) => { node.style.width = "620px"; });
   const applyLeft = dialog.getByRole("button", { name: "Apply to left", exact: true });

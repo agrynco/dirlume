@@ -301,8 +301,10 @@ export async function testNativeGitDiffWindow(main, root, processId, navigate) {
     await closeToolWindow(change, () => change.getByLabel("File differences", { exact: true }).press("Escape"));
   }
   const renamed = await openHistory(renamedName);
-  await renamed.getByText(originalName, { exact: true }).waitFor();
-  await renamed.getByText(folder + "/" + renamedName, { exact: true }).waitFor();
+  const renameHeaders = renamed.locator(".comparison-head .comparison-path-label");
+  assert.deepEqual((await renameHeaders.allTextContents()).map((path) => path.replaceAll("\\", "/")),
+    [join(repository, originalName), join(repository, folder, renamedName)].map((path) => path.replaceAll("\\", "/")));
+  assert.equal(await renamed.getByRole("button", { name: "Copy file path", exact: true }).count(), 2);
   await closeToolWindow(renamed, () => renamed.getByLabel("File differences", { exact: true }).press("Escape"));
   await history.getByRole("button", { name: /^Fixture/ }).click();
   const first = git("rev-list", "--max-parents=0", "HEAD").toString().trim();

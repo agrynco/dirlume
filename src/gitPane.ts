@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, smbHost, watchDirectory, type Entry, type GitPaneSource, type GitPaneStatus, type GitWorkingChange, type NamedFile, type Place } from "./api";
+import { api, documentPath, remoteFileAddress, smbHost, watchDirectory, windowsClient, type Entry, type GitPaneSource, type GitPaneStatus, type GitWorkingChange, type NamedFile, type Place } from "./api";
 import { t } from "./i18n";
 import { gitStatusName } from "./gitStatusColors";
 
@@ -11,8 +11,15 @@ function gitSource(place: Place | null): GitPaneSource | null {
 
 export function gitComparisonFile(root: string, path: string): NamedFile {
   const slash = path.lastIndexOf("/");
-  const directory = slash < 0 ? root : root + "/" + path.slice(0, slash);
+  const directory = slash < 0 ? root : root.replace(windowsClient ? /[\\/]$/ : /\/$/, "") + "/" + path.slice(0, slash);
   return { name: path.slice(slash + 1), place: { kind: "local", parent: null, path: directory } };
+}
+
+export function gitComparisonPath(root: string, path: string, remoteOrigin?: string) {
+  if (remoteOrigin) return remoteFileAddress(remoteOrigin, (root + "/" + path).split("/").filter(Boolean));
+  const file = gitComparisonFile(root, path);
+  if (windowsClient && file.place.kind === "local") file.place.path = file.place.path.replaceAll("/", "\\");
+  return documentPath(file);
 }
 
 export type GitPaneListing = {
