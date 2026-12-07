@@ -14,6 +14,7 @@ const commandLine = (page) => page.locator(".terminal-card:not([hidden]) .xterm-
 const writes = (page) => page.evaluate(() => window.fileOpenFixture.shellWrites.map(({ data }) => data));
 const focused = (locator) => locator.evaluate((element) => element === document.activeElement);
 const mediaFiles = ["audio.mp3", "video.mp4", "image.png", "document.pdf"];
+const archiveFiles = ["archive.zip", "archive.7z"];
 
 async function fixture(browser, userAgent, directory, parent, bindings, terminalUnavailable = false) {
   const page = await browser.newPage({ viewport: { width: 1100, height: 710 }, userAgent, locale: "en-US" });
@@ -23,15 +24,14 @@ async function fixture(browser, userAgent, directory, parent, bindings, terminal
     return route.fulfill({ path: resolve("dist", path === "/" ? "index.html" : "." + path) });
   });
   await installTerminalOutputFixture(page);
-  await page.addInitScript(({ directory, parent, bindings, terminalUnavailable, mediaFiles }) => {
+  await page.addInitScript(({ directory, parent, bindings, terminalUnavailable, mediaFiles, archiveFiles }) => {
     if (bindings) localStorage.setItem("dirlume.preferences.v1", JSON.stringify({ bindingDefaults: 9,
       activeShortcutScheme: "fixture", shortcutSchemes: [{ id: "fixture", name: "Fixture keys", bindings }] }));
     const entries = [
       { name: "ordinary.txt", hidden: false, directory: false, link: false, size: 3, modified: null },
       { name: "Звіт дня.txt", hidden: false, directory: false, link: false, size: 3, modified: null },
       { name: "subfolder", hidden: false, directory: true, link: false, size: null, modified: null },
-      { name: "archive.zip", hidden: false, directory: false, link: false, size: 3, modified: null },
-      ...mediaFiles.map((name) => ({ name, hidden: false, directory: false, link: false, size: 3, modified: null })),
+      ...[...archiveFiles, ...mediaFiles].map((name) => ({ name, hidden: false, directory: false, link: false, size: 3, modified: null })),
     ];
     window.fixtureOpens = [];
     window.fileOpenFixture = { delay: false, pending: new Map(), shellWrites: [] };
@@ -87,7 +87,7 @@ async function fixture(browser, userAgent, directory, parent, bindings, terminal
         return null;
       },
     };
-  }, { directory, parent, bindings, terminalUnavailable, mediaFiles });
+  }, { directory, parent, bindings, terminalUnavailable, mediaFiles, archiveFiles });
   await page.goto("http://dirlume.test/");
   return page;
 }
@@ -134,6 +134,22 @@ async function expectSystemOpen(page, side, name, key, directory, operation) {
   await page.waitForFunction((before) => window.fixtureOpens.length === before + 1, before);
   assert.deepEqual(await page.evaluate(() => window.fixtureOpens.at(-1)), { directory, operation });
   assert.equal(await path.getAttribute("data-path"), location);
+}
+
+async function expectArchiveOpen(page, side, name, key, directory, separator) {
+  const entry = row(page, side, name);
+  const before = await page.evaluate(() => window.fixtureOpens.length);
+  if (key === "double click") await entry.dblclick();
+  else if (key === "browse archive") await browseArchiveEntry(entry);
+  else {
+    await entry.click();
+    await list(page, side).press(key);
+  }
+  await page.waitForFunction(({ side, path }) => document.getElementById(side + "-path")?.dataset.path === path,
+    { side, path: directory + separator + name + "!/" });
+  assert.equal(await page.evaluate(() => window.fixtureOpens.length), before);
+  await pane(page, side).getByRole("button", { name: "Parent folder", exact: true }).click();
+  await entry.waitFor();
 }
 
 async function checkCommandFocus(page) {
@@ -375,16 +391,19 @@ try {
     for (const key of ["Enter", "Shift+Enter"]) {
       await expectSystemOpen(page, "left", "ordinary.txt", key, directory, { kind: "open", name: "ordinary.txt" });
     }
-    for (const name of [...mediaFiles, "archive.zip"]) {
+    for (const name of mediaFiles) {
       for (const action of ["Enter", "Shift+Enter", "double click", "context menu"]) {
         await expectSystemOpen(page, "left", name, action, directory, { kind: "open", name });
       }
     }
-    await browseArchiveEntry(row(page, "left", "archive.zip"));
-    await page.waitForFunction((path) => document.getElementById("left-path")?.dataset.path === path,
-      directory + separator + "archive.zip!/");
-    await pane(page, "left").getByRole("button", { name: "Back", exact: true }).click();
-    await row(page, "left", "archive.zip").waitFor();
+    for (const name of archiveFiles) {
+      for (const action of ["Shift+Enter", "context menu"]) {
+        await expectSystemOpen(page, "left", name, action, directory, { kind: "open", name });
+      }
+      for (const action of ["Enter", "double click", "browse archive"]) {
+        await expectArchiveOpen(page, "left", name, action, directory, separator);
+      }
+    }
     await openParent(page, "right", parent);
     await page.close();
 
@@ -430,6 +449,8 @@ try {
   await page.reload();
   await expectSystemOpen(page, "right", "ordinary.txt", "Control+Alt+F9", "C:\\fixture", { kind: "open", name: "ordinary.txt" });
   await expectSystemOpen(page, "right", "audio.mp3", "Control+Alt+F9", "C:\\fixture", { kind: "open", name: "audio.mp3" });
+  await expectArchiveOpen(page, "right", "archive.zip", "Control+Alt+F9", "C:\\fixture", "\\");
+  await expectSystemOpen(page, "right", "archive.zip", "Control+Shift+F9", "C:\\fixture", { kind: "open", name: "archive.zip" });
   await page.close();
 
   const disabled = await fixture(browser, windows, "C:\\fixture", "C:\\", {
@@ -463,6 +484,11 @@ try {
   assert.equal(await disabled.evaluate(() => window.fixtureOpens.length), 0);
   await row(disabled, "left", "audio.mp3").dblclick();
   await disabled.waitForFunction(() => window.fixtureOpens.length === 1);
+  await row(disabled, "left", "archive.7z").click();
+  await list(disabled, "left").press("Enter");
+  assert.equal(await disabled.locator("#left-path").getAttribute("data-path"), "C:\\fixture");
+  await expectArchiveOpen(disabled, "left", "archive.7z", "double click", "C:\\fixture", "\\");
+  await expectArchiveOpen(disabled, "left", "archive.7z", "browse archive", "C:\\fixture", "\\");
   console.log("Verified current and selected paths, Enter navigation, terminal path insertion, focus, and configurable shortcuts.");
   console.log("Verified typing from List and Tree, Escape for suggestions and drafts, retained selection, Quick search, and configurable focus return.");
   console.log("Verified Quick search, filenames and full paths in idle PowerShell and Bash prompts, including caret insertion, remapped and disabled shortcuts, and busy programs.");
