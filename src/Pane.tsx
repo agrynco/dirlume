@@ -85,6 +85,7 @@ export interface PaneProps {
   placesDropTarget: boolean;
   onOpenPlaceShortcut: (shortcut: FolderShortcut) => void;
   onRemovePlace: (shortcut: FolderShortcut | string) => void;
+  onReorderPlaces: (order: string[]) => void;
   onStartPlaceReorder: (key: string, name: string, event: ReactPointerEvent<HTMLButtonElement>) => void;
   rename?: { name: string; rowKey: string; onSave: (name: string) => Promise<void>; onCancel: () => void };
   activate: () => void;
@@ -172,7 +173,7 @@ function InlineRenameField({ name, onSave, onCancel }: NonNullable<PaneProps["re
 export function Pane({ side, active, covered, preserveScroll, layout, modeId, mode, sortAvailable, sortPending, onGroupLayout, onPage, showHidden, addressPlace,
   rightClickSelection, pane, entries: availableEntries, fileTypes, fileView, onFileView, onTreeBranch, folderSizes, onFolderSizes, locations, rename, activate, onRow,
   onRightClickMark, onQuickMatch, onOpen, fileOpenFeedback, onPath, onLocalLocation, placesBar, placesDropTarget, onOpenPlaceShortcut,
-  onRemovePlace, onStartPlaceReorder,
+  onRemovePlace, onReorderPlaces, onStartPlaceReorder,
   onHistory, onParent, onRefresh, onFilter, onSort, sourceMenu, fontSize, onCloseResults, onRevealResult,
   onStartDrag, dropTarget, processView, onProcesses, processContextMenuShortcut, fileContextMenuShortcut, onShowExecutable, onProcessFeedback,
   onContext, onCancelFolderOperation, cancelFolderShortcut,
@@ -531,7 +532,8 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
       onPointerDown={activate} onFocus={activate}>
       <header className={`pane-heading${(showPlaces || catalog || localFolder && !host) && !processView && !search ? " local-heading" : ""}`}>
         {showPlaces && <DrivesAndPlaces side={side} locations={locations} place={pane.place} places={placesBar} dropTarget={placesDropTarget}
-          onOpenLocation={onLocalLocation} onOpenShortcut={onOpenPlaceShortcut} onRemove={onRemovePlace} onStartReorder={onStartPlaceReorder} />}
+          onOpenLocation={onLocalLocation} onOpenShortcut={onOpenPlaceShortcut} onRemove={onRemovePlace}
+          onReorder={onReorderPlaces} onStartReorder={onStartPlaceReorder} />}
         <div className="pane-title">
           {processView ? <Activity /> : search ? <Search /> : isRemote ? <Server /> : <Folder />}
           <h2 data-tooltip={pane.search?.query.mask ?? title}>{title}</h2>

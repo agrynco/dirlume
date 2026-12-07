@@ -5364,6 +5364,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       onLocalLocation={(location) => openPaneSource(side, location)}
       placesBar={placesBar} placesDropTarget={placesDropTarget === side}
       onOpenPlaceShortcut={(shortcut) => { void openFolderShortcut(side, shortcut); }} onRemovePlace={removePlace}
+      onReorderPlaces={(order) => savePlacesBar({ ...placesBar, order })}
       onStartPlaceReorder={(key, name, event) => startPlaceReorder(side, key, name, event)}
       onPathAncestor={(place) => {
         showProcesses(side, false);
