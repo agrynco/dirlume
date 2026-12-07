@@ -389,7 +389,7 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
       requestAnimationFrame(() => checkScroll(direction));
     }}
     onPointerDownCapture={(event) => {
-      if (editor.current?.contentDOM.contains(event.target as Node)) extendedAnchor.current = null;
+      if (event.button === 0 && editor.current?.contentDOM.contains(event.target as Node)) extendedAnchor.current = null;
     }}
     onPasteCapture={(event) => {
       if (editor.current?.dom.contains(event.target as Node) && replaceExtended(event.clipboardData.getData("text/plain"))) {
@@ -493,6 +493,7 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
     {hex ? <HexViewer file={file} revision={0} controlsTarget={hexControls} /> :
       buffer && <div className="source-surface">
         <CodeSurface file={file} editing={editing} viewingDraft={viewingDraft} locked={busy || editing && !writable} active={active} firstLine={buffer.firstLine}
+          textMenu={{ binding: shortcuts.documentTextContextMenu, copyBinding: shortcuts.documentCopy, reportError: setError }}
           wrapLines={!logSource || wrapLogLines} allowFolding={!logSource} pageStart={buffer.start} partialEnd={buffer.start + buffer.parts.length < info.pageCount}
           syntaxOverride={syntax} onSyntaxInfo={setSyntaxInfo}
           showSearchSelection={searchOpen} searchQuery={query}

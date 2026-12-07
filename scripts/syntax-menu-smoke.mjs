@@ -4,6 +4,7 @@ import { chromium } from "playwright-core";
 import { pickSource, sourcePicker } from "./pane-source-smoke-helpers.mjs";
 import { testIdentifierRoles } from "./identifier-roles-smoke.mjs";
 import { testJsonFormat } from "./json-format-smoke.mjs";
+import { testTextContextMenu } from "./text-context-menu-smoke.mjs";
 
 export async function testSyntaxMenu(userAgent) {
   const browser = await chromium.launch({ channel: "chrome" });
@@ -542,6 +543,7 @@ export async function testSyntaxMenu(userAgent) {
     console.log("Verified code navigation, draft symbols, remapped selection, live diagnostics, optional analyzer status, and rejection of stale results.");
     await testIdentifierRoles(browser);
     await testJsonFormat(browser);
+    await testTextContextMenu(browser);
   } finally {
     await browser.close();
   }
