@@ -242,6 +242,7 @@ const OTHER_OPERATIONS: &[&str] = &[
     "file_icons",
     "locking_processes",
     "windows_item_menu",
+    "windows_drag_files",
     "disconnect_server",
     "ftp_profiles",
     "test_ftp_connection",

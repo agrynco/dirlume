@@ -26,11 +26,15 @@ await page.addInitScript(({ root, drive, secondDrive }) => {
   const file = { ...directory("regular.txt"), directory: false, size: 12 };
   const remoteFolder = { omitted: 0, entries: [directory("Server project")], elevated: false };
   window.placesCommands = [];
+  window.outboundFileDrags = [];
+  const callbacks = [];
+  const listeners = new Map();
+  window.fixtureDrop = (paths, position) => listeners.get("tauri://drag-drop")?.({ payload: { paths, position } });
   window.isTauri = true;
   window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
   window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
-    transformCallback: () => 1,
+    transformCallback: (callback) => callbacks.push(callback) - 1,
     invoke: async (command, args = {}) => {
       window.placesCommands.push(command);
       switch (command) {
@@ -45,6 +49,13 @@ await page.addInitScript(({ root, drive, secondDrive }) => {
           return { path: args.path, parent: path.slice(0, path.lastIndexOf("/")) || "/", omitted: 0,
             entries: path === root ? [directory("Documents"), directory("Local project"), file] : [] };
         }
+        case "windows_drag_files":
+          window.outboundFileDrags.push(args.items);
+          return window.outboundFileDrags.length === 2;
+        case "plugin:event|listen":
+          listeners.set(args.event, callbacks[args.handler]);
+          return args.handler;
+        case "dropped_files": return [{ directory: root, entry: file }];
         case "ssh_profiles": return [{ id: "fixture", label: "Fixture server", host: "fixture", port: 22 }];
         case "connect_ssh": return { kind: "connected", id: 18, address: "Fixture server", origin: "sftp://fixture", segments: args.segments, listing: remoteFolder };
         case "list_ssh": return args.segments.length === 1 ? remoteFolder : { ...remoteFolder, entries: [] };
@@ -82,6 +93,62 @@ async function drag(side, name, target, addsFolder = true) {
   } else await preview.waitFor({ state: "hidden" });
   await page.mouse.up();
   await preview.waitFor({ state: "hidden" });
+  assert.equal(await page.getByRole("dialog", { name: "Copy", exact: true }).count(), 0);
+}
+
+async function testPaneDrops() {
+  await row("right", "Local project").dblclick();
+  await ready("right", root + "/Local project");
+  const copy = page.getByRole("dialog", { name: "Copy", exact: true });
+  const rowBounds = await row("left", "regular.txt").boundingBox();
+  const paneBounds = await page.locator("#right-files").boundingBox();
+  assert.ok(rowBounds && paneBounds);
+  const target = { x: paneBounds.x + 50, y: paneBounds.y + 55 };
+  await page.mouse.move(rowBounds.x + 44, rowBounds.y + rowBounds.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(target.x, target.y, { steps: 10 });
+  await page.mouse.up();
+  await copy.waitFor();
+  await copy.press("Escape");
+  await copy.waitFor({ state: "hidden" });
+  await page.evaluate(({ x, y }) => window.fixtureDrop(["regular.txt"],
+    { x: x * window.devicePixelRatio, y: y * window.devicePixelRatio }), target);
+  await copy.waitFor();
+  await copy.press("Escape");
+  await copy.waitFor({ state: "hidden" });
+}
+
+async function testExternalDrag() {
+  await row("left", "Local project").click({ modifiers: ["Control"] });
+  await row("left", "regular.txt").click({ modifiers: ["Control"] });
+  async function leaveWindow(side, name) {
+    const bounds = await row(side, name).boundingBox();
+    assert.ok(bounds);
+    const start = { x: bounds.x + 44, y: bounds.y + bounds.height / 2 };
+    await page.mouse.move(start.x, start.y);
+    await page.mouse.down();
+    await page.mouse.move(start.x + 14, start.y);
+    await page.mouse.move(-10, start.y, { steps: 10 });
+    await page.mouse.up();
+    await preview.waitFor({ state: "hidden" });
+  }
+  await leaveWindow("left", "Local project");
+  if (windows) {
+    await page.waitForFunction(() => window.outboundFileDrags.length === 1);
+    const [items] = await page.evaluate(() => window.outboundFileDrags);
+    assert.deepEqual(items.map(({ name }) => name).sort(), ["Local project", "regular.txt"]);
+    assert.ok(items.every(({ directory }) => directory.replaceAll("\\", "/") === root));
+  }
+  await button("right", "Home").click();
+  await ready("right", root);
+  const before = await page.evaluate(() => window.placesCommands.filter((command) => command === "list_directory").length);
+  await leaveWindow("right", "regular.txt");
+  if (windows) {
+    await page.waitForFunction((count) => window.outboundFileDrags.length === 2 &&
+      window.placesCommands.filter((command) => command === "list_directory").length > count, before);
+    const [, items] = await page.evaluate(() => window.outboundFileDrags);
+    assert.deepEqual(items.map(({ name }) => name), ["regular.txt"]);
+  } else assert.deepEqual(await page.evaluate(() => window.outboundFileDrags), []);
   assert.equal(await page.getByRole("dialog", { name: "Copy", exact: true }).count(), 0);
 }
 
@@ -286,6 +353,10 @@ try {
   await drag("left", "Documents", "left");
   for (const side of ["left", "right"]) await button(side, "Documents").waitFor();
   await testOverflow();
+  await button("left", "Home").click();
+  await ready("left", root);
+  await testExternalDrag();
+  await testPaneDrops();
   assert.deepEqual(errors, []);
   console.log("Verified place overflow, keyboard focus, pane-local opening, reorder and remove actions, and drag-and-drop persistence.");
 } finally {

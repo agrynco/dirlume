@@ -618,6 +618,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     side: Side; folder?: string; pointer: number; x: number; y: number; moving: boolean;
   } | null>(null);
   const dragPreview = useRef<HTMLDivElement>(null);
+  const outboundDrag = useRef<Side | null>(null);
   const placeMarker = useRef<HTMLButtonElement | null>(null);
   const [dropTarget, setDropTarget] = useState<Side | null>(null);
   const [placesDropTarget, setPlacesDropTarget] = useState<Side | null>(null);
@@ -3679,7 +3680,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   }
 
   function startDrag(side: Side, entry: Entry, event: PointerEvent) {
-    if (!event.isPrimary || event.button !== 0 || event.pointerType === "touch") return;
+    if (!event.isPrimary || event.button !== 0 || event.pointerType === "touch" || outboundDrag.current) return;
     const state = panes[side];
     if (!isFilePlace(state.place) || state.loading || modal) return;
     const items = transferItems(side, entry, state.marked.includes(entry.name));
@@ -3734,6 +3735,21 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       placeMarker.current = target?.marker ?? null;
       return;
     }
+    if (windowsClient && isTauri() &&
+        (event.clientX < 0 || event.clientX >= window.innerWidth || event.clientY < 0 || event.clientY >= window.innerHeight) &&
+        current.items.every(({ place }) => place.kind === "local" && !smbHost(place))) {
+      const items = current.items.flatMap(({ place, entry }) => place.kind === "local"
+        ? [{ directory: place.path, name: entry.name }] : []);
+      stopDrag();
+      event.currentTarget.releasePointerCapture(event.pointerId);
+      outboundDrag.current = current.side;
+      void api.windowsDragFiles(items).then((moved) => {
+        if (moved && latest.current[current.side].place === current.source) refresh(current.side, true);
+      }).catch((error: unknown) => {
+        setStatus({ text: describeError(error), error: true });
+      }).finally(() => { outboundDrag.current = null; });
+      return;
+    }
     const bar = placesSide(event.clientX, event.clientY);
     setPlacesDropTarget(current.shortcuts.length ? bar : null);
     setDropTarget(bar ? null : dropSide(event.clientX, event.clientY, current.source.kind === "local", current.side));
@@ -3768,7 +3784,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   const handleNativeDrop = useEffectEvent(async (payload: DragDropEvent) => {
     if (payload.type === "leave") { setDropTarget(null); return; }
     const { x, y } = payload.position;
-    const side = dropSide(x / window.devicePixelRatio, y / window.devicePixelRatio, true);
+    const side = dropSide(x / window.devicePixelRatio, y / window.devicePixelRatio, true, outboundDrag.current ?? undefined);
     if (payload.type !== "drop") { setDropTarget(side); return; }
     setDropTarget(null);
     if (!side || !payload.paths.length) return;

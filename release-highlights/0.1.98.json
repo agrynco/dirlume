@@ -1,6 +1,7 @@
 {
   "version": "0.1.98",
   "highlights": [
-    "Browse local archives in the pane with Enter or double-click, or open them externally with Open in system."
+    "Browse local archives in the pane with Enter or double-click, or open them externally with Open in system.",
+    "Drag local files and folders from either pane into File Explorer and other Windows apps that accept files."
   ]
 }
