@@ -7,6 +7,24 @@ import { openCommandTools } from "./menu-header-smoke.mjs";
 const browser = await chromium.launch({ channel: "chrome" });
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
 
+async function verifyComparisonPaths(page, dialog, paths) {
+  const headers = dialog.locator(".comparison-head .comparison-path-label");
+  const copy = button(dialog, "Copy file path");
+  await copy.nth(1).waitFor();
+  await page.waitForFunction((paths) => {
+    const headings = [...document.querySelectorAll(".comparison-head .comparison-path-label")];
+    return headings.length === paths.length && headings.every((header, index) => header.textContent === paths[index]);
+  }, paths);
+  assert.deepEqual(await headers.allTextContents(), paths);
+  for (const [index, path] of paths.entries()) {
+    assert.equal(await headers.nth(index).getAttribute("data-tooltip"), path);
+    await page.evaluate(() => { window.fixture.copiedPath = null; });
+    if (index === 0) await copy.nth(index).click();
+    else await copy.nth(index).press("Enter");
+    await page.waitForFunction((path) => window.fixture.copiedPath === path, path);
+  }
+}
+
 async function verifyRepositoryReview(page, leftFiles, rightFiles) {
   const review = page.getByRole("region", { name: "Git Changes", exact: true });
   const diff = page.getByRole("dialog", { name: "Show diff", exact: true });
@@ -633,13 +651,17 @@ try {
       const note = "note ł.txt";
       const changes = [change("staged", "M", note), change("unstaged", "M", note), change("untracked", "?", "fresh.txt"),
         change("unstaged", "D", "folder/deleted.txt"), change("staged", "A", "added.txt"),
-        change("staged", "R", "renamed.txt", "before.txt"), change("unstaged", "U", "conflict.txt")];
+        change("staged", "R", "renamed.txt", "old/long-previous-folder-with-a-name-wider-than-the-comparison/before.txt"),
+        change("unstaged", "U", "conflict.txt")];
       const treeChanges = [change("staged", "M", "src/Api/Controllers/same.txt"), change("staged", "M", "src/Api/Models/same.txt"),
         change("staged", "R", "src/Api/renamed.txt", "old/before.txt"), change("unstaged", "M", "src/Api/Controllers/same.txt"),
         change("untracked", "?", "src/Api/log.txt")];
       const content = (text) => ({ state: "available", text });
       const entries = [entry(note), entry("folder", true), ...["ignored.txt", "fresh.txt", "added.txt", "renamed.txt", "conflict.txt", "LICENSE"].map((name) => entry(name))];
       window.fixture = { root, nested, other, lastRead: null, fail: false, delay: false };
+      Object.defineProperty(navigator, "clipboard", { value: {
+        writeText: async (path) => { window.fixture.copiedPath = path; },
+      } });
       const initialStatus = new Promise((resolve) => { window.fixture.releaseInitial = resolve; });
       if (sessionStorage.getItem("git-pane-status-loaded")) window.fixture.releaseInitial();
       sessionStorage.setItem("git-pane-status-loaded", "yes");
@@ -654,6 +676,8 @@ try {
           case "read_text":
             window.fixture.lastWorkingRead = args;
             return { text: "Working file content", encoding: "utf8", revision: "working" };
+          case "read_ssh_text": return { text: "Remote file content", encoding: "utf8" };
+          case "copy_path": window.fixture.copiedPath = args.path; return null;
           case "copy_file_references": window.fixture.copiedReferences = args.items; return null;
           case "git_index_state":
             window.fixture.reportedWriteBlocked = !!window.fixture.writeBlocked;
@@ -746,19 +770,49 @@ try {
     await marker.click();
     await action("Show diff");
     const diff = page.getByRole("dialog", { name: "Show diff", exact: true });
+    const root = await page.evaluate(() => window.fixture.root);
+    const separator = platform.includes("Windows") ? "\\" : "/";
+    const localPath = (name) => root + separator + name;
     await diff.locator(".diff-text").filter({ hasText: "Staged line" }).waitFor();
     await diff.getByRole("combobox", { name: "Change to compare" }).selectOption("unstaged");
     await diff.locator(".diff-text").filter({ hasText: "Working line" }).waitFor();
     await button(diff, "Options").click();
     await diff.getByRole("combobox", { name: "Layout", exact: true }).selectOption("unified");
     assert.equal(await diff.getByLabel("File differences", { exact: true }).getAttribute("data-layout"), "unified");
+    await verifyComparisonPaths(page, diff, [localPath("note ł.txt"), localPath("note ł.txt")]);
     await button(diff, "Close").click();
     await page.waitForFunction(() => document.activeElement?.id === "left-files");
     const remoteNote = rightFiles.getByRole("option", { name: /^note ł\.txt/ });
+    const remotePath = "sftp://fixture/remote/note%20%C5%82.txt";
+    await remoteNote.click();
+    await rightFiles.press("Shift+F11");
+    const fileComparison = page.getByRole("dialog", { name: "Compare files", exact: true });
+    await verifyComparisonPaths(page, fileComparison, [localPath("note ł.txt"), remotePath]);
+    await page.keyboard.press("Escape");
+    await fileComparison.waitFor({ state: "hidden" });
+    await leftFiles.getByRole("option", { name: /^renamed\.txt/ }).click({ button: "right" });
+    await action("Show diff");
+    await button(diff, "Options").click();
+    await diff.getByRole("combobox", { name: "Layout", exact: true }).selectOption("side-by-side");
+    await button(diff, "Options").press("Escape");
+    const previousPath = localPath(["old", "long-previous-folder-with-a-name-wider-than-the-comparison", "before.txt"].join(separator));
+    const viewport = page.viewportSize();
+    await page.setViewportSize({ width: 550, height: 690 });
+    const previousHeader = diff.locator(".comparison-head .comparison-path-label").first();
+    await previousHeader.focus();
+    await page.getByRole("tooltip", { name: previousPath, exact: true }).waitFor();
+    assert.equal(await previousHeader.locator(".comparison-path-directory").evaluate((node) => node.scrollWidth > node.clientWidth), true);
+    await verifyComparisonPaths(page, diff, [previousPath, localPath("renamed.txt")]);
+    const swap = platform.startsWith("Macintosh") ? "Meta+u" : "Control+u";
+    await diff.getByLabel("File differences", { exact: true }).press(swap);
+    await verifyComparisonPaths(page, diff, [localPath("renamed.txt"), previousPath]);
+    await button(diff, "Close").click();
+    await page.setViewportSize(viewport);
     await remoteNote.click({ button: "right" });
     await action("Compare with HEAD");
     const compare = page.getByRole("dialog", { name: "Compare with HEAD" });
     await compare.getByLabel("File differences", { exact: true }).waitFor();
+    await verifyComparisonPaths(page, compare, [remotePath, remotePath]);
     assert.deepEqual(await page.evaluate(() => window.fixture.lastRead.source), { kind: "ssh", id: 37, segments: ["remote"] });
     await button(compare, "Close").click();
     await remoteNote.hover();

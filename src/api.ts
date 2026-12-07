@@ -1404,7 +1404,7 @@ export function placeAddress(place: Place) {
 
 export function documentPath({ place, name }: NamedFile) {
   if (place.kind === "server" || isFileServer(place)) {
-    return place.origin + "/" + [...place.segments, name].map(encodeURIComponent).join("/");
+    return remoteFileAddress(place.origin, [...place.segments, name]);
   }
   if (place.kind === "kswitcher") return "kswitcher://" + encodeURIComponent(place.peer) + "/" +
     kswitcherPath(place.path, name).split(/[/\\]/).map(encodeURIComponent).join("/");
@@ -1416,6 +1416,10 @@ export function documentPath({ place, name }: NamedFile) {
   const folder = placePath(place);
   const separator = place.kind === "local" && windowsClient ? "\\" : "/";
   return folder.replace(/[\\/]$/, "") + separator + name;
+}
+
+export function remoteFileAddress(origin: string, segments: readonly string[]) {
+  return origin + "/" + segments.map(encodeURIComponent).join("/");
 }
 
 export function smbLocation(result: Exclude<SmbConnection, { kind: "credentials_required" }>): { place: SmbPlace; listing: Listing } {

@@ -1457,7 +1457,7 @@ button.menu-entry {
 .git-file-version-heading small, .git-file-version-heading code { color: var(--panel-muted); }
 .git-file-feedback { margin: 8px; overflow-wrap: anywhere; }
 .file-comparison-embedded { flex: 1; display: flex; flex-direction: column; min-height: 0; }
-.file-comparison-embedded .comparison { flex: 1; min-height: 0; scroll-padding-block-start: var(--comparison-header-block-size, 2.4em); }
+.file-comparison-embedded .comparison { flex: 1; min-height: 0; }
 .file-comparison-embedded .comparison-head > .git-file-version-heading { min-width: 0; flex: 1; }
 .git-working-comparison { flex: none; display: grid; gap: 8px; overflow-wrap: anywhere; }
 .git-working-comparison-controls { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; }
@@ -3084,7 +3084,7 @@ button.color-swatch {
   --comparison-gutter: 24px;
   min-height: 120px;
   overflow: auto;
-  scroll-padding-block-start: 2.4em;
+  scroll-padding-block-start: var(--comparison-header-block-size, 2.4em);
   background: var(--compare-bg);
   color: var(--compare-ink);
   font: var(--font-zoom-compare, var(--compare-size))/1.5 var(--compare-font);
@@ -3106,6 +3106,15 @@ button.color-swatch {
   gap: 0;
 }
 .comparison-head > span { padding: 4px 10px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.comparison-head > .comparison-file-path { flex: 1; padding: 4px 8px; }
+.comparison-head > span[aria-hidden] { align-self: center; }
+.comparison-file-path { position: relative; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-width: 0; }
+.comparison-path-label { display: flex; flex: 1; min-width: 0; white-space: nowrap; }
+.comparison-path-label:focus-visible { outline-offset: -1px; }
+.comparison-path-label > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.comparison-path-directory { color: var(--muted); flex-shrink: 100; }
+.comparison-path-feedback { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.comparison-path-error { flex-basis: 100%; overflow-wrap: anywhere; }
 .comparison-divider {
   cursor: col-resize;
   touch-action: none;

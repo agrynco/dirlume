@@ -1,6 +1,7 @@
 {
   "version": "0.1.95",
   "highlights": [
-    "Customize identifier colors for classes, methods, parameters, and other roles across source views."
+    "Customize identifier colors for classes, methods, parameters, and other roles across source views.",
+    "Copy the full path of either file from the header in file comparisons and Git diffs."
   ]
 }

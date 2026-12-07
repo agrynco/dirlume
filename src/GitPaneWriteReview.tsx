@@ -76,7 +76,7 @@ export function GitPaneWriteReview({ root, review, onClose, onFinished }: {
       <p>{gitChangePath(review.plan.review.change)}</p>
       {review.kind === "discard" ? <>
         <p>{t("Restore the working file from the index. Staged changes are preserved.")}</p>
-        <WorkingFileComparison diff={review.plan.diff} change={review.plan.review.change} />
+        <WorkingFileComparison root={root} diff={review.plan.diff} change={review.plan.review.change} />
       </> : <>
         <label className="field">{t("Hunk")}
           <select value={hunk} disabled={busy} onChange={(event) => setHunk(Number(event.target.value))}>
