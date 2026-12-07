@@ -11,6 +11,8 @@ import type { NamedFile } from "./api";
 import { detectLanguage, languageChoices } from "./syntaxCatalog";
 import { sourceFolding } from "./syntaxFolding";
 import { syntaxPalette } from "./syntaxPalette";
+import { hasIdentifierParser, type IdentifierSpan } from "./identifierRoles";
+import { requestIdentifierSpans } from "./sourceHighlight";
 import { documentEditors } from "./documentOwner";
 import { lineFingerprint, type LineBookmarkJump, type BookmarkResult } from "./fileBookmarks";
 import { bindingMatches, defaultTextTabWidth, eventShortcut, type Bindings } from "./preferences";
@@ -22,6 +24,19 @@ type StructureCommand = "documentMatchDelimiter" | "documentExpandSelection";
 const palette = syntaxHighlighting(syntaxPalette);
 const externalEdit = Annotation.define<boolean>();
 const changeFindings = StateEffect.define<readonly EditorFinding[]>();
+const changeIdentifiers = StateEffect.define<readonly IdentifierSpan[]>();
+const identifierDecorations = StateField.define({
+  create: () => Decoration.none,
+  update(marks, transaction) {
+    const effect = transaction.effects.find((item) => item.is(changeIdentifiers));
+    if (!effect?.is(changeIdentifiers)) return transaction.docChanged ? Decoration.none : marks;
+    return Decoration.set(effect.value.map(({ from, to, style }) =>
+      Decoration.mark({ class: `${style} identifier-semantic`, attributes: {
+        style: `color: var(--document-${style}, var(--${style}))`,
+      } }).range(from, to)));
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
 const diagnosticsLayer = StateField.define({
   create: () => Decoration.none,
   update(decorations, transaction) {
@@ -242,7 +257,7 @@ export default function CodeSurface({ file, editing, viewingDraft = false, locke
       state: EditorState.create({
         doc: latest.current.value,
         extensions: [
-          palette, languageSlot.of([]), editSlot.of([]), labelSlot.of([]), bookmarkSlot.of([]),
+          palette, identifierDecorations, languageSlot.of([]), editSlot.of([]), labelSlot.of([]), bookmarkSlot.of([]),
           lineNumberSlot.of(showLineNumbers ? lineNumbers({ formatNumber: (line) => String(line + latest.current.firstLine - 1) }) : []),
           searchSelectionSlot.of([]),
           whitespaceSlot.of([]), wrappingSlot.of(wrapLines ? EditorView.lineWrapping : []),
@@ -429,6 +444,22 @@ export default function CodeSurface({ file, editing, viewingDraft = false, locke
     );
     return () => { canceled = true; };
   }, [editing, fileName, language, languageSlot, managed, allowFolding, partialEnd]);
+
+  useEffect(() => {
+    const view = editor.current;
+    const name = language?.name;
+    if (!view) return;
+    view.dispatch({ effects: changeIdentifiers.of([]) });
+    if (!name || !hasIdentifierParser(name)) return;
+    let canceled = false;
+    const timer = setTimeout(() => {
+      void requestIdentifierSpans(value, name).then((spans) => {
+        if (!canceled && editor.current === view && view.state.doc.toString() === value)
+          view.dispatch({ effects: changeIdentifiers.of(spans) });
+      }).catch(() => { /* Syntax highlighting remains available without the identifier parser. */ });
+    }, editing ? 120 : 0);
+    return () => { canceled = true; clearTimeout(timer); };
+  }, [editing, fileName, language, managed, value]);
 
   return <div className="code-surface" ref={container} />;
 }

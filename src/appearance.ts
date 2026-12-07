@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import type { Entry } from "./api";
 import type { Preferences } from "./preferences";
+import { identifierColors } from "./identifierRoles";
 
 export const builtInThemes = {
   system: "System",
@@ -42,6 +43,7 @@ const syntaxColors = {
   "syntax-comment": "Syntax comments",
   "syntax-type": "Syntax types and tags",
   "syntax-property": "Syntax properties and functions",
+  ...identifierColors,
 } as const;
 
 export const colorGroups = {
