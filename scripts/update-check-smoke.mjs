@@ -14,7 +14,12 @@ try {
   });
   await page.addInitScript((message) => {
     const home = /Windows/.test(navigator.userAgent) ? "C:\\fixture" : "/fixture";
-    const showHighlights = new URL(location.href).searchParams.has("highlights");
+    const params = new URL(location.href).searchParams;
+    const showHighlights = params.has("highlights");
+    const release = { version: "1.5.0", highlights: ["Destination highlight."], previousHighlights: [
+      { version: "1.4.0", highlights: ["Second skipped highlight."] },
+      { version: "1.3.0", highlights: ["First skipped highlight."] },
+    ] };
     const startupListing = showHighlights ? new Promise((resolve) => { window.finishStartupListing = resolve; }) : null;
     localStorage.setItem("dirlume.preferences.v1", JSON.stringify({ showStatusBar: true }));
     window.isTauri = true;
@@ -31,11 +36,18 @@ try {
           if (startupListing) await startupListing;
           return { path: args.path, parent: null, entries: [], omitted: 0 };
         }
-        if (command === "installed_release") return { version: "0.9.5", highlights: ["Release highlight fixture."], showOnStartup: showHighlights };
+        if (command === "installed_release") return params.has("history")
+          ? { ...release, showOnStartup: !sessionStorage.getItem("history-dismissed") }
+          : { version: "0.9.5", highlights: ["Release highlight fixture."], showOnStartup: showHighlights };
+        if (command === "acknowledge_release" && params.has("history")) sessionStorage.setItem("history-dismissed", "true");
         if (command === "build_version") return "0.9.5+1203";
         if (command === "report_diagnostic") window.checkedDiagnostics.push(args);
         if (command === "open_web_link") window.openedLinks.push(args.href);
         if (command === "check_for_update") {
+          if (params.has("offer")) return {
+            ...release, kind: "debian", url: "https://github.com/agrynco/dirlume/releases/download/v1.5.0/Dirlume_1.5.0_amd64.deb",
+          };
+          if (params.has("history")) return null;
           window.triggers.push(args.trigger);
           if (window.triggers.length === 3) return null;
           throw { message, updateCause: { stage: "release_api", reason: "timeout", httpStatus: null } };
@@ -96,6 +108,33 @@ try {
   await highlights.getByRole("button", { name: "Close", exact: true }).click();
   await page.waitForFunction(() => document.activeElement?.id === "left-files");
   console.log("Verified startup highlights return focus to the file pane after the compact shell starts.");
+
+  async function checkHistory(dialog) {
+    await dialog.getByText("First skipped highlight.", { exact: true }).waitFor();
+    const sections = dialog.locator(".release-note-version");
+    assert.deepEqual(await sections.locator("h3").allTextContents(), ["1.5.0", "1.4.0", "1.3.0"]);
+    const link = sections.getByRole("link", { name: "Full release notes for 1.4.0", exact: true });
+    await link.press("Enter");
+    await page.waitForFunction(() => window.openedLinks.includes("https://github.com/agrynco/dirlume/releases/tag/v1.4.0"));
+  }
+  await page.setViewportSize({ width: 420, height: 590 });
+  await page.goto("http://dirlume.test/?offer");
+  const offered = page.getByRole("dialog", { name: "Update available", exact: true });
+  await checkHistory(offered);
+  await offered.getByRole("button", { name: "Download Debian package", exact: true }).waitFor();
+  await offered.getByRole("button", { name: "Later", exact: true }).click();
+  await page.goto("http://dirlume.test/?history");
+  await checkHistory(highlights);
+  await highlights.getByRole("button", { name: "Close", exact: true }).click();
+  await page.waitForFunction(() => sessionStorage.getItem("history-dismissed") === "true");
+  await page.setViewportSize({ width: 960, height: 690 });
+  await page.reload();
+  await page.locator("#left-files").waitFor();
+  assert.equal(await highlights.isVisible(), false);
+  const reopenedHelp = await openMainMenu(page, "Help");
+  await reopenedHelp.getByRole("menuitem", { name: "What's new", exact: true }).click();
+  await checkHistory(highlights);
+  console.log("Verified skipped stable release sections and links in the Debian offer, at startup, and from Help after restart.");
 } finally {
   await browser.close();
 }

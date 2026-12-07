@@ -37,6 +37,7 @@ debug = "line-tables-only"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+serde_json = "1"
 
 [dependencies]
 async-trait = { version = "0.1", optional = true }

@@ -15,9 +15,10 @@ use crate::diagnostics::{self, FailureCode};
 pub mod fixture;
 pub mod highlights;
 
-use highlights::release_highlights;
+use highlights::{previous_highlights, release_highlights, stable_version, VersionedHighlights};
 
 const RELEASE_API: &str = "https://api.github.com/repos/agrynco/dirlume/releases/latest";
+const RELEASE_HISTORY_API: &str = "https://api.github.com/repos/agrynco/dirlume/releases";
 const RELEASE_DOWNLOADS: &str = "https://github.com/agrynco/dirlume/releases/download";
 const CHECK_FAILED: &str = "Could not check for updates. Try again later.";
 const MANIFEST_FAILED: &str = "The latest release has no compatible update package.";
@@ -230,17 +231,44 @@ struct Asset {
     name: String,
 }
 
+#[derive(Deserialize)]
+struct ListedRelease {
+    tag_name: String,
+    draft: bool,
+    prerelease: bool,
+    body: Option<String>,
+}
+
+impl ListedRelease {
+    fn highlights(self) -> Option<VersionedHighlights> {
+        if self.draft || self.prerelease {
+            return None;
+        }
+        let version = stable_version(self.tag_name.strip_prefix('v')?)?;
+        Some(VersionedHighlights {
+            version: version.to_string(),
+            highlights: release_highlights(self.body.as_deref()),
+        })
+    }
+}
+
 #[derive(Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum UpdateOffer {
     Install {
         version: String,
         highlights: Vec<String>,
+        previous_highlights: Vec<VersionedHighlights>,
     },
     Debian {
         version: String,
         url: String,
         highlights: Vec<String>,
+        previous_highlights: Vec<VersionedHighlights>,
     },
 }
 
@@ -302,14 +330,57 @@ pub async fn save_windows_preferences(
 }
 
 impl PendingUpdate {
-    fn offer(&self, update: Update, highlights: Vec<String>) -> Result<UpdateOffer, &'static str> {
+    fn offer(
+        &self,
+        update: Update,
+        highlights: Vec<String>,
+        previous_highlights: Vec<VersionedHighlights>,
+    ) -> Result<UpdateOffer, &'static str> {
         let version = update.version.clone();
         *self.0.lock().map_err(|_| CHECK_FAILED)? = Some(update);
         Ok(UpdateOffer::Install {
             version,
             highlights,
+            previous_highlights,
         })
     }
+}
+
+async fn skipped_release_highlights(
+    client: &Client,
+    from: &Version,
+    to: &Version,
+) -> Vec<VersionedHighlights> {
+    if from.pre.is_empty()
+        && from.major == to.major
+        && from.minor == to.minor
+        && from.patch.checked_add(1) == Some(to.patch)
+    {
+        return Vec::new();
+    }
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(4);
+    let mut releases = Vec::new();
+    for page in 1.. {
+        let request = async {
+            client
+                .get(RELEASE_HISTORY_API)
+                .query(&[("per_page", 100), ("page", page)])
+                .send()
+                .await?
+                .error_for_status()?
+                .json::<Vec<ListedRelease>>()
+                .await
+        };
+        let Ok(Ok(entries)) = tokio::time::timeout_at(deadline, request).await else {
+            break;
+        };
+        let last = entries.len() < 100;
+        releases.extend(entries.into_iter().filter_map(ListedRelease::highlights));
+        if last {
+            break;
+        }
+    }
+    previous_highlights(releases, from, to)
 }
 
 fn restore_update(
@@ -501,8 +572,9 @@ async fn check_update_offer(
         CheckReason::InvalidReleaseMetadata,
     )
     .await?;
+    let current = highlights::product_version(app);
     let Some(version) = release
-        .newer_version(&app.package_info().version)
+        .newer_version(&current)
         .map_err(|cause| cause.with_status(release_status))?
     else {
         return Ok(None);
@@ -518,6 +590,7 @@ async fn check_update_offer(
             version: version.to_string(),
             url: format!("{download_base}/{package}"),
             highlights,
+            previous_highlights: skipped_release_highlights(&client, &current, &version).await,
         }));
     }
     if !release.includes("latest.json") {
@@ -555,10 +628,14 @@ async fn check_update_offer(
     release
         .matching_asset(&download_base, &update.download_url, target)
         .map_err(|cause| cause.with_status(manifest_status))?;
-    state.offer(update, highlights).map(Some).map_err(|_| {
-        CheckCause::new(CheckStage::PrepareOffer, CheckReason::Internal)
-            .with_status(manifest_status)
-    })
+    let previous_highlights = skipped_release_highlights(&client, &current, &version).await;
+    state
+        .offer(update, highlights, previous_highlights)
+        .map(Some)
+        .map_err(|_| {
+            CheckCause::new(CheckStage::PrepareOffer, CheckReason::Internal)
+                .with_status(manifest_status)
+        })
 }
 
 #[tauri::command]
