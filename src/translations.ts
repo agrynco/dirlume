@@ -2250,6 +2250,7 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Restore operation marks": ["Відновити позначки операції", "Восстановить отметки операции"],
   "Open": ["Відкрити", "Открыть"],
   "Open in system": ["Відкрити в системі", "Открыть в системе"],
+  "Browse archive": ["Переглянути архів", "Просмотреть архив"],
   "The selected path is not a directory.": ["Вибраний шлях не є папкою.", "Выбранный путь не является папкой."],
   "Go to path": ["Перейти за шляхом", "Перейти по пути"],
   "Refresh": ["Оновити", "Обновить"],

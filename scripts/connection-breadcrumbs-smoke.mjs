@@ -1,5 +1,6 @@
 import { openMainMenu } from "./menu-header-smoke.mjs";
 import assert from "node:assert/strict";
+import { browseArchiveEntry } from "./archive-smoke.mjs";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { clickBreadcrumbAncestor as clickCrumb } from "./pane-address-smoke.mjs";
@@ -455,7 +456,7 @@ async function checkLocalResize(page, home, path) {
 async function checkArchive(page, side, home) {
   const separator = home.includes("\\") ? "\\" : "/";
   const archive = home + separator + "fixture.zip!/";
-  await row(page, side, "fixture.zip").dblclick();
+  await browseArchiveEntry(row(page, side, "fixture.zip"));
   await waitPath(page, side, archive);
   for (const name of folders) await row(page, side, name).dblclick();
   await waitPath(page, side, archive + folders.join("/"));
@@ -493,7 +494,7 @@ async function checkTreeSources(page) {
   await button(target, `Locations for ${side} pane`).click();
   await pickSource(sourcePicker(page, side), "Home");
 
-  await row(page, side, "fixture.zip").dblclick();
+  await browseArchiveEntry(row(page, side, "fixture.zip"));
   await openFirstBranch();
   await directRow(folders[0]).click();
   await list(page, side).press("Shift+F4");
@@ -502,7 +503,7 @@ async function checkTreeSources(page) {
   await button(target, "Parent folder").click();
 
   await page.evaluate(() => { window.connectionFixture.archiveWritable = true; });
-  await row(page, side, "fixture.zip").dblclick();
+  await browseArchiveEntry(row(page, side, "fixture.zip"));
   await openFirstBranch();
   await directRow(folders[0]).click();
   await list(page, side).press("F7");
@@ -557,7 +558,7 @@ async function checkTreeSources(page) {
   assert.equal(inbound.moving, true);
   assert.deepEqual(inbound.source, { kind: "local", directory: "/fixture", name: "local-folder" });
   assert.deepEqual(inbound.archiveDestination, { id: 7, segments: [folders[0]] });
-  await row(page, "right", "fixture.zip").dblclick();
+  await browseArchiveEntry(row(page, "right", "fixture.zip"));
   await button(pane(page, "right"), "Tree").click();
   await button(row(page, "right", folders[0]), "Expand folder").click();
   await row(page, "right", folders.slice(0, 2).join("/")).click();
@@ -836,7 +837,7 @@ try {
   console.log("Verified NetBox cached Back and Forward, manual refresh, and the remembered path on reconnect.");
   const archive = await fixture(browser, platforms[1]);
   await archive.page.evaluate(() => { window.connectionFixture.measureArchive = true; });
-  await row(archive.page, "left", "fixture.zip").dblclick();
+  await browseArchiveEntry(row(archive.page, "left", "fixture.zip"));
   await row(archive.page, "left", "..").click();
   await list(archive.page, "left").press("F3");
   await row(archive.page, "left", folders[0]).getByText("3 KiB", { exact: true }).waitFor();

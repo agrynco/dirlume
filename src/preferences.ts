@@ -79,6 +79,7 @@ export const commands = {
   restoreOperationMarks: { label: "Restore operation marks", key: "Ctrl+Shift+M" },
   open: { label: "Open", key: "Enter" },
   openInSystem: { label: "Open in system", key: "Shift+Enter" },
+  browseArchive: { label: "Browse archive", key: "" },
   parent: { label: "Parent folder", key: "Ctrl+PageUp" },
   back: { label: "Back", key: "Alt+ArrowLeft" },
   forward: { label: "Forward", key: "Alt+ArrowRight" },

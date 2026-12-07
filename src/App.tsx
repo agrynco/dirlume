@@ -2552,6 +2552,21 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     await revealSpace(side, localPath(path.slice(0, split + 1)), path.slice(split + 1));
   }
 
+  function localArchivePath(item: ReturnType<typeof paneItem> | undefined) {
+    return item?.place.kind === "local" && !item.entry.directory && !item.entry.link && isArchiveName(item.entry.name)
+      ? placePath(childPlace(item.place, item.entry.name)) : undefined;
+  }
+
+  function browseLocalArchive(side: Side, path: string) {
+    if (panes[side].loading) return;
+    focus(side);
+    void openArchive(side, path).catch((error: unknown) => {
+      const text = describeError(error);
+      if (text === passwordError) setModal({ kind: "archivePassword", side, path });
+      else setStatus({ text, error: true });
+    });
+  }
+
   function open(side: Side, entry: Entry, runRemote = true, original?: NonNullable<ReturnType<typeof paneItem>>) {
     if (entry.name === "..") { parentAction(side)?.(); return; }
     const pane = panes[side];
@@ -2614,17 +2629,10 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
         place.kind === "kswitcher" && place.capabilities?.revisionRead) && !file.link) {
       openDocument({ place, name: file.name }, false, { fromPane: side });
     } else if (place.kind === "local") {
-      if (!file.link && isArchiveName(file.name)) {
-        const path = placePath(childPlace(place, file.name));
-        void openArchive(side, path).catch((error: unknown) => {
-          const text = describeError(error);
-          if (text === passwordError) setModal({ kind: "archivePassword", side, path });
-          else setStatus({ text, error: true });
-        });
-        return;
-      }
       if (smbHost(place)) {
-        void api.operate(place.path, { kind: "open", name: file.name }).catch((error: unknown) =>
+        const archivePath = localArchivePath(item);
+        if (archivePath) browseLocalArchive(side, archivePath);
+        else void api.operate(place.path, { kind: "open", name: file.name }).catch((error: unknown) =>
           setStatus({ text: describeError(error), error: true }));
       } else void fileOpens.openFile(side, place, file.name);
     } else {
@@ -4657,6 +4665,9 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
         break;
       }
       case "open": if (currentRow) open(active, currentRow); break;
+      case "browseArchive":
+        if (filesAvailable && currentArchivePath) browseLocalArchive(active, currentArchivePath);
+        break;
       case "openInSystem":
         if (!canOpenInSystem || !currentRow) break;
         if (systemFolderPath !== null) {
@@ -5018,6 +5029,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     if ((command === "clearMarks" || command === "restoreOperationMarks") &&
         (!onFiles || inField || !filesAvailable || catalog || event.repeat)) return;
     if (command === "openInSystem" && (!onFiles || inField || !canOpenInSystem || event.repeat)) return;
+    if (command === "browseArchive" && (!onFiles || inField || !filesAvailable || !currentArchivePath || event.repeat)) return;
     if (command?.startsWith("sort") && (inField || target.closest("[role=menu]") || !canSelectPanelMode(active))) return;
     if (command && (commandPanelMode(command) || (folderGroupCommand(command)?.add === false)) &&
         (inField || target.closest("[role=menu]") || (commandPanelMode(command) && !canSelectPanelMode(active)))) return;
@@ -5159,6 +5171,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   const systemFolderPath = systemFolder?.kind === "local" && !smbHost(systemFolder) ? systemFolder.path : null;
   const canOpenInSystem = filesAvailable && (systemFolderPath !== null || !!currentItem && currentItem.place.kind !== "googleDrive" &&
     currentItem.place.kind !== "extension" && !currentItem.entry.directory);
+  const currentArchivePath = localArchivePath(currentItem);
   const canToggleQuickView = panesAvailable && !recentPanes.left && !recentPanes.right &&
     !collectionPanes.left && !collectionPanes.right && !gitView && !gitChanges && !showingAnalysis &&
     (quickViewSource !== null || environmentActive || filesAvailable && !!pane.place && !catalog && pane.place.kind !== "smbRoot");
@@ -5262,6 +5275,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     commandWithIcon(Undo2, "undoFileOperation", !!modal || activeDocument !== null),
     commandWithIcon(Redo2, "redoFileOperation", !!modal || activeDocument !== null),
   ];
+  const browseArchiveCommand = commandWithIcon(Archive, "browseArchive", !filesAvailable || !currentArchivePath);
   const updateCommands = isTauri()
     ? [{ label: "Check for updates", Icon: RefreshCw, run: () => { void checkUpdates(true); } }] : [];
 
@@ -5271,6 +5285,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       ...fileActions.map(({ Icon, command, label, disabled }) => commandWithIcon(Icon, command, (!analysis && !filesAvailable) || disabled, label)),
       commandWithIcon(FolderTree, "compareFolders", !comparisonFolders),
       commandWithIcon(ArrowUpRight, "openInSystem", !canOpenInSystem),
+      browseArchiveCommand,
       commandWithIcon(Archive, "createArchive", !filesAvailable || !local || !current || !!pane.search, "Create archive"),
       commandWithIcon(Settings2, "attributes", !filesAvailable || !currentItem || busy),
       ...(windowsClient ? [commandWithIcon(LockKeyhole, "lockingProcesses", !!previewSide || !filesAvailable || currentItem?.place.kind !== "local" || busy)] : []),
@@ -5289,7 +5304,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
           ...primaryCommands,
         ].map((action) => ({ ...action, section: "Navigation" })),
         ...toolCommands.map((action) => ({ ...action, section: "Tools" })),
-        ...fileUtilityCommands.map((action) => ({ ...action, section: "Files" })),
+        ...[browseArchiveCommand, ...fileUtilityCommands].map((action) => ({ ...action, section: "Files" })),
         ...updateCommands.map((action) => ({ ...action, section: "Help" })),
       ] } },
     { label: "Options", items: [commandWithIcon(Settings2, "settings"), commandWithIcon(preferences.hidden ? Eye : EyeOff, "hidden")] },
@@ -5921,6 +5936,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
         const useMarks = !!entry && state.marked.includes(entry.name);
         const itemCount = useMarks ? state.marked.length : 1;
         const single = itemCount === 1;
+        const archivePath = single ? localArchivePath(item) : undefined;
         const document = single ? fileFor(side, entry) : null;
         const editableDocument = single ? documentForItem(item, true) : null;
         const scriptFile = item && !item.entry.directory && /\.sh$/i.test(item.entry.name);
@@ -6022,6 +6038,16 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
               setFileMenu(null);
               open(side, entry);
             }}>{t("Open")}</ContextMenuAction>}
+            {single && item.place.kind === "local" && !item.entry.directory && !smbHost(item.place) &&
+              <ContextMenuAction bindings={shortcuts.openInSystem} icon={<ArrowUpRight />} onClick={() => {
+                setFileMenu(null);
+                focus(side);
+                open(side, entry, false, item);
+              }}>{t("Open in system")}</ContextMenuAction>}
+            {single && archivePath && <ContextMenuAction bindings={shortcuts.browseArchive} icon={<Archive />} onClick={() => {
+              setFileMenu(null);
+              browseLocalArchive(side, archivePath);
+            }}>{t("Browse archive")}</ContextMenuAction>}
             {single && scriptSource && <MenuEntry onClick={() => {
               setFileMenu(null);
               setModal({ kind: "remoteScript", side, place: item.place, name: item.entry.name });

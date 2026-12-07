@@ -4,6 +4,12 @@ import assert from "node:assert/strict";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 
+export async function browseArchiveEntry(entry) {
+  await entry.click({ button: "right" });
+  await entry.page().getByRole("menu", { name: "File actions", exact: true })
+    .getByRole("menuitem", { name: "Browse archive", exact: true }).click();
+}
+
 export async function testArchives(page, root) {
   const source = join(root, "archive-source");
   const destination = join(root, "archive-output");
@@ -55,7 +61,7 @@ export async function testArchives(page, root) {
   await button(options, "Cancel").click();
   assert.deepEqual(await readFile(join(source, "fixture.zip")), before);
 
-  await row("fixture.zip").dblclick();
+  await browseArchiveEntry(row("fixture.zip"));
   await badge("Archive").waitFor();
   await row("folder").click();
   await page.keyboard.press("F5");
@@ -117,7 +123,7 @@ export async function testArchives(page, root) {
   await row("folder").waitFor();
   await parentFolder();
   await badge("Archive").waitFor({ state: "hidden" });
-  await row("fixture.zip").dblclick();
+  await browseArchiveEntry(row("fixture.zip"));
   await badge("Archive").waitFor();
   await row("folder").dblclick();
   await row("note.txt").click();
@@ -144,7 +150,7 @@ export async function testArchives(page, root) {
   await options.waitFor({ state: "hidden" });
   assert.ok((await stat(join(source, "encrypted.7z"))).size > 0);
   assert.equal(await page.evaluate((secret) => JSON.stringify(localStorage).includes(secret), password), false);
-  await row("encrypted.7z").dblclick();
+  await browseArchiveEntry(row("encrypted.7z"));
   const unlock = dialog("Archive password");
   await unlock.getByLabel("Password", { exact: true }).fill("wrong");
   await button(unlock, "Open").click();
