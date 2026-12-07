@@ -61,7 +61,7 @@ export async function checkAddressFocusLoss(page, side, path, name, parentName) 
   await editPaneAddress(page, side);
   assert.equal(await field.inputValue(), path);
   await field.press("Alt+ArrowDown");
-  const history = pane.getByRole("listbox", { name: "Entry history", exact: true });
+  const history = pane.getByRole("listbox", { name: "Recent folders", exact: true });
   await history.waitFor();
   assert.equal(await history.getByRole("option", { name: draft, exact: true }).count(), 0);
   await field.press("Escape");
@@ -101,7 +101,9 @@ export async function testBrowserAddressFocus(userAgent) {
       localStorage.setItem("dirlume.workspace.v1", JSON.stringify({
         panels: { left: { place: location }, right: { place: location } }, active: "left", split: 50, documents: [],
       }));
-      for (const side of ["left", "right"]) localStorage.setItem(`dirlume.field-history.${side}-address.local`, JSON.stringify([leaf]));
+      localStorage.setItem("dirlume.recent-locations.v1", JSON.stringify([
+        { kind: "local", name: "Camera Roll", source: "", path: leaf },
+      ]));
       window.__TAURI_INTERNALS__ = {
         metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main" } },
         transformCallback: () => 1,

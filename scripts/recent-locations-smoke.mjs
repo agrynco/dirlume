@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { openMainMenu } from "./menu-header-smoke.mjs";
+import { editPaneAddress } from "./pane-address-smoke.mjs";
 import { openSourceSubmenu, pickSource, selectSourceRow, sourcePicker } from "./pane-source-smoke-helpers.mjs";
 
 const store = "dirlume.recent-locations.v1";
@@ -11,6 +12,15 @@ const recentPane = (page, side) => page.getByRole("region", { name: "Recent loca
 const fileRow = (page, side, name) => page.locator('#' + side + '-files [data-tooltip=' + JSON.stringify(name) + ']');
 const stored = (page) => page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? "[]"), store);
 const calls = (page) => page.evaluate(() => window.recentFixture.calls);
+async function openAddressRecent(page, side, keyboard = false) {
+  const input = await editPaneAddress(page, side);
+  const scope = filePane(page, side);
+  if (keyboard) await input.press("Alt+ArrowDown");
+  else await button(scope, "Show recent folders").click();
+  const menu = scope.getByRole("listbox", { name: "Recent folders", exact: true });
+  await menu.waitFor();
+  return { input, menu };
+}
 async function saveShortcut(page, side, group) {
   const list = page.locator("#" + side + "-files");
   await list.dispatchEvent("keydown", { key: String(group), code: "Digit" + group, ctrlKey: true, shiftKey: true,
@@ -211,7 +221,9 @@ try {
           switch (command) {
             case "locations":
             case "user_folders": return [{ label: "Home", userFolder: true, path: home }, { label: "Downloads", userFolder: true, path: downloads }];
-            case "list_directory": return localListing(args.path);
+            case "list_directory":
+              if (args.path === state.unavailablePath) throw "The fixture folder is unavailable.";
+              return localListing(args.path);
             case "open_archive": return { id: 4001, path: args.path, parent: home, writable: true, canAdd: true, listing: nested([]) };
             case "list_archive":
               state.calls.push([command, args.segments]);
@@ -226,7 +238,10 @@ try {
               return [{ name: "Shared drive", kind: "fixed", available: 256, total: 512 }];
             case "file_icons": return args.items.map(() => null);
             case "ftp_profiles": return [{ id: "ftp-profile", label: "Saved FTP", host: "ftp.example", port: 21, hasSecret: true }];
-            case "ssh_profiles": return [{ id: "ssh-profile", label: "Saved SFTP", host: "ssh.example", port: 22, hasSecret: true }];
+            case "ssh_profiles": return [
+              { id: "ssh-profile", label: "Saved SFTP", host: "ssh.example", port: 22, hasSecret: true },
+              { id: "ssh-other", label: "Second SFTP connection", host: "ssh.example", port: 22, hasSecret: true },
+            ];
             case "connect_ftp":
               state.calls.push([command, args.id, args.segments ?? []]);
               if (state.offline) throw "Connect to the FTP host and try again.";
@@ -317,6 +332,18 @@ try {
     await page.reload();
     await waitPath(page, "left", home);
     await waitPath(page, "right", downloads);
+    const addressRecents = await openAddressRecent(page, "right");
+    assert.deepEqual(await addressRecents.menu.getByRole("option").allTextContents(),
+      snapshot.filter(({ kind }) => kind === "local").map(({ path }) => path));
+    await page.evaluate((path) => { window.recentFixture.unavailablePath = path; }, local);
+    await addressRecents.menu.getByRole("option", { name: local, exact: true }).click();
+    await filePane(page, "right").getByRole("alert").filter({ hasText: "The fixture folder is unavailable." }).waitFor();
+    await waitPath(page, "right", downloads);
+    await page.evaluate(() => { window.recentFixture.unavailablePath = undefined; });
+    const retryRecents = await openAddressRecent(page, "right");
+    await retryRecents.menu.getByRole("option", { name: local, exact: true }).click();
+    await waitPath(page, "right", local);
+    await waitPath(page, "left", home);
     for (const [digit, path] of [[1, local], [2, "/nested"], [3, "/nested"], [4, "/nested"],
       ...(windows ? [[5, smb]] : []), [7, archivePath]]) {
       await page.locator("#right-files").focus();
@@ -368,6 +395,27 @@ try {
     await button(trust, "Trust and connect").click();
     await rightRecent.waitFor({ state: "hidden" });
     assert.deepEqual((await calls(page)).at(-1), ["connect_ssh", "ssh-profile", ["nested"], 1]);
+    await page.evaluate(() => { window.recentFixture.verifySsh = false; });
+    await openSource(page, "left", "NetBox");
+    await fileRow(page, "left", "Second SFTP connection").dblclick();
+    await waitPath(page, "left", "/");
+    const secondAddress = await editPaneAddress(page, "left");
+    await secondAddress.fill("/second-only");
+    await secondAddress.press("Enter");
+    await waitPath(page, "left", "/second-only");
+    const secondRecents = await openAddressRecent(page, "left", true);
+    assert.deepEqual(await secondRecents.menu.getByRole("option").allTextContents(), ["/second-only", "/"]);
+    await secondRecents.input.press("Escape");
+    await secondRecents.input.press("Escape");
+    const sshRecents = await openAddressRecent(page, "right", true);
+    assert.deepEqual(await sshRecents.menu.getByRole("option").allTextContents(), ["/nested", "/"]);
+    await sshRecents.input.press("ArrowDown");
+    await sshRecents.input.press("ArrowDown");
+    await sshRecents.input.press("Enter");
+    await waitPath(page, "right", "/");
+    await waitPath(page, "left", "/second-only");
+    await openSource(page, "left", "Home");
+    await waitPath(page, "left", home);
 
     await openSource(page, "right", "Recent");
     await chooseRecent(page, "right", "/nested Dirlume server");
@@ -409,6 +457,10 @@ try {
     assert.ok((await stored(page)).some(({ kind, segments }) => kind === "server" && segments.join("/") === "nested"));
     await button(leftRecent, "Back to files").click();
     await leftRecent.waitFor({ state: "hidden" });
+    const afterRemove = await openAddressRecent(page, "left");
+    assert.equal(await afterRemove.menu.getByRole("option", { name: local, exact: true }).count(), 0);
+    await afterRemove.input.press("Escape");
+    await afterRemove.input.press("Escape");
 
     await page.evaluate(({ key, home, sep }) => {
       localStorage.setItem(key, JSON.stringify(Array.from({ length: 100 }, (_, index) => ({
@@ -432,6 +484,10 @@ try {
     assert.deepEqual(await stored(page), []);
     await leftRecent.getByText("No recent locations yet.", { exact: true }).waitFor();
     await button(leftRecent, "Back to files").click();
+    const afterClear = await openAddressRecent(page, "left");
+    await afterClear.menu.getByText("No recent folders for this source.", { exact: true }).waitFor();
+    await afterClear.input.press("Escape");
+    await afterClear.input.press("Escape");
     await page.setViewportSize({ width: 1180, height: 700 });
     await page.evaluate(() => {
       window.recentFixture.walkSmb = true;

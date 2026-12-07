@@ -6,6 +6,7 @@ import { helpIsOpen } from "./contextHelp";
 import { t } from "./i18n";
 import { breadcrumbPlaces, connectionSource, parentPath, placeKey, previousPath, type Side } from "./panes";
 import { PathField } from "./PathField";
+import { recentLocationsForPlace, recentPath, type RecentLocation } from "./recentLocations";
 
 type Separator = "/" | "\\";
 const windowsPath = /^(?:[A-Za-z]:(?:[/\\]|$)|\\\\)/;
@@ -235,7 +236,8 @@ export function AddressBreadcrumbs({ place: shown, path, label, trail, onNavigat
   </nav>;
 }
 
-export function AddressField({ side, id, place: shown, trail, showHidden, onNavigate, onNavigateAncestor, onOpenConnections, onCopy, focusFiles }: {
+export function AddressField({ side, id, place: shown, trail, showHidden, onNavigate, onNavigateAncestor, onOpenConnections,
+  onCopy, focusFiles, recentLocations, onOpenRecent }: {
   side: Side;
   id?: string;
   place: Place | null;
@@ -246,6 +248,8 @@ export function AddressField({ side, id, place: shown, trail, showHidden, onNavi
   onOpenConnections: (source: ConnectionSource) => void;
   onCopy: (path: string) => void;
   focusFiles: () => void;
+  recentLocations?: readonly RecentLocation[];
+  onOpenRecent: (location: RecentLocation) => void;
 }) {
   const catalog = shown?.kind === "connections" ? shown : null;
   const place = shown?.kind !== "connections" ? shown : null;
@@ -297,6 +301,15 @@ export function AddressField({ side, id, place: shown, trail, showHidden, onNavi
     {editing ? <PathField id={side + "-address"} label={label}
       suggestionLabel={t(side === "left" ? "left path suggestions" : "right path suggestions")}
       value={draft} showHidden={showHidden} server={server} browse="folder" selectOnFocus
+      recentFolders={recentLocations && { entries: recentLocationsForPlace(recentLocations, place), open: (entry) => {
+        setEditing(false);
+        if (entry.kind === "smb") onOpenRecent(entry);
+        else {
+          const destination = recentPath(entry);
+          if (destination !== path) onNavigate(destination);
+        }
+        focusFiles();
+      } }}
       onBrowseStateChange={(open) => { browsing.current = open; }}
       onChange={setDraft} onCommit={(value) => {
         setEditing(false);

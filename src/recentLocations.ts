@@ -34,6 +34,27 @@ export function recentPath(location: RecentLocation) {
   return "path" in location ? location.path : "/" + location.segments.join("/");
 }
 
+function recentSource(location: RecentLocation) {
+  if ("profileId" in location) return JSON.stringify([location.kind, location.profileId]);
+  if ("peer" in location) return JSON.stringify([location.kind, location.peer]);
+  if (location.kind === "local") return "local";
+  const [host, share] = uncParts(location.path);
+  if (host && share) return JSON.stringify(["smb", host.toLowerCase(), share.toLowerCase()]);
+  try {
+    const url = new URL(location.path);
+    const share = url.pathname.split("/")[1];
+    if (url.protocol === "smb:" && url.host && share) {
+      return JSON.stringify(["smb", url.host.toLowerCase(), decodeURIComponent(share).toLowerCase()]);
+    }
+  } catch { /* A malformed saved path cannot identify an SMB share. */ }
+}
+
+export function recentLocationsForPlace(items: readonly RecentLocation[], place: Place | null) {
+  const current = place && recentLocation(place);
+  const source = current && recentSource(current);
+  return source ? items.filter((item) => recentSource(item) === source) : [];
+}
+
 export function recentLocationKey(location: RecentLocation) {
   if ("segments" in location) return JSON.stringify([location.kind, location.profileId, location.segments]);
   const path = location.kind !== "local" || windowsClient
