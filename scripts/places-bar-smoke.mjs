@@ -119,8 +119,10 @@ async function testPaneDrops() {
 }
 
 async function testExternalDrag() {
-  await row("left", "Local project").click({ modifiers: ["Control"] });
-  await row("left", "regular.txt").click({ modifiers: ["Control"] });
+  if (windows) {
+    await row("left", "Local project").click({ modifiers: ["Control"] });
+    await row("left", "regular.txt").click({ modifiers: ["Control"] });
+  }
   async function leaveWindow(side, name) {
     const bounds = await row(side, name).boundingBox();
     assert.ok(bounds);
@@ -263,6 +265,16 @@ async function testOverflow() {
     await more("left").press("ArrowDown");
     await popup.waitFor();
   };
+  const documents = popup.getByRole("menuitemradio", { name: "Documents", exact: true });
+  const documentMenu = async () => {
+    try {
+      await documents.click({ button: "right", timeout: 2_000 });
+    } catch (error) {
+      if (error.name !== "TimeoutError" || await popup.isVisible()) throw error;
+      await open();
+      await documents.click({ button: "right" });
+    }
+  };
   await open();
   const visible = await bar("left").getByRole("button").allTextContents();
   const hidden = labels.slice(visible.length - 1);
@@ -284,14 +296,14 @@ async function testOverflow() {
   assert.equal(await more("left").evaluate((trigger) => trigger === document.activeElement), true);
 
   await more("left").click();
-  await popup.getByRole("menuitemradio", { name: "Documents", exact: true }).press("Enter");
+  await documents.press("Enter");
   await ready("left", root + "/Documents");
   await open();
-  assert.equal(await popup.getByRole("menuitemradio", { name: "Documents", exact: true }).getAttribute("aria-checked"), "true");
-  await popup.getByRole("menuitemradio", { name: "Documents", exact: true }).click({ button: "right" });
+  assert.equal(await documents.getAttribute("aria-checked"), "true");
+  await documentMenu();
   await page.getByRole("menuitem", { name: "Move earlier", exact: true }).click();
   await open();
-  await popup.getByRole("menuitemradio", { name: "Documents", exact: true }).click({ button: "right" });
+  await documentMenu();
   await page.getByRole("menuitem", { name: "Remove from bar", exact: true }).click();
   await page.setViewportSize({ width: 520, height: viewport.height });
   await more("left").getByText("+" + (labels.length - 1), { exact: true }).waitFor();
