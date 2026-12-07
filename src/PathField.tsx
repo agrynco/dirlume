@@ -9,6 +9,7 @@ import { reportFrontendError } from "./diagnostics";
 import { EditableDropdown } from "./EditableDropdown";
 import { t } from "./i18n";
 import { matchingFieldHistory, readFieldHistory, rememberFieldValue, useSuggestionPosition } from "./HistoryField";
+import { recentPath, type RecentLocation } from "./recentLocations";
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
@@ -30,7 +31,8 @@ function splitPath(value: string, windows: boolean, baseDirectory?: string) {
 
 export function PathField({ id, label, suggestionLabel, describedBy, value, onChange, onCommit, onEscape, historyKey = id,
   server, kswitcher, includeFiles = false, showHidden = false, readOnly = false, required = false,
-  initialFocus = false, selectOnFocus = false, suggestOnFocus = false, browse, browsePath = value, baseDirectory, onBrowseStateChange }: {
+  initialFocus = false, selectOnFocus = false, suggestOnFocus = false, browse, browsePath = value, baseDirectory,
+  onBrowseStateChange, recentFolders }: {
   id: string;
   historyKey?: string;
   label: string;
@@ -53,6 +55,7 @@ export function PathField({ id, label, suggestionLabel, describedBy, value, onCh
   browsePath?: string;
   baseDirectory?: string;
   onBrowseStateChange?: (browsing: boolean) => void;
+  recentFolders?: { entries: readonly RecentLocation[]; open: (location: RecentLocation) => void };
 }) {
   const input = useRef<HTMLInputElement>(null);
   const field = useRef<HTMLSpanElement>(null);
@@ -100,9 +103,13 @@ export function PathField({ id, label, suggestionLabel, describedBy, value, onCh
       entry.name.normalize("NFC").toLocaleLowerCase().startsWith(prefix))
       .sort((left, right) => collator.compare(left.name, right.name)).slice(0, 20);
   }, [entries, fragment, includeFiles, showHidden]);
-  const history = showHistory || (editing && value) ? readFieldHistory(historyScope) : [];
-  const paths = suggestions.map(({ name, directory }) => ({ path: parts!.parent + name, label: name, directory }));
-  const recent = (showHistory ? history : matchingFieldHistory(history, value))
+  const history = !recentFolders && (showHistory || (editing && value)) ? readFieldHistory(historyScope) : [];
+  type Choice = { path: string; label: string; directory?: boolean; recent?: RecentLocation };
+  const paths: Choice[] = suggestions.map(({ name, directory }) => ({ path: parts!.parent + name, label: name, directory }));
+  const recent: Choice[] = showHistory && recentFolders ? recentFolders.entries.map((entry) => {
+    const path = recentPath(entry);
+    return { path, label: path, directory: true, recent: entry };
+  }) : (showHistory ? history : matchingFieldHistory(history, value))
     .filter((path) => !paths.some((entry) => entry.path === path))
     .map((path) => ({ path, label: path, directory: undefined }));
   const choices = [...paths, ...recent];
@@ -126,11 +133,14 @@ export function PathField({ id, label, suggestionLabel, describedBy, value, onCh
     else { setShowHistory(true); setSelection(-1); }
   }
 
-  function choose(path: string) {
+  function choose(path: string, recent?: RecentLocation) {
     closeSuggestions();
-    rememberFieldValue(historyScope, path);
     edited.current = false;
-    (onCommit ?? onChange)(path);
+    if (recent && recentFolders) recentFolders.open(recent);
+    else {
+      if (!recentFolders) rememberFieldValue(historyScope, path);
+      (onCommit ?? onChange)(path);
+    }
   }
 
   function handleKeys(event: KeyboardEvent<HTMLInputElement>) {
@@ -151,14 +161,14 @@ export function PathField({ id, label, suggestionLabel, describedBy, value, onCh
     } else if (!readOnly && event.key === "Enter" && (onCommit || (expanded && current))) {
       event.preventDefault();
       event.stopPropagation();
-      choose(expanded && current ? current.path : value);
+      choose(expanded && current ? current.path : value, expanded ? current?.recent : undefined);
     } else if (expanded && choices.length && event.key === "Tab") {
       event.preventDefault();
       const entry = current ?? choices[0];
       edited.current = true;
       onChange(entry.path + (entry.directory ? parts?.separator ?? "" : ""));
       setSelection(-1);
-      if (!entry.directory) closeSuggestions();
+      if (entry.recent || !entry.directory) closeSuggestions();
     } else if (expanded && choices.length && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
       event.preventDefault();
       event.stopPropagation();
@@ -195,18 +205,19 @@ export function PathField({ id, label, suggestionLabel, describedBy, value, onCh
 
   const list = expanded && (
     <div id={popup} className="path-suggestions" style={position} role="listbox"
-      aria-label={showHistory ? t("Entry history") : suggestionLabel ?? t("{0} suggestions", label)}>
-      {choices.map(({ path, label, directory }, index) => (
+      aria-label={showHistory ? t(recentFolders ? "Recent folders" : "Entry history") : suggestionLabel ?? t("{0} suggestions", label)}>
+      {choices.map(({ path, label, directory, recent }, index) => (
         <div key={path} id={popup + "-" + index} role="option" aria-selected={index === selection}
-          data-tooltip={path} onMouseDown={(event) => event.preventDefault()} onClick={() => choose(path)}>
+          data-tooltip={path} onMouseDown={(event) => event.preventDefault()} onClick={() => choose(path, recent)}>
           {directory === undefined ? null : directory ? <Folder aria-hidden="true" /> : <File aria-hidden="true" />}<span>{label}</span>
         </div>
       ))}
-      {!choices.length && <div className="history-empty" role="status">{t("No previous entries.")}</div>}
+      {!choices.length && <div className="history-empty" role="status">{t(recentFolders ? "No recent folders for this source." : "No previous entries.")}</div>}
     </div>
   );
   const dialog = list ? input.current?.closest("dialog") : null;
-  const trigger = readOnly ? undefined : { popupId: popup, expanded, onClick: toggleHistory };
+  const trigger = readOnly ? undefined : { popupId: popup, expanded: recentFolders ? expanded && showHistory : expanded, onClick: toggleHistory,
+    label: recentFolders ? t("Show recent folders") : undefined };
   return <div className="path-field">
     <div className="path-input-row">
       <EditableDropdown ref={field} trigger={trigger}>

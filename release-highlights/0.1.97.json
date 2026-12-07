@@ -1,0 +1,9 @@
+{
+  "version": "0.1.97",
+  "highlights": [
+    "Open any drive or folder from the places bar overflow menu when space is limited.",
+    "Keep shortcut hints aligned in the Commands menu, including the command search shortcut.",
+    "Open recent folders for the current source from the address bar.",
+    "Open local files, including archives, in the system default app or choose Browse archive in Dirlume."
+  ]
+}

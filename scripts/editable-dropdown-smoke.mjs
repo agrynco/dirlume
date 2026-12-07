@@ -49,7 +49,7 @@ try {
       const home = /Windows/i.test(navigator.userAgent) ? "C:\\fixture" : "/fixture";
       localStorage.setItem("dirlume.preferences.v1", JSON.stringify({ theme }));
       localStorage.setItem("dirlume.command-history", JSON.stringify(["echo previous"]));
-      localStorage.setItem("dirlume.field-history.left-address.local", JSON.stringify([home]));
+      localStorage.setItem("dirlume.recent-locations.v1", JSON.stringify([{ kind: "local", name: "Home", source: "", path: home }]));
       localStorage.setItem("dirlume.field-history.settings-search", JSON.stringify(["Fonts"]));
       localStorage.setItem("dirlume.folder-name-history.v1", JSON.stringify([{ name: "Past folder", date: Date.now() }]));
       window.__TAURI_INTERNALS__ = {
@@ -72,7 +72,7 @@ try {
     const address = left.locator("#left-address");
     backgrounds.add(await checkControl(address));
     await address.press("Alt+ArrowDown");
-    const pathHistory = left.getByRole("listbox", { name: "Entry history", exact: true });
+    const pathHistory = left.getByRole("listbox", { name: "Recent folders", exact: true });
     await pathHistory.getByRole("option").waitFor();
     await address.press("Escape");
     await pathHistory.waitFor({ state: "hidden" });
