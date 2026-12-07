@@ -2629,10 +2629,10 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
         place.kind === "kswitcher" && place.capabilities?.revisionRead) && !file.link) {
       openDocument({ place, name: file.name }, false, { fromPane: side });
     } else if (place.kind === "local") {
-      if (smbHost(place)) {
-        const archivePath = localArchivePath(item);
-        if (archivePath) browseLocalArchive(side, archivePath);
-        else void api.operate(place.path, { kind: "open", name: file.name }).catch((error: unknown) =>
+      const archivePath = localArchivePath(item);
+      if (archivePath) browseLocalArchive(side, archivePath);
+      else if (smbHost(place)) {
+        void api.operate(place.path, { kind: "open", name: file.name }).catch((error: unknown) =>
           setStatus({ text: describeError(error), error: true }));
       } else void fileOpens.openFile(side, place, file.name);
     } else {
@@ -4673,6 +4673,8 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
         if (systemFolderPath !== null) {
           void api.operate(systemFolderPath, { kind: "open_directory" }).catch((error: unknown) =>
             setStatus({ text: describeError(error), error: true }));
+        } else if (currentItem?.place.kind === "local" && !smbHost(currentItem.place)) {
+          void fileOpens.openFile(active, currentItem.place, currentItem.entry.name);
         } else open(active, currentRow, false);
         break;
       case "attributes":
@@ -5937,6 +5939,8 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
         const itemCount = useMarks ? state.marked.length : 1;
         const single = itemCount === 1;
         const archivePath = single ? localArchivePath(item) : undefined;
+        const systemOpen = single && item?.place.kind === "local" && !item.entry.directory && !smbHost(item.place)
+          ? { place: item.place, name: item.entry.name } : null;
         const document = single ? fileFor(side, entry) : null;
         const editableDocument = single ? documentForItem(item, true) : null;
         const scriptFile = item && !item.entry.directory && /\.sh$/i.test(item.entry.name);
@@ -6038,11 +6042,10 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
               setFileMenu(null);
               open(side, entry);
             }}>{t("Open")}</ContextMenuAction>}
-            {single && item.place.kind === "local" && !item.entry.directory && !smbHost(item.place) &&
-              <ContextMenuAction bindings={shortcuts.openInSystem} icon={<ArrowUpRight />} onClick={() => {
+            {systemOpen && <ContextMenuAction bindings={shortcuts.openInSystem} icon={<ArrowUpRight />} onClick={() => {
                 setFileMenu(null);
                 focus(side);
-                open(side, entry, false, item);
+                void fileOpens.openFile(side, systemOpen.place, systemOpen.name);
               }}>{t("Open in system")}</ContextMenuAction>}
             {single && archivePath && <ContextMenuAction bindings={shortcuts.browseArchive} icon={<Archive />} onClick={() => {
               setFileMenu(null);
