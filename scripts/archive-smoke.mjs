@@ -61,7 +61,8 @@ export async function testArchives(page, root) {
   await button(options, "Cancel").click();
   assert.deepEqual(await readFile(join(source, "fixture.zip")), before);
 
-  await browseArchiveEntry(row("fixture.zip"));
+  await row("fixture.zip").click();
+  await left.press("Enter");
   await badge("Archive").waitFor();
   await row("folder").click();
   await page.keyboard.press("F5");
@@ -123,7 +124,7 @@ export async function testArchives(page, root) {
   await row("folder").waitFor();
   await parentFolder();
   await badge("Archive").waitFor({ state: "hidden" });
-  await browseArchiveEntry(row("fixture.zip"));
+  await row("fixture.zip").dblclick();
   await badge("Archive").waitFor();
   await row("folder").dblclick();
   await row("note.txt").click();

@@ -618,6 +618,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     side: Side; folder?: string; pointer: number; x: number; y: number; moving: boolean;
   } | null>(null);
   const dragPreview = useRef<HTMLDivElement>(null);
+  const outboundDrag = useRef<Side | null>(null);
   const placeMarker = useRef<HTMLButtonElement | null>(null);
   const [dropTarget, setDropTarget] = useState<Side | null>(null);
   const [placesDropTarget, setPlacesDropTarget] = useState<Side | null>(null);
@@ -2629,10 +2630,10 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
         place.kind === "kswitcher" && place.capabilities?.revisionRead) && !file.link) {
       openDocument({ place, name: file.name }, false, { fromPane: side });
     } else if (place.kind === "local") {
-      if (smbHost(place)) {
-        const archivePath = localArchivePath(item);
-        if (archivePath) browseLocalArchive(side, archivePath);
-        else void api.operate(place.path, { kind: "open", name: file.name }).catch((error: unknown) =>
+      const archivePath = localArchivePath(item);
+      if (archivePath) browseLocalArchive(side, archivePath);
+      else if (smbHost(place)) {
+        void api.operate(place.path, { kind: "open", name: file.name }).catch((error: unknown) =>
           setStatus({ text: describeError(error), error: true }));
       } else void fileOpens.openFile(side, place, file.name);
     } else {
@@ -3679,7 +3680,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   }
 
   function startDrag(side: Side, entry: Entry, event: PointerEvent) {
-    if (!event.isPrimary || event.button !== 0 || event.pointerType === "touch") return;
+    if (!event.isPrimary || event.button !== 0 || event.pointerType === "touch" || outboundDrag.current) return;
     const state = panes[side];
     if (!isFilePlace(state.place) || state.loading || modal) return;
     const items = transferItems(side, entry, state.marked.includes(entry.name));
@@ -3734,6 +3735,21 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       placeMarker.current = target?.marker ?? null;
       return;
     }
+    if (windowsClient && isTauri() &&
+        (event.clientX < 0 || event.clientX >= window.innerWidth || event.clientY < 0 || event.clientY >= window.innerHeight) &&
+        current.items.every(({ place }) => place.kind === "local" && !smbHost(place))) {
+      const items = current.items.flatMap(({ place, entry }) => place.kind === "local"
+        ? [{ directory: place.path, name: entry.name }] : []);
+      stopDrag();
+      event.currentTarget.releasePointerCapture(event.pointerId);
+      outboundDrag.current = current.side;
+      void api.windowsDragFiles(items).then((moved) => {
+        if (moved && latest.current[current.side].place === current.source) refresh(current.side, true);
+      }).catch((error: unknown) => {
+        setStatus({ text: describeError(error), error: true });
+      }).finally(() => { outboundDrag.current = null; });
+      return;
+    }
     const bar = placesSide(event.clientX, event.clientY);
     setPlacesDropTarget(current.shortcuts.length ? bar : null);
     setDropTarget(bar ? null : dropSide(event.clientX, event.clientY, current.source.kind === "local", current.side));
@@ -3768,7 +3784,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   const handleNativeDrop = useEffectEvent(async (payload: DragDropEvent) => {
     if (payload.type === "leave") { setDropTarget(null); return; }
     const { x, y } = payload.position;
-    const side = dropSide(x / window.devicePixelRatio, y / window.devicePixelRatio, true);
+    const side = dropSide(x / window.devicePixelRatio, y / window.devicePixelRatio, true, outboundDrag.current ?? undefined);
     if (payload.type !== "drop") { setDropTarget(side); return; }
     setDropTarget(null);
     if (!side || !payload.paths.length) return;
@@ -4673,6 +4689,8 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
         if (systemFolderPath !== null) {
           void api.operate(systemFolderPath, { kind: "open_directory" }).catch((error: unknown) =>
             setStatus({ text: describeError(error), error: true }));
+        } else if (currentItem?.place.kind === "local" && !smbHost(currentItem.place)) {
+          void fileOpens.openFile(active, currentItem.place, currentItem.entry.name);
         } else open(active, currentRow, false);
         break;
       case "attributes":
@@ -5937,6 +5955,8 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
         const itemCount = useMarks ? state.marked.length : 1;
         const single = itemCount === 1;
         const archivePath = single ? localArchivePath(item) : undefined;
+        const systemOpen = single && item?.place.kind === "local" && !item.entry.directory && !smbHost(item.place)
+          ? { place: item.place, name: item.entry.name } : null;
         const document = single ? fileFor(side, entry) : null;
         const editableDocument = single ? documentForItem(item, true) : null;
         const scriptFile = item && !item.entry.directory && /\.sh$/i.test(item.entry.name);
@@ -6038,11 +6058,10 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
               setFileMenu(null);
               open(side, entry);
             }}>{t("Open")}</ContextMenuAction>}
-            {single && item.place.kind === "local" && !item.entry.directory && !smbHost(item.place) &&
-              <ContextMenuAction bindings={shortcuts.openInSystem} icon={<ArrowUpRight />} onClick={() => {
+            {systemOpen && <ContextMenuAction bindings={shortcuts.openInSystem} icon={<ArrowUpRight />} onClick={() => {
                 setFileMenu(null);
                 focus(side);
-                open(side, entry, false, item);
+                void fileOpens.openFile(side, systemOpen.place, systemOpen.name);
               }}>{t("Open in system")}</ContextMenuAction>}
             {single && archivePath && <ContextMenuAction bindings={shortcuts.browseArchive} icon={<Archive />} onClick={() => {
               setFileMenu(null);

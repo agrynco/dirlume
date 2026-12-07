@@ -16,11 +16,20 @@ use windows::{
     core::{Interface, PCSTR, PCWSTR, PWSTR},
     Win32::{
         Foundation::{
-            ERROR_ACCESS_DENIED, ERROR_MORE_DATA, ERROR_SUCCESS, FILETIME, HWND, LPARAM, LRESULT,
-            POINT, WPARAM,
+            GlobalFree, ERROR_ACCESS_DENIED, ERROR_MORE_DATA, ERROR_SUCCESS, FILETIME, HWND,
+            LPARAM, LRESULT, POINT, WPARAM,
         },
         System::{
-            Com::{CoTaskMemFree, IBindCtx},
+            Com::{
+                CoTaskMemFree, IBindCtx, IDataObject, DVASPECT_CONTENT, FORMATETC, STGMEDIUM,
+                STGMEDIUM_0, TYMED_HGLOBAL,
+            },
+            DataExchange::RegisterClipboardFormatW,
+            Memory::{GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock, GMEM_MOVEABLE},
+            Ole::{
+                IDropSource, OleInitialize, OleUninitialize, ReleaseStgMedium, CF_HDROP,
+                DROPEFFECT_COPY, DROPEFFECT_MOVE,
+            },
             RestartManager::{
                 RmCritical, RmEndSession, RmGetList, RmRegisterResources, RmStartSession,
                 RM_PROCESS_INFO,
@@ -32,15 +41,17 @@ use windows::{
             },
         },
         UI::{
+            Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON, VK_RBUTTON},
             Shell::{
-                DefSubclassProc, IContextMenu, IContextMenu2, IContextMenu3, IShellFolder,
-                RemoveWindowSubclass, SHBindToParent, SHGetDesktopFolder, SHParseDisplayName,
-                SetWindowSubclass, CMF_NORMAL, CMINVOKECOMMANDINFO,
+                CIDLData_CreateFromIDArray, Common::ITEMIDLIST, DefSubclassProc, IContextMenu,
+                IContextMenu2, IContextMenu3, IShellFolder, RemoveWindowSubclass, SHBindToParent,
+                SHDoDragDrop, SHGetDesktopFolder, SHParseDisplayName, SetWindowSubclass,
+                CFSTR_LOGICALPERFORMEDDROPEFFECT, CMF_NORMAL, CMINVOKECOMMANDINFO, DROPFILES,
             },
             WindowsAndMessaging::{
-                CreatePopupMenu, DestroyMenu, GetCursorPos, SetForegroundWindow, TrackPopupMenuEx,
-                SW_SHOWNORMAL, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_DRAWITEM, WM_INITMENUPOPUP,
-                WM_MEASUREITEM, WM_MENUCHAR,
+                CreatePopupMenu, DestroyMenu, GetCursorPos, GetSystemMetrics, SetForegroundWindow,
+                TrackPopupMenuEx, SM_SWAPBUTTON, SW_SHOWNORMAL, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+                WM_DRAWITEM, WM_INITMENUPOPUP, WM_MEASUREITEM, WM_MENUCHAR,
             },
         },
     },
@@ -62,6 +73,7 @@ use windows_sys::{
 
 use crate::{
     desktop::{message, Result},
+    file_clipboard::ClipboardPath,
     local,
     processes::{ProcessId, ProcessInfo},
 };
@@ -352,6 +364,293 @@ pub async fn windows_item_menu(
         })
         .map_err(message)?;
     crate::desktop::blocking(move || receiver.recv().map_err(message)?).await
+}
+
+struct ShellItemId(*mut ITEMIDLIST);
+
+impl ShellItemId {
+    fn from_path(path: &Path) -> Result<Self> {
+        let path = wide(path);
+        let mut id = Self(ptr::null_mut());
+        // The path is NUL terminated and the returned item ID is owned by id.
+        unsafe { SHParseDisplayName(PCWSTR(path.as_ptr()), None::<&IBindCtx>, &mut id.0, 0, None) }
+            .map_err(message)?;
+        Ok(id)
+    }
+}
+
+impl Drop for ShellItemId {
+    fn drop(&mut self) {
+        unsafe { CoTaskMemFree(Some(self.0.cast())) };
+    }
+}
+
+struct OleApartment;
+
+impl OleApartment {
+    fn initialize() -> Result<Self> {
+        unsafe { OleInitialize(None) }.map_err(message)?;
+        Ok(Self)
+    }
+}
+
+impl Drop for OleApartment {
+    fn drop(&mut self) {
+        unsafe { OleUninitialize() };
+    }
+}
+
+fn file_drag_data(paths: &[PathBuf]) -> Result<IDataObject> {
+    let items = paths
+        .iter()
+        .map(|path| ShellItemId::from_path(path))
+        .collect::<Result<Vec<_>>>()?;
+    let ids = items
+        .iter()
+        .map(|item| item.0.cast_const())
+        .collect::<Vec<_>>();
+    // A null parent means that the item IDs are absolute. The shell copies them.
+    let data = unsafe { CIDLData_CreateFromIDArray(ptr::null(), Some(&ids)) }.map_err(message)?;
+    // Some targets only request CF_HDROP, which the shell object does not
+    // synthesize for selections from multiple folders.
+    add_file_drop_format(&data, paths)?;
+    Ok(data)
+}
+
+fn global_format(format: u16) -> FORMATETC {
+    FORMATETC {
+        cfFormat: format,
+        dwAspect: DVASPECT_CONTENT.0,
+        lindex: -1,
+        tymed: TYMED_HGLOBAL.0 as u32,
+        ..Default::default()
+    }
+}
+
+fn add_file_drop_format(data: &IDataObject, paths: &[PathBuf]) -> Result<()> {
+    let names: Vec<_> = paths
+        .iter()
+        .flat_map(|path| path.as_os_str().encode_wide().chain([0]))
+        .chain([0])
+        .collect();
+    let header = DROPFILES {
+        pFiles: size_of::<DROPFILES>() as u32,
+        fWide: true.into(),
+        ..Default::default()
+    };
+    unsafe {
+        let memory = GlobalAlloc(
+            GMEM_MOVEABLE,
+            size_of::<DROPFILES>() + size_of_val(names.as_slice()),
+        )
+        .map_err(message)?;
+        let buffer = GlobalLock(memory);
+        if buffer.is_null() {
+            let error = windows::core::Error::from_thread();
+            let _ = GlobalFree(Some(memory));
+            return Err(message(error));
+        }
+        buffer.cast::<DROPFILES>().write(header);
+        ptr::copy_nonoverlapping(
+            names.as_ptr(),
+            buffer.byte_add(size_of::<DROPFILES>()).cast(),
+            names.len(),
+        );
+        let _ = GlobalUnlock(memory);
+        let format = global_format(CF_HDROP.0);
+        let medium = STGMEDIUM {
+            tymed: format.tymed,
+            u: STGMEDIUM_0 { hGlobal: memory },
+            ..Default::default()
+        };
+        // A successful SetData takes ownership of the HGLOBAL.
+        data.SetData(&format, &medium, true).map_err(|error| {
+            let _ = GlobalFree(Some(memory));
+            message(error)
+        })
+    }
+}
+
+fn shell_completed_move(data: &IDataObject) -> bool {
+    unsafe {
+        let format = RegisterClipboardFormatW(CFSTR_LOGICALPERFORMEDDROPEFFECT);
+        if format == 0 {
+            return false;
+        }
+        let Ok(mut medium) = data.GetData(&global_format(format as u16)) else {
+            return false;
+        };
+        let mut moved = false;
+        if medium.tymed == TYMED_HGLOBAL.0 as u32
+            && GlobalSize(medium.u.hGlobal) >= size_of::<u32>()
+        {
+            let memory = medium.u.hGlobal;
+            let effect = GlobalLock(memory).cast::<u32>();
+            if !effect.is_null() {
+                moved = effect.read() & DROPEFFECT_MOVE.0 != 0;
+                let _ = GlobalUnlock(memory);
+            }
+        }
+        ReleaseStgMedium(&mut medium);
+        moved
+    }
+}
+
+fn drag_files(hwnd: HWND, paths: &[PathBuf]) -> Result<bool> {
+    let _ole = OleApartment::initialize()?;
+    let data = file_drag_data(paths)?;
+    // The pointer can be released while the frontend is handing off to the shell.
+    let button = if unsafe { GetSystemMetrics(SM_SWAPBUTTON) } == 0 {
+        VK_LBUTTON
+    } else {
+        VK_RBUTTON
+    };
+    if unsafe { GetAsyncKeyState(i32::from(button.0)) } >= 0 {
+        return Ok(false);
+    }
+    let effect = unsafe {
+        SHDoDragDrop(
+            Some(hwnd),
+            &data,
+            None::<&IDropSource>,
+            DROPEFFECT_COPY | DROPEFFECT_MOVE,
+        )
+    }
+    .map_err(message)?;
+    // Explorer may perform the entire move and report it only through IDataObject.
+    Ok(effect.0 & DROPEFFECT_MOVE.0 != 0 || shell_completed_move(&data))
+}
+
+#[tauri::command]
+pub async fn windows_drag_files(window: WebviewWindow, items: Vec<ClipboardPath>) -> Result<bool> {
+    if items.is_empty() {
+        return Ok(false);
+    }
+    let paths = crate::desktop::blocking(move || {
+        items
+            .into_iter()
+            .map(|item| {
+                let directory = local::absolute(&item.directory).map_err(message)?;
+                if !local::is_local_location(directory) {
+                    return Err("Only local files can be dragged to another app.".to_owned());
+                }
+                let path = directory.join(local::name_component(&item.name).map_err(message)?);
+                fs::symlink_metadata(&path).map_err(message)?;
+                Ok(PathBuf::from(local::display_path(&path).map_err(message)?))
+            })
+            .collect::<Result<Vec<_>>>()
+    })
+    .await?;
+    let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+    let source = window.clone();
+    window
+        .run_on_main_thread(move || {
+            let result = source
+                .hwnd()
+                .map_err(message)
+                .and_then(|hwnd| drag_files(hwnd, &paths));
+            let _ = sender.send(result);
+        })
+        .map_err(message)?;
+    crate::desktop::blocking(move || receiver.recv().map_err(message)?).await
+}
+
+#[cfg(test)]
+#[test]
+fn native_file_drag_exposes_paths_to_standard_drop_targets() {
+    use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
+
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("Folder with spaces");
+    fs::create_dir(&folder).unwrap();
+    let paths = [
+        root.path().join("Picture.png"),
+        folder.join("приклад.txt"),
+        folder,
+    ];
+    fs::write(&paths[0], b"fixture").unwrap();
+    fs::write(&paths[1], b"fixture").unwrap();
+    let _ole = OleApartment::initialize().unwrap();
+    let data = file_drag_data(&paths).unwrap();
+    let format = global_format(CF_HDROP.0);
+    let actual = unsafe {
+        data.QueryGetData(&format).ok().unwrap();
+        let mut medium = data.GetData(&format).unwrap();
+        let drop = HDROP(medium.u.hGlobal.0);
+        let count = DragQueryFileW(drop, u32::MAX, None);
+        let paths = (0..count)
+            .map(|index| {
+                let size = DragQueryFileW(drop, index, None) as usize;
+                let mut path = vec![0; size + 1];
+                DragQueryFileW(drop, index, Some(&mut path));
+                String::from_utf16_lossy(&path[..size])
+            })
+            .collect::<Vec<_>>();
+        ReleaseStgMedium(&mut medium);
+        paths
+    };
+    assert_eq!(
+        actual,
+        paths.map(|path| local::display_path(&path).unwrap())
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn explorer_drop_target_copies_and_moves_local_items() {
+    use windows::Win32::{
+        Foundation::POINTL,
+        System::{
+            Ole::IDropTarget,
+            SystemServices::{MK_CONTROL, MK_LBUTTON, MK_SHIFT},
+        },
+    };
+
+    let fixture = tempfile::tempdir().unwrap();
+    let target = fixture.path().join("destination");
+    fs::create_dir(&target).unwrap();
+    let folder = fixture.path().join("source folder");
+    fs::create_dir(&folder).unwrap();
+    fs::write(folder.join("nested.txt"), "nested").unwrap();
+    let copy = fixture.path().join("copy.txt");
+    let moved = fixture.path().join("move.txt");
+    fs::write(&copy, "copy").unwrap();
+    fs::write(&moved, "move").unwrap();
+    let _ole = OleApartment::initialize().unwrap();
+    let id = ShellItemId::from_path(&target).unwrap();
+    for (paths, modifier, expected) in [
+        (
+            vec![folder.clone(), copy.clone()],
+            MK_CONTROL,
+            DROPEFFECT_COPY,
+        ),
+        (vec![moved.clone()], MK_SHIFT, DROPEFFECT_MOVE),
+    ] {
+        let data = file_drag_data(&paths).unwrap();
+        unsafe {
+            let mut child = ptr::null_mut();
+            let parent: IShellFolder = SHBindToParent(id.0, Some(&mut child)).unwrap();
+            let target: IDropTarget = parent
+                .GetUIObjectOf(HWND::default(), &[child], None)
+                .unwrap();
+            let point = POINTL::default();
+            let mut effect = DROPEFFECT_COPY | DROPEFFECT_MOVE;
+            target
+                .DragEnter(&data, modifier | MK_LBUTTON, point, &mut effect)
+                .unwrap();
+            assert_eq!(effect, expected);
+            effect = DROPEFFECT_COPY | DROPEFFECT_MOVE;
+            target.Drop(&data, modifier, point, &mut effect).unwrap();
+        }
+    }
+    assert_eq!(
+        fs::read_to_string(target.join("source folder/nested.txt")).unwrap(),
+        "nested"
+    );
+    assert_eq!(fs::read_to_string(target.join("copy.txt")).unwrap(), "copy");
+    assert_eq!(fs::read_to_string(&copy).unwrap(), "copy");
+    assert_eq!(fs::read_to_string(target.join("move.txt")).unwrap(), "move");
+    assert!(!moved.exists());
 }
 
 struct RestartSession(u32);
