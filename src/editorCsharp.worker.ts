@@ -1,12 +1,14 @@
 import { Language, Parser, type Node } from "web-tree-sitter";
 import runtime from "web-tree-sitter/tree-sitter.wasm?url";
 import grammar from "@vscode/tree-sitter-wasm/wasm/tree-sitter-c-sharp.wasm?url";
-import type { CodeRequest, CodeResponse, CodeSource } from "./editorAnalysis";
+import type { CodeNavigation, CodeRequest, CodeResponse, CodeSource, SourceLocation } from "./editorAnalysis";
 
 const typeDeclarations = new Set(["class_declaration", "struct_declaration", "interface_declaration",
   "record_declaration", "enum_declaration"]);
 const methodDeclarations = new Set(["method_declaration", "constructor_declaration", "local_function_statement"]);
 const members = new Set([...methodDeclarations, "property_declaration", "event_declaration", "enum_member_declaration", "variable_declarator"]);
+const lexicalScopes = new Set([...methodDeclarations, "block", "for_statement", "foreach_statement", "catch_clause",
+  "using_statement", "lambda_expression", "anonymous_method_expression"]);
 type Declaration = { name: string; offset: number; path: string; children: Declaration[];
   scope: string; bases: string[]; type: boolean; abstract: boolean; arity?: number };
 
@@ -69,10 +71,7 @@ function expressionType(node: Node, reference: Node) {
   return typeName(type) ?? node.text;
 }
 
-function findTargets(root: Node, offset: number, symbols: Declaration[]) {
-  const reference = root.namedDescendantForIndex(offset);
-  if (reference?.type !== "identifier") return [];
-  const name = reference.text;
+function typeIndex(symbols: Declaration[]) {
   const types = new Map<string, Declaration[]>();
   function collect(items: Declaration[]) {
     for (const item of items) {
@@ -81,6 +80,26 @@ function findTargets(root: Node, offset: number, symbols: Declaration[]) {
     }
   }
   collect(symbols);
+  return types;
+}
+
+function lexicalName(reference: Node) {
+  const name = reference.text;
+  for (let scope: Node | null = reference.parent; scope; scope = scope.parent) {
+    if (typeDeclarations.has(scope.type)) return undefined;
+    if (!lexicalScopes.has(scope.type)) continue;
+    const candidates = scope.descendantsOfType(["parameter", "variable_declarator"]).filter((item) => {
+      if (!item || item.startIndex > reference.startIndex || memberName(item) !== name) return false;
+      return walkUp(item.parent, (node) => lexicalScopes.has(node.type))?.id === scope!.id;
+    });
+    const declaration = candidates.at(-1)?.childForFieldName("name");
+    if (declaration) return declaration;
+  }
+}
+
+function referenceTargets(root: Node, reference: Node, path: string, types: ReturnType<typeof typeIndex>, navigation: CodeNavigation) {
+  if (reference.type !== "identifier") return [];
+  const name = reference.text;
   function scopedTypes(name: string, scope: string) {
     const candidates = types.get(name.split(".").at(-1) ?? name) ?? [];
     if (name.includes(".")) return candidates.filter((candidate) => qualify(candidate.scope, candidate.name) === name);
@@ -99,11 +118,14 @@ function findTargets(root: Node, offset: number, symbols: Declaration[]) {
   const namespace = walkUp(reference.parent, (node) => node.type === "namespace_declaration") ??
     namedChildren(root).find((node) => node.type === "file_scoped_namespace_declaration");
   const scope = namespace?.childForFieldName("name")?.text ?? "";
-  const typeOnly = !receiver && types.has(name) && (
-    reference.parent?.childForFieldName("type")?.id === reference.id ||
-    (parentType?.childForFieldName("name")?.id === reference.id) ||
-    reference.parent?.type === "base_list"
-  );
+  const directType = reference.parent?.childForFieldName("type")?.id === reference.id ||
+    parentType?.childForFieldName("name")?.id === reference.id ||
+    ["base_list", "type_argument_list", "type_constraint"].includes(reference.parent?.type ?? "");
+  const typeOnly = !receiver && types.has(name) && directType;
+  if (!receiver && !directType) {
+    const local = lexicalName(reference);
+    if (local) return [{ path, offset: local.startIndex, label: name }];
+  }
   const invocation = walkUp(reference.parent, (node) => node.type === "invocation_expression");
   const argumentCount = invocation?.childForFieldName("function")?.endIndex === (receiver ? property?.endIndex : reference.endIndex)
     ? namedChildren(invocation?.childForFieldName("arguments")).filter(({ type }) => type === "argument").length : undefined;
@@ -127,6 +149,7 @@ function findTargets(root: Node, offset: number, symbols: Declaration[]) {
       scopedTypes(base, declaration.scope).flatMap((parent) => definitions(parent, new Set(seen))));
   }
   const declared = initial.flatMap((owner) => definitions(owner, new Set()));
+  if (navigation !== "implementation") return declared.map(({ path, offset }) => ({ path, offset, label: name }));
   const implementations = declared.filter((item) => !item.abstract);
   for (const base of initial.filter((type) => type.abstract || declared.some((member) => member.abstract))) {
     for (const candidates of types.values()) for (const candidate of candidates) {
@@ -140,24 +163,41 @@ function findTargets(root: Node, offset: number, symbols: Declaration[]) {
   return [...unique.values()].map(({ path, offset, name }) => ({ path, offset, label: name }));
 }
 
+function findUsages(files: readonly { path: string; root: Node }[], reference: Node, symbol: SourceLocation,
+  types: ReturnType<typeof typeIndex>) {
+  const targets: SourceLocation[] = [];
+  for (const { path, root } of files) {
+    for (const candidate of root.descendantsOfType("identifier")) {
+      if (!candidate || candidate.text !== reference.text ||
+          path === symbol.path && candidate.startIndex === symbol.offset) continue;
+      const definitions = referenceTargets(root, candidate, path, types, "definition");
+      if (definitions.length === 1 && definitions[0].path === symbol.path && definitions[0].offset === symbol.offset) {
+        targets.push({ path, offset: candidate.startIndex, label: candidate.text });
+      }
+    }
+  }
+  return targets;
+}
+
 let loadedLanguage: Promise<Language> | undefined;
 
 self.onmessage = async ({ data }: MessageEvent<CodeRequest>) => {
+  let parser: Parser | undefined;
+  const parsed: { path: string; tree: NonNullable<ReturnType<Parser["parse"]>> }[] = [];
   try {
     loadedLanguage ??= Parser.init({ locateFile: () => runtime }).then(() => Language.load(grammar));
     const language = await loadedLanguage;
-    const parser = new Parser();
+    parser = new Parser();
     parser.setLanguage(language);
-    const { source, sources, offset, selection } = data;
+    const { source, sources, offset, selection, navigation = "implementation" } = data;
     const tree = parser.parse(source.text);
     if (!tree) throw new Error("Could not parse C# source.");
+    parsed.push({ path: source.path, tree });
     if (selection) {
       const { from, to } = selection;
       const node = walkUp(tree.rootNode.namedDescendantForIndex(from, to), (candidate) =>
         candidate.startIndex < from || candidate.endIndex > to);
       self.postMessage({ symbols: [], targets: [], selection: node ? { from: node.startIndex, to: node.endIndex } : undefined });
-      tree.delete();
-      parser.delete();
       return;
     }
     const symbols = declarations(source, tree.rootNode);
@@ -167,13 +207,22 @@ self.onmessage = async ({ data }: MessageEvent<CodeRequest>) => {
         const other = parser.parse(file.text);
         if (other) {
           symbols.push(...declarations(file, other.rootNode));
-          other.delete();
+          parsed.push({ path: file.path, tree: other });
         }
       }
-      result = { symbols: [], targets: findTargets(tree.rootNode, offset, symbols) };
+      const root = tree.rootNode;
+      const reference = root.namedDescendantForIndex(offset);
+      const types = typeIndex(symbols);
+      const definitions = reference ? referenceTargets(root, reference, source.path, types, navigation) : [];
+      const targets = navigation === "usages" ? reference && definitions.length === 1
+        ? findUsages(parsed.map(({ path, tree }) => ({ path, root: tree.rootNode })), reference, definitions[0], types)
+        : [] : definitions;
+      result = { symbols: [], targets };
     }
-    tree.delete();
-    parser.delete();
     self.postMessage(result);
   } catch (error) { self.postMessage({ error: String(error) }); }
+  finally {
+    for (const { tree } of parsed) tree.delete();
+    parser?.delete();
+  }
 };

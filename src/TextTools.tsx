@@ -41,7 +41,7 @@ import { PathField } from "./PathField";
 import { EncodingDialog, ViewerEncodingButton } from "./ViewerEncoding";
 import { hasThemedWindowFrame, WindowControls } from "./WindowControls";
 import type { Sheet } from "read-excel-file/browser";
-import { editorLanguage, runCodeAnalysis, type EditorFinding, type EditorJump } from "./editorAnalysis";
+import { editorLanguage, runCodeAnalysis, type CodeNavigation, type EditorFinding, type EditorJump } from "./editorAnalysis";
 import type { EditorTarget } from "./editorProject";
 import { EditorSymbols } from "./EditorSymbols";
 import { EditorProblems } from "./EditorProblems";
@@ -231,7 +231,7 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
   const syntaxOpener = useRef<HTMLElement | null>(null);
   const [sourceStatus, setSourceStatus] = useState<SourceStatus>({ line: 1, column: 1, canUndo: false, canRedo: false });
   const [targetSearch, setTargetSearch] = useState("");
-  const [targetPicker, setTargetPicker] = useState<{ targets: EditorTarget[]; origin: number }>();
+  const [targetPicker, setTargetPicker] = useState<{ targets: EditorTarget[]; origin: number; navigation: CodeNavigation }>();
   const [diagnostics, setDiagnostics] = useState<{ key: string; text: string; findings?: EditorFinding[]; error?: string }>();
   const pendingTarget = useRef<AbortController | null>(null);
   const pendingSelection = useRef<AbortController | null>(null);
@@ -347,20 +347,22 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
     else requestAnimationFrame(() => section.current?.querySelector<HTMLElement>(".editor-problems h3")?.focus());
   }
 
-  function followReference(offset: number) {
-    if (!sourceActions.current || !editorNavigation) return;
+  function followReference(offset: number, navigation: CodeNavigation = "implementation") {
+    const surface = sourceActions.current;
+    if (!surface || !editorNavigation) return;
     pendingTarget.current?.abort();
     const request = new AbortController();
     pendingTarget.current = request;
-    const origin = sourceActions.current.caret();
+    const origin = surface.caret();
     setTargetPicker(undefined);
-    setTargetSearch("Finding source…");
-    void import("./editorProject").then(({ editorProjectTargets }) => editorProjectTargets(file, text, offset, request.signal))
+    setTargetSearch(navigation === "usages" ? "Finding usages…" : "Finding source…");
+    const source = surface.documentText();
+    void import("./editorProject").then(({ editorProjectTargets }) => editorProjectTargets(file, source, offset, request.signal, navigation))
       .then((targets) => {
         if (request.signal.aborted) return;
-        setTargetSearch(targets.length ? "" : "No source target found.");
-        if (targets.length === 1) editorNavigation.follow(targets[0], origin);
-        else if (targets.length > 1) setTargetPicker({ targets, origin });
+        setTargetSearch(targets.length ? "" : navigation === "usages" ? "No usages found." : "No source target found.");
+        if (navigation !== "usages" && targets.length === 1) editorNavigation.follow(targets[0], origin);
+        else if (targets.length) setTargetPicker({ targets, origin, navigation });
       })
       .catch(() => { if (!request.signal.aborted) setTargetSearch("Could not find the source target."); });
   }
@@ -1074,7 +1076,8 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
               bookmarkLines={bookmarkLines} bookmarkJump={bookmarkJump && "line" in bookmarkJump ? bookmarkJump : undefined} onBookmarkResult={setBookmarkResult}
               onBookmarkLine={localBookmarkPath ? bookmarkLine : undefined}
               codeJump={editing ? editorNavigation?.jump : undefined}
-              onFollowReference={canAnalyzeCode ? followReference : undefined}
+              textMenu={{ binding: shortcuts.documentTextContextMenu, copyBinding: shortcuts.documentCopy, reportError: setError,
+                navigate: canAnalyzeCode ? followReference : undefined }}
               diagnostics={canCheckCode ? currentDiagnostics?.findings : undefined}
               ref={sourceActions} onSourceStatus={setSourceStatus} syntaxOverride={syntax} onSyntaxInfo={setSyntaxInfo} />
           </Suspense>
@@ -1092,7 +1095,9 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
       {choosingSyntax && sourceVisible && <Suspense>
         <SyntaxPicker syntax={syntax} editing={editing} onSelect={(choice) => { setSyntax(choice); closeSyntax(); }} onClose={closeSyntax} />
       </Suspense>}
-      {targetPicker && active && editorNavigation && <Dialog title={t("Choose implementation")} onClose={() => {
+      {targetPicker && active && editorNavigation && <Dialog title={t(targetPicker.navigation === "usages" ? "Find usages" :
+        targetPicker.navigation === "definition" ? "Choose definition" : "Choose implementation")} wide={targetPicker.navigation === "usages"}
+        helpTopic="editor" onClose={() => {
         setTargetPicker(undefined);
         sourceActions.current?.focus();
       }}>
@@ -1100,7 +1105,11 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
           <li key={documentPath(target.file) + ":" + target.offset}><Button type="button" onClick={() => {
             setTargetPicker(undefined);
             editorNavigation.follow(target, targetPicker.origin);
-          }}><strong>{target.label ?? target.file.name}</strong><span>{documentPath(target.file)}</span></Button></li>)}</ul>
+          }}>{targetPicker.navigation === "usages" ? <>
+            <strong>{t("{0}, line {1}", target.file.name, target.line)}</strong>
+            <span>{documentPath(target.file)}</span>
+            <code>{target.preview}</code>
+          </> : <><strong>{target.label ?? target.file.name}</strong><span>{documentPath(target.file)}</span></>}</Button></li>)}</ul>
       </Dialog>}
       {sudoAction && file.place.kind === "ssh" && <SudoDialog operation={sudoAction} address={file.place.address}
         path={path} onClose={() => setSudoAction(null)}

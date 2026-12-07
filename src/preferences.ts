@@ -178,6 +178,7 @@ export const commands = {
   documentForward: { label: "Markdown forward", key: "Alt+ArrowRight" },
   documentSearch: { label: "Search in document", key: `${documentModifier}+F` },
   documentCopy: { label: "Copy document selection", key: `${documentModifier}+C` },
+  documentTextContextMenu: { label: "Open text context menu", key: "Shift+F10" },
   documentSelectAll: { label: "Select all document text", key: `${documentModifier}+A` },
   documentUndo: { label: "Undo text edit", key: `${documentModifier}+Z` },
   documentRedo: { label: "Redo text edit", key: macDocumentKeys ? "Meta+Shift+Z" : "Ctrl+Y" },

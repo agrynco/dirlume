@@ -2878,6 +2878,7 @@ button.color-swatch {
 .editor-targets { list-style: none; }
 .editor-targets button { display: grid; width: 100%; justify-content: stretch; text-align: start; white-space: normal; overflow-wrap: anywhere; }
 .editor-targets button span { color: var(--muted); font-size: .9em; }
+.editor-targets button code { color: var(--ink); white-space: pre-wrap; }
 @media (max-width: 620px) {
   .source-surface:has(.editor-symbols) { flex-direction: column; }
   .editor-symbols { flex: 0 1 35%; border-inline-start: 0; border-top: 1px solid var(--line); }
@@ -2914,6 +2915,8 @@ button.color-swatch {
   caret-color: var(--document-caret, var(--text-ink));
   --whitespace-mark: color-mix(in srgb, var(--document-ink, var(--text-ink)) 65%, transparent);
 }
+.code-surface .cm-content.reference-pointer,
+.code-surface .cm-content.reference-pointer * { cursor: pointer; }
 .code-surface .cm-content .cm-highlightSpace {
   background: radial-gradient(circle closest-side, var(--whitespace-mark) 70%, transparent) center / 1ch .23em repeat-x;
 }

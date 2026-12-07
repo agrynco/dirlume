@@ -3,6 +3,7 @@ export type SourceLocation = { path: string; offset: number; label?: string };
 export type EditorJump = { request: number; offset: number };
 export type CodeSource = { path: string; text: string };
 export type SourceRange = { from: number; to: number };
+export type CodeNavigation = "definition" | "implementation" | "usages";
 export type EditorFinding = SourceRange & { severity: "error" | "warning" | "information"; message: string };
 export type CodeRequest = {
   source: CodeSource;
@@ -10,6 +11,7 @@ export type CodeRequest = {
   root: string;
   ignoreCase: boolean;
   offset?: number;
+  navigation?: CodeNavigation;
   selection?: SourceRange;
   diagnostics?: boolean;
 };
