@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 
 const browser = await chromium.launch({ channel: "chrome" });
-const viewport = { width: 1500, height: 720 };
+const viewport = { width: 2420, height: 720 };
 const page = await browser.newPage({ viewport, locale: "en-US" });
 page.setDefaultTimeout(12000);
 const windows = await page.evaluate(() => navigator.userAgent.includes("Windows"));
@@ -164,6 +164,77 @@ async function remove(side, name) {
   for (const pane of ["left", "right"]) await button(pane, name).waitFor({ state: "hidden" });
 }
 
+async function testOverflow() {
+  const first = "Long project shortcut A";
+  const second = "Long project shortcut B";
+  const labels = [first, second, "Server project", "Home", drive, secondDrive, "Documents"];
+  const order = (side) => bar(side).locator("[data-places-key]").allTextContents();
+  await page.evaluate(({ root, first, second, windows }) => {
+    const key = "dirlume.places-bar.v1";
+    const saved = JSON.parse(localStorage.getItem(key));
+    const newPlaces = [first, second].map((title) => ({ title, path: root + "/" + title }));
+    const keys = newPlaces.map(({ path }) => JSON.stringify([null, null, null,
+      windows ? path.toLowerCase().replaceAll("/", "\\") : path]));
+    localStorage.setItem(key, JSON.stringify({ ...saved, shortcuts: [...saved.shortcuts, ...newPlaces], order: [...keys, ...saved.order] }));
+  }, { root, first, second, windows });
+  await page.reload();
+  await ready("left", root);
+  await orderIs(...labels);
+  const divider = page.getByRole("separator", { name: "Pane divider", exact: true });
+  const handle = await divider.boundingBox();
+  await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(0, handle.y + handle.height / 2, { steps: 7 });
+  await page.mouse.up();
+  const more = (side) => bar(side).getByRole("button", { name: /^More places \(\d+\)$/ });
+  await more("left").waitFor();
+  assert.equal(await more("right").count(), 0);
+  assert.deepEqual(await order("left"), labels);
+  const popup = page.getByRole("menu", { name: "More places", exact: true });
+  const entries = popup.getByRole("menuitemradio");
+  const open = async () => {
+    await more("left").press("ArrowDown");
+    await popup.waitFor();
+  };
+  await open();
+  const visible = await bar("left").getByRole("button").allTextContents();
+  const hidden = labels.slice(visible.length - 1);
+  assert.deepEqual(await entries.allTextContents(), hidden);
+  assert.equal(visible.at(-1), "+" + hidden.length);
+  const trigger = await more("left").boundingBox();
+  const menu = await popup.boundingBox();
+  assert.ok(menu.y >= trigger.y + trigger.height - 1 && menu.x >= 0 && menu.x + menu.width <= viewport.width);
+  assert.equal(await bar("left").evaluate((element) => {
+    const bounds = element.getBoundingClientRect();
+    return getComputedStyle(element).overflowX === "clip" &&
+      [...element.querySelectorAll("button:not([inert])")].every((button) => {
+        const rect = button.getBoundingClientRect();
+        return rect.left >= bounds.left && rect.right <= bounds.right + 0.1 && rect.top >= bounds.top && rect.bottom <= bounds.bottom + 0.1;
+      });
+  }), true);
+  await popup.press("Escape");
+  await popup.waitFor({ state: "hidden" });
+  assert.equal(await more("left").evaluate((trigger) => trigger === document.activeElement), true);
+
+  await more("left").click();
+  await popup.getByRole("menuitemradio", { name: "Documents", exact: true }).press("Enter");
+  await ready("left", root + "/Documents");
+  await open();
+  assert.equal(await popup.getByRole("menuitemradio", { name: "Documents", exact: true }).getAttribute("aria-checked"), "true");
+  await popup.getByRole("menuitemradio", { name: "Documents", exact: true }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Move earlier", exact: true }).click();
+  await open();
+  await popup.getByRole("menuitemradio", { name: "Documents", exact: true }).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Remove from bar", exact: true }).click();
+  await page.setViewportSize({ width: 520, height: viewport.height });
+  await more("left").getByText("+" + (labels.length - 1), { exact: true }).waitFor();
+  assert.equal(await bar("left").getByRole("button").count(), 1);
+  await page.setViewportSize(viewport);
+  await divider.dblclick();
+  await more("left").waitFor({ state: "hidden" });
+  await orderIs(...labels.slice(0, -1));
+}
+
 try {
   await page.goto("http://dirlume.test/");
   await ready("left", root);
@@ -214,8 +285,9 @@ try {
   await ready("right", "/remote/Server project");
   await drag("left", "Documents", "left");
   for (const side of ["left", "right"]) await button(side, "Documents").waitFor();
+  await testOverflow();
   assert.deepEqual(errors, []);
-  console.log("Verified folder drag previews and shared place ordering, insertion markers, cancellation, and persistence.");
+  console.log("Verified place overflow, keyboard focus, pane-local opening, reorder and remove actions, and drag-and-drop persistence.");
 } finally {
   await browser.close();
 }

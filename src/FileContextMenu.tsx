@@ -29,12 +29,12 @@ function moveMenuFocus(event: KeyboardEvent<HTMLDivElement>) {
   items[next]?.focus();
 }
 
-export function FileContextMenu({ x, y, label = "File actions", helpTopic = "operations", container = document.body, className, onClose, onReturn, children }: {
+export function FileContextMenu({ x, y, anchor, label = "File actions", helpTopic = "operations", container = document.body, className, onClose, onReturn, children }: {
   label?: string;
   helpTopic?: HelpTopic;
   container?: HTMLElement;
   className?: string;
-  x: number; y: number; onClose: () => void; onReturn: () => void; children: ReactNode;
+  x: number; y: number; anchor?: HTMLElement; onClose: () => void; onReturn: () => void; children: ReactNode;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
@@ -45,15 +45,17 @@ export function FileContextMenu({ x, y, label = "File actions", helpTopic = "ope
     const view = container.ownerDocument.defaultView;
     if (!menu || !view) return;
     const position = () => {
-      menu.style.left = `${Math.max(4, Math.min(x, view.innerWidth - menu.offsetWidth - 4))}px`;
-      menu.style.top = `${Math.max(4, Math.min(y, view.innerHeight - menu.offsetHeight - 4))}px`;
+      const bounds = anchor?.getBoundingClientRect();
+      menu.style.left = `${Math.max(4, Math.min(bounds?.left ?? x, view.innerWidth - menu.offsetWidth - 4))}px`;
+      menu.style.top = `${Math.max(4, Math.min(bounds?.bottom ?? y, view.innerHeight - menu.offsetHeight - 4))}px`;
     };
     position();
     (menuItems(menu)[0] ?? menu).focus({ preventScroll: true });
     const observer = new ResizeObserver(position);
     observer.observe(menu);
+    if (anchor) observer.observe(anchor);
     return () => observer.disconnect();
-  }, [container, x, y]);
+  }, [anchor, container, x, y]);
 
   useEffect(() => {
     const owner = container.ownerDocument;
@@ -61,7 +63,7 @@ export function FileContextMenu({ x, y, label = "File actions", helpTopic = "ope
     if (!view) return;
     function dismiss() { close.current(); }
     const outside = (event: PointerEvent) => {
-      if (!helpIsOpen(owner) && event.target instanceof view.Node && !ref.current?.contains(event.target)) dismiss();
+      if (!helpIsOpen(owner) && event.target instanceof view.Node && !ref.current?.contains(event.target) && !anchor?.contains(event.target)) dismiss();
     };
     view.addEventListener("pointerdown", outside);
     view.addEventListener("blur", dismiss);
@@ -71,11 +73,13 @@ export function FileContextMenu({ x, y, label = "File actions", helpTopic = "ope
       view.removeEventListener("blur", dismiss);
       view.removeEventListener("resize", dismiss);
     };
-  }, [container]);
+  }, [anchor, container]);
 
   return createPortal(<MenuSurface ref={ref} className={"file-column-menu" + (className ? " " + className : "")} tabIndex={-1} data-help-topic={helpTopic} aria-label={t(label)}
     onContextMenu={(event) => event.preventDefault()}
-    onBlur={(event) => { if (!helpIsOpen(event.currentTarget.ownerDocument) && !event.currentTarget.contains(event.relatedTarget)) onClose(); }}
+    onBlur={(event) => {
+      if (!helpIsOpen(event.currentTarget.ownerDocument) && !event.currentTarget.contains(event.relatedTarget) && !anchor?.contains(event.relatedTarget)) onClose();
+    }}
     onKeyDown={(event) => {
       if (event.key === "Escape") {
         event.preventDefault();
