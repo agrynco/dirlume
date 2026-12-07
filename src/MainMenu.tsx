@@ -265,23 +265,23 @@ export function MainMenu({ groups, shortcut, ref, label = "Main menu", hiddenByD
             </MenuEntry>
           </Fragment>;
         });
-        const Dropdown = search ? "div" : MenuSurface;
         return <div key={label} className="main-menu-group" role="none">
           <Button type="button" role="menuitem" data-menu-group={index} tabIndex={active === index ? 0 : -1}
             shortcut={search?.shortcut ?? shortcut} aria-haspopup="menu" aria-expanded={shown} onFocus={() => setActive(index)}
             onClick={() => { if (shown) close(true); else open(index); }}>{t(label)}</Button>
-          {shown && <Dropdown className="main-menu-dropdown" data-searchable={!!search || undefined}
+          {shown && <MenuSurface className="main-menu-dropdown" data-searchable={!!search || undefined} role={search ? "presentation" : "menu"}
             data-cascading={cascading || undefined} data-tauri-drag-region="false" aria-label={search ? undefined : t(label)}>
             {search ? <>
-              <label className="main-menu-search"><Search aria-hidden="true" />
+              <label className="main-menu-search">
+                <span className="menu-entry-icon" aria-hidden="true"><Search /></span>
                 <input type="search" aria-label={t("Find a command")} placeholder={`${t("Find a command")}…`} value={query}
                   onChange={(event) => { setQuery(event.target.value); setCursor(-1); setSubmenu(null); }} />
-                {search.shortcut && <kbd aria-hidden="true">{search.shortcut}</kbd>}
+                {search.shortcut && <kbd className="menu-entry-shortcut" aria-hidden="true">{search.shortcut}</kbd>}
               </label>
               {!visibleActions.length && <div className="main-menu-empty" role="status">{t("No matching commands.")}</div>}
               <MenuSurface className="main-menu-results" aria-label={t(label)}>{actions}</MenuSurface>
             </> : actions}
-          </Dropdown>}
+          </MenuSurface>}
           {shown && submenuItem && "items" in submenuItem && (
             <MenuSurface className="main-menu-dropdown main-menu-submenu" aria-label={t(submenuItem.label)}
               data-cascading={cascading || undefined} data-tauri-drag-region="false">

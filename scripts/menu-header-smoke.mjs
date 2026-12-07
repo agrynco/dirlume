@@ -264,15 +264,17 @@ async function checkShortcutColumn(menu, requireFlush = false) {
       count: hints.length, trailing: bounds.right - right,
       aligned: hints.every((hint) => Math.abs(hint.right - right) < 1),
       fits: bounds.left >= 0 && bounds.right <= innerWidth + 1 && bounds.top >= 0 && bounds.bottom <= innerHeight + 1,
-      separates: [...surface.querySelectorAll(".menu-entry")].every((row) => {
-        const label = row.querySelector(".menu-entry-label");
+      separates: [...surface.querySelectorAll(".menu-entry, .main-menu-search")].every((row) => {
+        const label = row.querySelector(".menu-entry-label, input");
         const hint = row.querySelector(".menu-entry-shortcut");
         return !hint || label.getBoundingClientRect().right <= hint.getBoundingClientRect().left + 1;
       }),
+      indicator: surface.querySelector(".menu-entry-arrow")?.getBoundingClientRect().left ?? bounds.right,
+      right,
       scrollbar: surface.offsetWidth - surface.clientWidth,
     };
   });
-  assert.ok(layout.count > 0 && layout.aligned && layout.fits && layout.separates, JSON.stringify(layout));
+  assert.ok(layout.count > 0 && layout.aligned && layout.fits && layout.separates && layout.right <= layout.indicator + 1, JSON.stringify(layout));
   if (requireFlush) assert.ok(layout.trailing <= 16 + layout.scrollbar, JSON.stringify(layout));
 }
 
@@ -372,6 +374,20 @@ export async function testCommandIcons(page, native = false) {
   }
   const bar = mainMenu(page);
   const search = bar.getByRole("searchbox", { name: "Find a command", exact: true });
+  const searchDropdown = bar.locator(".main-menu-dropdown[data-searchable]");
+  await checkShortcutColumn(searchDropdown);
+  await search.fill("Quick View");
+  await commands.getByRole("menuitemradio", { name: "Quick View", exact: true }).waitFor();
+  await checkShortcutColumn(searchDropdown);
+  await search.fill("");
+  const originalViewport = page.viewportSize();
+  if (originalViewport) {
+    await page.setViewportSize({ width: 590, height: originalViewport.height });
+    await page.evaluate(() => { document.documentElement.style.zoom = "1.2"; });
+    await checkShortcutColumn(searchDropdown);
+    await page.evaluate(() => document.documentElement.style.removeProperty("zoom"));
+    await page.setViewportSize(originalViewport);
+  }
   const moved = ["Copy full path", "Copy item names", "File operation history", "Undo file operation", "Redo file operation"];
   for (const name of [...moved, "User Menu", ...(native ? ["Check for updates", "MCP server"] : [])]) {
     await search.fill(name);
@@ -568,6 +584,7 @@ async function checkMenuBindings(page) {
   await page.keyboard.press(searchKey);
   await commandSearch.waitFor();
   assert.equal(await bar.locator(".main-menu-search kbd").textContent(), customSearch);
+  await checkShortcutColumn(bar.locator(".main-menu-dropdown[data-searchable]"));
   const toolsTrigger = bar.getByRole("menuitem", { name: "Tools", exact: true });
   const tools = await openCommandTools(page);
   await page.keyboard.press("Escape");
