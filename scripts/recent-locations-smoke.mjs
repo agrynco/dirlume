@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { browseArchiveEntry } from "./archive-smoke.mjs";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { openMainMenu } from "./menu-header-smoke.mjs";
@@ -55,10 +56,14 @@ async function chooseRecent(page, side, filter, viaMouse = false) {
   else await search.press("Enter");
 }
 
-async function verifyParentReturn(page, side, entry, destination, parent) {
+async function verifyParentReturn(page, side, entry, destination, parent, browseArchive = false) {
   const list = page.locator("#" + side + "-files");
-  await fileRow(page, side, entry).click();
-  await page.keyboard.press("Enter");
+  const row = fileRow(page, side, entry);
+  if (browseArchive) await browseArchiveEntry(row);
+  else {
+    await row.click();
+    await page.keyboard.press("Enter");
+  }
   await waitPath(page, side, destination);
   const parentRow = fileRow(page, side, "..");
   assert.equal(await parentRow.getAttribute("data-current"), "true");
@@ -306,7 +311,7 @@ try {
     }
     await openSource(page, "left", "Home");
     await waitPath(page, "left", home);
-    await fileRow(page, "left", "fixture.zip").dblclick();
+    await browseArchiveEntry(fileRow(page, "left", "fixture.zip"));
     await fileRow(page, "left", "nested").dblclick();
     const archivePath = home + sep + "fixture.zip!/nested";
     await waitPath(page, "left", archivePath);
@@ -498,7 +503,7 @@ try {
     for (const side of ["left", "right"]) {
       await openSource(page, side, "Home");
       await verifyParentReturn(page, side, "Local folder", local, home);
-      await verifyParentReturn(page, side, "fixture.zip", home + sep + "fixture.zip!/", home);
+      await verifyParentReturn(page, side, "fixture.zip", home + sep + "fixture.zip!/", home, true);
       for (const profile of ["Saved FTP", "Saved SFTP"]) {
         await openSource(page, side, "NetBox");
         await fileRow(page, side, profile).dblclick();
