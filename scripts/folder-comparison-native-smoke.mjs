@@ -89,7 +89,9 @@ export async function testFolderComparisonWindow({ main, root, startDesktop, exi
   windowAction("resize");
   const updated = windowBounds();
   assert.equal(updated.owned, false, "Windows can list the comparison independently of the main window.");
-  const headings = await difference.locator(".comparison-head > span[data-tooltip]").evaluateAll((items) => items.map((item) => item.dataset.tooltip));
+  const paths = () => difference.locator(".comparison-head .comparison-path-label").allTextContents();
+  const headings = await paths();
+  assert.equal(headings.length, 2);
   await viewer.getByRole("button", { name: "Apply to left", exact: true }).click();
   const edited = difference.locator('[data-diff-side="left"]').getByText("right file content", { exact: true });
   await edited.waitFor();
@@ -109,7 +111,7 @@ export async function testFolderComparisonWindow({ main, root, startDesktop, exi
   const files = await openMainMenu(main, "Files");
   await restore(viewer, () => files.getByRole("menuitem", { name: "Compare", exact: true }).click());
   assert.equal(windowBounds().state, "Maximized");
-  assert.deepEqual(await difference.locator(".comparison-head > span[data-tooltip]").evaluateAll((items) => items.map((item) => item.dataset.tooltip)), headings);
+  assert.deepEqual(await paths(), headings);
   await edited.waitFor();
   const separate = await openFromPanes();
   assert.notEqual(separate, viewer);

@@ -3,10 +3,11 @@ import { isTauri } from "@tauri-apps/api/core";
 import { Eye } from "lucide-react";
 import { api, type GitFileContent, type GitPaneSource } from "./api";
 import { Button } from "./Button";
+import { ComparisonFilePath } from "./ComparisonFilePath";
 import { Dialog } from "./Dialog";
 import { GitActionButtons } from "./GitActions";
 import { openGitInspection } from "./gitInspection";
-import { gitComparisonFile } from "./gitPane";
+import { gitComparisonFile, gitComparisonPath } from "./gitPane";
 import { t } from "./i18n";
 import { ReadOnlyFileComparison, type ComparisonShortcuts } from "./TextTools";
 
@@ -35,16 +36,16 @@ async function readVersion(root: string, side: GitFileSide): Promise<FileVersion
   return { ...side, ...value };
 }
 
-function VersionHeading({ side }: { side: FileVersion }) {
+function VersionHeading({ side, path }: { side: FileVersion; path: string }) {
   return <div className="git-file-version-heading">
     <strong>{side.label}</strong>
     {!side.working && <code title={side.revision ?? undefined}>{side.revision?.slice(0, 12) ?? t("Empty tree")}</code>}
-    <span>{side.path}</span>
+    <ComparisonFilePath key={path} path={path} />
     {side.content.state !== "available" && <small>{t((side.working ? workingFallback : fallback)[side.content.state])}</small>}
   </div>;
 }
 
-export function GitFileVersions({ root, left, right, shortcuts, showRevision = false, readContent, source }: {
+export function GitFileVersions({ root, left, right, shortcuts, showRevision = false, readContent, source, remoteOrigin }: {
   root: string;
   left: GitFileSide;
   right: GitFileSide;
@@ -52,6 +53,7 @@ export function GitFileVersions({ root, left, right, shortcuts, showRevision = f
   showRevision?: boolean;
   readContent?: (revision: string, path: string) => Promise<GitFileContent>;
   source?: GitPaneSource;
+  remoteOrigin?: string;
 }) {
   const [versions, setVersions] = useState<{ left: FileVersion; right: FileVersion }>();
   const [error, setError] = useState(false);
@@ -81,6 +83,8 @@ export function GitFileVersions({ root, left, right, shortcuts, showRevision = f
   const canCompare = [versions.left, versions.right].every(comparable);
   const canShow = versions.right.content.state === "available";
   const bothPresent = versions.left.content.state === "available" && canShow;
+  const leftHeading = <VersionHeading side={versions.left} path={gitComparisonPath(root, leftVersionPath, remoteOrigin)} />;
+  const rightHeading = <VersionHeading side={versions.right} path={gitComparisonPath(root, rightVersionPath, remoteOrigin)} />;
   function showRevisionText() {
     if (!isTauri() || !right.revision) { setDocument(true); return; }
     setViewerError(false);
@@ -93,16 +97,16 @@ export function GitFileVersions({ root, left, right, shortcuts, showRevision = f
     </div>}
     {viewerError && <p role="alert" className="git-file-feedback">{t("Could not open this Git viewer.")}</p>}
     {canCompare ? <ReadOnlyFileComparison {...shortcuts} markIdentical={bothPresent}
-      left={{ text: versions.left.content.state === "available" ? versions.left.content.text : "", heading: <VersionHeading side={versions.left} />, file: leftFile }}
-      right={{ text: versions.right.content.state === "available" ? versions.right.content.text : "", heading: <VersionHeading side={versions.right} />, file: rightFile }}
+      left={{ text: versions.left.content.state === "available" ? versions.left.content.text : "", heading: leftHeading, file: leftFile }}
+      right={{ text: versions.right.content.state === "available" ? versions.right.content.text : "", heading: rightHeading, file: rightFile }}
     /> : <div className="git-file-version-headings" role="group" aria-label={t("Compared file revisions")}>
-      <VersionHeading side={versions.left} />
-      <VersionHeading side={versions.right} />
+      {leftHeading}
+      {rightHeading}
     </div>}
     {document && versions.right.content.state === "available" && <Dialog title={t("Show revision")} wide helpTopic="gitView"
       onClose={() => setDocument(false)} footer={<Button onClick={() => setDocument(false)}>{t("Close")}</Button>}>
       <div className="dialog-body">
-        <VersionHeading side={versions.right} />
+        {rightHeading}
         <pre className="git-patch" tabIndex={0} aria-label={t("File revision text")}>{versions.right.content.text}</pre>
       </div>
     </Dialog>}

@@ -1,6 +1,7 @@
 import { countText, errorText, locale, t } from "./i18n";
 import { Message } from "./Message";
 import { Button } from "./Button";
+import { ComparisonFilePath } from "./ComparisonFilePath";
 import { createPortal } from "react-dom";
 import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import type { ChangeSet, Text } from "@codemirror/state";
@@ -1319,13 +1320,13 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
   useLayoutEffect(() => {
     const view = output.current;
     const heading = view?.firstElementChild;
-    if (!readOnly || !view || !heading) return;
+    if (!view || !heading) return;
     const update = () => view.style.setProperty("--comparison-header-block-size", `${heading.getBoundingClientRect().height}px`);
     update();
     const observer = new ResizeObserver(update);
     observer.observe(heading);
     return () => observer.disconnect();
-  }, [readOnly, computed]);
+  }, [computed, editing]);
 
   const split = layout === "side-by-side";
   const columns = { "--comparison-columns": `minmax(0, ${ratio}fr) var(--comparison-gutter) minmax(0, ${100 - ratio}fr)` } as CSSProperties;
@@ -1401,7 +1402,7 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
       {documents && files && <div className="comparison-editors" hidden={!editing}>
         {order.map((side) => <section key={side} className="comparison-editor text-window" data-editing="true"
           aria-label={t(side === leftFile ? "Left file" : "Right file")}>
-          <div className="comparison-editor-name" data-tooltip={documentPath(files[side])}>{files[side].name}{dirty.includes(side) ? " *" : ""}</div>
+          <div className="comparison-editor-name"><ComparisonFilePath path={documentPath(files[side])} dirty={dirty.includes(side)} /></div>
           <Suspense fallback={<div className="dialog-body">{t("Loading editor…")}</div>}>
             <CodeSurface file={files[side]} editing locked={saving} active={editing} focusOnActivate={false}
               value={documents[side]} onChange={(text) => {
@@ -1419,10 +1420,10 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
             }
           }}>
           <div className={`comparison-head${split ? " comparison-head-split" : ""}`}>
-            {readOnly ? readOnly[leftFile].heading : <span data-tooltip={files?.[leftFile].name}>{files?.[leftFile].name}</span>}
+            {readOnly ? readOnly[leftFile].heading : files && <ComparisonFilePath key={leftFile} path={documentPath(files[leftFile])} />}
             {split ? <SplitDivider label={t("Comparison divider")} className="comparison-divider" value={ratio} onResize={setRatio} />
               : <span aria-hidden="true">→</span>}
-            {readOnly ? readOnly[rightFile].heading : <span data-tooltip={files?.[rightFile].name}>{files?.[rightFile].name}</span>}
+            {readOnly ? readOnly[rightFile].heading : files && <ComparisonFilePath key={rightFile} path={documentPath(files[rightFile])} />}
           </div>
           {readOnly?.markIdentical && !groups && inputText?.left === inputText?.right &&
             <p className="dialog-body" role="status">{t("The file contents are identical.")}</p>}
