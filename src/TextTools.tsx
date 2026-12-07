@@ -4,8 +4,8 @@ import { Button } from "./Button";
 import { ComparisonFilePath } from "./ComparisonFilePath";
 import { createPortal } from "react-dom";
 import { lazy, Suspense, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import type { ChangeSet, Text } from "@codemirror/state";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Binary, Bookmark, Brackets, CircleAlert, CodeXml, Copy, Eye,
+import { Text, type ChangeSet } from "@codemirror/state";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Binary, Bookmark, Braces, Brackets, CircleAlert, CodeXml, Copy, Eye,
   ArrowLeftToLine, ArrowRightToLine, FileType, ListEnd, ListStart, ListTree, Maximize2, Pencil, Pilcrow, Redo2, Save, ScanText, Search, Settings2,
   Undo2, WandSparkles, X, type LucideIcon } from "lucide-react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -33,6 +33,7 @@ import { bindingMatches, eventShortcut, showShortcut, type Bindings, type Comman
 import { isLightTheme, type BaseTheme, type Palette } from "./appearance";
 import { viewFontStyle, type ViewFontSizes } from "./viewFonts";
 import { normalized, preferredLineEnding, restoreLineEndings } from "./textFormat";
+import { jsonFormatChanges } from "./jsonFormat";
 import type { CompareRequest, DiffResult } from "./compare.worker";
 import { DiffHorizontalScroll, DiffRows } from "./DiffRows";
 import { SplitDivider } from "./SplitDivider";
@@ -223,6 +224,8 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
   const [workbook, setWorkbook] = useState<Sheet[]>();
   const [syntax, setSyntax] = useState("auto");
   const [syntaxInfo, setSyntaxInfo] = useState<{ detected: string | undefined; unavailable: boolean }>();
+  const [jsonPreview, setJsonPreview] = useState<string>();
+  const [formatError, setFormatError] = useState("");
   const [choosingSyntax, setChoosingSyntax] = useState(false);
   const syntaxButton = useRef<HTMLButtonElement>(null);
   const syntaxOpener = useRef<HTMLElement | null>(null);
@@ -271,6 +274,7 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
   const markdownReader = isMarkdown && !editing;
   const contentWidth = markdownViewer ? viewerMarkdownContentWidth ?? viewerContentWidth : viewerContentWidth;
   const sourceVisible = Boolean(document && !preview && !hex);
+  const canFormatJson = sourceVisible && (syntax === "JSON" || syntaxInfo?.detected === "JSON");
   const canAnalyzeCode = editSurface && sourceVisible && syntax !== "plain" && editorLanguage(file.name) !== null;
   const canCheckCode = editSurface && sourceVisible && syntax !== "plain" && diagnosticsLanguage(file.name) !== null;
   const symbolsOpen = !!editorNavigation?.symbolsOpen;
@@ -279,7 +283,7 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
   const roslynChecks = editorNavigation?.roslynChecks ?? false;
   const diagnosticsKey = JSON.stringify([path, shellCheck, roslynChecks]);
   const currentDiagnostics = diagnostics?.key === diagnosticsKey && diagnostics.text === text ? diagnostics : undefined;
-  const localBookmarkPath = !hex && (!editing || file.place.kind === "local") ? bookmarkPath(file) : null;
+  const localBookmarkPath = !hex && jsonPreview === undefined && (!editing || file.place.kind === "local") ? bookmarkPath(file) : null;
   const fileLineBookmarks = useMemo(() => localBookmarkPath ? draftLineBookmarks ?? bookmarksForFile(fileBookmarks, localBookmarkPath) : undefined,
     [localBookmarkPath, draftLineBookmarks, fileBookmarks]);
   const bookmarkLines = useMemo(() => fileLineBookmarks && new Set(fileLineBookmarks.map(({ line }) => line)), [fileLineBookmarks]);
@@ -395,6 +399,7 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
 
   useEffect(() => {
     if (!bookmarkJump) return;
+    setJsonPreview(undefined);
     setPreview("anchor" in bookmarkJump);
     setHex(false);
   }, [bookmarkJump]);
@@ -445,6 +450,8 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
     setExternalChange(false);
     setDocument(value);
     setText(normalized(value.text));
+    setJsonPreview(undefined);
+    setFormatError("");
     setReadError("");
     setError("");
   }
@@ -712,6 +719,8 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
     setSearchOpen(false);
     setHex(false);
     setPreview(false);
+    setJsonPreview(undefined);
+    setFormatError("");
     onSwitchMode(editing && !document ? { reopenAsViewer: true } : undefined);
   }
 
@@ -726,9 +735,33 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
 
   function changeText(value: string, changes: ChangeSet, previous: Text) {
     setText(value);
+    setFormatError("");
     if (draftLineBookmarks && document && value === normalized(document.text)) onResetLineBookmarks();
     else if (localBookmarkPath && fileLineBookmarks?.length) {
       onUpdateLineBookmarks(localBookmarkPath, (bookmarks) => trackLineBookmarks(bookmarks, previous, changes));
+    }
+  }
+
+  function formatJson() {
+    const surface = sourceActions.current;
+    if (!surface) return;
+    setFormatError("");
+    if (!editSurface && jsonPreview !== undefined) {
+      setJsonPreview(undefined);
+      return;
+    }
+    if (editSurface && (saving || !writable)) return;
+    const source = surface.documentText();
+    try {
+      const changes = jsonFormatChanges(source);
+      if (editSurface) {
+        surface.applyEdit(changes);
+        surface.focus();
+      } else {
+        setJsonPreview(changes.apply(Text.of(source.split("\n"))).toString());
+      }
+    } catch (failure) {
+      setFormatError(failure instanceof Error ? failure.message : String(failure));
     }
   }
 
@@ -752,6 +785,8 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
   const back = action("Back", ArrowLeft, "documentBack", () => navigate("back"), viewingDraft || !canGoBack);
   const forward = action("Forward", ArrowRight, "documentForward", () => navigate("forward"), viewingDraft || !canGoForward);
   const searchAction = action("Search", Search, "documentSearch", find);
+  const formatAction = canFormatJson ? action(jsonPreview === undefined || editSurface ? "Format JSON" : "Show original JSON",
+    Braces, "documentFormatJson", formatJson, editSurface && (saving || !writable)) : undefined;
   const hexAction = action("Hex", Binary, "viewAsHex", () => setHex((active) => !active));
   const openEncoding = () => setEncodingOpen(true);
   const bookmarkAction = action("Bookmark line", Bookmark, "bookmarkLine", () => {
@@ -811,6 +846,7 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
       { label: "Plain text", Icon: FileType, run: () => setSyntax("plain") },
       { label: "Choose syntax…", Icon: CodeXml, run: () => openSyntax(section.current?.querySelector<HTMLElement>(
         '[data-menu-group="' + menuGroups.findIndex(({ label }) => label === "Syntax") + '"]') ?? null) },
+      ...(formatAction ? [{ ...formatAction, separatorBefore: true }] : []),
     ] }] : []),
   ];
   function openSyntax(opener: HTMLElement | null) {
@@ -893,6 +929,9 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
             syntax === "plain" ? t("Plain text") : syntax}
         </Button>
         {syntaxInfo?.unavailable && <span role="status">{t("Syntax unavailable.")}</span>}
+        {formatAction && <Button type="button" shortcut={formatAction.shortcut} disabled={formatAction.disabled} onClick={formatAction.run}>
+          <Braces aria-hidden="true" />{t(formatAction.label)}
+        </Button>}
       </div>}
       {!hex && fileSize !== undefined && <span>{t("{0} bytes", fileSize.toLocaleString(locale()))}</span>}
       {sourceVisible && <span>{t("Ln {0}, Col {1}", sourceStatus.line, sourceStatus.column)}</span>}
@@ -924,6 +963,7 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
       const action = [
         ...fileActions, ...navigationActions, ...(!editing ? [hexAction] : []),
         ...displayActions,
+        ...(formatAction ? [formatAction] : []),
         ...(!target.closest?.("input, select, textarea") ? selectionActions : []),
       ].find(({ command }) => command && bindingMatches(shortcuts[command], shortcut));
       if (!cancel && !action) return;
@@ -932,7 +972,7 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
       if (cancel && symbolsOpen && target.closest(".editor-symbols")) closeSymbols();
       else if (cancel && problemsOpen && target.closest(".editor-problems")) toggleProblems();
       else if (cancel) (searchOpen && (markdownViewer || sourceVisible) ? closeSearch : close)();
-      else if (action && !action.disabled && !(event.repeat && (action === switchMode || action.command === "documentWhitespace"))) action.run();
+      else if (action && !action.disabled && !(event.repeat && (action === switchMode || action === formatAction || action.command === "documentWhitespace"))) action.run();
     }}>
       {selectionMenu && active && markdownViewer && selectionMenu.path === localBookmarkPath &&
         <FileContextMenu x={selectionMenu.x} y={selectionMenu.y} label="Markdown selection" helpTopic="viewer"
@@ -1001,6 +1041,7 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
           : !error && isPermissionError(readError) &&
             <Button type="button" onClick={() => setSudoAction("read")}>{t("Open with sudo…")}</Button>)}
       </div>}
+      {sourceVisible && formatError && <div className="pane-error" role="alert">{t(formatError)}</div>}
       {sourceVisible && bookmarkResult && bookmarkResult.request === bookmarkJump?.request &&
         (bookmarkResult.changed || bookmarkResult.requested !== bookmarkResult.shown) &&
         <p role="status" className="bookmark-position-status">{bookmarkResult.changed ?
@@ -1026,7 +1067,7 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
         <div className="source-surface" hidden={!sourceVisible}>
           <Suspense fallback={<p className="text-view" role="status">{t("Loading text tools…")}</p>}>
             <CodeSurface key={sourceRevision} file={file} editing={editing} viewingDraft={viewingDraft} locked={saving || !writable} active={active && sourceVisible} allowFolding
-              fontSize={fontSize} readingWidth={viewerContentWidth} value={text} onChange={changeText}
+              fontSize={fontSize} readingWidth={viewerContentWidth} value={jsonPreview ?? text} onChange={changeText}
               indentationShortcuts={shortcuts}
               textTabWidth={textTabWidth} showTextWhitespace={showTextWhitespace}
               showSearchSelection={sourceVisible && searchOpen} searchQuery={searchQuery}
