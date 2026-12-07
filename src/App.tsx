@@ -5345,6 +5345,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       activate={() => setActive(side)} onRow={(entry, range, mark) => selectRow(side, entry, range, mark)}
       onRightClickMark={(names, mark) => setRightClickMarks(side, names, mark)}
       onQuickMatch={(name) => updatePane(side, (pane) => pane.selected === name ? pane : { ...pane, selected: name })}
+      recentLocations={recentLocations} onOpenRecent={(location) => void openRecent(side, location)}
       fileOpenFeedback={<FileOpenFeedback attempts={fileOpens.notices.filter((attempt) => attempt.side === side)} onDismiss={fileOpens.dismiss} />}
       onOpen={(entry) => open(side, entry)} onPath={(path) => {
         const place = panes[side].place;
