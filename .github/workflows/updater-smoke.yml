@@ -4,12 +4,13 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: dirlume-updater-${{ github.ref }}
+  group: dirlume-updater-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
