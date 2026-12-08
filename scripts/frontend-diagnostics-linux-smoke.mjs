@@ -13,13 +13,16 @@ await mkdir(join(root, "data"));
 await mkdir(join(root, "config"));
 await mkdir(join(root, "cache"));
 const endpoint = `http://127.0.0.1:${await port()}`;
-const driver = spawn("WebKitWebDriver", [`--port=${new URL(endpoint).port}`], { env: {
-  ...process.env, TAURI_WEBVIEW_AUTOMATION: "true", GDK_BACKEND: "x11",
-  // WebKit's GPU subprocess can write this cache during driver teardown.
-  MESA_SHADER_CACHE_DISABLE: "true",
-  DIRLUME_TEST_SKIP_UPDATE_CHECK: "1", XDG_DATA_HOME: join(root, "data"),
-  XDG_CONFIG_HOME: join(root, "config"), XDG_CACHE_HOME: join(root, "cache"),
-} });
+const driver = spawn("WebKitWebDriver", [`--port=${new URL(endpoint).port}`], {
+  stdio: ["ignore", "ignore", "pipe"],
+  env: {
+    ...process.env, TAURI_WEBVIEW_AUTOMATION: "true", GDK_BACKEND: "x11",
+    // WebKit's GPU subprocess can write this cache during driver teardown.
+    MESA_SHADER_CACHE_DISABLE: "true",
+    DIRLUME_TEST_SKIP_UPDATE_CHECK: "1", XDG_DATA_HOME: join(root, "data"),
+    XDG_CONFIG_HOME: join(root, "config"), XDG_CACHE_HOME: join(root, "cache"),
+  },
+});
 let driverError = "";
 driver.stderr.on("data", (data) => { driverError = (driverError + data).slice(-2000); });
 driver.on("error", (error) => { driverError = String(error); });
@@ -111,7 +114,12 @@ try {
     document.querySelector(".cm-content")?.textContent.includes("Cannot read a property of undefined.")), "the native Source view");
   console.log(`Verified two packaged Ubuntu JavaScript errors in JSONL, Entries, and Source. ${asset}:${line}:${column} maps to ${map.findOrigin(line, column).fileName}.`);
 } finally {
-  if (session) await command(`/session/${session}`, undefined, "DELETE").catch(() => {});
-  await close(driver);
-  await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  try {
+    if (session) await command(`/session/${session}`, undefined, "DELETE").catch(() => {});
+    await close(driver);
+  } finally {
+    // A WebKit subprocess can inherit this pipe and outlive the driver.
+    driver.stderr.destroy();
+    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  }
 }
