@@ -821,7 +821,8 @@ export type TerminalDraftInput = { type: "draft"; text: string; replace?: boolea
 export type TerminalCommand = TerminalInvocation | TerminalDraftInput | null;
 export type TerminalSession = { id: number; path: string; refreshEnvironment: boolean } &
   ({ kind: "local"; userMenu?: MenuRun } | { kind: "ssh"; connection: number; address: string; segments: string[] });
-export type CommandCompletion = { index: number; length: number; exclusive?: boolean; matches: { label: string; text: string; directory: boolean }[] };
+type CommandCompletionRange = { index: number; length: number; matches: { label: string; text: string; directory: boolean }[] };
+export type CommandCompletion = CommandCompletionRange & { exclusive?: boolean; workingDirectory?: CommandCompletionRange };
 export type ShellCompletionEnvironment = Record<string, string | null>;
 export interface SizeResult {
   name: string;
