@@ -306,7 +306,9 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
   const hexShortcut = showShortcut(shortcuts.viewAsHex[0]);
   const hasJsonSyntax = !hex && !logSource && (syntax === "JSON" || syntaxInfo?.detected === "JSON");
   const showJsonPagingError = () => setError("JSON formatting requires the whole document. This file is open in pages.");
-  const groups: MenuGroup[] = [{ label: "Navigate", items: [
+  const groups: MenuGroup[] = [...(hasJsonSyntax ? [{ label: "Edit", items: [
+    { label: "Format JSON", Icon: Braces, shortcut: showShortcut(shortcuts.documentFormatJson[0]), run: showJsonPagingError },
+  ] }] : []), { label: "Navigate", items: [
     ...(!hex ? [{ label: "Search", Icon: Search, shortcut: searchShortcut, run: openSearch }] : []),
     ...(editSurface ? [
       { label: "Go to matching delimiter", Icon: Brackets, shortcut: showShortcut(shortcuts.documentMatchDelimiter[0]),
@@ -326,8 +328,6 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
     { label: "Automatic", Icon: WandSparkles, run: () => setSyntax("auto") },
     { label: "Plain text", Icon: FileType, run: () => setSyntax("plain") },
     { label: "Choose syntax…", Icon: CodeXml, run: () => setSyntaxOpen(true) },
-    ...(hasJsonSyntax ? [{ label: "Format JSON", Icon: Braces, shortcut: showShortcut(shortcuts.documentFormatJson[0]),
-      separatorBefore: true, run: showJsonPagingError }] : []),
   ] }] : [])];
 
   const syntaxLabel = syntax === "auto" ? (logSource ? "JSON Lines" : t("Automatic ({0})", syntaxInfo?.detected ?? t("Plain text"))) :
