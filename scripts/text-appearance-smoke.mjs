@@ -131,7 +131,11 @@ try {
     await page.emulateMedia({ colorScheme });
     await page.setViewportSize({ width, height: 670 });
     await viewerActions.waitFor();
-    for (const name of ["Search", "Hex", "Encoding", "File bookmarks"]) await exactButton(viewerActions, name).waitFor();
+    for (const name of ["Search", "Hex", "File bookmarks"]) await exactButton(viewerActions, name).waitFor();
+    assert.equal(await viewerActions.getByRole("button", { name: /^Encoding/ }).count(), 0);
+    const encoding = exactButton(documentWindow, "Encoding · UTF-8");
+    await encoding.waitFor();
+    assert.equal(await encoding.textContent(), "UTF-8");
     assert.equal(await style(viewerActions, "border-top-style"), "solid");
     assert.ok(await viewerActions.evaluate((group) => {
       const bounds = group.getBoundingClientRect();
@@ -150,6 +154,7 @@ try {
   await done();
   await viewerActions.waitFor({ state: "hidden" });
   assert.equal(await documentWindow.locator(".text-toolbar:visible").count(), 0);
+  await exactButton(documentWindow, "Encoding · UTF-8").waitFor();
   await invokeDocumentMenu("Navigate", "Search");
   await documentWindow.getByRole("searchbox", { name: "Search text" }).waitFor();
   await exactButton(documentWindow, "Close search").click();
@@ -173,6 +178,8 @@ try {
   await largeSurface.getByText("Beginning", { exact: true }).waitFor();
   await largeSurface.getByText("Middle", { exact: true }).waitFor();
   assert.equal(await viewerActions.count(), 0);
+  await exactButton(documentWindow, "Encoding · UTF-8").click();
+  await exactButton(encodingDialog, "Cancel").click();
   await invokeDocumentMenu("Navigate", "Search");
   await documentWindow.getByRole("searchbox", { name: "Search text" }).waitFor();
   await exactButton(documentWindow, "Close search").click();

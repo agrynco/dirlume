@@ -363,13 +363,14 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
       {syntaxLabel}
     </Button>}
     {showViewerToolbar && !editSurface && (!hex || hasViewerModes) && <div className="viewer-actions" role="group" aria-label={t("Viewer toolbar")}>
-      {!hex && <Button type="button" shortcut={searchShortcut} aria-expanded={searchOpen} onClick={openSearch}>
-        <Search aria-hidden="true" /><span className="viewer-compact-label">{t("Search")}</span>
+      {!hex && <Button type="button" className="icon-button" aria-label={t("Search")} shortcut={searchShortcut}
+        aria-expanded={searchOpen} onClick={openSearch}>
+        <Search aria-hidden="true" />
       </Button>}
-      {hasViewerModes && <>
-        <Button type="button" shortcut={hexShortcut} aria-pressed={hex} onClick={toggleHex}>{t("Hex")}</Button>
-        <ViewerEncodingButton onClick={openEncoding} />
-      </>}
+      {hasViewerModes && <Button type="button" className="icon-button" aria-label={t("Hex")} shortcut={hexShortcut}
+        aria-pressed={hex} onClick={toggleHex}>
+        <Binary aria-hidden="true" />
+      </Button>}
     </div>}
   </div>;
 
@@ -467,7 +468,8 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
       </div>
       <div className="document-status">
         {!hex && <>
-          <span>{textEncodingLabels[info.encoding]}</span>
+          {hasViewerModes ? <ViewerEncodingButton value={textEncodingLabels[info.encoding]} onClick={openEncoding} /> :
+            <span>{textEncodingLabels[info.encoding]}</span>}
           <span>{t("{0} bytes", info.length.toLocaleString(locale()))}</span>
         </>}
         {(busy || dirty) && <span className="document-modified" role="status">{t(busy ? "Working…" : "Modified")}</span>}

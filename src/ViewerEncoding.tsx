@@ -11,9 +11,10 @@ const suggestions = ["UTF-8", "UTF-16LE", "UTF-16BE", "UTF-32LE", "UTF-32BE", "A
   "KOI8-R", "KOI8-U", "MacRoman", "MacCyrillic", "Shift_JIS", "EUC-JP", "ISO-2022-JP", "GB2312", "GBK", "GB18030", "Big5", "EUC-KR",
 ];
 
-export function ViewerEncodingButton({ value = "", onClick }: { value?: string; onClick: () => void }) {
-  return <Button type="button" aria-haspopup="dialog" onClick={onClick}>
-      {t("Encoding")}{value && ` · ${value}`}
+export function ViewerEncodingButton({ value, onClick }: { value: string; onClick: () => void }) {
+  return <Button type="button" className="document-encoding-button" aria-label={`${t("Encoding")} · ${value}`}
+    aria-haspopup="dialog" onClick={onClick}>
+    {value}
   </Button>;
 }
 

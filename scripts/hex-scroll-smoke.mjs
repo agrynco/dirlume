@@ -202,12 +202,13 @@ async function browserSmoke() {
     await page.getByRole("region", { name: "417.txt", exact: true }).locator(".cm-content").waitFor();
     await verifyViewerHeader(page, { copyPath: "Копіювати шлях файла" }, false);
     const bookmarks = button(page.locator(".viewer-controls"), "Закладки файлів");
-    const caption = bookmarks.locator(".viewer-compact-label");
-    assert.ok((await caption.boundingBox()).width <= 1);
+    assert.equal(await bookmarks.textContent(), "");
+    assert.equal(await bookmarks.locator('svg[aria-hidden="true"]').count(), 1);
     await bookmarks.hover();
     await page.getByRole("tooltip").filter({ hasText: "Закладки файлів" }).waitFor();
     await page.setViewportSize({ width: 2000, height: 740 });
-    assert.ok((await caption.boundingBox()).width > 1);
+    assert.ok(await bookmarks.isVisible());
+    assert.equal(await bookmarks.textContent(), "");
     await page.setViewportSize({ width: 1600, height: 740 });
     await button(page.locator(".text-window:not([hidden])"), "HEX").click();
     const ukOffset = page.getByLabel("Зміщення в байтах", { exact: true });

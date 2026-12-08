@@ -1,0 +1,6 @@
+{
+  "version": "0.1.100",
+  "highlights": [
+    "Change the text encoding from the Viewer header and use compact icons for search, Hex, bookmarks, and Markdown preview controls."
+  ]
+}

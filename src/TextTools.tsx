@@ -296,6 +296,7 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
       new TextEncoder().encode(text).length + (encoding === "utf8_bom" ? 3 : 0);
   }, [document]);
   const fileSize = binary?.length ?? alternateText?.bytes ?? byteSize;
+  const currentEncoding = document && (alternateText?.encoding ?? textEncodingLabels[document.encoding]);
   const fontView = hex ? "hex" : preview && !binary ? "markdown" : editSurface ? "editor" : "viewer";
   const fontSize = fontSizes[fontView];
   const light = isLightTheme(theme);
@@ -878,13 +879,18 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
   </>;
   const viewingMode = viewingDraft ? <Button shortcut={switchMode.shortcut} disabled={switchMode.disabled} onClick={switchMode.run}>{t(switchMode.label)}</Button> :
     isMarkdown && document && !hex && (markdownReader ? <div className="markdown-view-switch" role="group" aria-label={t("Markdown view")}>
-      <Button type="button" aria-pressed={preview} onClick={() => setPreview(true)}>{t("Preview")}</Button>
+      <Button type="button" className="icon-button" aria-label={t("Preview")} aria-pressed={preview} onClick={() => setPreview(true)}>
+        <Eye aria-hidden="true" />
+      </Button>
       <Button type="button" aria-pressed={!preview} onClick={() => setPreview(false)}>{t("Source")}</Button>
     </div> : <Button onClick={() => setPreview(!preview)}>{preview ? t("Source") : t("Preview")}</Button>);
   const documentTools = <>
     {isMarkdown && document && preview && !hex && (
-      <Button type="button" aria-pressed={htmlFormatting} onClick={() => setHtmlFormatting((enabled) => !enabled)}>
-        {t("HTML formatting")}
+      <Button type="button" className="icon-button" aria-label={t("HTML formatting")} aria-pressed={htmlFormatting}
+        onClick={() => setHtmlFormatting((enabled) => !enabled)}>
+        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="m6 7-4 5 4 5m12-10 4 5-4 5M10 9h4m-4 6h4" />
+        </svg>
       </Button>
     )}
     {editSurface && localBookmarkPath && <Button type="button" shortcut={bookmarksAction.shortcut} onClick={bookmarksAction.run}>
@@ -898,15 +904,17 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
       <div className="markdown-tool-group">{documentTools}</div>
     </> : <>{navigationTools}{viewingMode}{documentTools}</>}
     {showViewerToolbar && !editSurface && <div className="viewer-actions" role="group" aria-label={t("Viewer toolbar")}>
-      {(markdownViewer || sourceVisible) && <Button type="button" shortcut={searchAction.shortcut} aria-expanded={searchOpen} onClick={searchAction.run}>
-        <Search aria-hidden="true" /><span className="viewer-compact-label">{t(searchAction.label)}</span>
+      {(markdownViewer || sourceVisible) && <Button type="button" className="icon-button" aria-label={t(searchAction.label)}
+        shortcut={searchAction.shortcut} aria-expanded={searchOpen} onClick={searchAction.run}>
+        <Search aria-hidden="true" />
       </Button>}
-      {!editing && <>
-        <Button shortcut={hexAction.shortcut} aria-pressed={hex} disabled={hexAction.disabled} onClick={hexAction.run}>{t(hexAction.label)}</Button>
-        <ViewerEncodingButton value={encodingSelection} onClick={openEncoding} />
-      </>}
-      <Button type="button" shortcut={bookmarksAction.shortcut} onClick={bookmarksAction.run}>
-        <Bookmark aria-hidden="true" /><span className="viewer-compact-label">{t(bookmarksAction.label)}</span>
+      {!editing && <Button type="button" className="icon-button" aria-label={t(hexAction.label)} shortcut={hexAction.shortcut}
+        aria-pressed={hex} onClick={hexAction.run}>
+        <Binary aria-hidden="true" />
+      </Button>}
+      <Button type="button" className="icon-button" aria-label={t(bookmarksAction.label)}
+        shortcut={bookmarksAction.shortcut} onClick={bookmarksAction.run}>
+        <Bookmark aria-hidden="true" />
       </Button>
     </div>}
   </div>;
@@ -923,7 +931,8 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
     </div>
     <div className="document-status">
       {!hex && <span>{t(editSurface ? "Edit" : "View")}</span>}
-      {document && !hex && <span className="document-encoding">{alternateText?.encoding ?? textEncodingLabels[document.encoding]}</span>}
+      {currentEncoding && !hex && (editing ? <span className="document-encoding">{currentEncoding}</span> :
+        <ViewerEncodingButton value={currentEncoding} onClick={openEncoding} />)}
       {sourceVisible && <div className="syntax-toolbar">
         <Button ref={syntaxButton} aria-label={t("Syntax")} aria-haspopup="dialog" onClick={(event) => openSyntax(event.currentTarget)}>
           {syntax === "auto" ? t("Automatic ({0})", syntaxInfo?.detected ?? t("Plain text")) :

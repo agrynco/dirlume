@@ -5,6 +5,8 @@ import { chromium } from "playwright-core";
 export async function editPaneAddress(page, side = "left") {
   await page.waitForFunction((side) => document.getElementById(side + "-path")?.dataset.path &&
     document.getElementById(side + "-files")?.getAttribute("aria-busy") === "false", side);
+  // Navigation can queue pane focus after the path and rows are ready.
+  await page.evaluate(() => new Promise((ready) => requestAnimationFrame(() => requestAnimationFrame(ready))));
   const address = page.locator("#" + side + "-address");
   if (!await address.isVisible()) {
     if (!await page.evaluate(() => document.hasFocus())) {
