@@ -3,7 +3,7 @@ import { countText, errorText, locale, t } from "./i18n";
 import { Button } from "./Button";
 import { AddressField } from "./AddressField";
 import type { RecentLocation } from "./recentLocations";
-import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type ReactNode, type PointerEvent as ReactPointerEvent } from "react";
 import { createPortal } from "react-dom";
 import {
   ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, Check, ChevronDown, ChevronRight, File, Folder, Ruler,
@@ -525,6 +525,18 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
         </span>}
         {folderSizes.error && <span className="pane-size-scan" role="status" data-tooltip={errorText(folderSizes.error)}>{t("Partial results")}</span>}
       </div>;
+  const canGoBack = !!processView || !!search || pane.position > 0;
+  const canGoForward = pane.position + 1 < pane.history.length;
+
+  function mouseHistory(event: ReactMouseEvent<HTMLElement>) {
+    const back = event.button === 3;
+    if (!back && event.button !== 4) return;
+    if (environment || processView || !event.currentTarget.contains(event.target as Node)) return;
+    // Keep the WebView's own history from handling the pane's mouse buttons.
+    event.preventDefault();
+    // WebKitGTK can send a mouse press without a corresponding pointer press.
+    if ((event.type === "pointerdown" || event.type === "mousedown") && (back ? canGoBack : canGoForward)) onHistory(back ? -1 : 1);
+  }
   return (
     <section ref={section} id={paneId} style={viewFontStyle(fontSize)} inert={covered} data-font-zoom={side}
       data-panel-mode={catalog || processView || environment ? undefined : modeId}
@@ -532,6 +544,8 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
       data-drop-pane={environment ? undefined : side} data-pane-side={side} data-layout={layout}
       className={`pane file-pane${environment ? ` environment-pane environment-${side}` : ""}${active ? " active" : ""}${dropTarget ? " drop-target" : ""}`}
       aria-label={t(side === "left" ? "left pane" : "right pane")}
+      onPointerDownCapture={mouseHistory} onPointerUpCapture={mouseHistory} onAuxClickCapture={mouseHistory}
+      onMouseDownCapture={mouseHistory} onMouseUpCapture={mouseHistory}
       onPointerDown={activate} onFocus={activate}>
       <header className={`pane-heading${(showPlaces || catalog || localFolder && !host) && !processView && !search ? " local-heading" : ""}`}>
         {showPlaces && <DrivesAndPlaces side={side} locations={locations} place={pane.place} places={placesBar} dropTarget={placesDropTarget}
@@ -575,8 +589,8 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
         </div>
       </header>
       <div className="navigation" data-help-topic="paneNavigation">
-        <Button className="icon-button" aria-label={t("Back")} disabled={!processView && !search && pane.position <= 0} onClick={() => onHistory(-1)}><ArrowLeft /></Button>
-        <Button className="icon-button" aria-label={t("Forward")} disabled={pane.position + 1 >= pane.history.length} onClick={() => onHistory(1)}><ArrowRight /></Button>
+        <Button className="icon-button" aria-label={t("Back")} disabled={!canGoBack} onClick={() => onHistory(-1)}><ArrowLeft /></Button>
+        <Button className="icon-button" aria-label={t("Forward")} disabled={!canGoForward} onClick={() => onHistory(1)}><ArrowRight /></Button>
         <Button className="icon-button" aria-label={t("Parent folder")} disabled={!onParent} onClick={onParent}><ArrowUp /></Button>
         <AddressField key={pane.addressRevision} side={side} id={environment ? `${side}-environment-path` : undefined}
           place={addressPlace ?? pane.place} trail={pane.addressTrail} showHidden={showHidden}

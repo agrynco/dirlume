@@ -83,6 +83,72 @@ export async function checkAddressFocusLoss(page, side, path, name, parentName) 
   assert.equal(await active(files), true);
 }
 
+export async function checkMouseHistory(page, { leaf, rightStart = leaf, parent, separator }) {
+  const left = page.locator("#left-pane");
+  const right = page.locator("#right-pane");
+  const leftProject = parent + separator + "Left project";
+  const rightProject = parent + separator + "Right project";
+  const waitPaths = (left, right) => page.waitForFunction(({ left, right }) =>
+    document.getElementById("left-path")?.dataset.path === left &&
+    document.getElementById("right-path")?.dataset.path === right &&
+    Array.from(document.querySelectorAll("#left-files, #right-files"))
+      .every((list) => list.getAttribute("aria-busy") === "false"), { left, right });
+  async function navigate(side, path) {
+    const field = await editPaneAddress(page, side);
+    await field.fill(path);
+    await field.press("Enter");
+    await page.waitForFunction(({ side, path }) => document.getElementById(side + "-path")?.dataset.path === path, { side, path });
+  }
+  await navigate("left", parent);
+  await navigate("left", leftProject);
+  await navigate("right", rightProject);
+  await waitPaths(leftProject, rightProject);
+
+  const session = await page.context().newCDPSession(page);
+  async function sideButton(target, button) {
+    const bounds = await target.boundingBox();
+    const args = { button, x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2, clickCount: 1 };
+    await session.send("Input.dispatchMouseEvent", { ...args, type: "mouseMoved" });
+    await session.send("Input.dispatchMouseEvent", { ...args, type: "mousePressed", buttons: button === "back" ? 8 : 16 });
+    await session.send("Input.dispatchMouseEvent", { ...args, type: "mouseReleased", buttons: 0 });
+  }
+  const leftFiles = left.getByRole("listbox", { name: "left files" });
+  const rightFiles = right.getByRole("listbox", { name: "right files" });
+  const leftNavigation = left.locator(".navigation");
+  try {
+    await page.evaluate(() => history.pushState({}, "", "#mouse-history"));
+    await rightFiles.focus();
+    await sideButton(leftFiles, "back");
+    await waitPaths(parent, rightProject);
+    assert.ok(page.url().endsWith("#mouse-history"));
+    await sideButton(leftNavigation, "forward");
+    await waitPaths(leftProject, rightProject);
+    assert.equal(await left.getByRole("button", { name: "Forward", exact: true }).isDisabled(), true);
+    await sideButton(leftNavigation, "forward");
+    await waitPaths(leftProject, rightProject);
+    await sideButton(page.locator(".topbar"), "back");
+    await waitPaths(leftProject, rightProject);
+
+    await right.getByRole("button", { name: "Back", exact: true }).click();
+    await waitPaths(leftProject, rightStart);
+    await leftFiles.focus();
+    await sideButton(rightFiles, "forward");
+    await waitPaths(leftProject, rightProject);
+    await left.getByRole("button", { name: "Back", exact: true }).click();
+    await waitPaths(parent, rightProject);
+    await leftFiles.focus();
+    await leftFiles.dispatchEvent("keydown", { key: "ArrowLeft", code: "ArrowLeft", altKey: true, bubbles: true, cancelable: true });
+    await waitPaths(leaf, rightProject);
+    await rightFiles.dispatchEvent("mousedown", { button: 3, buttons: 8, bubbles: true, cancelable: true });
+    await waitPaths(leaf, rightStart);
+    assert.equal(await right.getByRole("button", { name: "Back", exact: true }).isDisabled(), true);
+    await sideButton(rightFiles, "back");
+    await waitPaths(leaf, rightStart);
+  } finally {
+    await session.detach();
+  }
+}
+
 export async function testBrowserAddressFocus(userAgent) {
   const browser = await chromium.launch({ channel: "chrome" });
   try {
@@ -127,6 +193,7 @@ export async function testBrowserAddressFocus(userAgent) {
       };
     }, paths);
     await page.goto("http://dirlume.test/");
+    await checkMouseHistory(page, paths);
     for (const side of ["left", "right"]) await checkAddressFocusLoss(page, side, paths.leaf, "fixture.txt", "Pictures");
     const right = page.locator("#right-pane");
     const input = await editPaneAddress(page, "right");
@@ -140,7 +207,7 @@ export async function testBrowserAddressFocus(userAgent) {
     assert.equal(await input.isVisible(), true);
     await page.evaluate(() => window.finishFolderPicker());
     await page.waitForFunction((parent) => document.querySelector("#right-path")?.dataset.path === parent, paths.parent);
-    console.log("Verified breadcrumb restoration, focus, address history, completion and a native-folder-picker response.");
+    console.log("Verified per-pane mouse history, breadcrumb restoration, focus, completion, and a native-folder-picker response.");
   } finally {
     await browser.close();
   }
