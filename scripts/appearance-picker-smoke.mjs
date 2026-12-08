@@ -123,7 +123,8 @@ export async function testDocumentHeaders(browser, platform) {
     assert.equal(await background(header), classic);
     assert.equal(await background(active.locator(".text-toolbar").first()), classic);
     await contrast(header.locator("h2"));
-    await contrast(header.locator(".document-encoding"));
+    const encoding = header.getByRole("button", { name: "Encoding · UTF-8", exact: true });
+    await contrast(encoding, encoding);
     const fileMenu = header.getByRole("menuitem", { name: "File", exact: true });
     await contrast(fileMenu);
     await fileMenu.hover();
