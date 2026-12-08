@@ -503,13 +503,13 @@ export async function testSyntaxMenu(userAgent) {
       return { width: box.width, withinWindow, aligned, hasOverlap, trailing: hints.length && box.right - hints[0].right };
     });
     const viewer = await openSource("test.js", "F3");
-    const selectionMenu = await openDocumentMenu(viewer, "Selection");
-    const selectionSize = await checkMenuSize(selectionMenu);
-    assert.ok(selectionSize.withinWindow && selectionSize.aligned && !selectionSize.hasOverlap, JSON.stringify(selectionSize));
-    assert.ok(selectionSize.trailing <= 17, JSON.stringify(selectionSize));
+    const viewerEditMenu = await openDocumentMenu(viewer, "Edit");
+    const viewerEditSize = await checkMenuSize(viewerEditMenu);
+    assert.ok(viewerEditSize.withinWindow && viewerEditSize.aligned && !viewerEditSize.hasOverlap, JSON.stringify(viewerEditSize));
+    assert.ok(viewerEditSize.trailing <= 17, JSON.stringify(viewerEditSize));
     await page.keyboard.press("Escape");
     const plainMenu = await openDocumentMenu(viewer, "Syntax");
-    assert.ok((await checkMenuSize(plainMenu)).width < selectionSize.width);
+    assert.ok((await checkMenuSize(plainMenu)).width < viewerEditSize.width);
     await page.keyboard.press("Escape");
     await closeSource(viewer);
 
@@ -524,7 +524,7 @@ export async function testSyntaxMenu(userAgent) {
     assert.match(await editMenu.getByRole("menuitem", { name: "Copy", exact: true }).locator("kbd").textContent(), /Backspace/);
     assert.equal(await editMenu.getByRole("menuitem", { name: "Select all", exact: true }).locator("kbd").count(), 0);
     const editSize = await checkMenuSize(editMenu);
-    assert.ok(editSize.withinWindow && editSize.aligned && !editSize.hasOverlap && editSize.width > selectionSize.width, JSON.stringify(editSize));
+    assert.ok(editSize.withinWindow && editSize.aligned && !editSize.hasOverlap && editSize.width > viewerEditSize.width, JSON.stringify(editSize));
     await page.keyboard.press("Escape");
 
     await page.evaluate(() => {
