@@ -9,11 +9,14 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(all(target_os = "linux", feature = "desktop"))]
 pub(crate) fn executable_shell_script(path: &Path) -> bool {
-    if !path
-        .extension()
+    path.extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("sh"))
-        || !fs::metadata(path).is_ok_and(|metadata| metadata.is_file())
-    {
+        && can_execute_file(path)
+}
+
+#[cfg(all(target_os = "linux", feature = "desktop"))]
+pub(crate) fn can_execute_file(path: &Path) -> bool {
+    if !fs::metadata(path).is_ok_and(|metadata| metadata.is_file()) {
         return false;
     }
     let Ok(path) = std::ffi::CString::new(path.as_os_str().as_encoded_bytes()) else {
