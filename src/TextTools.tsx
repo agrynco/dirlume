@@ -836,7 +836,7 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
   ] : [];
   const menuGroups: MenuGroup[] = [
     { label: "File", items: fileActions },
-    { label: editSurface ? "Edit" : "Selection", items: selectionActions },
+    { label: "Edit", items: [...selectionActions, ...(formatAction ? [{ ...formatAction, separatorBefore: true }] : [])] },
     ...(navigationActions.length || !editSurface ? [
       { label: "Navigate", items: [...navigationActions, ...(!editing ? [hexAction,
         { label: "Encoding", Icon: FileType, run: openEncoding },
@@ -848,7 +848,6 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
       { label: "Plain text", Icon: FileType, run: () => setSyntax("plain") },
       { label: "Choose syntax…", Icon: CodeXml, run: () => openSyntax(section.current?.querySelector<HTMLElement>(
         '[data-menu-group="' + menuGroups.findIndex(({ label }) => label === "Syntax") + '"]') ?? null) },
-      ...(formatAction ? [{ ...formatAction, separatorBefore: true }] : []),
     ] }] : []),
   ];
   function openSyntax(opener: HTMLElement | null) {
@@ -931,9 +930,6 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
             syntax === "plain" ? t("Plain text") : syntax}
         </Button>
         {syntaxInfo?.unavailable && <span role="status">{t("Syntax unavailable.")}</span>}
-        {formatAction && <Button type="button" shortcut={formatAction.shortcut} disabled={formatAction.disabled} onClick={formatAction.run}>
-          <Braces aria-hidden="true" />{t(formatAction.label)}
-        </Button>}
       </div>}
       {!hex && fileSize !== undefined && <span>{t("{0} bytes", fileSize.toLocaleString(locale()))}</span>}
       {sourceVisible && <span>{t("Ln {0}, Col {1}", sourceStatus.line, sourceStatus.column)}</span>}

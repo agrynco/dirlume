@@ -1,0 +1,6 @@
+{
+  "version": "0.1.99",
+  "highlights": [
+    "Find Format JSON in the Edit menu of the text Viewer and Editor. The Viewer also restores the original JSON from Edit."
+  ]
+}
