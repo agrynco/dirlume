@@ -1740,6 +1740,7 @@ button.menu-entry {
 }
 .document-modified { color: var(--accent); }
 .document-encoding { color: var(--muted); }
+.document-status > .document-encoding-button { min-height: 25px; padding-inline: 6px; }
 .document-shortcuts {
   display: flex; flex-wrap: wrap; gap: 4px; padding: 4px 10px; border-top: 1px solid var(--line);
   background: var(--editor-shortcuts-bg); color: var(--editor-shortcuts-bg-ink, var(--ink));
@@ -3045,7 +3046,7 @@ button.color-swatch {
 .document-search-toolbar button { color: var(--ink); background: var(--surface); }
 .document-search-toolbar button:hover:not(:disabled) { background: var(--hover); }
 .document-search-toolbar .viewer-actions > button {
-  min-height: 25px; padding-inline: 10px; border-radius: max(2px, calc(var(--radius) - 3px));
+  min-height: 25px; padding-inline: 0; border-radius: max(2px, calc(var(--radius) - 3px));
   color: inherit; border-color: transparent; background: transparent;
 }
 .document-search-toolbar .viewer-actions > button:is(:hover, :focus-visible):not(:disabled) { background: var(--hover); }

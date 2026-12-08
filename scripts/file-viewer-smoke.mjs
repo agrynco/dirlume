@@ -61,6 +61,10 @@ export async function verifyBinary(page, side, name) {
   await toggle.click();
   const hex = view.getByLabel("Hexadecimal contents");
   await hex.locator('[data-byte-offset="0"]').filter({ hasText: "First bytes" }).waitFor();
+  assert.equal(await encodingIndicator(view).count(), 0);
+  await openEncoding(view);
+  await page.getByRole("dialog", { name: "Encoding", exact: true }).getByRole("button", { name: "Cancel", exact: true }).click();
+  await hex.waitFor();
   await view.getByRole("textbox", { name: "Byte offset" }).fill("0x1000");
   await view.getByRole("button", { name: "Go to offset", exact: true }).click();
   await hex.locator('[data-byte-offset="4096"]').filter({ hasText: "Later bytes" }).waitFor();
@@ -69,8 +73,20 @@ export async function verifyBinary(page, side, name) {
   await view.getByRole("button", { name: "Close document", exact: true }).click();
 }
 
+const encodingIndicator = (view) => view.getByRole("button", { name: /^Encoding · / });
+
+async function openEncoding(view) {
+  const indicator = encodingIndicator(view);
+  if (await indicator.isVisible()) {
+    await indicator.click();
+  } else {
+    const bar = view.getByRole("menubar", { name: "Document menu", exact: true });
+    await bar.getByRole("menuitem", { name: "Navigate", exact: true }).click();
+    await bar.getByRole("menu", { name: "Navigate", exact: true }).getByRole("menuitem", { name: "Encoding", exact: true }).click();
+  }
+}
+
 async function verifyEncodingDialog(page, view) {
-  const toolbar = view.getByRole("button", { name: /^Encoding/ });
   const dialog = page.getByRole("dialog", { name: "Encoding", exact: true });
   const input = dialog.getByRole("combobox", { name: "Text encoding" });
   const choices = dialog.getByRole("listbox", { name: "Encoding" });
@@ -79,7 +95,7 @@ async function verifyEncodingDialog(page, view) {
   const apply = dialog.getByRole("button", { name: "Apply", exact: true });
   const decoded = view.getByText("Привет", { exact: true }).filter({ visible: true }).first();
 
-  await toolbar.click();
+  await openEncoding(view);
   await option("Automatic", true).waitFor();
   const actual = await dialog.evaluate((element) => {
     const list = element.querySelector('[role="listbox"]');
@@ -96,15 +112,18 @@ async function verifyEncodingDialog(page, view) {
   await option("CP866", true).waitFor();
   await apply.click();
   await decoded.waitFor();
+  await view.getByRole("button", { name: "Encoding · CP866", exact: true }).waitFor();
 
-  await toolbar.click();
+  assert.equal(await encodingIndicator(view).textContent(), "CP866");
+  assert.equal(await encodingIndicator(view).getAttribute("data-tooltip"), "Encoding · CP866");
+  await encodingIndicator(view).press("Enter");
   await option("CP866", true).waitFor();
   assert.equal(await input.inputValue(), "CP866");
   await input.fill("unknown-encoding-999");
   await apply.click();
   await dialog.getByRole("alert").getByText("Unknown text encoding.", { exact: true }).waitFor();
   await cancel.click();
-  await toolbar.click();
+  await openEncoding(view);
   await option("CP866", true).waitFor();
   await option("Automatic").click();
   await option("Automatic", true).waitFor();
@@ -112,16 +131,19 @@ async function verifyEncodingDialog(page, view) {
   await dialog.waitFor({ state: "hidden" });
   await view.getByRole("button", { name: "Encoding · CP866", exact: true }).waitFor();
 
-  await toolbar.click();
+  await openEncoding(view);
   await input.fill("ibm866");
   await apply.click();
   await view.getByRole("button", { name: "Encoding · ibm866", exact: true }).waitFor();
   await decoded.waitFor();
-  await toolbar.click();
+  await openEncoding(view);
   await option("ibm866", true).waitFor();
   await option("Automatic").click();
   await apply.click();
-  await view.getByRole("button", { name: "Encoding", exact: true }).waitFor();
+  await dialog.waitFor({ state: "hidden" });
+  await openEncoding(view);
+  await option("Automatic", true).waitFor();
+  await cancel.click();
 }
 
 async function verifyLiveSearch(page) {
@@ -193,11 +215,14 @@ export async function testNativeFileViewer(page, root) {
   for (const [encoding, value] of encodings) {
     const view = await openViewer(page, "left", `${encoding}.txt`);
     if (encoding === "CP866") await verifyEncodingDialog(page, view);
-    await view.getByRole("button", { name: "Encoding", exact: true }).click();
+    await openEncoding(view);
     const dialog = page.getByRole("dialog", { name: "Encoding", exact: true });
     await dialog.getByLabel("Text encoding", { exact: true }).fill(encoding);
     await dialog.getByRole("button", { name: "Apply", exact: true }).click();
     await view.locator(".cm-content").getByText(value, { exact: true }).waitFor();
+    const indicator = view.getByRole("button", { name: `Encoding · ${encoding}`, exact: true });
+    await indicator.waitFor();
+    assert.equal(await indicator.textContent(), encoding);
     await view.getByRole("button", { name: "Hex", exact: true }).click();
     await view.getByLabel("Hexadecimal contents").waitFor();
     await view.getByRole("button", { name: "Close document", exact: true }).click();

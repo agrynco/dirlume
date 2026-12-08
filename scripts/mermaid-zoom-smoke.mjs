@@ -29,6 +29,7 @@ async function verifyMarkdownHeader(page, fullPath) {
   assert.ok(await button(modes, "Source").evaluate((node) => node.matches(":focus-visible")));
   await button(modes, "Preview").click();
   await viewer.getByRole("heading", { name: "Diagram zoom", exact: true }).waitFor();
+  await header.getByRole("button", { name: "HTML formatting", exact: true, pressed: true }).waitFor();
   const [menu, tools, identity] = await header.evaluate((element) =>
     [".document-menu", ".text-toolbar", ".markdown-document-identity"].map((selector) => {
       const { width, y, height } = element.querySelector(selector).getBoundingClientRect();
@@ -39,9 +40,16 @@ async function verifyMarkdownHeader(page, fullPath) {
   const original = page.viewportSize();
   await page.setViewportSize({ width: 480, height: original.height });
   assert.equal(await header.evaluate((element) => element.scrollWidth <= element.clientWidth), true);
-  for (const name of ["Preview", "Source", "Search", "Hex", "Encoding", "File bookmarks", "Close document"]) {
+  for (const name of ["Preview", "Source", "Search", "Hex", "Encoding · UTF-8", "File bookmarks", "HTML formatting", "Close document"]) {
     assert.ok(await button(header, name).isVisible(), `Available in the narrow toolbar: ${name}`);
   }
+  for (const name of ["Preview", "Search", "Hex", "File bookmarks", "HTML formatting"]) {
+    const icon = button(header, name);
+    assert.equal(await icon.textContent(), "");
+    assert.equal(await icon.locator('svg[aria-hidden="true"]').count(), 1);
+    assert.ok((await icon.getAttribute("data-tooltip"))?.startsWith(name));
+  }
+  assert.equal(await button(modes, "Source").textContent(), "Source");
   await page.setViewportSize(original);
 }
 
@@ -374,7 +382,7 @@ async function browserSmoke() {
         await openMarkdown();
         const localized = page.locator(".markdown-viewer-header:visible");
         await localized.getByRole("button", { name: "Перегляд", exact: true, pressed: true }).waitFor();
-        for (const label of ["Вихідний текст", "Пошук", "Кодування", "Закладки файлів", "Закрити документ"]) {
+        for (const label of ["Вихідний текст", "Пошук", "Кодування · UTF-8", "Закладки файлів", "HTML-форматування", "Закрити документ"]) {
           await button(localized, label).waitFor();
         }
         assert.equal(await localized.evaluate((element) => element.scrollWidth <= element.clientWidth), true);
