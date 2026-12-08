@@ -31,6 +31,8 @@ use crate::{
 pub(crate) use crate::text_format::{encode as encode_text, Encoding, TEXT_LIMIT};
 pub(crate) use crate::{message, Result};
 
+#[path = "desktop_file_open.rs"]
+mod file_open;
 #[path = "desktop_google_drive_transfer.rs"]
 mod google_drive_transfer;
 use google_drive_transfer::{
@@ -693,7 +695,9 @@ enum Operation {
 async fn operate(directory: String, operation: Operation) -> Result<()> {
     blocking(move || {
         match operation {
-            Operation::Open { name } => open::that(selected(&directory, &name).map_err(message)?),
+            Operation::Open { name } => {
+                file_open::open(&selected(&directory, &name).map_err(message)?)
+            }
             Operation::OpenDirectory => {
                 let path = local::absolute(&directory).map_err(message)?;
                 if !fs::metadata(path).map_err(message)?.is_dir() {
@@ -730,6 +734,87 @@ async fn operate(directory: String, operation: Operation) -> Result<()> {
 #[cfg(test)]
 mod file_open_tests {
     use super::*;
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[tokio::test]
+    async fn local_open_runs_executables_in_the_containing_folder() {
+        let fixture = tempfile::tempdir().unwrap();
+        let directory = fixture.path().join("Launch request fixture Ж");
+        fs::create_dir(&directory).unwrap();
+        fs::write(directory.join("relative-input.txt"), "expected contents").unwrap();
+
+        let source = fixture.path().join("fixture.rs");
+        fs::write(
+            &source,
+            r#"fn main() {
+    std::fs::copy("relative-input.txt", "binary-result.txt").unwrap();
+}"#,
+        )
+        .unwrap();
+        let binary = format!("launch fixture{}", std::env::consts::EXE_SUFFIX);
+        let executable = directory.join(&binary);
+        let compiler = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+        let output = std::process::Command::new(compiler)
+            .arg(&source)
+            .arg("-o")
+            .arg(&executable)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let mut cases = vec![(binary, "binary-result.txt")];
+
+        #[cfg(windows)]
+        for (script, result) in [
+            ("batch file.bat", "bat-result.txt"),
+            ("command file.cmd", "cmd-result.txt"),
+        ] {
+            fs::write(
+                directory.join(script),
+                format!("@echo off\r\ncopy /y relative-input.txt {result} > nul\r\n"),
+            )
+            .unwrap();
+            cases.push((script.to_owned(), result));
+        }
+
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let script = directory.join("launch script");
+            fs::write(
+                &script,
+                "#!/bin/sh\ncp relative-input.txt script-result.txt\n",
+            )
+            .unwrap();
+            fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+            cases.push(("launch script".to_owned(), "script-result.txt"));
+        }
+
+        for (name, result) in cases {
+            operate(
+                directory.to_str().unwrap().to_owned(),
+                Operation::Open { name },
+            )
+            .await
+            .unwrap();
+            tokio::time::timeout(Duration::from_secs(10), async {
+                let path = directory.join(result);
+                loop {
+                    if fs::read_to_string(&path)
+                        .is_ok_and(|contents| contents == "expected contents")
+                    {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("{result} was not written in the containing folder"));
+        }
+    }
 
     #[tokio::test]
     async fn local_open_hands_unicode_path_to_the_default_application() {

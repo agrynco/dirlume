@@ -1,0 +1,6 @@
+{
+  "version": "0.1.101",
+  "highlights": [
+    "Launch executables and scripts from their containing folder so they can find files by relative path."
+  ]
+}
