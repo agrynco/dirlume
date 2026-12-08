@@ -56,6 +56,15 @@ pub struct CompletionBatch {
     exclusive: bool,
 }
 
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalCompletion {
+    #[serde(flatten)]
+    batch: CompletionBatch,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    working_directory: Option<CompletionBatch>,
+}
+
 #[derive(Deserialize, Serialize)]
 struct Suggestion {
     label: String,
@@ -74,16 +83,16 @@ pub struct CompletionQueue {
 pub async fn complete_command(
     request: CompletionRequest,
     queue: State<'_, std::sync::Arc<CompletionQueue>>,
-) -> Result<CompletionBatch> {
+) -> Result<LocalCompletion> {
     if request.line.len() > MAX_DRAFT || request.line.contains(['\0', '\r', '\n']) {
-        return Ok(CompletionBatch::default());
+        return Ok(LocalCompletion::default());
     }
     let serial = queue.serial.fetch_add(1, Ordering::Relaxed) + 1;
     let queue = queue.inner().clone();
     blocking_for("complete_command", move || {
         let _worker = queue.worker.lock().map_err(message)?;
         if queue.serial.load(Ordering::Relaxed) != serial {
-            return Ok(CompletionBatch::default());
+            return Ok(LocalCompletion::default());
         }
         Ok(complete(&request))
     })
@@ -655,15 +664,72 @@ fn executable(path: &Path) -> bool {
     }
 }
 
-fn complete(request: &CompletionRequest) -> CompletionBatch {
+fn working_directory_executables(cwd: &Path, context: &Context) -> Option<CompletionBatch> {
+    if !context.words.is_empty()
+        || context.prefix.is_empty()
+        || context.explicit_path(cfg!(windows))
+    {
+        return None;
+    }
+    let mut matches: Vec<_> = fs::read_dir(cwd)
+        .ok()?
+        .filter_map(|entry| {
+            let entry = entry.ok()?;
+            let name = entry.file_name().into_string().ok()?;
+            if !starts_with(&name, &context.prefix) || name.chars().any(char::is_control) {
+                return None;
+            }
+            #[cfg(target_os = "linux")]
+            let runnable = local::can_execute_file(&entry.path());
+            #[cfg(not(target_os = "linux"))]
+            let runnable = executable(&entry.path());
+            if !runnable {
+                return None;
+            }
+            let label = format!(".{}{name}", std::path::MAIN_SEPARATOR);
+            let word = shell_word(&label);
+            let text = if cfg!(windows) && word.starts_with('\'') {
+                format!("& {word}")
+            } else {
+                word
+            };
+            Some(Suggestion {
+                label,
+                text,
+                directory: false,
+            })
+        })
+        .collect();
+    matches.sort_by(|left, right| left.label.cmp(&right.label));
+    matches.truncate(MAX_MATCHES);
+    (!matches.is_empty()).then_some(CompletionBatch {
+        index: context.index,
+        length: context.length,
+        matches,
+        exclusive: false,
+    })
+}
+
+fn complete(request: &CompletionRequest) -> LocalCompletion {
     let Ok(cwd) = local::absolute(&request.directory) else {
-        return CompletionBatch::default();
+        return LocalCompletion::default();
     };
     let Some(context) = context(&request.line, request.caret) else {
-        return CompletionBatch::default();
+        return LocalCompletion::default();
     };
+    LocalCompletion {
+        working_directory: working_directory_executables(cwd, &context),
+        batch: complete_in_directory(request, cwd, &context),
+    }
+}
+
+fn complete_in_directory(
+    request: &CompletionRequest,
+    cwd: &Path,
+    context: &Context,
+) -> CompletionBatch {
     let directory = context.directory_argument(cfg!(windows));
-    if let Some(batch) = docker::local(request, &context, cwd) {
+    if let Some(batch) = docker::local(request, context, cwd) {
         return batch;
     }
     if cfg!(windows)
@@ -686,7 +752,7 @@ fn complete(request: &CompletionRequest) -> CompletionBatch {
     let shell = terminal::shell_program();
     // Shell completion hooks may expand expressions in a draft.
     let native = (!request.line.contains(['$', '`']))
-        .then(|| platform::native(request, &context, cwd, &shell))
+        .then(|| platform::native(request, context, cwd, &shell))
         .flatten();
     if let Some(mut result) = native {
         if result.index <= request.caret
@@ -795,6 +861,72 @@ fn read_process_with_timeout(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn local_executable_suggestions_follow_the_prompt_and_quote_paths() {
+        let fixture = tempfile::tempdir().unwrap();
+        let first = fixture.path().join("First project");
+        let second = fixture.path().join("Second project");
+        fs::create_dir(&first).unwrap();
+        fs::create_dir(&second).unwrap();
+        let (spaced_name, executable_names, script) = if cfg!(windows) {
+            (
+                "run team's task.cmd",
+                &["run team's task.cmd", "run-app.EXE", "run-task.bat"][..],
+                "@echo off\r\necho ran local task\r\n",
+            )
+        } else {
+            (
+                "run team's task",
+                &["run team's task", "run-app", "run-task"][..],
+                "#!/bin/sh\necho ran local task\n",
+            )
+        };
+        for name in executable_names {
+            let path = first.join(name);
+            fs::write(&path, script).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&path, fs::Permissions::from_mode(0o700)).unwrap();
+            }
+        }
+        fs::write(first.join("run-readable.txt"), script).unwrap();
+        fs::create_dir(first.join("run-directory.exe")).unwrap();
+        fs::copy(first.join(spaced_name), second.join(spaced_name)).unwrap();
+        let command = context("echo begin; run", 15).unwrap();
+        let first_matches = working_directory_executables(&first, &command).unwrap();
+        let second_matches = working_directory_executables(&second, &command).unwrap();
+        assert_eq!((first_matches.index, first_matches.length), (12, 3));
+        assert_eq!(first_matches.matches.len(), executable_names.len());
+        assert_eq!(second_matches.matches.len(), 1);
+        assert!(working_directory_executables(&first, &context("echo run", 8).unwrap()).is_none());
+        let suggestion = &second_matches.matches[0];
+        let invocation = if cfg!(windows) {
+            "& '.\\run team''s task.cmd'"
+        } else {
+            "'./run team'\\''s task'"
+        };
+        assert_eq!(suggestion.text, invocation);
+        let mut shell = Command::new(terminal::shell_program());
+        shell.current_dir(&second);
+        if cfg!(windows) {
+            shell.args(["-NoProfile", "-NonInteractive", "-Command", invocation]);
+        } else {
+            shell.args(["-c", invocation]);
+        }
+        let output = shell.output().unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            "ran local task"
+        );
+    }
 
     #[cfg(target_os = "linux")]
     #[tokio::test]
@@ -910,7 +1042,11 @@ esac
                 shell_environment: Some(environment.clone()),
             });
             assert!(
-                batch.matches.iter().any(|item| item.label == expected),
+                batch
+                    .batch
+                    .matches
+                    .iter()
+                    .any(|item| item.label == expected),
                 "local {line}: missing {expected}"
             );
         }
@@ -922,7 +1058,7 @@ esac
                 refresh_environment: false,
                 shell_environment: Some(environment.clone()),
             });
-            assert!(batch.matches.is_empty(), "local {line}");
+            assert!(batch.batch.matches.is_empty(), "local {line}");
         }
         for live in [false, true] {
             for (line, expected) in [
@@ -1091,6 +1227,7 @@ esac
             });
             assert_eq!(
                 batch
+                    .batch
                     .matches
                     .iter()
                     .any(|item| item.label == "completion-fixture"),

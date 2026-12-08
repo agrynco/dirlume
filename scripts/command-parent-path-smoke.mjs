@@ -35,6 +35,7 @@ async function fixture(browser, userAgent, directory, parent, bindings, terminal
     ];
     window.fixtureOpens = [];
     window.fileOpenFixture = { delay: false, pending: new Map(), shellWrites: [] };
+    localStorage.setItem("dirlume.command-history", JSON.stringify([{ text: "run from history", date: null, source: "local" }]));
     const sessions = new Map();
     const showPrompt = ({ request, emit }) => {
       const encode = (value) => btoa(String.fromCharCode(...new TextEncoder().encode(value)));
@@ -44,6 +45,12 @@ async function fixture(browser, userAgent, directory, parent, bindings, terminal
     window.fileOpenFixture.resumePrompt = () => {
       window.fileOpenFixture.holdPrompt = false;
       for (const session of sessions.values()) showPrompt(session);
+    };
+    window.fileOpenFixture.changeWorkingDirectory = (path) => {
+      for (const session of sessions.values()) {
+        session.request.directory = path;
+        showPrompt(session);
+      }
     };
     window.__TAURI_INTERNALS__ = {
       transformCallback: () => 1,
@@ -59,6 +66,20 @@ async function fixture(browser, userAgent, directory, parent, bindings, terminal
         if ((command === "complete_command" || command === "complete_ssh_terminal") && args.request.line === "git status") return {
           index: 0, length: "git status".length, matches: [{ label: "git status --short", text: "git status --short", directory: false }],
         };
+        if (command === "complete_command" && args.request.line === "run") {
+          const windows = navigator.userAgent.includes("Windows");
+          const name = args.request.directory === directory ? "run local" : "run from parent";
+          const filename = windows ? name + ".cmd" : name;
+          const relative = (windows ? ".\\" : "./") + filename;
+          return {
+            index: 0, length: 3,
+            matches: [{ label: filename, text: windows ? "& '" + filename + "'" : "'" + filename + "'", directory: false }],
+            workingDirectory: {
+              index: 0, length: 3,
+              matches: [{ label: relative, text: windows ? "& '" + relative + "'" : "'" + relative + "'", directory: false }],
+            },
+          };
+        }
         if (command === "operate") {
           window.fixtureOpens.push(args);
           if (window.fileOpenFixture.delay && args.operation.kind === "open") return new Promise((resolve, reject) =>
@@ -90,6 +111,41 @@ async function fixture(browser, userAgent, directory, parent, bindings, terminal
   }, { directory, parent, bindings, terminalUnavailable, mediaFiles, archiveFiles });
   await page.goto("http://dirlume.test/");
   return page;
+}
+
+async function checkWorkingDirectorySuggestions(page, windows, parent) {
+  const toggle = page.getByRole("button", { name: "Toggle terminal", exact: true });
+  const completion = page.getByRole("listbox", { name: "Command suggestions", exact: true });
+  const command = commandLine(page);
+  const terminal = page.locator(".terminal-card:not([hidden])").filter({ has: page.locator(".xterm-helper-textarea") });
+  await page.waitForFunction(() =>
+    document.querySelector(".terminal-card:not([hidden]) .xterm-accessibility-tree")?.textContent.includes("fixture>"));
+  for (const [compact, name] of [[true, "run local"], [false, "run from parent"]]) {
+    if ((await toggle.getAttribute("aria-pressed") === "true") === compact) await toggle.click();
+    if (!compact) {
+      await page.evaluate((path) => window.fileOpenFixture.changeWorkingDirectory(path), parent);
+      await terminal.locator(".terminal-location").filter({ hasText: parent }).waitFor({ state: "attached" });
+    }
+    assert.equal(await terminal.getAttribute("data-compact"), compact ? "true" : null);
+    const filename = windows ? name + ".cmd" : name;
+    const relative = (windows ? ".\\" : "./") + filename;
+    const invocation = windows ? "& '" + relative + "'" : "'" + relative + "'";
+    await command.focus();
+    const before = (await writes(page)).length;
+    await command.pressSequentially("run");
+    await completion.getByRole("option", { name: relative, exact: true }).waitFor();
+    assert.deepEqual(await completion.locator(".command-suggestion-label").allTextContents(), [relative, "run from history", filename]);
+    await command.press("ArrowDown");
+    assert.equal(await completion.getByRole("option", { name: relative, exact: true }).getAttribute("aria-selected"), "true");
+    await command.press("Tab");
+    await completion.waitFor({ state: "hidden" });
+    await page.waitForFunction((text) => window.fileOpenFixture.shellWrites.at(-1)?.data.endsWith(text), invocation);
+    assert.ok((await writes(page)).slice(before).every((value) => !value.includes("\r")));
+    assert.equal(await focused(command), true);
+    await command.press("Enter");
+    await page.waitForFunction(() => window.fileOpenFixture.shellWrites.at(-1)?.data === "\r");
+  }
+  await toggle.click();
 }
 
 async function expectPath(page, side, name, shortcut, expected, location) {
@@ -410,6 +466,15 @@ try {
     const unavailable = await fixture(browser, userAgent, directory, parent, undefined, true);
     await checkOpenFeedback(unavailable, directory, parent, separator);
     await unavailable.close();
+  }
+
+  for (const [userAgent, directory, parent] of [
+    [windows, "C:\\Example\\Project", "C:\\Example"],
+    [linux, "/fixture/project", "/fixture"],
+  ]) {
+    const page = await fixture(browser, userAgent, directory, parent);
+    await checkWorkingDirectorySuggestions(page, userAgent === windows, parent);
+    await page.close();
   }
 
   const page = await fixture(browser, windows, "C:\\fixture", "C:\\", {
