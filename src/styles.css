@@ -2291,6 +2291,19 @@ button.primary { color: var(--button-highlight); background: var(--button-select
 button.primary:hover:not(:disabled, [aria-disabled="true"]) {
   background: color-mix(in srgb, var(--button-highlight) 25%, transparent);
 }
+button.primary.environment-create-save {
+  color: var(--on-accent);
+  background: var(--accent-fill);
+  border-color: var(--accent-fill);
+}
+button.primary.environment-create-save:hover:enabled {
+  background: color-mix(in srgb, var(--accent-fill) 90%, var(--on-accent));
+}
+button.primary.environment-create-save:disabled {
+  color: var(--muted);
+  background: var(--button-tint);
+  border-color: var(--button-outline);
+}
 .transfer-confirm[aria-disabled="true"] { opacity: .45; cursor: default; filter: none; }
 button.negative, button.negative:hover:not(:disabled) { color: var(--danger); background: var(--danger-bg); border-color: currentColor; }
 .dialog button.alert-confirm, .dialog button.alert-confirm:hover:not(:disabled) {

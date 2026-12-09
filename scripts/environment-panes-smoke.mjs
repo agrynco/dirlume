@@ -233,14 +233,43 @@ try {
   await button(edit, "Use current definition for review").click();
   await button(edit, "Save").click();
   await edit.waitFor({ state: "hidden" });
-  await leftList.press("Shift+F4");
-  const create = dialog("New environment variable");
-  const createName = create.getByLabel("Variable name");
-  assert.ok(await createName.evaluate((field) => field.matches(":focus-visible")));
-  await createName.fill("NEW_VALUE");
-  await create.getByRole("textbox", { name: "Value", exact: true }).fill("é with whitespace ");
-  await button(create, "Save").click();
-  await left.getByRole("option", { name: /^NEW_VALUE/ }).waitFor();
+  const actionAppearance = (action) => action.evaluate((node) => {
+    const { backgroundColor, opacity } = getComputedStyle(node);
+    return { backgroundColor, opacity };
+  });
+  for (const [theme, name, value] of [["light", "EMPTY_VALUE", ""], ["dark", "NEW_VALUE", "é with whitespace "]]) {
+    await page.emulateMedia({ colorScheme: theme });
+    await page.locator(`html[data-theme="${theme}"]`).waitFor();
+    await leftList.press("Shift+F4");
+    const create = dialog("New environment variable");
+    const createName = create.getByLabel("Variable name");
+    const createValue = create.getByRole("textbox", { name: "Value", exact: true });
+    const save = button(create, "Save");
+    await page.waitForFunction(() => document.activeElement?.matches('.environment-form input[data-initial-focus]:focus-visible'));
+    assert.equal(await save.isDisabled(), true);
+    const inactive = await actionAppearance(save);
+    assert.ok(Number(inactive.opacity) < 1);
+    await createName.press("Enter");
+    assert.equal(await create.isVisible(), true);
+
+    await createName.fill(name);
+    assert.equal(await save.isEnabled(), true);
+    const active = await actionAppearance(save);
+    assert.equal(active.opacity, "1");
+    assert.notEqual(active.backgroundColor, inactive.backgroundColor);
+    assert.notEqual(active.backgroundColor, (await actionAppearance(button(create, "Cancel"))).backgroundColor);
+    if (value) await createValue.fill(value);
+    assert.equal(await save.isEnabled(), true);
+    assert.deepEqual(await actionAppearance(save), active);
+    await createName.clear();
+    assert.equal(await save.isDisabled(), true);
+    assert.deepEqual(await actionAppearance(save), inactive);
+    await createName.fill(name);
+    if (theme === "light") await save.press("Enter");
+    else await save.click();
+    await left.getByRole("option", { name: new RegExp(`^${name}`) }).waitFor();
+    assert.equal(await page.evaluate((name) => window.environment.user[name].value, name), value);
+  }
   await left.getByRole("option", { name: /^PATH/ }).click();
   await leftList.press("F4");
   await edit.getByRole("checkbox", { name: "Replace the entire destination PATH definition." }).waitFor();
