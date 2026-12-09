@@ -89,20 +89,29 @@ pub struct Edit {
 enum Change {
     Save(Edit),
     Delete(Definition),
+    Rename { expected: Definition, name: String },
 }
 
 impl Change {
     fn name(&self) -> &str {
         match self {
             Self::Save(edit) => &edit.name,
-            Self::Delete(definition) => &definition.name,
+            Self::Delete(definition)
+            | Self::Rename {
+                expected: definition,
+                ..
+            } => &definition.name,
         }
     }
 
     fn expected(&self) -> Option<&Definition> {
         match self {
             Self::Save(edit) => edit.expected.as_ref(),
-            Self::Delete(definition) => Some(definition),
+            Self::Delete(definition)
+            | Self::Rename {
+                expected: definition,
+                ..
+            } => Some(definition),
         }
     }
 
@@ -116,6 +125,7 @@ impl Change {
                             || edit.replace_path)
                 }
                 Self::Delete(_) => true,
+                Self::Rename { name, .. } => platform::valid_name(name),
             }
     }
 
@@ -123,6 +133,7 @@ impl Change {
         match self {
             Self::Save(edit) => platform::write(scope, edit),
             Self::Delete(definition) => platform::remove(scope, definition),
+            Self::Rename { expected, name } => platform::rename(scope, expected, name),
         }
     }
 }
@@ -260,7 +271,9 @@ fn apply(scope: Scope, changes: &[Change], integrate: bool) -> SaveResult {
                             (None, None) => true,
                             _ => false,
                         };
-                        if !matches {
+                        let destination_exists = matches!(change, Change::Rename { name, .. }
+                            if rows.iter().any(|row| platform::same_name(name, &row.name)));
+                        if !matches || destination_exists {
                             ResultKind::Conflict
                         } else {
                             change
@@ -398,8 +411,21 @@ pub async fn save_environment(
 
 #[tauri::command]
 pub async fn delete_environment(scope: Scope, expected: Definition) -> Result<ResultKind, String> {
+    environment_definition_change(scope, Change::Delete(expected)).await
+}
+
+#[tauri::command]
+pub async fn rename_environment(
+    scope: Scope,
+    expected: Definition,
+    name: String,
+) -> Result<ResultKind, String> {
+    environment_definition_change(scope, Change::Rename { expected, name }).await
+}
+
+async fn environment_definition_change(scope: Scope, change: Change) -> Result<ResultKind, String> {
     crate::desktop::blocking(move || {
-        let result = change_environment(scope, vec![Change::Delete(expected)], false)?;
+        let result = change_environment(scope, vec![change], false)?;
         Ok(result
             .outcomes
             .first()

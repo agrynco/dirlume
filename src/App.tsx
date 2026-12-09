@@ -4540,7 +4540,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     }
     const bookmark = folderGroupCommand(command);
     const folderShortcutCommand = !!bookmark || command === "folderShortcuts" || command === "addFolderShortcut";
-    if (environmentActive && ["open", "view", "edit", "newFile", "copy", "recycle", "recycleAlternate",
+    if (environmentActive && ["open", "view", "edit", "newFile", "copy", "move", "recycle", "recycleAlternate",
         "delete", "parent", "back", "forward", "refresh"].includes(command)) {
       document.getElementById(active + "-environment-pane")?.dispatchEvent(new CustomEvent("dirlume-environment-command", { detail: command }));
       return;
