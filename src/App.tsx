@@ -5171,6 +5171,16 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   ] as const) : standardFileActions;
   const filesAvailable = panesAvailable && !analysis && !diskActive && !gitView && !gitChangesActive &&
     !environmentActive && !recentActive && !processPanels[active] && !pane.loading;
+  const navigateActivePaneHistory = useEffectEvent((offset: number) => {
+    if (filesAvailable && !modal && !helpTopic && !pane.search && (offset === -1 || offset === 1)) {
+      history(active, offset);
+    }
+  });
+  useEffect(() => {
+    if (!windowsClient || !isTauri()) return;
+    const listening = listen<number>("dirlume:pane-history", ({ payload }) => navigateActivePaneHistory(payload));
+    return () => { void listening.then((stop) => stop()).catch(() => {}); };
+  }, [windowsClient]);
   const startupFocusPending = useRef(true);
   const canFocusInitialPane = ready && !administratorWorkspace && filesAvailable && !modal && !helpTopic;
   const focusInitialPane = useEffectEvent(() => {
