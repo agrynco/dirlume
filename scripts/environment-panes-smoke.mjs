@@ -127,10 +127,17 @@ try {
     const root = page.locator(".environment-" + side);
     const scopes = root.getByRole("listbox", { name: "Environment variables", exact: true });
     assert.equal(await scopes.getByRole("option").first().getAttribute("aria-label"), "..");
+    assert.equal(await button(root, "Back to files").count(), 0);
     await scopes.getByRole("option", { name: scope, exact: true }).click();
     await scopes.press("Enter");
     await root.getByRole("listbox", { name: scope }).waitFor();
+    assert.equal(await button(root, "Back to files").count(), 0);
     return root;
+  }
+  async function leaveScope(pane) {
+    await button(pane, "Parent folder").click();
+    await pane.getByRole("listbox", { name: "Environment variables", exact: true }).waitFor();
+    await button(pane, "Parent folder").click();
   }
   await page.goto("http://dirlume.test/");
   const swap = await page.evaluate(() => /Mac/i.test(navigator.userAgent) ? "Meta+u" : "Control+u");
@@ -423,7 +430,7 @@ try {
   assert.deepEqual(await page.evaluate(() => window.environment.user.RENAMED), {
     name: "RENAMED", value: " %USERPROFILE%\\bin\n next line ", source: "HKCU", kind: "expandable", overriddenBy: null,
   });
-  await button(rightUser, "Back to files").click();
+  await leaveScope(rightUser);
 
   await left.getByRole("option", { name: /^PATH/ }).click();
   await leftList.press("F4");
@@ -584,7 +591,7 @@ try {
   await variable(right, "MOVE_OK").waitFor({ state: "detached" });
   await variable(left, "MOVE_OK").waitFor();
 
-  await button(right, "Back to files").click();
+  await leaveScope(right);
   const rightFiles = page.locator("#right-files");
   const exportRow = (name) => rightFiles.locator(`[role="option"][data-tooltip="${name}"]`);
   await leftList.press("Space");
@@ -662,7 +669,17 @@ try {
   await leftFiles.getByRole("option", { name: /^note\.txt/, selected: true }).waitFor();
   assert.equal(await fileFilter.inputValue(), "note");
   assert.match(await page.locator("#left-path").getAttribute("data-path"), /fixture$/);
-  await button(right, "Back to files").click();
+  for (const method of ["toolbar", "shortcut"]) {
+    await enter("left", "User variables");
+    const parent = () => method === "toolbar" ? button(left, "Parent folder").click() : leftList.press("Control+PageUp");
+    await parent();
+    await leftList.getByRole("option", { name: "User variables", exact: true, selected: true }).waitFor();
+    await parent();
+    await leftFiles.getByRole("option", { name: /^note\.txt/, selected: true }).waitFor();
+    assert.equal(await fileFilter.inputValue(), "note");
+    assert.match(await page.locator("#left-path").getAttribute("data-path"), /fixture$/);
+  }
+  await leaveScope(right);
   const process = await enter("right", "Dirlume process environment");
   assert.equal(await button(process, "Edit").count(), 0);
   await variable(process, "VALUE").click({ button: "right" });
@@ -684,7 +701,7 @@ try {
     return Math.abs(field.getBoundingClientRect().width - value.getBoundingClientRect().width) < 1;
   }));
   await button(inherited, "Close").click();
-  await button(process, "Back to files").click();
+  await leaveScope(process);
   for (const binding of [["Ctrl+Alt+M"], []]) {
     await page.evaluate((quickSearch) => {
       const key = "dirlume.preferences.v1";
@@ -720,7 +737,7 @@ try {
       await variable(left, "PROFILE").and(selected(left)).waitFor();
       await quick(left).press("Escape");
     } else assert.equal(await quick(left).count(), 0);
-    await button(left, "Back to files").click();
+    await leaveScope(left);
     await page.waitForFunction(() => document.activeElement?.id === "left-files");
   }
   console.log("Verified environment dialogs, shortcuts, clipboard data, scope transfers, file export and import, and source retention on failure.");

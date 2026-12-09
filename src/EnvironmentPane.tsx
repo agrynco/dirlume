@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowRight, Check, CircleAlert, Copy, Minus, Pencil, Plus, ScanEye, Terminal, Trash2, X } from "lucide-react";
+import { ArrowRight, Check, CircleAlert, Copy, Minus, Pencil, Plus, ScanEye, Terminal, Trash2 } from "lucide-react";
 import {
   api, placePath, windowsClient, type EnvironmentEdit, type EnvironmentInfo, type EnvironmentKind, type EnvironmentOutcome,
   environmentScopeNames, type Entry, type EnvironmentPlace, type EnvironmentScope, type EnvironmentValue,
@@ -786,8 +786,7 @@ export default function EnvironmentPane({ side, mode, oppositeTarget, shortcuts,
       onSort: (column) => setSort((current) => ({ ...current, column, asc: current.column !== column || !current.asc })),
       onFilter: setFilter, onDismissError: () => { setError(""); refreshScope(); }, onCancelFolderOperation: parent,
       onContext: (x, y, entry) => { if (entry) setSelected(entry.name); setMenu({ x, y, entry }); },
-      extraTools: <>
-        {scope && <>
+      extraTools: scope && <>
           <Button className="icon-button" aria-label={t("Inspect")} shortcut={shortcuts.view.join(" / ")}
             disabled={!chosen} onClick={() => inspect("inspect")}><ScanEye /></Button>
           {writable && <>
@@ -803,8 +802,6 @@ export default function EnvironmentPane({ side, mode, oppositeTarget, shortcuts,
           {listing?.info.startupFile && !listing.info.integrationEnabled &&
             <Button className="icon-button" aria-label={t("Enable login shell integration")}
               onClick={() => setDialog({ kind: "integrate" })}><Terminal /></Button>}
-        </>}
-        <Button className="icon-button" aria-label={t("Back to files")} onClick={onClose}><X /></Button>
       </>,
     })}
     {menu && <FileContextMenu x={menu.x} y={menu.y} label="Environment variables" helpTopic="environment"
