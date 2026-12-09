@@ -16,9 +16,9 @@ use windows_sys::Win32::{
     Globalization::{CompareStringOrdinal, CSTR_EQUAL},
     System::{
         Registry::{
-            RegCloseKey, RegCreateKeyExW, RegEnumValueW, RegOpenKeyExW, RegSetValueExW, HKEY,
-            HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_EXPAND_SZ,
-            REG_SZ,
+            RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegEnumValueW, RegOpenKeyExW,
+            RegSetValueExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE,
+            KEY_SET_VALUE, REG_EXPAND_SZ, REG_SZ,
         },
         Threading::{WaitForSingleObject, INFINITE},
     },
@@ -185,6 +185,19 @@ pub(super) fn write(scope: Scope, edit: &Edit) -> io::Result<()> {
             (value.len() * 2) as u32,
         )
     })?;
+    notify_environment();
+    Ok(())
+}
+
+pub(super) fn remove(scope: Scope, expected: &Definition) -> io::Result<()> {
+    let key = key(scope, KEY_SET_VALUE, false)?;
+    let name = wide(&expected.name);
+    check(unsafe { RegDeleteValueW(key.0, name.as_ptr()) })?;
+    notify_environment();
+    Ok(())
+}
+
+fn notify_environment() {
     let environment = wide("Environment");
     unsafe {
         SendMessageTimeoutW(
@@ -197,7 +210,6 @@ pub(super) fn write(scope: Scope, edit: &Edit) -> io::Result<()> {
             None,
         );
     }
-    Ok(())
 }
 
 pub(super) fn info(scope: Scope) -> io::Result<Information> {

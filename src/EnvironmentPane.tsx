@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { Copy, Pencil, Plus, ScanEye, Terminal, X } from "lucide-react";
+import { Copy, Pencil, Plus, ScanEye, Terminal, Trash2, X } from "lucide-react";
 import {
   api, windowsClient, type EnvironmentEdit, type EnvironmentInfo, type EnvironmentKind, type EnvironmentOutcome,
   environmentScopeNames, type Entry, type EnvironmentPlace, type EnvironmentSave, type EnvironmentScope, type EnvironmentValue,
@@ -307,7 +307,7 @@ function IntegrationDialog({ scope, info, close, changed }: {
   </Dialog>;
 }
 
-export default function EnvironmentPane({ side, mode, oppositeMode, shortcuts, revision, onMode, onClose, onChanged, onSelection, renderPane }: {
+export default function EnvironmentPane({ side, mode, oppositeMode, shortcuts, revision, onMode, onClose, onChanged, onSelection, onDelete, renderPane }: {
   side: Side;
   mode: EnvironmentMode;
   oppositeMode: EnvironmentMode | null;
@@ -317,6 +317,7 @@ export default function EnvironmentPane({ side, mode, oppositeMode, shortcuts, r
   onClose: () => void;
   onChanged: () => void;
   onSelection: (selection: EnvironmentSelection | null) => void;
+  onDelete: (scope: "user" | "system", name: string, target: string) => void;
   renderPane: (bindings: EnvironmentPaneBindings) => ReactNode;
 }) {
   const scope = mode === "root" ? null : mode;
@@ -415,6 +416,16 @@ export default function EnvironmentPane({ side, mode, oppositeMode, shortcuts, r
     if (names.length) setDialog({ kind: "copy", names, to: copyTo });
   }
 
+  function canDelete(name: string | undefined) {
+    return writable && !!name && !!listing && listing.rows.some((row) => row.name === name && row.source === listing.info.target);
+  }
+
+  function requestDelete(name = chosen) {
+    if ((scope === "user" || scope === "system") && name && listing && canDelete(name)) {
+      onDelete(scope, name, listing.info.target);
+    }
+  }
+
   function open(entry: Entry) {
     if (entry.name === "..") parent();
     else if (scope) inspect("inspect", entry.environmentName);
@@ -450,6 +461,9 @@ export default function EnvironmentPane({ side, mode, oppositeMode, shortcuts, r
       case "edit": inspect("edit"); break;
       case "newFile": if (listing && writable) setDialog({ kind: "new" }); break;
       case "copy": copy(); break;
+      case "recycle":
+      case "recycleAlternate":
+      case "delete": requestDelete(); break;
       case "mark":
         if (cursor) updateMarks([cursor.name], !marked.includes(cursor.name));
         break;
@@ -472,7 +486,8 @@ export default function EnvironmentPane({ side, mode, oppositeMode, shortcuts, r
     if (event.defaultPrevented || event.nativeEvent.isComposing || dialog || menu || !(target instanceof HTMLElement) ||
         target !== list()) return;
     const key = eventShortcut(event);
-    const commands = ["refresh", "cancelMeasure", "parent", "back", "forward", "open", "view", "edit", "newFile", "copy", "mark", "clearMarks"] as const;
+    const commands = ["refresh", "cancelMeasure", "parent", "back", "forward", "open", "view", "edit", "newFile", "copy",
+      "recycle", "recycleAlternate", "delete", "mark", "clearMarks"] as const;
     const command = commands.find((command) => bindingMatches(shortcuts[command], key));
     const matches = (command: Command) => bindingMatches(shortcuts[command], key);
     const next = matches("upRow") ? index - 1 : matches("downRow") ? index + 1 :
@@ -538,6 +553,9 @@ export default function EnvironmentPane({ side, mode, oppositeMode, shortcuts, r
         {menuVariable && <>
           <ContextMenuAction bindings={shortcuts.edit} onClick={afterMenu(() => inspect("edit", menuVariable))}>{t("Edit")}</ContextMenuAction>
           <ContextMenuAction bindings={shortcuts.copy} disabled={!copyTo} onClick={afterMenu(() => copy(menuVariable))}>{t("Copy")}</ContextMenuAction>
+          {canDelete(menuVariable) && <ContextMenuAction icon={<Trash2 />}
+            bindings={[...shortcuts.recycle, ...shortcuts.delete, ...shortcuts.recycleAlternate]}
+            onClick={afterMenu(() => requestDelete(menuVariable))}>{t("Delete")}</ContextMenuAction>}
         </>}
         <ContextMenuAction bindings={shortcuts.newFile} disabled={!listing} onClick={afterMenu(() => setDialog({ kind: "new" }))}>{t("New variable")}</ContextMenuAction>
       </>}

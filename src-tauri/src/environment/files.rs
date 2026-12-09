@@ -344,6 +344,37 @@ pub(super) fn write(scope: Scope, edit: &Edit) -> io::Result<()> {
     )
 }
 
+fn remove_from(path: &Path, expected: &Definition, mode: u32) -> io::Result<()> {
+    let old = read(path)?;
+    let matches = assignments(&old, true)
+        .into_iter()
+        .filter(|item| item.name == expected.name)
+        .collect::<Vec<_>>();
+    if matches
+        .last()
+        .is_none_or(|item| item.value != expected.value)
+    {
+        return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+    }
+    let mut updated = old.clone();
+    for item in matches.into_iter().rev() {
+        updated.replace_range(item.span, "");
+    }
+    replace(path, &old, &updated, mode)
+}
+
+pub(super) fn remove(scope: Scope, expected: &Definition) -> io::Result<()> {
+    let path = managed(scope)?;
+    if path.to_string_lossy() != expected.source {
+        return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+    }
+    remove_from(
+        &path,
+        expected,
+        if scope == Scope::User { 0o600 } else { 0o644 },
+    )
+}
+
 #[cfg(target_os = "macos")]
 fn startup(scope: Scope) -> io::Result<PathBuf> {
     if scope == Scope::System {
@@ -457,6 +488,23 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].value, value);
         assert_eq!(rows[0].span, 0..formatted.len());
+    }
+
+    #[test]
+    fn removing_a_definition_checks_its_latest_value_and_preserves_other_assignments() {
+        let temporary = tempfile::tempdir().unwrap();
+        let path = temporary.path().join("managed");
+        let first = line("REMOVE", "old value");
+        let last = line("REMOVE", "new\nvalue");
+        let untouched = format!("# Comment\n{}", line("KEEP", "unchanged"));
+        let original = format!("{first}{untouched}{last}");
+        fs::write(&path, &original).unwrap();
+        let rows = definitions_in(&path, true).unwrap();
+        let stale = remove_from(&path, &rows[0], 0o600).unwrap_err();
+        assert_eq!(stale.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        remove_from(&path, &rows[2], 0o600).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), untouched);
     }
 
     #[cfg(target_os = "macos")]

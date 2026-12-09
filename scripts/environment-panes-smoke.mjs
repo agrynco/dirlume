@@ -41,6 +41,13 @@ try {
           return value;
         }
         if (command === "save_environment" && window.failEnvironmentWrite) throw new Error("Fixture save error");
+        if (command === "delete_environment") {
+          if (window.denyEnvironmentDelete || args.scope === "process") return "denied";
+          const expected = args.expected;
+          if (JSON.stringify(table[expected.name]) !== JSON.stringify(expected)) return "conflict";
+          delete table[expected.name];
+          return "saved";
+        }
         if (command === "save_environment") return { outcomes: args.edits.map((edit) => {
           const current = table[edit.name] ?? null;
           if (JSON.stringify(current) !== JSON.stringify(edit.expected)) return { name: edit.name, result: "conflict" };
@@ -270,6 +277,56 @@ try {
     await left.getByRole("option", { name: new RegExp(`^${name}`) }).waitFor();
     assert.equal(await page.evaluate((name) => window.environment.user[name].value, name), value);
   }
+  const deleteVariable = dialog("Delete environment variable");
+  const focusVariable = async (name) => {
+    await variable(left, name).click();
+    await leftList.focus();
+  };
+  for (const [key, dismissal] of [["F8", "Escape"], ["Shift+Delete", "Cancel"], ["Delete", "Escape"]]) {
+    await focusVariable("EMPTY_VALUE");
+    await leftList.press(key);
+    await deleteVariable.getByText("Permanently delete the saved definition of EMPTY_VALUE?").waitFor();
+    await deleteVariable.getByText("User variables", { exact: true }).waitFor();
+    assert.equal(await button(deleteVariable, "Cancel").evaluate((node) => node === document.activeElement), true);
+    if (dismissal === "Escape") await deleteVariable.press("Escape");
+    else await button(deleteVariable, "Cancel").click();
+    await deleteVariable.waitFor({ state: "hidden" });
+    assert.equal(await page.evaluate(() => window.environment.user.EMPTY_VALUE.value), "");
+  }
+
+  const variableMenu = page.getByRole("menu", { name: "Environment variables", exact: true });
+  await variable(left, "PROFILE").click({ button: "right" });
+  await variableMenu.waitFor();
+  assert.equal(await variableMenu.getByRole("menuitem", { name: "Delete", exact: true }).count(), 0);
+  await variableMenu.press("Escape");
+  await focusVariable("PROFILE");
+  await leftList.press("F8");
+  assert.equal(await deleteVariable.count(), 0);
+
+  await variable(left, "EMPTY_VALUE").click({ button: "right" });
+  await variableMenu.getByRole("menuitem", { name: "Delete", exact: true }).click();
+  await deleteVariable.waitFor();
+  await page.evaluate(() => { window.environment.user.EMPTY_VALUE.value = "changed after review"; });
+  await button(deleteVariable, "Delete").click();
+  await deleteVariable.getByRole("alert").getByText("Changed since review").waitFor();
+  await button(deleteVariable, "Cancel").click();
+  assert.equal(await page.evaluate(() => window.environment.user.EMPTY_VALUE.value), "changed after review");
+  await focusVariable("EMPTY_VALUE");
+  await leftList.press("F8");
+  await deleteVariable.waitFor();
+  await page.evaluate(() => { window.denyEnvironmentDelete = true; });
+  await button(deleteVariable, "Delete").click();
+  await deleteVariable.getByRole("alert").getByText("Authorization declined or access denied").waitFor();
+  assert.equal(await page.evaluate(() => window.environment.user.EMPTY_VALUE.value), "changed after review");
+  await page.evaluate(() => { window.denyEnvironmentDelete = false; });
+  await button(deleteVariable, "Delete").click();
+  await deleteVariable.waitFor({ state: "hidden" });
+  await variable(left, "EMPTY_VALUE").waitFor({ state: "detached" });
+  assert.equal(await page.evaluate(() => window.environment.user.NEW_VALUE.value), "é with whitespace ");
+  await leftList.press("Home");
+  await leftList.press("Delete");
+  assert.equal(await deleteVariable.count(), 0);
+
   await left.getByRole("option", { name: /^PATH/ }).click();
   await leftList.press("F4");
   await edit.getByRole("checkbox", { name: "Replace the entire destination PATH definition." }).waitFor();
@@ -336,6 +393,12 @@ try {
   await button(right, "Back to files").click();
   const process = await enter("right", "Dirlume process environment");
   assert.equal(await button(process, "Edit").count(), 0);
+  await variable(process, "VALUE").click({ button: "right" });
+  await variableMenu.waitFor();
+  assert.equal(await variableMenu.getByRole("menuitem", { name: "Delete", exact: true }).count(), 0);
+  await variableMenu.press("Escape");
+  await rightList.press("Delete");
+  assert.equal(await deleteVariable.count(), 0);
   await rightList.press("Alt+p");
   await variable(process, "PROMPT").and(selected(process)).waitFor();
   await quick(process).press("Escape");
@@ -355,10 +418,19 @@ try {
       const key = "dirlume.preferences.v1";
       const preferences = JSON.parse(localStorage.getItem(key));
       localStorage.setItem(key, JSON.stringify({ ...preferences, activeShortcutScheme: "environment-keys",
-        shortcutSchemes: [{ id: "environment-keys", name: "Environment keys", bindings: { quickSearch } }] }));
+        shortcutSchemes: [{ id: "environment-keys", name: "Environment keys",
+          bindings: { quickSearch, recycle: [], recycleAlternate: [], delete: quickSearch.length ? ["Ctrl+Alt+Y"] : [] } }] }));
     }, binding);
     await page.reload();
     await enter("left", "User variables");
+    await focusVariable("VALUE");
+    for (const defaultKey of ["F8", "Shift+Delete", "Delete"]) await leftList.press(defaultKey);
+    assert.equal(await deleteVariable.count(), 0);
+    await leftList.press("Control+Alt+y");
+    if (binding.length) {
+      await deleteVariable.getByText("Permanently delete the saved definition of VALUE?").waitFor();
+      await button(deleteVariable, "Cancel").click();
+    } else assert.equal(await deleteVariable.count(), 0);
     await leftList.press("Alt+p");
     await leftList.press("Alt+2");
     assert.equal(await quick(left).count(), 0);
