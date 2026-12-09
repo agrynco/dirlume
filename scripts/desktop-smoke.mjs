@@ -19,7 +19,7 @@ import { testTerminalEnvironment } from "./terminal-environment-smoke.mjs";
 import { testFolderShortcuts } from "./folder-shortcuts-smoke.mjs";
 import { testPanelModes } from "./panel-modes-smoke.mjs";
 import { testFileSort } from "./file-sort-smoke.mjs";
-import { checkAddressFocusLoss, clickBreadcrumbAncestor, editPaneAddress } from "./pane-address-smoke.mjs";
+import { checkAddressFocusLoss, checkWindowsAppCommandHistory, clickBreadcrumbAncestor, editPaneAddress } from "./pane-address-smoke.mjs";
 import { testFolderNavigationHeader } from "./pane-header-smoke.mjs";
 import { testFolderMeasurement } from "./folder-measurement-smoke.mjs";
 import { makeDockerFixture, testCommandCompletion } from "./command-completion-smoke.mjs";
@@ -551,6 +551,9 @@ try {
   const branchLeaf = join(branchFolder, "breadcrumb-leaf");
   await mkdir(branchLeaf, { recursive: true });
   await writeFile(join(branchLeaf, "focus-fixture.txt"), "address focus fixture");
+  await navigate("left", branchFolder);
+  await navigate("left", branchLeaf);
+  await checkWindowsAppCommandHistory(page, child.pid, { parent: branchFolder, leaf: branchLeaf, rightParent: src, rightLeaf: dst });
   for (const side of ["left", "right"]) {
     await navigate(side, branchLeaf);
     await checkAddressFocusLoss(page, side, branchLeaf, "focus-fixture.txt", "breadcrumb-branch");

@@ -5480,7 +5480,10 @@ pub fn run() {
             let builder = WebviewWindowBuilder::from_config(app, config)?;
             let window = allow_document_windows(builder, app.handle().clone()).build()?;
             #[cfg(windows)]
-            window.set_decorations(false)?;
+            {
+                window.set_decorations(false)?;
+                crate::windows_app_commands::attach(&window);
+            }
             window_placement::restore_and_track(
                 &window,
                 &window,
