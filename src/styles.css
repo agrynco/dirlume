@@ -1545,6 +1545,21 @@ button.menu-entry {
 .environment-copy li { margin-block: 4px; padding: 5px; border: 1px solid var(--line); }
 .environment-copy li > :is(select, span) { margin-inline-start: 8px; }
 .environment-copy details { margin-block: 3px; }
+.dialog-wide:has(> .environment-transfer) { width: min(720px, calc(100vw - 36px)); }
+.dialog:has(> .environment-transfer) > :is(.dialog-heading, .dialog-footer) { flex: none; }
+.environment-transfer { display: grid; min-height: 0; align-content: start; gap: 10px; overflow-wrap: anywhere; }
+.environment-transfer-direction, .environment-transfer-result { font-weight: 650; }
+.environment-transfer .environment-source { margin: 0; grid-template-columns: min(40%, 10em) minmax(0, 1fr); }
+.environment-transfer .environment-copy { margin: 0; max-height: none; overflow: visible; display: grid; gap: 6px; }
+.environment-transfer .environment-copy li { min-width: 0; margin: 0; padding: 8px 10px; border-radius: var(--radius); background: var(--raised); }
+.environment-transfer-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; }
+.environment-transfer-row > select { max-width: 100%; min-width: 0; }
+.environment-transfer-outcome { display: inline-flex; align-items: center; gap: 5px; }
+.environment-transfer-outcome > svg { flex: none; }
+.environment-transfer-outcome[data-failed="true"] { color: var(--danger); }
+.environment-transfer-progress { display: grid; gap: 6px; }
+.environment-transfer-progress progress { width: 100%; accent-color: var(--accent-fill); }
+.environment-transfer > .dialog-error { margin: 0; }
 .environment-review { padding: 5px; background: var(--raised); }
 .dot { display: inline-block; width: 3px; height: 3px; margin: 0 7px 2px; border-radius: 50%; background: var(--muted); }
 .actionbar { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: center; gap: 4px; padding: 0 8px 4px; overflow: hidden; }

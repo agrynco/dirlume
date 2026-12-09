@@ -163,6 +163,7 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "String": ["Рядок", "Строка"],
   "Expandable string": ["Рядок із підстановками", "Расширяемая строка"],
   "Copy environment variables": ["Копіювати змінні середовища", "Копировать переменные среды"],
+  "Transfer results": ["Результати перенесення", "Результаты переноса"],
   "Move environment variables": ["Перемістити змінні середовища", "Переместить переменные среды"],
   "Move environment variables to a file": ["Перемістити змінні середовища у файл", "Переместить переменные среды в файл"],
   "Export environment variables": ["Експортувати змінні середовища", "Экспортировать переменные среды"],
