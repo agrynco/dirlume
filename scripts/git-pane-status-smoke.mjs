@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { pickSource, sourcePicker } from "./pane-source-smoke-helpers.mjs";
 import { openCommandTools } from "./menu-header-smoke.mjs";
+import { checkChangeOutlines } from "./compare-layouts-smoke.mjs";
 
 const browser = await chromium.launch({ channel: "chrome" });
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
@@ -205,6 +206,8 @@ async function verifyDiffWrapping(page, files) {
   await content.waitFor();
   await options.click();
   await layout.selectOption("side-by-side");
+  const change = comparison.locator(".diff-block[data-change]").first();
+  await checkChangeOutlines(change, ["left", "right"]);
   assert.ok(await wrap.isChecked());
   const wrappedHeight = (await content.boundingBox()).height;
   await wrap.uncheck();
@@ -227,10 +230,13 @@ async function verifyDiffWrapping(page, files) {
     return lineBounds.right <= parent.right + 1 && lineBounds.right > parent.left;
   });
   assert.ok(tail);
+  await checkChangeOutlines(change, ["left", "right"]);
   const viewport = page.viewportSize();
   await page.setViewportSize({ width: 690, height: 520 });
   assert.ok(await alignment());
+  await checkChangeOutlines(change, ["left", "right"]);
   await layout.selectOption("unified");
+  assert.equal(await comparison.locator(".diff-change-outline, .diff-change-leader").count(), 0);
   assert.equal(await wrap.isChecked(), false);
   assert.equal(await comparison.getAttribute("data-wrap"), "false");
   assert.ok(await scroller.isVisible());
