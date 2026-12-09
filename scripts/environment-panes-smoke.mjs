@@ -17,6 +17,7 @@ try {
     window.environment = {
       user: { VALUE: row("VALUE", "private user text", "HKCU"), PATH: row("PATH", "%USERPROFILE%\\bin", "HKCU", "expandable"),
         PROFILE: { ...row("PROFILE", "profile value", "env/" + "very-long-path/".repeat(24)), overriddenBy: "local override" },
+        RENAME_SOURCE: row("RENAME_SOURCE", " %USERPROFILE%\\bin\n next line ", "HKCU", "expandable"),
         "0_TEST": row("0_TEST", "zero value", "Fixture definition"), "2_TEST": row("2_TEST", "two value", "Fixture definition") },
       system: { PATH: row("PATH", "system path", "HKLM", "expandable") },
       process: { VALUE: row("VALUE", "inherited value", "Dirlume process"), PROMPT: row("PROMPT", "prompt value", "Dirlume process") },
@@ -45,6 +46,17 @@ try {
           if (window.denyEnvironmentDelete || args.scope === "process") return "denied";
           const expected = args.expected;
           if (JSON.stringify(table[expected.name]) !== JSON.stringify(expected)) return "conflict";
+          delete table[expected.name];
+          return "saved";
+        }
+        if (command === "rename_environment") {
+          if (window.denyEnvironmentRename || args.scope === "process") return "denied";
+          const { name, expected } = args;
+          if (!name || /[=\0]/.test(name)) return "invalid";
+          const containsName = Object.keys(table).some((current) => /Windows/i.test(navigator.userAgent)
+            ? current.toLowerCase() === name.toLowerCase() : current === name);
+          if (containsName || JSON.stringify(table[expected.name]) !== JSON.stringify(expected)) return "conflict";
+          table[name] = { ...table[expected.name], name };
           delete table[expected.name];
           return "saved";
         }
@@ -327,6 +339,45 @@ try {
   await leftList.press("Delete");
   assert.equal(await deleteVariable.count(), 0);
 
+  const renameVariable = dialog("Rename environment variable");
+  const renameName = renameVariable.getByRole("textbox", { name: "Variable name", exact: true });
+  const renameSubmit = button(renameVariable, "Rename");
+  await focusVariable("PROFILE");
+  await leftList.press("F6");
+  assert.equal(await renameVariable.count(), 0);
+  await focusVariable("RENAME_SOURCE");
+  await leftList.press("F6");
+  await renameName.waitFor();
+  assert.equal(await renameName.inputValue(), "RENAME_SOURCE");
+  assert.equal(await renameSubmit.isDisabled(), true);
+  await renameName.fill("RENAMED");
+  await button(renameVariable, "Cancel").click();
+  await variable(left, "RENAME_SOURCE").waitFor();
+  await focusVariable("RENAME_SOURCE");
+  await leftList.press("F6");
+  for (const [name, error] of [
+    ["BAD=NAME", "Invalid name or value"],
+    ["VALUE", "The saved definition changed or the new name is already in use."],
+  ]) {
+    await renameName.fill(name);
+    await renameSubmit.click();
+    await renameVariable.getByRole("alert").getByText(error).waitFor();
+    assert.equal(await page.evaluate(() => window.environment.user.RENAME_SOURCE.kind), "expandable");
+  }
+  await page.evaluate(() => { window.denyEnvironmentRename = true; });
+  await renameName.fill("RENAMED");
+  await renameSubmit.click();
+  await renameVariable.getByRole("alert").getByText("Authorization declined or access denied").waitFor();
+  assert.equal(await page.evaluate(() => window.environment.user.RENAME_SOURCE.kind), "expandable");
+  await page.evaluate(() => { window.denyEnvironmentRename = false; });
+  await renameSubmit.click();
+  await renameVariable.waitFor({ state: "hidden" });
+  await variable(left, "RENAME_SOURCE").waitFor({ state: "detached" });
+  await variable(left, "RENAMED").and(selected(left)).waitFor();
+  assert.deepEqual(await page.evaluate(() => window.environment.user.RENAMED), {
+    name: "RENAMED", value: " %USERPROFILE%\\bin\n next line ", source: "HKCU", kind: "expandable", overriddenBy: null,
+  });
+
   await left.getByRole("option", { name: /^PATH/ }).click();
   await leftList.press("F4");
   await edit.getByRole("checkbox", { name: "Replace the entire destination PATH definition." }).waitFor();
@@ -419,7 +470,8 @@ try {
       const preferences = JSON.parse(localStorage.getItem(key));
       localStorage.setItem(key, JSON.stringify({ ...preferences, activeShortcutScheme: "environment-keys",
         shortcutSchemes: [{ id: "environment-keys", name: "Environment keys",
-          bindings: { quickSearch, recycle: [], recycleAlternate: [], delete: quickSearch.length ? ["Ctrl+Alt+Y"] : [] } }] }));
+          bindings: { quickSearch, recycle: [], recycleAlternate: [], delete: quickSearch.length ? ["Ctrl+Alt+Y"] : [],
+            move: quickSearch.length ? ["Ctrl+Alt+Q"] : [] } }] }));
     }, binding);
     await page.reload();
     await enter("left", "User variables");
@@ -431,6 +483,13 @@ try {
       await deleteVariable.getByText("Permanently delete the saved definition of VALUE?").waitFor();
       await button(deleteVariable, "Cancel").click();
     } else assert.equal(await deleteVariable.count(), 0);
+    await leftList.press("F6");
+    assert.equal(await renameVariable.count(), 0);
+    await leftList.press("Control+Alt+q");
+    if (binding.length) {
+      assert.equal(await renameName.inputValue(), "VALUE");
+      await button(renameVariable, "Cancel").click();
+    } else assert.equal(await renameVariable.count(), 0);
     await leftList.press("Alt+p");
     await leftList.press("Alt+2");
     assert.equal(await quick(left).count(), 0);

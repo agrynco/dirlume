@@ -5659,6 +5659,7 @@ pub fn run() {
         crate::environment::environment_value,
         crate::environment::save_environment,
         crate::environment::delete_environment,
+        crate::environment::rename_environment,
         crate::timestamps::format_timestamps,
         panel_metadata,
         stream_sort_supported,

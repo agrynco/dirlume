@@ -2291,15 +2291,15 @@ button.primary { color: var(--button-highlight); background: var(--button-select
 button.primary:hover:not(:disabled, [aria-disabled="true"]) {
   background: color-mix(in srgb, var(--button-highlight) 25%, transparent);
 }
-button.primary.environment-create-save {
+button.primary.environment-primary {
   color: var(--on-accent);
   background: var(--accent-fill);
   border-color: var(--accent-fill);
 }
-button.primary.environment-create-save:hover:enabled {
+button.primary.environment-primary:hover:enabled {
   background: color-mix(in srgb, var(--accent-fill) 90%, var(--on-accent));
 }
-button.primary.environment-create-save:disabled {
+button.primary.environment-primary:disabled {
   color: var(--muted);
   background: var(--button-tint);
   border-color: var(--button-outline);

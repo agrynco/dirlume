@@ -39,7 +39,8 @@ function environmentPlace(mode: EnvironmentMode): EnvironmentPlace {
   return { kind: "environment", scope: mode === "root" ? null : mode };
 }
 type DialogState = { kind: "inspect" | "edit"; name: string } | { kind: "new" | "integrate" }
-  | { kind: "copy"; names: string[]; to: EnvironmentScope };
+  | { kind: "copy"; names: string[]; to: EnvironmentScope }
+  | { kind: "rename"; name: string };
 
 function Source({ scope, info, value }: { scope: EnvironmentScope; info: EnvironmentInfo; value?: EnvironmentValue | null }) {
   return <dl className="environment-source">
@@ -129,7 +130,7 @@ function ValueDialog({ scope, info, kind, name, close, changed }: {
   return <Dialog title={t(kind === "inspect" ? "Inspect environment variable" : kind === "edit" ? "Edit environment variable" : "New environment variable")}
     onClose={busy ? undefined : close} resizeKey={editable ? "environment-value" : undefined} helpTopic="environment" footer={<>
       <Button onClick={close} disabled={busy}>{t(editable ? "Cancel" : "Close")}</Button>
-      {editable && <Button className={kind === "new" ? "primary environment-create-save" : "primary"}
+      {editable && <Button className={kind === "new" ? "primary environment-primary" : "primary"}
         type="submit" form={form} disabled={!canSave}>{t("Save")}</Button>}
     </>}>
     <form id={form} className="dialog-body environment-form" onSubmit={(event) => void submit(event)}>
@@ -161,6 +162,62 @@ function ValueDialog({ scope, info, kind, name, close, changed }: {
         onChange={(event) => setReplacePath(event.target.checked)} /><span>{t("Replace the entire destination PATH definition.")}</span></label>}
       {error && <p className="dialog-error" role="alert">{error}</p>}
       {!loaded && !error && <p role="status">{t("Loading environment variable…")}</p>}
+    </form>
+  </Dialog>;
+}
+
+function RenameDialog({ scope, name, source, close, renamed }: {
+  scope: EnvironmentScope;
+  name: string;
+  source: string;
+  close: () => void;
+  renamed: (name: string) => void;
+}) {
+  const form = useId();
+  const [nextName, setName] = useState(name);
+  const [expected, setExpected] = useState<EnvironmentValue | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const canRename = !!expected && !!nextName && nextName !== name && !busy;
+
+  useEffect(() => {
+    let ignored = false;
+    void api.environmentValue(scope, name).then((value) => {
+      if (ignored) return;
+      if (value?.source === source) setExpected(value);
+      else setError(t("The variable is no longer available."));
+    }, () => { if (!ignored) setError(t("Could not read the environment variable.")); });
+    return () => { ignored = true; };
+  }, [scope, name, source]);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!canRename || !expected) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await api.renameEnvironment(scope, expected, nextName);
+      if (result === "saved") renamed(nextName);
+      else setError(t(result === "conflict" ? "The saved definition changed or the new name is already in use." :
+        result === "failed" ? "Could not rename the environment variable." : outcomes[result]));
+    } catch {
+      setError(t("Could not rename the environment variable."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <Dialog title={t("Rename environment variable")} helpTopic="environment" onClose={busy ? undefined : close} footer={<>
+    <Button type="button" disabled={busy} onClick={close}>{t("Cancel")}</Button>
+    <Button type="submit" className="primary environment-primary" form={form} disabled={!canRename}>{t("Rename")}</Button>
+  </>}>
+    <form id={form} className="dialog-body" onSubmit={(event) => void submit(event)}>
+      <label className="field">{t("Variable name")}
+        <input value={nextName} onChange={(event) => { setName(event.target.value); setError(""); }}
+          onFocus={(event) => event.currentTarget.select()} data-initial-focus readOnly={busy} />
+      </label>
+      <dl className="environment-source"><dt>{t("Scope")}</dt><dd>{scopeName(scope)}</dd></dl>
+      {error && <p role="alert" className="dialog-error">{error}</p>}
     </form>
   </Dialog>;
 }
@@ -416,14 +473,18 @@ export default function EnvironmentPane({ side, mode, oppositeMode, shortcuts, r
     if (names.length) setDialog({ kind: "copy", names, to: copyTo });
   }
 
-  function canDelete(name: string | undefined) {
+  function canChangeDefinition(name: string | undefined) {
     return writable && !!name && !!listing && listing.rows.some((row) => row.name === name && row.source === listing.info.target);
   }
 
   function requestDelete(name = chosen) {
-    if ((scope === "user" || scope === "system") && name && listing && canDelete(name)) {
+    if ((scope === "user" || scope === "system") && name && listing && canChangeDefinition(name)) {
       onDelete(scope, name, listing.info.target);
     }
+  }
+
+  function rename(name = chosen) {
+    if (name && canChangeDefinition(name)) setDialog({ kind: "rename", name });
   }
 
   function open(entry: Entry) {
@@ -461,6 +522,7 @@ export default function EnvironmentPane({ side, mode, oppositeMode, shortcuts, r
       case "edit": inspect("edit"); break;
       case "newFile": if (listing && writable) setDialog({ kind: "new" }); break;
       case "copy": copy(); break;
+      case "move": rename(); break;
       case "recycle":
       case "recycleAlternate":
       case "delete": requestDelete(); break;
@@ -486,7 +548,7 @@ export default function EnvironmentPane({ side, mode, oppositeMode, shortcuts, r
     if (event.defaultPrevented || event.nativeEvent.isComposing || dialog || menu || !(target instanceof HTMLElement) ||
         target !== list()) return;
     const key = eventShortcut(event);
-    const commands = ["refresh", "cancelMeasure", "parent", "back", "forward", "open", "view", "edit", "newFile", "copy",
+    const commands = ["refresh", "cancelMeasure", "parent", "back", "forward", "open", "view", "edit", "newFile", "copy", "move",
       "recycle", "recycleAlternate", "delete", "mark", "clearMarks"] as const;
     const command = commands.find((command) => bindingMatches(shortcuts[command], key));
     const matches = (command: Command) => bindingMatches(shortcuts[command], key);
@@ -553,9 +615,12 @@ export default function EnvironmentPane({ side, mode, oppositeMode, shortcuts, r
         {menuVariable && <>
           <ContextMenuAction bindings={shortcuts.edit} onClick={afterMenu(() => inspect("edit", menuVariable))}>{t("Edit")}</ContextMenuAction>
           <ContextMenuAction bindings={shortcuts.copy} disabled={!copyTo} onClick={afterMenu(() => copy(menuVariable))}>{t("Copy")}</ContextMenuAction>
-          {canDelete(menuVariable) && <ContextMenuAction icon={<Trash2 />}
-            bindings={[...shortcuts.recycle, ...shortcuts.delete, ...shortcuts.recycleAlternate]}
-            onClick={afterMenu(() => requestDelete(menuVariable))}>{t("Delete")}</ContextMenuAction>}
+          {canChangeDefinition(menuVariable) && <>
+            <ContextMenuAction icon={<Pencil />} bindings={shortcuts.move} onClick={afterMenu(() => rename(menuVariable))}>
+              {t("Rename")}</ContextMenuAction>
+            <ContextMenuAction icon={<Trash2 />} bindings={[...shortcuts.recycle, ...shortcuts.delete, ...shortcuts.recycleAlternate]}
+              onClick={afterMenu(() => requestDelete(menuVariable))}>{t("Delete")}</ContextMenuAction>
+          </>}
         </>}
         <ContextMenuAction bindings={shortcuts.newFile} disabled={!listing} onClick={afterMenu(() => setDialog({ kind: "new" }))}>{t("New variable")}</ContextMenuAction>
       </>}
@@ -565,6 +630,8 @@ export default function EnvironmentPane({ side, mode, oppositeMode, shortcuts, r
     {dialog && scope && listing && (dialog.kind === "copy" ?
       <CopyDialog scope={scope} to={dialog.to} names={dialog.names} close={closeDialog} changed={onChanged} /> :
       dialog.kind === "integrate" ? <IntegrationDialog scope={scope} info={listing.info} close={closeDialog} changed={onChanged} /> :
+      dialog.kind === "rename" ? <RenameDialog scope={scope} name={dialog.name} source={listing.info.target} close={closeDialog}
+        renamed={(name) => { setSelected("variable:" + name); onChanged(); closeDialog(); }} /> :
         <ValueDialog scope={scope} info={listing.info} kind={dialog.kind} name={"name" in dialog ? dialog.name : ""}
           close={closeDialog} changed={onChanged} />)}
   </div>;

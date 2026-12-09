@@ -12,13 +12,15 @@ use windows::Win32::{
 use windows_sys::Win32::{
     Foundation::{
         CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS,
+        HANDLE, INVALID_HANDLE_VALUE,
     },
     Globalization::{CompareStringOrdinal, CSTR_EQUAL},
+    Storage::FileSystem::{CommitTransaction, CreateTransaction},
     System::{
         Registry::{
             RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegEnumValueW, RegOpenKeyExW,
-            RegSetValueExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE,
-            KEY_SET_VALUE, REG_EXPAND_SZ, REG_SZ,
+            RegOpenKeyTransactedW, RegQueryValueExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
+            HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_EXPAND_SZ, REG_SZ,
         },
         Threading::{WaitForSingleObject, INFINITE},
     },
@@ -54,6 +56,10 @@ impl Drop for Key {
 
 fn key(scope: Scope, access: u32, create: bool) -> io::Result<Key> {
     let (root, location, _) = key_location(scope);
+    open_key(root, location, access, create)
+}
+
+fn open_key(root: HKEY, location: &str, access: u32, create: bool) -> io::Result<Key> {
     let location = wide(location);
     let mut handle = ptr::null_mut();
     let status = unsafe {
@@ -116,6 +122,10 @@ pub(super) fn definitions(scope: Scope) -> io::Result<Vec<Definition>> {
         Err(error) => return Err(error),
     };
     let (_, _, source) = key_location(scope);
+    read_definitions(&key, &source)
+}
+
+fn read_definitions(key: &Key, source: &str) -> io::Result<Vec<Definition>> {
     let mut name = vec![0u16; 16_384];
     let mut value = vec![0u16; 32_768];
     let mut rows = Vec::new();
@@ -158,7 +168,7 @@ pub(super) fn definitions(scope: Scope) -> io::Result<Vec<Definition>> {
                 name,
                 value,
                 kind,
-                source: source.clone(),
+                source: source.to_owned(),
                 overridden_by: None,
             });
         }
@@ -168,9 +178,15 @@ pub(super) fn definitions(scope: Scope) -> io::Result<Vec<Definition>> {
 
 pub(super) fn write(scope: Scope, edit: &Edit) -> io::Result<()> {
     let key = key(scope, KEY_SET_VALUE, scope == Scope::User)?;
-    let name = wide(&edit.name);
-    let value = wide(&edit.value);
-    let kind = if edit.kind == ValueKind::Expandable {
+    set_value(&key, &edit.name, &edit.value, edit.kind)?;
+    notify_environment();
+    Ok(())
+}
+
+fn set_value(key: &Key, name: &str, value: &str, kind: ValueKind) -> io::Result<()> {
+    let name = wide(name);
+    let value = wide(value);
+    let kind = if kind == ValueKind::Expandable {
         REG_EXPAND_SZ
     } else {
         REG_SZ
@@ -184,17 +200,149 @@ pub(super) fn write(scope: Scope, edit: &Edit) -> io::Result<()> {
             value.as_ptr().cast(),
             (value.len() * 2) as u32,
         )
-    })?;
-    notify_environment();
-    Ok(())
+    })
 }
 
 pub(super) fn remove(scope: Scope, expected: &Definition) -> io::Result<()> {
     let key = key(scope, KEY_SET_VALUE, false)?;
-    let name = wide(&expected.name);
-    check(unsafe { RegDeleteValueW(key.0, name.as_ptr()) })?;
+    remove_value(&key, &expected.name)?;
     notify_environment();
     Ok(())
+}
+
+fn remove_value(key: &Key, name: &str) -> io::Result<()> {
+    let name = wide(name);
+    check(unsafe { RegDeleteValueW(key.0, name.as_ptr()) })
+}
+
+struct Transaction(HANDLE);
+
+impl Drop for Transaction {
+    fn drop(&mut self) {
+        unsafe { CloseHandle(self.0) };
+    }
+}
+
+fn rename_value(root: HKEY, location: &str, expected: &Definition, name: &str) -> io::Result<()> {
+    let transaction =
+        unsafe { CreateTransaction(ptr::null_mut(), ptr::null_mut(), 0, 0, 0, 0, ptr::null()) };
+    if transaction == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    // Closing the transaction handle rolls back uncommitted registry changes.
+    let transaction = Transaction(transaction);
+    let location = wide(location);
+    let mut handle = ptr::null_mut();
+    check(unsafe {
+        RegOpenKeyTransactedW(
+            root,
+            location.as_ptr(),
+            0,
+            KEY_QUERY_VALUE | KEY_SET_VALUE,
+            &mut handle,
+            transaction.0,
+            ptr::null(),
+        )
+    })?;
+    let key = Key(handle);
+    if !read_definitions(&key, &expected.source)?
+        .iter()
+        .any(|current| current == expected)
+    {
+        return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+    }
+    let destination = wide(name);
+    let mut byte_count = 0;
+    let status = unsafe {
+        RegQueryValueExW(
+            key.0,
+            destination.as_ptr(),
+            ptr::null(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            &mut byte_count,
+        )
+    };
+    match status {
+        ERROR_FILE_NOT_FOUND => {}
+        ERROR_SUCCESS => return Err(io::Error::from(io::ErrorKind::AlreadyExists)),
+        _ => check(status)?,
+    }
+    set_value(&key, name, &expected.value, expected.kind)?;
+    remove_value(&key, &expected.name)?;
+    if unsafe { CommitTransaction(transaction.0) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+pub(super) fn rename(scope: Scope, expected: &Definition, name: &str) -> io::Result<()> {
+    let (root, location, _) = key_location(scope);
+    rename_value(root, location, expected, name)?;
+    notify_environment();
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::System::Registry::RegDeleteKeyW;
+
+    struct TemporaryKey(String);
+
+    impl Drop for TemporaryKey {
+        fn drop(&mut self) {
+            let path = wide(&self.0);
+            unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, path.as_ptr()) };
+        }
+    }
+
+    #[test]
+    fn registry_rename_preserves_expandable_value_and_refuses_existing_destination() {
+        let path = TemporaryKey(format!(
+            r"Software\DirlumeRenameTest-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let root = HKEY_CURRENT_USER;
+        let load = || {
+            read_definitions(
+                &open_key(root, &path.0, KEY_QUERY_VALUE, false).unwrap(),
+                &path.0,
+            )
+            .unwrap()
+        };
+        {
+            let key = open_key(root, &path.0, KEY_SET_VALUE, true).unwrap();
+            set_value(
+                &key,
+                "Source",
+                r"%USERPROFILE%\folder",
+                ValueKind::Expandable,
+            )
+            .unwrap();
+            set_value(&key, "Taken", "leave intact", ValueKind::Literal).unwrap();
+        }
+        let mut rows = load();
+        let source = rows.swap_remove(rows.iter().position(|row| row.name == "Source").unwrap());
+        let conflict = rename_value(root, &path.0, &source, "tAkEn").unwrap_err();
+        assert_eq!(conflict.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(load().len(), 2);
+        let mut stale = source.clone();
+        stale.value = "stale source".to_owned();
+        let conflict = rename_value(root, &path.0, &stale, "New").unwrap_err();
+        assert_eq!(conflict.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(load().len(), 2);
+        rename_value(root, &path.0, &source, "New").unwrap();
+        let rows = load();
+        assert_eq!(rows.len(), 2);
+        assert!(!rows.iter().any(|row| row.name == "Source"));
+        assert!(rows
+            .iter()
+            .any(|row| row.name == "Taken" && row.value == "leave intact"));
+        let renamed = rows.iter().find(|row| row.name == "New").unwrap();
+        assert_eq!(renamed.value, source.value);
+        assert!(renamed.kind == ValueKind::Expandable);
+    }
 }
 
 fn notify_environment() {
