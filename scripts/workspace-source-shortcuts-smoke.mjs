@@ -645,7 +645,7 @@ try {
       if (view === "Environment variables") {
         const commands = await openCommandTools(page);
         await commands.getByRole("menuitemradio", { name: view, exact: true }).click();
-        return button(page.locator(`.environment-${side}`), "Back to files");
+        return page.locator(`.environment-${side}`).getByRole("listbox", { name: view, exact: true });
       }
       if (view === "Git View") {
         await button(page, view).click();

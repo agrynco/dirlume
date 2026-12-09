@@ -291,7 +291,7 @@ async function verifyEnvironmentSwitch(page) {
       assert.ok(await row.isVisible());
       assert.equal(await row.getAttribute("data-current"), "true");
       assert.equal(await page.locator("#" + source + "-path").getAttribute("data-path"), folder);
-      await button(environment, "Back to files").click();
+      await button(environment, "Parent folder").click();
       await page.waitForFunction((side) => document.activeElement?.id === side + "-files", side);
     }
   }

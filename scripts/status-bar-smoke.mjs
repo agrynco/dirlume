@@ -76,7 +76,7 @@ export async function testNativeOptionalStatusBar(page) {
   const commands = await openCommandTools(page);
   await commands.getByRole("menuitemradio", { name: "Environment variables", exact: true }).click();
   await checkResizeMarker(resizeMarker(page, ".app"));
-  await button(page, "Back to files").click();
+  await button(page.locator(".environment-container"), "Parent folder").click();
   await checkResizeMarker(fileGrip);
   await page.getByRole("listbox", { name: "left files", exact: true }).press("F12");
   const terminal = page.getByRole("region", { name: "Terminal", exact: true });
@@ -239,7 +239,7 @@ async function testStatusBar() {
       const commands = await openCommandTools(page);
       await commands.getByRole("menuitemradio", { name: "Environment variables", exact: true }).click();
       await checkResizeMarker(resizeMarker(page, ".app"));
-      await button(page, "Back to files").click();
+      await button(page.locator(".environment-container"), "Parent folder").click();
       await fileGrip.waitFor();
 
       await page.reload();
