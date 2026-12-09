@@ -194,7 +194,10 @@ export async function testDocumentHeaders(browser, platform) {
     const documentHeader = hex(page, "Document header");
     assert.equal(await documentHeader.inputValue(), "#142039");
     await documentHeader.fill("#203354");
-    assert.equal(await background(options.locator(".preview-picked-element")), "rgb(32, 51, 84)");
+    await page.waitForFunction(() => {
+      const preview = document.querySelector(".settings-preview .preview-picked-element");
+      return preview && getComputedStyle(preview).backgroundColor === "rgb(32, 51, 84)";
+    });
     await button(options, "Done").click();
     const name = page.getByRole("dialog", { name: "Name color scheme", exact: true }).getByLabel("Scheme name");
     await name.press("Enter");
