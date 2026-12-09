@@ -124,7 +124,8 @@ async function checkWorkingDirectorySuggestions(page, windows, parent) {
     if ((await toggle.getAttribute("aria-pressed") === "true") === compact) await toggle.click();
     if (!compact) {
       await page.evaluate((path) => window.fileOpenFixture.changeWorkingDirectory(path), parent);
-      await terminal.locator(".terminal-location").filter({ hasText: parent }).waitFor({ state: "attached" });
+      await page.waitForFunction((path) =>
+        document.querySelector(".terminal-card:not([hidden]) .terminal-location")?.textContent === path, parent);
     }
     assert.equal(await terminal.getAttribute("data-compact"), compact ? "true" : null);
     const filename = windows ? name + ".cmd" : name;

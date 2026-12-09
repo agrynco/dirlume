@@ -104,21 +104,27 @@ export async function testDocumentTabs(page, folder, navigate) {
       return child;
     };
   });
+  const scrollBeforeDetach = await editor.evaluate((content) => content.closest(".cm-scroller").scrollTop);
+  assert.ok(scrollBeforeDetach > 0);
   await menu("Move to New Window");
-  await page.waitForFunction(() => window.fixtureDocumentPopup?.document.querySelector(".cm-editor") === window.fixtureDocumentEditor);
+  await page.waitForFunction((scrollBeforeDetach) => {
+    const popup = window.fixtureDocumentPopup;
+    const editor = popup?.document.querySelector(".cm-editor");
+    if (editor !== window.fixtureDocumentEditor) return false;
+    const scroller = editor.querySelector(".cm-scroller");
+    const expected = Math.min(scrollBeforeDetach, scroller.scrollHeight - scroller.clientHeight);
+    return expected > 0 && Math.abs(scroller.scrollTop - expected) <= 80;
+  }, scrollBeforeDetach);
   const detached = await page.evaluate(() => {
     const popup = window.fixtureDocumentPopup;
-    const scroll = popup.document.querySelector(".cm-scroller");
     return {
       open: !popup.closed,
-      scroll: scroll.scrollTop,
       copies: document.querySelectorAll(".text-window[data-editing=true] .cm-editor").length,
       text: popup.document.querySelector(".cm-content").textContent,
       selection: popup.document.getSelection()?.toString(),
     };
   });
   assert.equal(detached.open, true);
-  assert.ok(Math.abs(detached.scroll - snapshot.scroll) <= 80, JSON.stringify(detached));
   assert.equal(detached.copies, 0);
   assert.ok(detached.text.endsWith("x"));
   assert.equal(detached.selection, snapshot.selection);
