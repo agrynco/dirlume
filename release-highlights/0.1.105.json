@@ -1,0 +1,6 @@
+{
+  "version": "0.1.105",
+  "highlights": [
+    "Outline changed code and connect it to the center marker in side-by-side file comparisons and Git diffs."
+  ]
+}

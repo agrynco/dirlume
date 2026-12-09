@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { checkChangeOutlines } from "./compare-layouts-smoke.mjs";
 import { checkToolTitlebar, closeToolWindow, openOptionsWindow } from "./tool-window-smoke.mjs";
 
 const nativeWindowAction = String.raw`
@@ -113,12 +114,17 @@ export async function testNativeGitDiffWindow(main, root, processId, navigate) {
   await diffText.locator(".diff-text mark .syntax-string").first().waitFor();
   await diffText.locator(".diff-text .syntax-number").first().waitFor();
   await button(tool, "Options").click();
+  await tool.getByRole("combobox", { name: "Layout", exact: true }).selectOption("side-by-side");
+  await tool.getByRole("checkbox", { name: "Show change connectors", exact: true }).check();
+  const change = diffText.locator(".diff-block[data-change]").first();
+  await checkChangeOutlines(change, ["left", "right"]);
   const wrap = tool.getByRole("checkbox", { name: "Wrap long lines", exact: true });
   const horizontal = tool.getByRole("region", { name: "Scroll comparison horizontally", exact: true });
   await wrap.uncheck();
   await horizontal.waitFor();
   await horizontal.evaluate((track) => { track.scrollLeft = track.scrollWidth; });
   await tool.waitForFunction(() => parseFloat(document.querySelector(".comparison").style.getPropertyValue("--diff-scroll-x")) > 0);
+  await checkChangeOutlines(change, ["left", "right"]);
   await wrap.check();
   await horizontal.waitFor({ state: "hidden" });
   await button(tool, "Options").press("Escape");

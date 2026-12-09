@@ -5,6 +5,40 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { openCommandTools, openMainMenu } from "./menu-header-smoke.mjs";
 
+export async function checkChangeOutlines(block, sides) {
+  const outlines = block.locator(".diff-change-outline");
+  await outlines.first().waitFor();
+  assert.deepEqual(await block.locator("[data-outline-side]").evaluateAll((nodes) => nodes.map((node) => node.dataset.outlineSide)), sides);
+  await block.evaluate((node) => {
+    const close = (a, b) => Math.abs(a - b) < 1.1;
+    const marker = node.querySelector(".diff-connector svg").getBoundingClientRect();
+    for (const overlay of node.querySelectorAll("[data-outline-side]")) {
+      const side = overlay.dataset.outlineSide;
+      const left = side === "left";
+      const code = [...node.querySelectorAll(`.diff-half.${left ? "removed" : "added"} .diff-text`)];
+      const first = code[0].getBoundingClientRect();
+      const last = code.at(-1).getBoundingClientRect();
+      const outline = overlay.querySelector(".diff-change-outline");
+      const leader = overlay.querySelector(".diff-change-leader");
+      const border = outline.getBoundingClientRect();
+      const line = leader.getBoundingClientRect();
+      const style = getComputedStyle(outline);
+      const stroke = parseFloat(style.borderTopWidth);
+      if (!close(border.top, first.top) || !close(border.bottom, last.bottom) ||
+          border.left < first.left || border.right > first.right || border.width <= 0 ||
+          !close(line.bottom, border.bottom) || !close(left ? line.right : line.left, left ? marker.left : marker.right) ||
+          !close(left ? line.left + 1 : line.right - 1, left ? border.right : border.left) ||
+          !(stroke > 0 && stroke <= 1.1) || style.backgroundColor !== "rgba(0, 0, 0, 0)" ||
+          style.borderTopColor !== getComputedStyle(leader).backgroundColor) {
+        throw new Error(`The ${side} outline or leader is misaligned: ${JSON.stringify({
+          first, last, marker, border, line, stroke: style.borderTopWidth, fill: style.backgroundColor,
+          color: style.borderTopColor, leaderColor: getComputedStyle(leader).backgroundColor,
+        })}`);
+      }
+    }
+  });
+}
+
 export async function testCompareLayouts(page, root) {
   const left = join(root, "compare-original");
   const right = join(root, "compare-revised");
@@ -89,12 +123,17 @@ export async function testCompareLayouts(page, root) {
   assert.equal(await list.locator(".diff-connector path").count(), 3);
   assert.equal(await list.locator(".diff-connector path.added").getAttribute("data-ends"), "0,100");
   assert.equal(await list.locator(".diff-connector path.removed").getAttribute("data-ends"), "100,0");
+  await checkChangeOutlines(list.locator('[data-change="1"]'), ["left", "right"]);
+  await checkChangeOutlines(list.locator('[data-change="2"]'), ["left"]);
+  await checkChangeOutlines(list.locator('[data-change="3"]'), ["right"]);
+  assert.equal(await list.locator(".diff-block:not([data-change]) .diff-change-outline").count(), 0);
   assert.deepEqual(await list.locator('[data-change="1"] mark').allTextContents(), ["100", "999"]);
   await list.press("F8");
   assert.equal(await active.getAttribute("data-change"), "1");
 
   async function assertAlignment() {
     const block = list.locator('[data-change="1"]');
+    await checkChangeOutlines(block, ["left", "right"]);
     await block.evaluate((node) => {
       const first = node.querySelector(".diff-row");
       const left = first.querySelector('[data-diff-side="left"]').getBoundingClientRect();
@@ -107,7 +146,7 @@ export async function testCompareLayouts(page, root) {
       if (!close(left.top, right.top) || !close(left.bottom, right.bottom) || !close(left.right, ribbon.left) ||
           !close(right.left, ribbon.right) || !close(ribbon.height, region.height) ||
           !close(ribbon.top + ribbon.height * ends[1] / 100, right.bottom) || ends[0] !== 100) {
-        throw new Error("The change ribbon is misaligned with its corresponding text rows.");
+        throw new Error(`The change ribbon is misaligned: ${JSON.stringify({ left, right, ribbon, region, ends })}`);
       }
     });
   }
@@ -134,9 +173,11 @@ export async function testCompareLayouts(page, root) {
   await showComparisonOptions(dialog);
   await connectors.uncheck();
   assert.equal(await list.locator(".diff-connector").count(), 0);
+  assert.equal(await list.locator(".diff-change-outline, .diff-change-leader").count(), 0);
   await connectors.check();
 
   await layout().selectOption("unified");
+  assert.equal(await list.locator(".diff-change-outline, .diff-change-leader").count(), 0);
   assert.equal(await active.getAttribute("data-change"), "1");
   assert.equal(await whitespace.isChecked(), true);
   const first = list.locator(".diff-unified.same").filter({ hasText: "First" });
