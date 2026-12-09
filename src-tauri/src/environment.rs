@@ -85,6 +85,48 @@ pub struct Edit {
     replace_path: bool,
 }
 
+#[derive(Serialize, Deserialize)]
+enum Change {
+    Save(Edit),
+    Delete(Definition),
+}
+
+impl Change {
+    fn name(&self) -> &str {
+        match self {
+            Self::Save(edit) => &edit.name,
+            Self::Delete(definition) => &definition.name,
+        }
+    }
+
+    fn expected(&self) -> Option<&Definition> {
+        match self {
+            Self::Save(edit) => edit.expected.as_ref(),
+            Self::Delete(definition) => Some(definition),
+        }
+    }
+
+    fn valid(&self) -> bool {
+        platform::valid_name(self.name())
+            && match self {
+                Self::Save(edit) => {
+                    platform::valid_value(&edit.value, edit.kind)
+                        && (!platform::same_name(&edit.name, "PATH")
+                            || edit.expected.is_none()
+                            || edit.replace_path)
+                }
+                Self::Delete(_) => true,
+            }
+    }
+
+    fn apply(&self, scope: Scope) -> io::Result<()> {
+        match self {
+            Self::Save(edit) => platform::write(scope, edit),
+            Self::Delete(definition) => platform::remove(scope, definition),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum ResultKind {
@@ -103,7 +145,7 @@ pub struct Outcome {
 
 #[derive(Serialize, Deserialize)]
 struct Request {
-    edits: Vec<Edit>,
+    changes: Vec<Change>,
     integrate: bool,
     port: u16,
     nonce: String,
@@ -193,30 +235,22 @@ fn error(error: io::Error) -> ResultKind {
     }
 }
 
-fn valid(edit: &Edit) -> bool {
-    platform::valid_name(&edit.name)
-        && platform::valid_value(&edit.value, edit.kind)
-        && (!platform::same_name(&edit.name, "PATH")
-            || edit.expected.is_none()
-            || edit.replace_path)
-}
-
-fn apply(scope: Scope, edits: &[Edit], integrate: bool) -> SaveResult {
+fn apply(scope: Scope, changes: &[Change], integrate: bool) -> SaveResult {
     let Ok(_guard) = WRITES.lock() else {
-        return unavailable(edits, integrate, ResultKind::Failed);
+        return unavailable(changes, integrate, ResultKind::Failed);
     };
-    let outcomes = edits
+    let outcomes = changes
         .iter()
-        .map(|edit| {
-            let result = if !valid(edit) || scope == Scope::Process {
+        .map(|change| {
+            let result = if !change.valid() || scope == Scope::Process {
                 ResultKind::Invalid
             } else {
                 match definitions(scope) {
                     Ok(rows) => {
                         let current = rows
                             .iter()
-                            .find(|row| platform::same_name(&edit.name, &row.name));
-                        let matches = match (current, edit.expected.as_ref()) {
+                            .find(|row| platform::same_name(change.name(), &row.name));
+                        let matches = match (current, change.expected()) {
                             (Some(current), Some(expected)) => {
                                 current.name == expected.name
                                     && current.value == expected.value
@@ -229,14 +263,16 @@ fn apply(scope: Scope, edits: &[Edit], integrate: bool) -> SaveResult {
                         if !matches {
                             ResultKind::Conflict
                         } else {
-                            platform::write(scope, edit).map_or_else(error, |()| ResultKind::Saved)
+                            change
+                                .apply(scope)
+                                .map_or_else(error, |()| ResultKind::Saved)
                         }
                     }
                     Err(failure) => error(failure),
                 }
             };
             Outcome {
-                name: edit.name.clone(),
+                name: change.name().to_owned(),
                 result,
             }
         })
@@ -254,12 +290,12 @@ fn apply(scope: Scope, edits: &[Edit], integrate: bool) -> SaveResult {
     }
 }
 
-fn unavailable(edits: &[Edit], integrate: bool, result: ResultKind) -> SaveResult {
+fn unavailable(changes: &[Change], integrate: bool, result: ResultKind) -> SaveResult {
     SaveResult {
-        outcomes: edits
+        outcomes: changes
             .iter()
-            .map(|edit| Outcome {
-                name: edit.name.clone(),
+            .map(|change| Outcome {
+                name: change.name().to_owned(),
                 result,
             })
             .collect(),
@@ -267,11 +303,11 @@ fn unavailable(edits: &[Edit], integrate: bool, result: ResultKind) -> SaveResul
     }
 }
 
-fn elevated(edits: Vec<Edit>, integrate: bool) -> io::Result<SaveResult> {
+fn elevated(changes: Vec<Change>, integrate: bool) -> io::Result<SaveResult> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let mut file = tempfile::Builder::new().prefix("dirlume-env-").tempfile()?;
     let request = Request {
-        edits,
+        changes,
         integrate,
         port: listener.local_addr()?.port(),
         nonce: uuid::Uuid::new_v4().to_string(),
@@ -279,7 +315,11 @@ fn elevated(edits: Vec<Edit>, integrate: bool) -> io::Result<SaveResult> {
     serde_json::to_writer(file.as_file_mut(), &request)?;
     file.as_file().sync_all()?;
     if file.as_file().metadata()?.len() > MAX_REQUEST {
-        return Ok(unavailable(&request.edits, integrate, ResultKind::Invalid));
+        return Ok(unavailable(
+            &request.changes,
+            integrate,
+            ResultKind::Invalid,
+        ));
     }
     // The helper returns statuses using a local connection. It never writes to the request path.
     listener.set_nonblocking(true)?;
@@ -318,10 +358,26 @@ fn elevated(edits: Vec<Edit>, integrate: bool) -> io::Result<SaveResult> {
             .join()
             .map_err(|_| io::Error::other("Environment authorization failed."))??;
         if !launcher? {
-            return Ok(unavailable(&request.edits, integrate, ResultKind::Denied));
+            return Ok(unavailable(&request.changes, integrate, ResultKind::Denied));
         }
-        Ok(result.unwrap_or_else(|| unavailable(&request.edits, integrate, ResultKind::Failed)))
+        Ok(result.unwrap_or_else(|| unavailable(&request.changes, integrate, ResultKind::Failed)))
     })
+}
+
+fn change_environment(
+    scope: Scope,
+    changes: Vec<Change>,
+    integrate: bool,
+) -> Result<SaveResult, String> {
+    if scope == Scope::System
+        && platform::needs_admin()
+        && (integrate || changes.iter().any(Change::valid))
+    {
+        elevated(changes, integrate)
+            .map_err(|_| "Could not authorize the environment change.".to_owned())
+    } else {
+        Ok(apply(scope, &changes, integrate))
+    }
 }
 
 #[tauri::command]
@@ -331,15 +387,23 @@ pub async fn save_environment(
     integrate: bool,
 ) -> Result<SaveResult, String> {
     crate::desktop::blocking(move || {
-        if scope == Scope::System
-            && platform::needs_admin()
-            && (integrate || edits.iter().any(valid))
-        {
-            elevated(edits, integrate)
-                .map_err(|_| "Could not authorize the environment change.".to_owned())
-        } else {
-            Ok(apply(scope, &edits, integrate))
-        }
+        change_environment(
+            scope,
+            edits.into_iter().map(Change::Save).collect(),
+            integrate,
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn delete_environment(scope: Scope, expected: Definition) -> Result<ResultKind, String> {
+    crate::desktop::blocking(move || {
+        let result = change_environment(scope, vec![Change::Delete(expected)], false)?;
+        Ok(result
+            .outcomes
+            .first()
+            .map_or(ResultKind::Failed, |outcome| outcome.result))
     })
     .await
 }
@@ -357,7 +421,7 @@ pub fn helper() -> Option<i32> {
 fn helper_request(path: &Path) -> io::Result<()> {
     let request_file = fs::File::open(path)?;
     let request: Request = serde_json::from_reader(request_file.take(MAX_REQUEST))?;
-    let result = apply(Scope::System, &request.edits, request.integrate);
+    let result = apply(Scope::System, &request.changes, request.integrate);
     let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, request.port).into();
     let mut response = TcpStream::connect_timeout(&address, Duration::from_secs(2))?;
     response.set_write_timeout(Some(Duration::from_secs(2)))?;
