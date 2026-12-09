@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowRight, Copy, Pencil, Plus, ScanEye, Terminal, Trash2, X } from "lucide-react";
+import { ArrowRight, Check, CircleAlert, Copy, Minus, Pencil, Plus, ScanEye, Terminal, Trash2, X } from "lucide-react";
 import {
   api, placePath, windowsClient, type EnvironmentEdit, type EnvironmentInfo, type EnvironmentKind, type EnvironmentOutcome,
   environmentScopeNames, type Entry, type EnvironmentPlace, type EnvironmentScope, type EnvironmentValue,
@@ -245,10 +245,13 @@ function CopyDialog({ source, to, moving, close, changed }: {
   const [result, setResult] = useState<Map<string, string> | null>(null);
   const [movedNames, setMovedNames] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
   const [reload, setReload] = useState(0);
   const action = moving ? "Move" : source.kind === "file" ? "Import" : source.kind === "clipboard" ? "Paste" : "Copy";
   const title = moving ? "Move environment variables" : source.kind === "file" ? "Import environment variables" :
     source.kind === "clipboard" ? "Paste environment variables" : "Copy environment variables";
+  const working = t(action === "Copy" ? "Copying…" : "Working…");
+  const successful = (outcome: string) => ["Copied", "Imported", "Moved"].includes(outcome);
   const ready = !!rows && !!destination && !busy &&
     rows.some((row) => row.choice === "copy" || row.choice === "replace") &&
     rows.every((row) => row.choice !== "pending" && (row.choice !== "replace" || !pathName(row.source.name) || row.replacePath));
@@ -274,7 +277,8 @@ function CopyDialog({ source, to, moving, close, changed }: {
   }
 
   async function copy() {
-    if (!ready || !rows || !destination) return;
+    if (inFlight.current || !ready || !rows || !destination) return;
+    inFlight.current = true;
     setBusy(true);
     setError("");
     try {
@@ -329,53 +333,67 @@ function CopyDialog({ source, to, moving, close, changed }: {
     } catch {
       setError(t("Could not transfer the selected environment variables."));
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   }
 
-  return <Dialog title={t(title)} onClose={busy ? undefined : close} helpTopic="environment" wide footer={<>
-    <Button onClick={close} disabled={busy}>{t(result ? "Close" : "Cancel")}</Button>
-    {result ? [...result.values()].some((result) => result !== "Saved" && result !== "Moved" && result !== "Copied" && result !== "Imported") && <Button onClick={() => {
+  return <Dialog title={t(title)} onClose={busy ? undefined : close} helpTopic="environment" wide={!!rows && rows.length > 1} footer={<>
+    {result && rows?.some(({ source }) => !successful(result.get(source.name) ?? "")) && <Button onClick={() => {
       if (reviewSource.kind === "scope" && movedNames.length) {
         const names = reviewSource.names.filter((name) => !movedNames.includes(name));
         setReviewSource({ ...reviewSource, names });
       }
       setRows(null); setError(""); setResult(null); setReload((value) => value + 1);
-    }}>{t("Review current definitions")}</Button> :
-      <Button disabled={!ready} onClick={() => void copy()}>{t(action)}</Button>}
+    }}>{t("Review current definitions")}</Button>}
+    <Button className={result ? "primary environment-primary" : undefined} onClick={close} disabled={busy}>
+      {t(result ? "Close" : "Cancel")}
+    </Button>
+    {!result && <Button className="primary environment-primary" disabled={!ready} onClick={() => void copy()}>{t(action)}</Button>}
   </>}>
-    <p>{t("{0} → {1}", environmentTransferLabel(source), scopeName(to))}</p>
-    {destination && <Source scope={to} info={destination} />}
-    {destination && !destination.expandable && rows?.some(({ source }) => source.kind === "expandable") &&
-      <p>{t("Expandable values are saved as literal strings in this scope.")}</p>}
-    {rows && <ul className="environment-copy">
-      {rows.map((row) => {
-        const outcome = result?.get(row.source.name);
-        return <li key={row.source.name}>
-          <strong>{row.source.name}</strong>
-          {!result && row.destination && <select aria-label={t("Action for {0}", row.source.name)} value={row.choice}
-            disabled={busy} onChange={(event) => update(row.source.name, { choice: event.target.value as CopyRow["choice"] })}>
-            <option value="pending">{t("Choose an action")}</option>
-            <option value="replace">{t("Replace")}</option><option value="skip">{t("Skip")}</option>
-          </select>}
-          {!result && !row.destination && <label className="field-checkbox environment-check">
-            <input type="checkbox" checked={row.choice === "copy"} disabled={busy}
-              onChange={(event) => update(row.source.name, { choice: event.target.checked ? "copy" : "skip" })} /><span>{t(action)}</span>
-          </label>}
-          {result && <span role="status">{t(outcome ?? "Skipped")}</span>}
-          <details><summary>{t("Inspect values")}</summary>
-            <label>{t("Source value")}<textarea readOnly value={row.source.value} /></label>
-            {row.destination && <label>{t("Destination value")}<textarea readOnly value={row.destination.value} /></label>}
-          </details>
-          {!result && row.choice === "replace" && pathName(row.source.name) && <label className="field-checkbox environment-check">
-            <input type="checkbox" checked={row.replacePath} disabled={busy} onChange={(event) =>
-              update(row.source.name, { replacePath: event.target.checked })} /><span>{t("Replace the entire destination PATH definition.")}</span>
-          </label>}
-        </li>;
-      })}
-    </ul>}
-    {error && <p role="alert">{error}</p>}
-    {!rows && !error && <p role="status">{t("Loading environment variables…")}</p>}
+    <div className="dialog-body environment-transfer">
+      <p className="environment-transfer-direction">{t("{0} → {1}", environmentTransferLabel(source), scopeName(to))}</p>
+      {destination && <Source scope={to} info={destination} />}
+      {destination && !destination.expandable && rows?.some(({ source }) => source.kind === "expandable") &&
+        <p>{t("Expandable values are saved as literal strings in this scope.")}</p>}
+      {busy && <div className="environment-transfer-progress" role="status">
+        <span>{working}</span><progress aria-label={working} />
+      </div>}
+      {result && <p className="environment-transfer-result" role="status">{t("Transfer results")}</p>}
+      {rows && <ul className="environment-copy">
+        {rows.map((row) => {
+          const outcome = result ? result.get(row.source.name) ?? "Could not save" : null;
+          const OutcomeIcon = outcome === "Skipped" ? Minus : outcome && successful(outcome) ? Check : CircleAlert;
+          return <li key={row.source.name}>
+            <div className="environment-transfer-row">
+              <strong>{row.source.name}</strong>
+              {!result && row.destination && <select aria-label={t("Action for {0}", row.source.name)} value={row.choice}
+                disabled={busy} onChange={(event) => update(row.source.name, { choice: event.target.value as CopyRow["choice"] })}>
+                <option value="pending">{t("Choose an action")}</option>
+                <option value="replace">{t("Replace")}</option><option value="skip">{t("Skip")}</option>
+              </select>}
+              {!result && !row.destination && <label className="field-checkbox environment-check">
+                <input type="checkbox" checked={row.choice === "copy"} disabled={busy}
+                  onChange={(event) => update(row.source.name, { choice: event.target.checked ? "copy" : "skip" })} /><span>{t(action)}</span>
+              </label>}
+              {outcome && <span className="environment-transfer-outcome" data-failed={OutcomeIcon === CircleAlert}>
+                <OutcomeIcon aria-hidden="true" size={14} />{t(outcome)}
+              </span>}
+            </div>
+            <details><summary>{t("Inspect values")}</summary>
+              <label>{t("Source value")}<textarea readOnly value={row.source.value} /></label>
+              {row.destination && <label>{t("Destination value")}<textarea readOnly value={row.destination.value} /></label>}
+            </details>
+            {!result && row.choice === "replace" && pathName(row.source.name) && <label className="field-checkbox environment-check">
+              <input type="checkbox" checked={row.replacePath} disabled={busy} onChange={(event) =>
+                update(row.source.name, { replacePath: event.target.checked })} /><span>{t("Replace the entire destination PATH definition.")}</span>
+            </label>}
+          </li>;
+        })}
+      </ul>}
+      {error && <p className="dialog-error" role="alert">{error}</p>}
+      {!rows && !error && <p role="status">{t("Loading environment variables…")}</p>}
+    </div>
   </Dialog>;
 }
 

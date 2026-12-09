@@ -23,7 +23,9 @@ try {
         EXPORT_ONE: { ...row("EXPORT_ONE", " %USERPROFILE%\\one\nnext line ", "HKCU", "expandable"), overriddenBy: "fixture overlay" },
         EXPORT_TWO: row("EXPORT_TWO", "", "HKCU"),
         "0_TEST": row("0_TEST", "zero value", "Fixture definition"), "2_TEST": row("2_TEST", "two value", "Fixture definition") },
-      system: { PATH: row("PATH", "system path", "HKLM", "expandable") },
+      system: { PATH: row("PATH", "system path", "HKLM", "expandable"),
+        COPY_SINGLE: row("COPY_SINGLE", "one", "HKLM"),
+        ["COPY_NARROW_" + "LONG".repeat(24)]: row("COPY_NARROW_" + "LONG".repeat(24), "two", "HKLM") },
       process: { VALUE: row("VALUE", "inherited value", "Dirlume process"), PROMPT: row("PROMPT", "prompt value", "Dirlume process") },
     };
     window.environmentExports = {};
@@ -70,6 +72,10 @@ try {
           return value;
         }
         if (command === "save_environment" && window.failEnvironmentWrite) throw new Error("Fixture save error");
+        if (command === "save_environment" && window.holdEnvironmentCopy) {
+          window.copyRequests = (window.copyRequests ?? 0) + 1;
+          await window.holdEnvironmentCopy;
+        }
         if (command === "delete_environment") {
           if (window.denyEnvironmentDelete || args.scope === "process") return "denied";
           const expected = args.expected;
@@ -451,6 +457,9 @@ try {
   await leftList.press("Insert");
   await left.getByRole("option", { name: /^PATH/ }).click();
   await leftList.press("Insert");
+  await left.getByRole("option", { name: /^PROFILE/ }).click();
+  await leftList.press("Insert");
+  await left.getByRole("option", { name: /^PATH/ }).click();
   await leftList.press(swap);
   await variable(page.locator(".environment-right"), "PATH").and(selected(page.locator(".environment-right"))).waitFor();
   await page.locator(".environment-left").getByRole("listbox", { name: "System variables" }).waitFor();
@@ -458,6 +467,8 @@ try {
   await leftList.press("F5");
   const copy = dialog("Copy environment variables");
   const path = copy.locator("li").filter({ hasText: "PATH" });
+  const skipped = copy.locator("li").filter({ hasText: "PROFILE" });
+  await skipped.getByRole("checkbox", { name: "Copy", exact: true }).uncheck();
   await path.getByLabel("Action for PATH").selectOption("replace");
   assert.equal(await button(copy, "Copy").last().isDisabled(), true);
   await path.getByText("Inspect values", { exact: true }).click();
@@ -466,6 +477,7 @@ try {
   await path.getByRole("checkbox", { name: "Replace the entire destination PATH definition." }).check();
   await button(copy, "Copy").last().click();
   await path.getByText("Copied", { exact: true }).waitFor();
+  await skipped.getByText("Skipped", { exact: true }).waitFor();
   await copy.getByText("Authorization declined or access denied").waitFor();
   const state = await page.evaluate(() => window.environment.system);
   assert.equal(state.PATH.value, "%USERPROFILE%\\bin");
@@ -474,6 +486,38 @@ try {
   await button(copy, "Close").click();
 
   await leftList.press("Space");
+  for (const [theme, name, viewport] of [
+    ["light", "COPY_SINGLE", { width: 1100, height: 760 }],
+    ["dark", "COPY_NARROW_" + "LONG".repeat(24), { width: 380, height: 430 }],
+  ]) {
+    await page.emulateMedia({ colorScheme: theme });
+    await page.setViewportSize(viewport);
+    await page.locator(`html[data-theme="${theme}"]`).waitFor();
+    await variable(right, name).click();
+    await rightList.press("F5");
+    const confirmCopy = button(copy, "Copy");
+    await confirmCopy.waitFor();
+    await copy.getByText("System variables → User variables").waitFor();
+    await copy.getByText(name, { exact: true }).waitFor();
+    assert.ok((await copy.boundingBox()).width <= Math.min(520, viewport.width - 36));
+    const direction = await copy.locator(".environment-transfer-direction").boundingBox();
+    const heading = await copy.getByRole("heading").boundingBox();
+    assert.equal(direction.x, heading.x);
+    assert.equal(await copy.locator(".environment-transfer").evaluate((body) => body.scrollWidth <= body.clientWidth), true);
+    await page.evaluate(() => {
+      window.copyRequests = 0;
+      window.holdEnvironmentCopy = new Promise((release) => { window.finishEnvironmentCopy = release; });
+    });
+    await confirmCopy.evaluate((confirm) => { confirm.click(); confirm.click(); });
+    await copy.getByRole("progressbar", { name: "Copying…" }).waitFor();
+    assert.ok(await confirmCopy.isDisabled());
+    await page.evaluate(() => { window.finishEnvironmentCopy(); delete window.holdEnvironmentCopy; });
+    await copy.getByText("Copied", { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => window.copyRequests), 1);
+    await button(copy, "Close").click();
+    await variable(left, name).waitFor();
+  }
+  await page.setViewportSize({ width: 1100, height: 760 });
   await focusVariable("NEW_VALUE");
   await leftList.press("Control+c");
   await page.waitForFunction(() => JSON.parse(window.environmentClipboard || "{}").variables?.[0]?.name === "NEW_VALUE");
