@@ -73,6 +73,8 @@ function ValueDialog({ scope, info, kind, name, close, changed }: {
   const valueField = useRef<HTMLTextAreaElement>(null);
   const editable = kind !== "inspect";
   const pathReplacement = !!expected && pathName(draftName);
+  const canSave = editable && loaded && !busy && !!draftName && !review &&
+    (!pathReplacement || replacePath) && (kind !== "new" || !expected || confirmReplacement);
 
   useLayoutEffect(() => {
     if (kind === "edit" && loaded && document.activeElement === nameField.current) {
@@ -99,8 +101,7 @@ function ValueDialog({ scope, info, kind, name, close, changed }: {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy || !editable || !loaded || !draftName || pathReplacement && !replacePath ||
-        kind === "new" && expected && !confirmReplacement) return;
+    if (!canSave) return;
     setError("");
     setBusy(true);
     try {
@@ -128,8 +129,8 @@ function ValueDialog({ scope, info, kind, name, close, changed }: {
   return <Dialog title={t(kind === "inspect" ? "Inspect environment variable" : kind === "edit" ? "Edit environment variable" : "New environment variable")}
     onClose={busy ? undefined : close} resizeKey={editable ? "environment-value" : undefined} helpTopic="environment" footer={<>
       <Button onClick={close} disabled={busy}>{t(editable ? "Cancel" : "Close")}</Button>
-      {editable && <Button className="primary" type="submit" form={form} disabled={!loaded || busy || !draftName || !!review ||
-        pathReplacement && !replacePath || kind === "new" && !!expected && !confirmReplacement}>{t("Save")}</Button>}
+      {editable && <Button className={kind === "new" ? "primary environment-create-save" : "primary"}
+        type="submit" form={form} disabled={!canSave}>{t("Save")}</Button>}
     </>}>
     <form id={form} className="dialog-body environment-form" onSubmit={(event) => void submit(event)}>
       <div className="environment-field-row">
