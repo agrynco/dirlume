@@ -1486,7 +1486,7 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
             ? <Button key={index} type="button" className="diff-unchanged" onClick={() => setExpanded((items) => [...items, index])}>
               {t("Show {0} unchanged lines", block.rows.length)}
             </Button>
-            : <DiffRows key={`${index}:${swapped}`} block={block} current={current} split={split} connectors={connectors} ratio={ratio} />)}
+            : <DiffRows key={`${index}:${swapped}`} block={block} current={current} split={split} connectors={connectors} wrap={wrap} />)}
         </div>
         {!wrap && <DiffHorizontalScroll output={output} scroll={horizontalScroll} label={t("Scroll comparison horizontally")}
           revision={scrollRevision} layout={layout} />}
