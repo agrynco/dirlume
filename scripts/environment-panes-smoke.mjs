@@ -135,12 +135,15 @@ try {
     return root;
   }
   async function leaveScope(pane) {
+    const side = await pane.getAttribute("data-pane-side");
     await button(pane, "Parent folder").click();
     await pane.getByRole("listbox", { name: "Environment variables", exact: true }).waitFor();
     await button(pane, "Parent folder").click();
+    await page.waitForFunction((side) => document.activeElement?.id === side + "-files", side);
   }
   await page.goto("http://dirlume.test/");
-  const swap = await page.evaluate(() => /Mac/i.test(navigator.userAgent) ? "Meta+u" : "Control+u");
+  const platformModifier = await page.evaluate(() => /Mac/i.test(navigator.userAgent) ? "Meta" : "Control");
+  const swap = `${platformModifier}+u`;
   const leftFiles = page.locator("#left-files");
   await leftFiles.getByRole("option", { name: /^note\.txt/ }).waitFor();
   await button(page.locator("#left-pane"), "Filter folder").click();
@@ -544,10 +547,10 @@ try {
   }
   await page.setViewportSize({ width: 1100, height: 760 });
   await focusVariable("NEW_VALUE");
-  await leftList.press("Control+c");
+  await leftList.press(`${platformModifier}+c`);
   await page.waitForFunction(() => JSON.parse(window.environmentClipboard || "{}").variables?.[0]?.name === "NEW_VALUE");
   const paste = dialog("Paste environment variables");
-  await rightList.press("Control+v");
+  await rightList.press(`${platformModifier}+v`);
   await button(paste, "Paste").click();
   await paste.getByText("Imported", { exact: true }).waitFor();
   await button(paste, "Close").click();
@@ -558,13 +561,13 @@ try {
     await focusVariable(name);
     await leftList.press("Insert");
   }
-  await leftList.press("Control+c");
+  await leftList.press(`${platformModifier}+c`);
   await page.waitForFunction(() => JSON.parse(window.environmentClipboard).variables?.length === 2);
   await rightList.getByRole("option", { name: "..", exact: true }).click();
   await rightList.press("Enter");
   await rightList.getByRole("option", { name: "System variables", exact: true }).click();
   await rightList.press("Enter");
-  await rightList.press("Control+v");
+  await rightList.press(`${platformModifier}+v`);
   await button(paste, "Paste").click();
   await paste.getByText("Imported", { exact: true }).first().waitFor();
   await button(paste, "Close").click();
@@ -595,6 +598,7 @@ try {
   const rightFiles = page.locator("#right-files");
   const exportRow = (name) => rightFiles.locator(`[role="option"][data-tooltip="${name}"]`);
   await leftList.press("Space");
+  await leftList.locator(".file-row.marked").first().waitFor({ state: "hidden" });
   for (const name of ["EXPORT_ONE", "EXPORT_TWO"]) {
     await focusVariable(name);
     await leftList.press("Insert");
@@ -614,6 +618,7 @@ try {
   await exportRow(exportName).waitFor();
   const payload = await page.evaluate(() => JSON.parse(Object.values(window.environmentExports)[0]));
   assert.equal(payload.format, "dirlume-environment");
+  assert.deepEqual(payload.variables.map(({ name }) => name).sort(), ["EXPORT_ONE", "EXPORT_TWO"]);
   assert.deepEqual(payload.variables.find(({ name }) => name === "EXPORT_ONE"), {
     name: "EXPORT_ONE", value: " %USERPROFILE%\\one\nnext line ", kind: "expandable",
     source: "HKCU", overriddenBy: "fixture overlay", scope: "user",
