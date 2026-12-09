@@ -2,7 +2,7 @@ use std::{
     fs,
     io::{self, Read, Write},
     net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
         Mutex,
@@ -421,6 +421,108 @@ pub async fn rename_environment(
     name: String,
 ) -> Result<ResultKind, String> {
     environment_definition_change(scope, Change::Rename { expected, name }).await
+}
+
+#[tauri::command]
+pub async fn delete_environment_definitions(
+    scope: Scope,
+    expected: Vec<Definition>,
+) -> Result<SaveResult, String> {
+    crate::desktop::blocking(move || {
+        change_environment(
+            scope,
+            expected.into_iter().map(Change::Delete).collect(),
+            false,
+        )
+    })
+    .await
+}
+
+fn export_path(directory: &str, name: &str) -> io::Result<PathBuf> {
+    Ok(crate::local::absolute(directory)?.join(crate::local::name_component(name)?))
+}
+
+fn read_export(path: &Path) -> io::Result<String> {
+    let metadata = fs::symlink_metadata(path)?;
+    if !metadata.is_file() || metadata.len() > MAX_REQUEST {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    }
+    let mut contents = String::new();
+    fs::File::open(path)?
+        .take(MAX_REQUEST + 1)
+        .read_to_string(&mut contents)?;
+    if contents.len() as u64 > MAX_REQUEST {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    }
+    Ok(contents)
+}
+
+#[tauri::command]
+pub async fn read_environment_export(directory: String, name: String) -> Result<String, String> {
+    crate::desktop::blocking(move || {
+        export_path(&directory, &name)
+            .and_then(|path| read_export(&path))
+            .map_err(|_| "Could not read the environment export file.".to_owned())
+    })
+    .await
+}
+
+fn remove_export(path: &Path, expected: &str) -> Result<(), String> {
+    if expected.len() as u64 > MAX_REQUEST {
+        return Err("The environment export is too large.".to_owned());
+    }
+    let payload: serde_json::Value = serde_json::from_str(expected)
+        .map_err(|_| "This data is not a Dirlume environment export.".to_owned())?;
+    if payload["format"] != "dirlume-environment"
+        || payload["version"] != 1
+        || !payload["variables"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty())
+    {
+        return Err("This data is not a Dirlume environment export.".to_owned());
+    }
+    let contents =
+        read_export(path).map_err(|_| "Could not read the environment export file.".to_owned())?;
+    if contents != expected {
+        return Err("The export file changed after review.".to_owned());
+    }
+    fs::remove_file(path).map_err(|_| "Could not remove the source export file.".to_owned())
+}
+
+#[cfg(test)]
+mod transfer_tests {
+    use super::*;
+
+    #[test]
+    fn moving_an_export_file_keeps_a_changed_or_unrecognized_source() {
+        let temporary = tempfile::tempdir().unwrap();
+        let path = temporary.path().join("variables.dirlume-env.json");
+        let export = r#"{"format":"dirlume-environment","version":1,"variables":[{"name":"EXAMPLE","kind":"literal","value":"example","scope":"user","source":"fixture","overriddenBy":null}]}"#;
+        let changed = export.replace(r#""value":"example""#, r#""value":"new value""#);
+        fs::write(&path, &changed).unwrap();
+        assert!(remove_export(&path, export).is_err());
+        assert_eq!(read_export(&path).unwrap(), changed);
+        fs::write(&path, "ordinary source file").unwrap();
+        assert!(remove_export(&path, "ordinary source file").is_err());
+        assert_eq!(read_export(&path).unwrap(), "ordinary source file");
+        fs::write(&path, export).unwrap();
+        remove_export(&path, export).unwrap();
+        assert!(!path.exists());
+    }
+}
+
+#[tauri::command]
+pub async fn remove_environment_export(
+    directory: String,
+    name: String,
+    expected: String,
+) -> Result<(), String> {
+    crate::desktop::blocking(move || {
+        let path = export_path(&directory, &name)
+            .map_err(|_| "Could not remove the source export file.".to_owned())?;
+        remove_export(&path, &expected)
+    })
+    .await
 }
 
 async fn environment_definition_change(scope: Scope, change: Change) -> Result<ResultKind, String> {

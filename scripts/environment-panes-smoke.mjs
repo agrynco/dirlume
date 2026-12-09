@@ -18,17 +18,45 @@ try {
       user: { VALUE: row("VALUE", "private user text", "HKCU"), PATH: row("PATH", "%USERPROFILE%\\bin", "HKCU", "expandable"),
         PROFILE: { ...row("PROFILE", "profile value", "env/" + "very-long-path/".repeat(24)), overriddenBy: "local override" },
         RENAME_SOURCE: row("RENAME_SOURCE", " %USERPROFILE%\\bin\n next line ", "HKCU", "expandable"),
+        MOVE_OK: row("MOVE_OK", "first line\nsecond line", "HKCU"),
+        MOVE_DENIED: row("MOVE_DENIED", "", "HKCU"),
+        EXPORT_ONE: { ...row("EXPORT_ONE", " %USERPROFILE%\\one\nnext line ", "HKCU", "expandable"), overriddenBy: "fixture overlay" },
+        EXPORT_TWO: row("EXPORT_TWO", "", "HKCU"),
         "0_TEST": row("0_TEST", "zero value", "Fixture definition"), "2_TEST": row("2_TEST", "two value", "Fixture definition") },
       system: { PATH: row("PATH", "system path", "HKLM", "expandable") },
       process: { VALUE: row("VALUE", "inherited value", "Dirlume process"), PROMPT: row("PROMPT", "prompt value", "Dirlume process") },
     };
+    window.environmentExports = {};
+    window.environmentClipboard = "";
+    const locationKey = (location) => location.replaceAll("\\", "/");
+    const exportKey = (directory, name) => locationKey(directory) + "/" + name;
     const file = { name: "note.txt", directory: false, link: false, hidden: false, size: 7, modified: null };
     window.__TAURI_INTERNALS__ = {
       transformCallback: () => 1,
       invoke: async (command, args = {}) => {
         if (command === "locations") return [{ label: "Home", path: root }, { label: "Downloads", path: root + "/other" }];
-        if (command === "list_directory") return { path: args.path, parent: null, entries: [file], omitted: 0 };
+        if (command === "list_directory") {
+          const directory = locationKey(args.path);
+          const exports = Object.entries(window.environmentExports).filter(([path]) => path.slice(0, path.lastIndexOf("/")) === directory)
+            .map(([path, text]) => ({ ...file, name: path.slice(path.lastIndexOf("/") + 1), size: text.length }));
+          return { path: args.path, parent: null, entries: [file, ...exports], omitted: 0 };
+        }
         if (command === "file_icons") return [null];
+        if (command === "copy_path") { window.environmentClipboard = args.path; return null; }
+        if (command === "clipboard_text") return window.environmentClipboard;
+        if (command === "save_text_as") {
+          const path = locationKey(args.path);
+          if (Object.hasOwn(window.environmentExports, path)) throw "A file already exists at that path. Choose a new file name.";
+          window.environmentExports[path] = args.text;
+          return null;
+        }
+        if (command === "read_environment_export") return window.environmentExports[exportKey(args.directory, args.name)] ?? "ordinary file";
+        if (command === "remove_environment_export") {
+          const path = exportKey(args.directory, args.name);
+          if (window.environmentExports[path] !== args.expected) throw "The export file changed after review.";
+          delete window.environmentExports[path];
+          return null;
+        }
         const table = window.environment[args.scope];
         if (command === "environment_scope") return {
           rows: Object.values(table).map(({ name, source, overriddenBy }) => ({ name, source, overriddenBy })),
@@ -49,6 +77,13 @@ try {
           delete table[expected.name];
           return "saved";
         }
+        if (command === "delete_environment_definitions") return { integration: null, outcomes: args.expected.map(({ scope, ...expected }) => {
+          const name = expected.name;
+          if (window.denyEnvironmentDelete) return { name, result: "denied" };
+          if (JSON.stringify(table[name]) !== JSON.stringify(expected)) return { name, result: "conflict" };
+          delete table[name];
+          return { name, result: "saved" };
+        }) };
         if (command === "rename_environment") {
           if (window.denyEnvironmentRename || args.scope === "process") return "denied";
           const { name, expected } = args;
@@ -63,7 +98,9 @@ try {
         if (command === "save_environment") return { outcomes: args.edits.map((edit) => {
           const current = table[edit.name] ?? null;
           if (JSON.stringify(current) !== JSON.stringify(edit.expected)) return { name: edit.name, result: "conflict" };
-          if (args.scope === "system" && edit.name === "VALUE") return { name: edit.name, result: "denied" };
+          if (args.scope === "system" && edit.name === "VALUE" || edit.name === window.failEnvironmentMoveName) {
+            return { name: edit.name, result: "denied" };
+          }
           if (edit.name === "PATH" && current && !edit.replacePath) return { name: edit.name, result: "invalid" };
           table[edit.name] = row(edit.name, edit.value, args.scope === "user" ? "HKCU" : "HKLM", edit.kind);
           return { name: edit.name, result: "saved" };
@@ -342,6 +379,7 @@ try {
   const renameVariable = dialog("Rename environment variable");
   const renameName = renameVariable.getByRole("textbox", { name: "Variable name", exact: true });
   const renameSubmit = button(renameVariable, "Rename");
+  const rightUser = await enter("right", "User variables");
   await focusVariable("PROFILE");
   await leftList.press("F6");
   assert.equal(await renameVariable.count(), 0);
@@ -377,6 +415,7 @@ try {
   assert.deepEqual(await page.evaluate(() => window.environment.user.RENAMED), {
     name: "RENAMED", value: " %USERPROFILE%\\bin\n next line ", source: "HKCU", kind: "expandable", overriddenBy: null,
   });
+  await button(rightUser, "Back to files").click();
 
   await left.getByRole("option", { name: /^PATH/ }).click();
   await leftList.press("F4");
@@ -433,6 +472,126 @@ try {
   assert.equal(state.PATH.kind, "expandable");
   assert.equal(state.VALUE, undefined);
   await button(copy, "Close").click();
+
+  await leftList.press("Space");
+  await focusVariable("NEW_VALUE");
+  await leftList.press("Control+c");
+  await page.waitForFunction(() => JSON.parse(window.environmentClipboard || "{}").variables?.[0]?.name === "NEW_VALUE");
+  const paste = dialog("Paste environment variables");
+  await rightList.press("Control+v");
+  await button(paste, "Paste").click();
+  await paste.getByText("Imported", { exact: true }).waitFor();
+  await button(paste, "Close").click();
+  await variable(right, "NEW_VALUE").waitFor();
+  assert.equal(await page.evaluate(() => window.environment.user.NEW_VALUE.value), "é with whitespace ");
+
+  for (const name of ["MOVE_OK", "MOVE_DENIED"]) {
+    await focusVariable(name);
+    await leftList.press("Insert");
+  }
+  await leftList.press("Control+c");
+  await page.waitForFunction(() => JSON.parse(window.environmentClipboard).variables?.length === 2);
+  await rightList.getByRole("option", { name: "..", exact: true }).click();
+  await rightList.press("Enter");
+  await rightList.getByRole("option", { name: "System variables", exact: true }).click();
+  await rightList.press("Enter");
+  await rightList.press("Control+v");
+  await button(paste, "Paste").click();
+  await paste.getByText("Imported", { exact: true }).first().waitFor();
+  await button(paste, "Close").click();
+  await variable(right, "MOVE_OK").waitFor();
+  await variable(right, "MOVE_DENIED").waitFor();
+  assert.equal(await page.evaluate(() => window.environment.system.MOVE_DENIED.value), "");
+
+  const move = dialog("Move environment variables");
+  await leftList.press("F6");
+  for (const name of ["MOVE_OK", "MOVE_DENIED"]) await move.getByLabel("Action for " + name).selectOption("replace");
+  await page.evaluate(() => { window.failEnvironmentMoveName = "MOVE_DENIED"; });
+  await button(move, "Move").click();
+  await move.getByText("Moved", { exact: true }).waitFor();
+  await move.getByText("Authorization declined or access denied", { exact: true }).waitFor();
+  await button(move, "Close").click();
+  await variable(left, "MOVE_OK").waitFor({ state: "detached" });
+  await variable(left, "MOVE_DENIED").waitFor();
+  await page.evaluate(() => { window.failEnvironmentMoveName = null; });
+  await variable(right, "MOVE_OK").click();
+  await rightList.press("F6");
+  await button(move, "Move").click();
+  await move.getByText("Moved", { exact: true }).waitFor();
+  await button(move, "Close").click();
+  await variable(right, "MOVE_OK").waitFor({ state: "detached" });
+  await variable(left, "MOVE_OK").waitFor();
+
+  await button(right, "Back to files").click();
+  const rightFiles = page.locator("#right-files");
+  const exportRow = (name) => rightFiles.locator(`[role="option"][data-tooltip="${name}"]`);
+  await leftList.press("Space");
+  for (const name of ["EXPORT_ONE", "EXPORT_TWO"]) {
+    await focusVariable(name);
+    await leftList.press("Insert");
+  }
+  const moveToFile = dialog("Move environment variables to a file");
+  const exportDialog = dialog("Export environment variables");
+  const importDialog = dialog("Import environment variables");
+  const exportName = "environment-variables.dirlume-env.json";
+  await variable(left, "EXPORT_ONE").click({ button: "right" });
+  await variableMenu.getByRole("menuitem", { name: "Rename", exact: true }).click();
+  assert.equal(await renameName.inputValue(), "EXPORT_ONE");
+  await button(renameVariable, "Cancel").click();
+  await leftList.press("F5");
+  await button(exportDialog, "Export").click();
+  await exportDialog.getByText("Exported", { exact: true }).first().waitFor();
+  await button(exportDialog, "Close").click();
+  await exportRow(exportName).waitFor();
+  const payload = await page.evaluate(() => JSON.parse(Object.values(window.environmentExports)[0]));
+  assert.equal(payload.format, "dirlume-environment");
+  assert.deepEqual(payload.variables.find(({ name }) => name === "EXPORT_ONE"), {
+    name: "EXPORT_ONE", value: " %USERPROFILE%\\one\nnext line ", kind: "expandable",
+    source: "HKCU", overriddenBy: "fixture overlay", scope: "user",
+  });
+  await exportRow(exportName).click();
+  await rightFiles.press("F5");
+  for (const name of ["EXPORT_ONE", "EXPORT_TWO"]) await importDialog.getByLabel("Action for " + name).selectOption("replace");
+  await button(importDialog, "Import").click();
+  await importDialog.getByText("Imported", { exact: true }).first().waitFor();
+  await button(importDialog, "Close").click();
+  await exportRow(exportName).waitFor();
+
+  await leftList.press("F6");
+  await button(moveToFile, "Move").click();
+  await moveToFile.getByRole("alert").getByText("A file already exists at that path. Choose a new file name.").waitFor();
+  assert.ok(await variable(left, "EXPORT_ONE").isVisible());
+  const movedExport = "move.dirlume-env.json";
+  await moveToFile.getByLabel("File name").fill(movedExport);
+  await button(moveToFile, "Move").click();
+  await moveToFile.getByText("Moved", { exact: true }).first().waitFor();
+  await button(moveToFile, "Close").click();
+  await exportRow(movedExport).waitFor();
+  await variable(left, "EXPORT_ONE").waitFor({ state: "detached" });
+  await page.evaluate(() => { window.failEnvironmentMoveName = "EXPORT_TWO"; });
+  await exportRow(movedExport).click();
+  await rightFiles.press("F6");
+  await button(move, "Move").click();
+  await move.getByRole("alert").getByText("The source export file was kept.").waitFor();
+  await exportRow(movedExport).waitFor();
+  await variable(left, "EXPORT_ONE").waitFor();
+  await page.evaluate(() => { window.failEnvironmentMoveName = null; });
+  await button(move, "Review current definitions").click();
+  await move.getByLabel("Action for EXPORT_ONE").selectOption("replace");
+  await button(move, "Move").click();
+  await move.getByText("Moved", { exact: true }).first().waitFor();
+  await button(move, "Close").click();
+  await exportRow(movedExport).waitFor({ state: "detached" });
+  await variable(left, "EXPORT_TWO").waitFor();
+  assert.deepEqual(await page.evaluate(() => [window.environment.user.EXPORT_ONE.kind, window.environment.user.EXPORT_TWO.value]), ["expandable", ""]);
+  await exportRow("note.txt").click();
+  await rightFiles.press("F6");
+  await move.getByRole("alert").getByText("This data is not a Dirlume environment export.").waitFor();
+  assert.equal(await button(move, "Move").isDisabled(), true);
+  await button(move, "Cancel").click();
+  await exportRow("note.txt").waitFor();
+  await enter("right", "System variables");
+
   await leftList.getByRole("option", { name: "..", exact: true }).click();
   await leftList.press("Enter");
   await leftList.getByRole("option", { name: "User variables", exact: true, selected: true }).waitFor();
@@ -484,12 +643,12 @@ try {
       await button(deleteVariable, "Cancel").click();
     } else assert.equal(await deleteVariable.count(), 0);
     await leftList.press("F6");
-    assert.equal(await renameVariable.count(), 0);
+    assert.equal(await moveToFile.count(), 0);
     await leftList.press("Control+Alt+q");
     if (binding.length) {
-      assert.equal(await renameName.inputValue(), "VALUE");
-      await button(renameVariable, "Cancel").click();
-    } else assert.equal(await renameVariable.count(), 0);
+      await moveToFile.getByText("VALUE", { exact: true }).waitFor();
+      await button(moveToFile, "Cancel").click();
+    } else assert.equal(await moveToFile.count(), 0);
     await leftList.press("Alt+p");
     await leftList.press("Alt+2");
     assert.equal(await quick(left).count(), 0);
@@ -502,7 +661,7 @@ try {
     await button(left, "Back to files").click();
     await page.waitForFunction(() => document.activeElement?.id === "left-files");
   }
-  console.log("Verified environment column geometry, prefix search, shortcut settings, pane swaps, and the variable dialogs.");
+  console.log("Verified environment dialogs, shortcuts, clipboard data, scope transfers, file export and import, and source retention on failure.");
 } finally {
   await browser.close();
 }

@@ -1132,6 +1132,12 @@ export const api = {
     invoke<EnvironmentOutcome>("delete_environment", { scope, expected }),
   renameEnvironment: (scope: EnvironmentScope, expected: EnvironmentValue, name: string) =>
     invoke<EnvironmentOutcome>("rename_environment", { scope, expected, name }),
+  deleteEnvironmentDefinitions: (scope: EnvironmentScope, expected: EnvironmentValue[]) =>
+    invoke<EnvironmentSave>("delete_environment_definitions", { scope, expected }),
+  readEnvironmentExport: (directory: string, name: string) =>
+    invoke<string>("read_environment_export", { directory, name }),
+  removeEnvironmentExport: (directory: string, name: string, expected: string) =>
+    invoke<void>("remove_environment_export", { directory, name, expected }),
   requestedLocation: () => invoke<string | null>("requested_location"),
   takeShellLocation: () => invoke<{ directory: string; selected: string | null } | null>("take_shell_location"),
   listProcesses: () => invoke<ProcessInfo[]>("list_processes"),
