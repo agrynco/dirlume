@@ -246,6 +246,7 @@ function CopyDialog({ source, to, moving, close, changed }: {
   const [movedNames, setMovedNames] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
+  const copyButton = useRef<HTMLButtonElement>(null);
   const [reload, setReload] = useState(0);
   const action = moving ? "Move" : source.kind === "file" ? "Import" : source.kind === "clipboard" ? "Paste" : "Copy";
   const title = moving ? "Move environment variables" : source.kind === "file" ? "Import environment variables" :
@@ -255,6 +256,10 @@ function CopyDialog({ source, to, moving, close, changed }: {
   const ready = !!rows && !!destination && !busy &&
     rows.some((row) => row.choice === "copy" || row.choice === "replace") &&
     rows.every((row) => row.choice !== "pending" && (row.choice !== "replace" || !pathName(row.source.name) || row.replacePath));
+  useLayoutEffect(() => {
+    if (action === "Copy" && ready && !result) copyButton.current?.focus({ preventScroll: true });
+  }, [action, ready, result]);
+
   useEffect(() => {
     let ignored = false;
     void Promise.all([api.environmentScope(to), loadEnvironmentTransfer(reviewSource)]).then(async ([listing, loaded]) => {
@@ -327,9 +332,13 @@ function CopyDialog({ source, to, moving, close, changed }: {
         }
       }
       if (moving && source.kind === "file" && savedNames.size !== rows.length) setError(t("The source export file was kept."));
+      if (savedNames.size) changed();
+      if (action === "Copy" && savedNames.size === rows.length) {
+        close();
+        return;
+      }
       setMovedNames(removed);
       setResult(messages);
-      if (savedNames.size) changed();
     } catch {
       setError(t("Could not transfer the selected environment variables."));
     } finally {
@@ -349,7 +358,11 @@ function CopyDialog({ source, to, moving, close, changed }: {
     <Button className={result ? "primary environment-primary" : undefined} onClick={close} disabled={busy}>
       {t(result ? "Close" : "Cancel")}
     </Button>
-    {!result && <Button className="primary environment-primary" disabled={!ready} onClick={() => void copy()}>{t(action)}</Button>}
+    {!result && <Button ref={action === "Copy" ? copyButton : undefined} type="button"
+      className={action === "Copy" ? "primary environment-primary environment-copy-submit" : "primary environment-primary"}
+      disabled={!ready} onClick={() => void copy()} onKeyDown={(event) => {
+        if (event.key === "Enter" && event.repeat) event.preventDefault();
+      }}>{t(action)}</Button>}
   </>}>
     <div className="dialog-body environment-transfer">
       <p className="environment-transfer-direction">{t("{0} → {1}", environmentTransferLabel(source), scopeName(to))}</p>

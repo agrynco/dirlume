@@ -1560,6 +1560,7 @@ button.menu-entry {
 .environment-transfer-progress { display: grid; gap: 6px; }
 .environment-transfer-progress progress { width: 100%; accent-color: var(--accent-fill); }
 .environment-transfer > .dialog-error { margin: 0; }
+.environment-copy-submit:focus { outline: 2px solid var(--button-highlight); outline-offset: 1px; }
 .environment-review { padding: 5px; background: var(--raised); }
 .dot { display: inline-block; width: 3px; height: 3px; margin: 0 7px 2px; border-radius: 50%; background: var(--muted); }
 .actionbar { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: center; gap: 4px; padding: 0 8px 4px; overflow: hidden; }

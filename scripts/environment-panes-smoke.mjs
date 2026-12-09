@@ -25,6 +25,8 @@ try {
         "0_TEST": row("0_TEST", "zero value", "Fixture definition"), "2_TEST": row("2_TEST", "two value", "Fixture definition") },
       system: { PATH: row("PATH", "system path", "HKLM", "expandable"),
         COPY_SINGLE: row("COPY_SINGLE", "one", "HKLM"),
+        COPY_BATCH_FIRST: row("COPY_BATCH_FIRST", "first", "HKLM"),
+        COPY_BATCH_SECOND: row("COPY_BATCH_SECOND", "second", "HKLM"),
         ["COPY_NARROW_" + "LONG".repeat(24)]: row("COPY_NARROW_" + "LONG".repeat(24), "two", "HKLM") },
       process: { VALUE: row("VALUE", "inherited value", "Dirlume process"), PROMPT: row("PROMPT", "prompt value", "Dirlume process") },
     };
@@ -468,8 +470,15 @@ try {
   const copy = dialog("Copy environment variables");
   const path = copy.locator("li").filter({ hasText: "PATH" });
   const skipped = copy.locator("li").filter({ hasText: "PROFILE" });
+  const conflictChoice = path.getByLabel("Action for PATH");
+  await conflictChoice.waitFor();
+  assert.ok(await button(copy, "Copy").isDisabled());
+  for (let tab = 0; tab < 10 && !(await conflictChoice.evaluate((element) => element === document.activeElement)); tab++) {
+    await page.keyboard.press("Tab");
+  }
+  assert.ok(await conflictChoice.evaluate((element) => element === document.activeElement));
   await skipped.getByRole("checkbox", { name: "Copy", exact: true }).uncheck();
-  await path.getByLabel("Action for PATH").selectOption("replace");
+  await conflictChoice.selectOption("replace");
   assert.equal(await button(copy, "Copy").last().isDisabled(), true);
   await path.getByText("Inspect values", { exact: true }).click();
   assert.equal(await path.getByRole("textbox", { name: "Source value", exact: true }).inputValue(), "%USERPROFILE%\\bin");
@@ -486,20 +495,29 @@ try {
   await button(copy, "Close").click();
 
   await leftList.press("Space");
-  for (const [theme, name, viewport] of [
-    ["light", "COPY_SINGLE", { width: 1100, height: 760 }],
-    ["dark", "COPY_NARROW_" + "LONG".repeat(24), { width: 380, height: 430 }],
+  for (const [theme, names, viewport] of [
+    ["light", ["COPY_SINGLE"], { width: 1100, height: 760 }],
+    ["dark", ["COPY_NARROW_" + "LONG".repeat(24)], { width: 380, height: 430 }],
+    ["light", ["COPY_BATCH_FIRST", "COPY_BATCH_SECOND"], { width: 1100, height: 760 }],
   ]) {
     await page.emulateMedia({ colorScheme: theme });
     await page.setViewportSize(viewport);
     await page.locator(`html[data-theme="${theme}"]`).waitFor();
-    await variable(right, name).click();
+    for (const name of names) {
+      await variable(right, name).click();
+      if (names.length > 1) await rightList.press("Insert");
+    }
     await rightList.press("F5");
     const confirmCopy = button(copy, "Copy");
-    await confirmCopy.waitFor();
+    const focusedCopy = confirmCopy.and(copy.locator(":focus"));
+    await focusedCopy.waitFor();
+    assert.ok(await focusedCopy.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return style.outlineStyle === "solid" && Number.parseFloat(style.outlineWidth) >= 2;
+    }));
     await copy.getByText("System variables → User variables").waitFor();
-    await copy.getByText(name, { exact: true }).waitFor();
-    assert.ok((await copy.boundingBox()).width <= Math.min(520, viewport.width - 36));
+    for (const name of names) await copy.getByText(name, { exact: true }).waitFor();
+    assert.ok((await copy.boundingBox()).width <= Math.min(names.length > 1 ? 720 : 520, viewport.width - 36));
     const direction = await copy.locator(".environment-transfer-direction").boundingBox();
     const heading = await copy.getByRole("heading").boundingBox();
     assert.equal(direction.x, heading.x);
@@ -508,14 +526,14 @@ try {
       window.copyRequests = 0;
       window.holdEnvironmentCopy = new Promise((release) => { window.finishEnvironmentCopy = release; });
     });
-    await confirmCopy.evaluate((confirm) => { confirm.click(); confirm.click(); });
+    await page.keyboard.press("Enter");
     await copy.getByRole("progressbar", { name: "Copying…" }).waitFor();
     assert.ok(await confirmCopy.isDisabled());
     await page.evaluate(() => { window.finishEnvironmentCopy(); delete window.holdEnvironmentCopy; });
-    await copy.getByText("Copied", { exact: true }).waitFor();
+    await copy.waitFor({ state: "hidden" });
     assert.equal(await page.evaluate(() => window.copyRequests), 1);
-    await button(copy, "Close").click();
-    await variable(left, name).waitFor();
+    for (const name of names) await variable(left, name).waitFor();
+    await rightList.press("Space");
   }
   await page.setViewportSize({ width: 1100, height: 760 });
   await focusVariable("NEW_VALUE");
