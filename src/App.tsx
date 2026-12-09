@@ -44,6 +44,7 @@ import type { SpaceAnalyzerHandle, SpaceNavigation } from "./SpaceAnalyzer";
 import { useFilePaneTree, usePaneTreeRevision } from "./filePaneTree";
 import { usePaneFolderSizes } from "./paneFolderSizes";
 import type { EnvironmentMode, EnvironmentPaneBindings, EnvironmentSelection } from "./EnvironmentPane";
+import { writableEnvironmentScope, type EnvironmentTransfer, type EnvironmentTransferTarget } from "./environmentTransfer";
 import { environmentScopeNames, textEncodingLabels, type AppUpdate, type EnvironmentValue,
   type InstalledRelease, type TerminalCommand, type TerminalSession, type TextEncoding, type UpdateProgress } from "./api";
 import { Dialog, readDialogSize } from "./Dialog";
@@ -146,6 +147,7 @@ const QuickView = lazy(() => import("./QuickView"));
 const SpaceAnalyzer = lazy(() => import("./SpaceAnalyzer"));
 const GitView = lazy(() => import("./GitView"));
 const EnvironmentPane = lazy(() => import("./EnvironmentPane"));
+const EnvironmentTransferDialog = lazy(() => import("./EnvironmentPane").then((module) => ({ default: module.EnvironmentTransferDialog })));
 const ignoreVirtualPane = () => {};
 const previousTerminalHeights = [28, 28, 38, 48, 58];
 const noCommands: TerminalCommand[] = [];
@@ -275,6 +277,7 @@ type Modal =
   | { kind: "compare"; left: NamedFile; right: NamedFile }
   | { kind: "gitPane"; side: Side; target: GitPaneTarget | GitCommitDiffTarget }
   | { kind: "transfer"; side: Side; transfer: Transfer; temporary?: Resource[] }
+  | { kind: "environmentTransfer"; transfer: EnvironmentTransfer }
   | { kind: "fileHistory"; direction?: "undo" | "redo" }
   | { kind: "userMenu"; side: Side; context: MenuContext; target: Extract<Place, { kind: "local" | "ssh" }> | null }
   | { kind: "deletion"; deletion: Deletion; searchSide?: Side; sourceSide?: Side }
@@ -2540,6 +2543,31 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     }
   }
 
+  function environmentTransferTarget(side: Side): EnvironmentTransferTarget | null {
+    const mode = environmentPanels[side];
+    if (mode) return writableEnvironmentScope(mode) ? { kind: "scope", scope: mode } : null;
+    const pane = panes[side];
+    const place = treeFolder(side) ?? pane.place;
+    return !paneCovered(side) && !processPanels[side] && !pane.loading && !pane.search && place?.kind === "local" && !smbHost(place)
+      ? { kind: "folder", directory: place.path } : null;
+  }
+
+  function openEnvironmentTransfer(transfer: EnvironmentTransfer) {
+    setModal((current) => current ?? { kind: "environmentTransfer", transfer });
+  }
+
+  function environmentTransferChanged(transfer: EnvironmentTransfer) {
+    setEnvironmentRevision((revision) => revision + 1);
+    const directory = transfer.target.kind === "folder" ? transfer.target.directory :
+      transfer.source.kind === "file" ? transfer.source.directory : undefined;
+    if (!directory) return;
+    fileLocationsChanged();
+    for (const side of ["left", "right"] as const) {
+      const place = panes[side].place;
+      if (!paneCovered(side) && place?.kind === "local" && place.path === directory) refresh(side);
+    }
+  }
+
   async function revealSpace(side: Side, place: SpacePlace, reveal?: string) {
     const target = opposite(side);
     if (place.kind !== "server" && !isFileServer(place) || sameConnection(connected.current[target], place)) {
@@ -3633,11 +3661,27 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   function transfer(kind: "copy" | "move", side = active, selected = current, useMarks = true) {
     const state = panes[side];
     const source = state.place;
+    const targetSide = opposite(side);
+    const environmentScope = environmentPanels[targetSide];
+    if (environmentScope) {
+      if (!writableEnvironmentScope(environmentScope)) {
+        setStatus({ text: t("Choose a writable environment scope."), error: true });
+        return;
+      }
+      const items = selected && !state.loading ? transferItems(side, selected, useMarks) : [];
+      const item = items.length === 1 ? items[0] : undefined;
+      if (item?.place.kind !== "local" || smbHost(item.place) || item.entry.directory || item.entry.link) {
+        setStatus({ text: t("Select one Dirlume environment export file."), error: true });
+        return;
+      }
+      openEnvironmentTransfer({ source: { kind: "file", directory: item.place.path, name: item.entry.name },
+        target: { kind: "scope", scope: environmentScope }, moving: kind === "move" });
+      return;
+    }
     if ((!isFilePlace(source) && source?.kind !== "collection") || !selected || state.loading) {
       setStatus({ text: "Select a file or folder in the active pane." });
       return;
     }
-    const targetSide = opposite(side);
     const path = collectionPanes[targetSide];
     if (source.kind === "collection") {
       const items = selectedEntries(side, selected, useMarks, false).flatMap(({ collection }) => collection ? [collection] : []);
@@ -4540,7 +4584,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     }
     const bookmark = folderGroupCommand(command);
     const folderShortcutCommand = !!bookmark || command === "folderShortcuts" || command === "addFolderShortcut";
-    if (environmentActive && ["open", "view", "edit", "newFile", "copy", "move", "recycle", "recycleAlternate",
+    if (environmentActive && ["open", "view", "edit", "newFile", "copy", "move", "copyClipboard", "pasteClipboard", "recycle", "recycleAlternate",
         "delete", "parent", "back", "forward", "refresh"].includes(command)) {
       document.getElementById(active + "-environment-pane")?.dispatchEvent(new CustomEvent("dirlume-environment-command", { detail: command }));
       return;
@@ -5557,11 +5601,12 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
           return mode && <Suspense key={swappedPanes ? opposite(side) : side} fallback={<section className={"pane environment-pane environment-" + side} data-pane-side={side}>
             <p className="pane-empty" role="status">{t("Loading environment variables…")}</p>
           </section>}>
-            <EnvironmentPane side={side} mode={mode} oppositeMode={environmentPanels[opposite(side)]}
+            <EnvironmentPane side={side} mode={mode} oppositeTarget={environmentTransferTarget(opposite(side))}
               shortcuts={shortcuts} revision={environmentRevision} onMode={(mode) => showEnvironment(side, mode)}
               onClose={() => showEnvironment(side, null)} renderPane={(bindings) => renderFilePane(side, bindings)}
               onSelection={(selection) => setEnvironmentSelections((before) => ({ ...before, [side]: selection }))}
               onDelete={(scope, name, target) => { void confirmEnvironmentDeletion(scope, name, target); }}
+              onTransfer={openEnvironmentTransfer} onStatus={(text, error) => setStatus({ text, error })}
               onChanged={() => setEnvironmentRevision((revision) => revision + 1)} />
           </Suspense>;
         })}
@@ -6347,6 +6392,10 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
           setStatus({ text: t(modal.deletion.permanent ? "Deleted {0}." : "Moved {0} to Trash.", countText(result.counts.completed, "item")) });
         }
       }} />}
+      {modal?.kind === "environmentTransfer" && <Suspense fallback={null}>
+        <EnvironmentTransferDialog transfer={modal.transfer} close={() => setModal(null)}
+          changed={() => environmentTransferChanged(modal.transfer)} />
+      </Suspense>}
       {(modal?.kind === "rename" || modal?.kind === "newFile" || modal?.kind === "recycle" || modal?.kind === "delete") && (
         <FileDialog modal={modal} onClose={() => setModal(null)}
           affectedDocuments={"names" in modal ? documents.filter(({ file }) =>
