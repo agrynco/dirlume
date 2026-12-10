@@ -395,7 +395,8 @@ export async function testCommandCompletion(page, root, docker) {
   await cancel();
   await remember("Set-Location -LiteralPath './completion folder/Child Folder'");
   await remember("$env:DOCKER_CONTEXT = 'fixture-offline'");
-  await terminalInput.pressSequentially("docker container logs web");
+  // Use a container prefix that has no matching command in history.
+  await terminalInput.pressSequentially("docker container logs wor");
   const dockerObserved = (name) => page.waitForFunction(async ({ docker, name }) =>
     (await window.__TAURI_INTERNALS__.invoke("list_directory", { path: docker })).entries.some((entry) => entry.name === name),
     { docker, name });
