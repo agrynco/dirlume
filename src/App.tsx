@@ -5979,6 +5979,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
           onChanged={fileLocationsChanged} />
       )}
       {modal?.kind === "userMenu" && <UserMenuDialog context={modal.context} canRun={!!modal.target} onRun={runUserMenu}
+        commandSyntax={modal.target ? windowsClient && modal.target.kind === "local" ? "PowerShell" : "Shell" : "plain"}
         onClose={() => { setModal(null); requestAnimationFrame(() => focus(modal.side)); }} />}
       {modal?.kind === "search" && (
         <SearchDialog root={modal.place} showHidden={preferences.hidden} onClose={() => setModal(null)}

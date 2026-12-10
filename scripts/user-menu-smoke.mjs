@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { openCommandTools } from "./menu-header-smoke.mjs";
 import { openSourcePicker, pickSource } from "./pane-source-smoke-helpers.mjs";
-import { installTerminalOutputFixture } from "./terminal-smoke-helpers.mjs";
+import { installTerminalOutputFixture, pasteTerminal } from "./terminal-smoke-helpers.mjs";
 
 const browser = await chromium.launch({ channel: "chrome" });
 try {
@@ -124,6 +124,7 @@ try {
   const source = page.getByRole("combobox", { name: "Menu source" });
   const name = () => page.getByRole("textbox", { name: "Name", exact: true });
   const shell = () => page.getByRole("textbox", { name: "Shell commands", exact: true });
+  const shellText = async () => (await shell().locator(".cm-line").allTextContents()).join("\n");
   const inlineRename = page.getByRole("textbox", { name: "New name for note.txt", exact: true });
   const settingsKey = "dirlume.preferences.v1";
   await page.keyboard.press("F2");
@@ -221,21 +222,78 @@ try {
   assert.equal(await editor.getByRole("textbox", { name: "Menu hotkey" }).isVisible(), false);
   assert.equal(await button("Save command").isEnabled(), false);
   await page.setViewportSize({ width: 1100, height: 720 });
-  assert.ok((await editor.boundingBox()).width < 600);
+  const initialBounds = await editor.boundingBox();
+  const initialEditorHeight = (await editor.locator(".code-surface").boundingBox()).height;
+  const corner = await editor.locator('[data-resize-edge="se"]').boundingBox();
+  await page.mouse.move(corner.x + corner.width / 2, corner.y + corner.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(corner.x + corner.width / 2 + 60, corner.y + corner.height / 2 + 40, { steps: 4 });
+  await page.mouse.up();
+  const resized = await editor.boundingBox();
+  assert.ok(resized.width - initialBounds.width >= 100 && resized.height - initialBounds.height >= 65);
+  assert.ok((await editor.locator(".code-surface").boundingBox()).height - initialEditorHeight >= 65);
+  assert.ok((await button("Save command").boundingBox()).y < resized.y + resized.height);
   await name().fill("Personal command");
+  const isWindows = await page.evaluate(() => /Windows/.test(navigator.userAgent));
+  await shell().fill(isWindows ? "param($Path)" : 'for value in "example"; do echo "$value"; done');
+  await shell().locator(".syntax-keyword").filter({ hasText: isWindows ? "param" : "for" }).first().waitFor();
   await shell().fill("pwd");
   const insert = page.getByRole("combobox", { name: "Insert value" });
   await insert.focus();
   await insert.selectOption("activeFolder");
-  const commandWithToken = await shell().inputValue();
+  const commandWithToken = await shellText();
   const token = "{{activeFolder}}";
   assert.ok(commandWithToken.includes(token));
-  await page.waitForFunction(({ value, caret }) => {
+  await page.waitForFunction((caret) => {
     const field = document.activeElement;
-    return field instanceof HTMLTextAreaElement && field.value === value && field.selectionStart === caret && field.selectionEnd === caret;
-  }, { value: commandWithToken, caret: commandWithToken.indexOf(token) + token.length });
-  await shell().fill("pwd");
-  assert.equal(await shell().inputValue(), "pwd");
+    const selection = document.getSelection();
+    if (!field?.matches(".cm-content") || !selection?.isCollapsed || !field.contains(selection.anchorNode)) return false;
+    const before = document.createRange();
+    before.selectNodeContents(field);
+    before.setEnd(selection.anchorNode, selection.anchorOffset);
+    return before.toString().length === caret;
+  }, commandWithToken.indexOf(token) + token.length);
+  await button("Close dialog").click();
+  const unsaved = page.getByRole("dialog", { name: "Unsaved changes", exact: true });
+  await unsaved.getByRole("button", { name: "Keep editing", exact: true }).press("Enter");
+  assert.equal(await shellText(), commandWithToken);
+  await shell().fill(Array(101).fill("pwd").join("\n"));
+  await editor.getByRole("alert").filter({ hasText: "A command can contain up to 100 steps." }).waitFor();
+  assert.equal(await button("Save command").isDisabled(), true);
+  await shell().fill("");
+  const pasted = "pwd\n\n  \necho ordered\n";
+  await pasteTerminal(shell(), pasted);
+  assert.equal(await shellText(), pasted);
+  assert.ok(await button("Save command").isEnabled());
+  const contrast = await button("Save command").evaluate((node) => {
+    const root = document.documentElement;
+    const original = root.dataset.theme;
+    const luminance = (rgb) => {
+      const values = rgb.match(/[\d.]+/g).map((value) => Number(value) / 255)
+        .map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * values[0] + 0.7152 * values[1] + 0.0722 * values[2];
+    };
+    try {
+      return ["light", "dark", "lavender", "emerald", "midnight", "sunrise", "classic-blue"].map((theme) => {
+        root.dataset.theme = theme;
+        const style = getComputedStyle(node);
+        const foreground = luminance(style.color);
+        const background = luminance(style.backgroundColor);
+        node.disabled = true;
+        const disabledBackground = getComputedStyle(node).backgroundColor;
+        node.disabled = false;
+        return { theme, ratio: (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05),
+          distinct: disabledBackground !== style.backgroundColor };
+      });
+    } finally {
+      root.dataset.theme = original;
+    }
+  });
+  for (const { theme, ratio, distinct } of contrast) {
+    assert.ok(ratio >= 4.5 && distinct, `${theme} primary action contrast is ${ratio}`);
+  }
+  await button("Cancel").press("Tab");
+  assert.equal(await button("Save command").evaluate((node) => node.matches(":focus-visible") && getComputedStyle(node).outlineStyle !== "none"), true);
   assert.equal(await editor.locator('[data-access-key="m"]').count(), 0);
   if (process.env.DIRLUME_USER_MENU_PREVIEW) {
     await page.evaluate(() => new Promise((ready) => requestAnimationFrame(() => requestAnimationFrame(ready))));
@@ -245,7 +303,7 @@ try {
   await button("Save command").press("Enter");
   await page.getByRole("alert").filter({ hasText: "The menu definition changed on disk" }).waitFor();
   assert.equal(await name().inputValue(), "Personal command");
-  assert.equal(await shell().inputValue(), "pwd");
+  assert.equal(await shellText(), pasted);
   await button("Reload menu and keep draft").click();
   await editor.getByRole("status").filter({ hasText: "Save your draft as a new entry" }).waitFor();
   await button("Save command").click();
@@ -253,9 +311,18 @@ try {
   assert.equal(await list().evaluate((element) => document.activeElement === element), true);
   assert.equal(await source.inputValue(), "/profile/user-menu.json");
   assert.deepEqual(await page.evaluate(() => window.menuFixture.saves[1].entries.map(({ label }) => label)), ["External edit", "Personal command"]);
+  assert.deepEqual(await page.evaluate(() => window.menuFixture.saves[1].entries.at(-1).steps), ["pwd", "echo ordered"]);
   assert.equal(await page.evaluate(() => window.menuFixture.runs.length), 1);
   await launcher.getByRole("button", { name: "Edit", exact: true }).click();
-  await page.getByRole("dialog", { name: "Edit command", exact: true }).waitFor();
+  const existingEditor = page.getByRole("dialog", { name: "Edit command", exact: true });
+  await existingEditor.waitFor();
+  await page.setViewportSize({ width: 1100, height: 720 });
+  assert.equal((await existingEditor.boundingBox()).width, resized.width);
+  await name().fill("Temporary name");
+  await button("Close dialog").click();
+  await unsaved.getByRole("button", { name: "Discard changes", exact: true }).click();
+  await list().getByRole("option", { name: "Personal command", exact: true }).waitFor();
+  await launcher.getByRole("button", { name: "Edit", exact: true }).click();
   await name().fill("Working folder");
   await button("Save command").click();
   await list().getByRole("option", { name: "Working folder", selected: true }).waitFor();
@@ -349,8 +416,10 @@ try {
   await list().press("ArrowLeft");
   await list().press("ArrowRight");
   await row("Copy inside").waitFor();
-  await list().press("ArrowLeft");
-  await list().press("ArrowLeft");
+  await page.getByRole("dialog", { name: "Nested", exact: true }).getByRole("button", { name: "Close dialog", exact: true }).click();
+  await page.getByRole("dialog", { name: "Nested", exact: true }).waitFor({ state: "hidden" });
+  await page.waitForFunction(() => /-files$/.test(document.activeElement?.id));
+  await page.keyboard.press("F2");
   await button("Manage menus").click();
   await row("Destination").click();
   assert.equal(await list().count(), 0);
@@ -419,7 +488,15 @@ try {
   await row("Package").waitFor();
   await drag("Copy inside", "Destination");
   assert.equal(await row("Copy inside").count(), 0);
-  await button("Discard changes").click();
+  await manage.getByRole("button", { name: "Close dialog", exact: true }).click();
+  await unsaved.getByText("Close User Menu and discard the unsaved menu changes?", { exact: true }).waitFor();
+  await unsaved.getByRole("button", { name: "Keep editing", exact: true }).press("Enter");
+  assert.equal(await manage.getByRole("button", { name: "Save menu", exact: true }).isEnabled(), true);
+  await manage.getByRole("button", { name: "Close dialog", exact: true }).click();
+  await unsaved.getByRole("button", { name: "Discard changes", exact: true }).click();
+  await manage.waitFor({ state: "hidden" });
+  await page.waitForFunction(() => /-files$/.test(document.activeElement?.id));
+  await page.keyboard.press("F2");
   await row("Copy inside").waitFor();
   console.log("Verified submenu navigation, cancelled and successful drags, clipboard validation, and saved and discarded hierarchy changes.");
 
@@ -513,6 +590,14 @@ try {
   await activeTerminal.locator(".xterm-rows").waitFor();
   assert.equal(await activeTerminal.getAttribute("data-compact"), "true");
   const sshSession = Number(await sshSurface.getAttribute("data-terminal-session"));
+  await rightFiles.press("F2");
+  await list().getByRole("option", { name: "Working folder", exact: true }).click();
+  await launcher.getByRole("button", { name: "Edit", exact: true }).click();
+  await shell().fill('param()\nfor value in example; do echo "$value"; done');
+  await shell().locator(".syntax-keyword").filter({ hasText: "for" }).first().waitFor();
+  assert.equal(await shell().locator(".syntax-keyword").filter({ hasText: "param" }).count(), 0);
+  await button("Cancel").click();
+  await launcher.getByRole("button", { name: "Close dialog", exact: true }).click();
   const runWorkingFolder = async () => {
     await rightFiles.press("F2");
     await list().getByRole("option", { name: "Working folder", exact: true }).click();
@@ -560,7 +645,7 @@ try {
   assert.equal(await launcher.getByRole("button", { name: "Edit", exact: true }).isEnabled(), true);
   assert.equal(await page.evaluate(() => window.menuFixture.runs.length), process.platform === "win32" ? 2 : 3);
   assert.deepEqual(errors, []);
-  console.log("Verified F2 from both panes, the compact command editor, direct save and restart, submenu and source retention, hidden items, approval, and recovery from external changes.");
+  console.log("Verified both User Menu editor sizes, shell syntax, pasted steps, the step limit, primary action contrast and focus, submenu closing, and draft protection.");
 } finally {
   await browser.close();
 }

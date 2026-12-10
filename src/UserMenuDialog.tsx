@@ -1,7 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
-import { ClipboardPaste, Copy, FolderPlus, Minus, Pencil, Play, Plus } from "lucide-react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import type { EditorView } from "@codemirror/view";
+import { ClipboardPaste, Copy, FolderPlus, Minus, Pencil, Play, Plus, Trash2 } from "lucide-react";
 import { api, describeError, windowsClient } from "./api";
 import { Button } from "./Button";
+import CodeSurface from "./CodeSurface";
 import { Dialog } from "./Dialog";
 import { errorText, t } from "./i18n";
 import { changeMenuLevel, menuInsertionError, menuLevel, menuPreview, menuTokens, menuValues, menuVisible,
@@ -9,13 +11,15 @@ import { changeMenuLevel, menuInsertionError, menuLevel, menuPreview, menuTokens
 
 type Command = Extract<MenuEntry, { kind: "command" }>;
 type Editable = Exclude<MenuEntry, { kind: "separator" }>;
+type CommandSyntax = "plain" | "PowerShell" | "Shell";
+const maxCommandSteps = 100;
 const newCommand = (): Command => ({ kind: "command", label: "", hotkey: "", visibility: "always", mask: "", steps: [""], prompts: [] });
 const separator: MenuEntry = { kind: "separator" };
 const rules: Record<MenuVisibility, string> = { always: "Always", selection: "Has marked items", file: "Focused item is a file", folder: "Focused item is a folder" };
 const menuChanged = "The menu definition changed on disk. Reload before continuing.";
 
-export function UserMenuDialog({ context, canRun, onRun, onClose }: {
-  context: MenuContext; canRun: boolean; onRun: (run: MenuRun) => Promise<void>; onClose: () => void;
+export function UserMenuDialog({ context, canRun, commandSyntax, onRun, onClose }: {
+  context: MenuContext; canRun: boolean; commandSyntax: CommandSyntax; onRun: (run: MenuRun) => Promise<void>; onClose: () => void;
 }) {
   const [sources, setSources] = useState<MenuSource[]>([]);
   const [path, setPath] = useState("");
@@ -24,13 +28,14 @@ export function UserMenuDialog({ context, canRun, onRun, onClose }: {
   const [showHidden, setShowHidden] = useState(false);
   const [managing, setManaging] = useState(false);
   const [draft, setDraft] = useState<MenuEntry[]>();
-  const [editor, setEditor] = useState<{ index?: number; entry: Editable }>();
+  const [editor, setEditor] = useState<{ index?: number; entry: Editable; original: Editable }>();
   const [parameters, setParameters] = useState<{ entry: Command; index: number; inputs: Record<string, string> }>();
   const [review, setReview] = useState(false);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [removal, setRemoval] = useState<{ index: number; entry: MenuEntry }>();
+  const [confirmClose, setConfirmClose] = useState<"editor" | "menu">();
   const [clipboard, setClipboard] = useState<{ path: string; text: string; entry: Editable }>();
   const [dragIndex, setDragIndex] = useState<number>();
   const [dropIndex, setDropIndex] = useState<number>();
@@ -41,7 +46,6 @@ export function UserMenuDialog({ context, canRun, onRun, onClose }: {
   const parentButton = useRef<HTMLButtonElement>(null);
   const newCommandButton = useRef<HTMLButtonElement>(null);
   const firstField = useRef<HTMLInputElement>(null);
-  const stepsField = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
     let active = true;
@@ -71,6 +75,9 @@ export function UserMenuDialog({ context, canRun, onRun, onClose }: {
   const sourceVersion = source ? { folder: context.localFolder, path: source.path, revision: source.revision } : undefined;
   const editable = !!source?.writable && !source.error;
   const canArrange = managing && editable && !busy;
+  const commandEditor = editor?.entry.kind === "command";
+  const commandSteps = editor?.entry.kind === "command" ? editor.entry.steps.filter((step) => step.trim()) : [];
+  const tooManySteps = commandSteps.length > maxCommandSteps;
   const moving = dragIndex === undefined ? undefined : items[dragIndex];
   const hasEntries = selectable.length > 0;
   const hasHiddenEntries = items.some((entry) => entry.kind !== "separator" && !menuVisible(entry, context, windowsClient));
@@ -105,10 +112,11 @@ export function UserMenuDialog({ context, canRun, onRun, onClose }: {
   function close() {
     if (busy) return;
     if (parameters) setParameters(undefined);
-    else if (editor) cancelEditor();
-    else if (review) setReview(false);
-    else if (level.length) goBack();
-    else if (managing) { if (!dirty) setManaging(false); }
+    else if (editor) {
+      if (JSON.stringify(editor.entry) === JSON.stringify(editor.original)) cancelEditor();
+      else setConfirmClose("editor");
+    } else if (review) setReview(false);
+    else if (dirty) setConfirmClose("menu");
     else onClose();
   }
 
@@ -207,13 +215,13 @@ export function UserMenuDialog({ context, canRun, onRun, onClose }: {
     setSelected(next);
   }
 
-  function add(entry: Editable) { setError(""); setNotice(""); setEditor({ entry }); }
+  function add(entry: Editable) { setError(""); setNotice(""); setEditor({ entry, original: entry }); }
 
   function edit(row: NonNullable<typeof current>) {
     if (row.entry.kind === "separator") return;
     setError("");
     setNotice("");
-    setEditor({ index: row.index, entry: row.entry });
+    setEditor({ index: row.index, entry: row.entry, original: row.entry });
   }
 
   function cancelEditor() {
@@ -223,7 +231,7 @@ export function UserMenuDialog({ context, canRun, onRun, onClose }: {
   }
 
   async function commitEditor() {
-    if (!editor || busy || !editable) return;
+    if (!editor || busy || !editable || tooManySteps) return;
     const { entry, index } = editor;
     const hotkey = entry.hotkey.trim().toUpperCase();
     if (hotkey && (!/^(?:[A-Z0-9]|F(?:[1-9]|1[0-9]|2[0-4]))$/.test(hotkey) ||
@@ -231,13 +239,14 @@ export function UserMenuDialog({ context, canRun, onRun, onClose }: {
       setError(t("Choose a unique letter, digit, or function key in this menu."));
       return;
     }
-    if (!entry.label.trim() || (entry.kind === "command" && (entry.steps.some((step) => !step.trim()) ||
+    if (!entry.label.trim() || (entry.kind === "command" && (!commandSteps.length ||
         entry.prompts.some((prompt, i) => !/^\w+$/.test(prompt.name) || !prompt.label.trim() ||
           entry.prompts.findIndex(({ name }) => name === prompt.name) !== i)))) {
       setError(t("Enter a label, nonempty steps, and unique named prompts."));
       return;
     }
-    const next = { ...entry, label: entry.label.trim(), hotkey };
+    const named = { label: entry.label.trim(), hotkey };
+    const next = entry.kind === "command" ? { ...entry, ...named, steps: commandSteps } : { ...entry, ...named };
     const updated = changeMenuLevel(entries, level, (items) => index === undefined ? [...items, next] : items.map((item, i) => i === index ? next : item));
     if (managing) setDraft(updated);
     else {
@@ -279,7 +288,7 @@ export function UserMenuDialog({ context, canRun, onRun, onClose }: {
       setSources(updated);
       setLevel([]);
       setSelected(undefined);
-      setEditor({ entry: editor.entry });
+      setEditor({ entry: editor.entry, original: editor.original });
       setNotice(t("Menu reloaded. Save your draft as a new entry."));
     } catch (failure) { setError(describeError(failure)); }
     finally { setBusy(false); }
@@ -331,17 +340,19 @@ export function UserMenuDialog({ context, canRun, onRun, onClose }: {
   const removalName = removal?.entry.kind === "separator" ? t("Separator") :
     removal ? menuPreview(removal.entry.label, values).text : "";
 
-  return <><Dialog title={title} wide={!editor && managing} helpTopic="terminal" onClose={close}
+  return <><Dialog key={commandEditor ? "command" : "menu"} title={title} wide={!editor && managing} helpTopic="terminal" onClose={close}
+    resizeKey={commandEditor ? "user-menu-command" : undefined}
     headingActions={editor && source ? <span className="user-menu-source" title={source.path}>{sourceLabel(source)}</span> :
       !editor && !parameters && !review ? sourcePicker : undefined}
     footer={editor ? <><Button disabled={busy} onClick={cancelEditor}>{t("Cancel")}</Button>
       <Button className="primary" disabled={busy || !editor.entry.label.trim() ||
-        editor.entry.kind === "command" && editor.entry.steps.some((step) => !step.trim())} onClick={() => void commitEditor()}>
+        commandEditor && (!commandSteps.length || tooManySteps)} onClick={() => void commitEditor()}>
         {t(managing ? "Apply" : busy ? "Saving…" : editor.entry.kind === "command" ? "Save command" : "Save submenu")}</Button></> :
       parameters ? <><Button onClick={() => setParameters(undefined)}>{t("Cancel")}</Button><Button className="primary" disabled={busy || promptPreview?.some(({ missing }) => missing.length > 0)}
         onClick={() => void begin(parameters.entry, parameters.index, parameters.inputs)}>{t("Run")}</Button></> :
       review ? <><Button onClick={() => setReview(false)}>{t("Cancel")}</Button><Button className="primary" disabled={busy || !source?.revision} onClick={() => void approve()}>{t("Approve this version")}</Button></> :
-      managing ? <><Button disabled={busy} onClick={() => {
+      managing ? <><Button className="negative user-menu-manage" disabled={!canArrange || !current} onClick={() => setRemoval(current)}>
+        <Trash2 aria-hidden="true" />{t("Remove")}</Button><Button disabled={busy} onClick={() => {
         if (dirty) { setLevel([]); setSelected(undefined); }
         setDraft(undefined);
         setManaging(false);
@@ -354,7 +365,7 @@ export function UserMenuDialog({ context, canRun, onRun, onClose }: {
         {editable && current && current.entry.kind !== "separator" && <Button disabled={busy} onClick={() => edit(current)}><Pencil aria-hidden="true" />{t("Edit")}</Button>}
         {launch && <Button className="primary" disabled={busy || !canRun && current.entry.kind === "command"} onClick={() => activate(current)}><Play aria-hidden="true" />
           {t(current.entry.kind === "submenu" ? "Open submenu" : "Run")}</Button>}</>}>
-    <div className="dialog-body user-menu-body">
+    <div className={"dialog-body user-menu-body" + (commandEditor ? " user-menu-command-body" : "")}>
       {error && <p role="alert">{errorText(error)}</p>}
       {notice && <p className="user-menu-notice" role="status">{notice}</p>}
       {!canRun && !editor && !managing && <p className="user-menu-notice">{t("Choose a local or SSH folder to run User Menu commands.")}</p>}
@@ -362,7 +373,8 @@ export function UserMenuDialog({ context, canRun, onRun, onClose }: {
         {!managing && error === menuChanged && <div><Button disabled={busy} onClick={() => void reloadForEditor()}>{t("Reload menu and keep draft")}</Button></div>}
         <fieldset className="user-menu-editor" disabled={busy}>
           <label>{t("Name")}<input ref={firstField} value={editor.entry.label} onChange={(event) => setEditor({ ...editor, entry: { ...editor.entry, label: event.target.value } })} /></label>
-          <EntryFields entry={editor.entry} stepsField={stepsField} update={(entry) => setEditor({ ...editor, entry })} />
+          <EntryFields entry={editor.entry} syntax={commandSyntax} locked={busy} tooManySteps={tooManySteps}
+            update={(entry) => setEditor({ ...editor, entry })} />
         </fieldset>
       </> : parameters ? <>
         <p className="user-menu-path">{context.folder}</p>
@@ -451,13 +463,22 @@ export function UserMenuDialog({ context, canRun, onRun, onClose }: {
               if (current.entry.kind !== "separator") edit(current);
             }}>{t("Edit")}</Button>
             <Button disabled={busy || current?.entry.kind !== "submenu"} onClick={() => activate(current)}>{t("Open submenu")}</Button>
-            <Button disabled={busy} onClick={() => setRemoval(current)}>{t("Remove")}</Button>
             <Button disabled={busy || currentIndex === undefined || currentIndex === 0} onClick={() => reorder(-1)}>{t("Move up")}</Button>
             <Button disabled={busy || currentIndex === undefined || currentIndex >= items.length - 1} onClick={() => reorder(1)}>{t("Move down")}</Button></>}
         </div>}
       </>}
     </div>
   </Dialog>
+  {confirmClose && <Dialog title={t("Unsaved changes")} tone="warning" onClose={() => setConfirmClose(undefined)} footer={<>
+    <Button data-initial-focus onClick={() => setConfirmClose(undefined)}>{t("Keep editing")}</Button>
+    <Button className="alert-confirm" onClick={() => {
+      if (confirmClose === "editor") cancelEditor();
+      else onClose();
+      setConfirmClose(undefined);
+    }}>{t("Discard changes")}</Button>
+  </>}>
+    <div className="dialog-body"><p>{t(confirmClose === "editor" ? "Discard the unsaved changes to this entry?" : "Close User Menu and discard the unsaved menu changes?")}</p></div>
+  </Dialog>}
   {removal && <Dialog title={t("Remove menu item?")} tone="warning" onClose={() => setRemoval(undefined)} footer={<>
     <Button data-initial-focus onClick={() => setRemoval(undefined)}>{t("Cancel")}</Button>
     <Button className="alert-confirm" onClick={() => {
@@ -480,25 +501,28 @@ const tokenLabels: Record<string, string> = {
   markedPaths: "Marked item paths",
 };
 
-function EntryFields({ entry, update, stepsField }: {
-  entry: Editable; update: (entry: Editable) => void; stepsField: React.RefObject<HTMLTextAreaElement | null>;
+function EntryFields({ entry, update, syntax, locked, tooManySteps }: {
+  entry: Editable; update: (entry: Editable) => void; syntax: CommandSyntax; locked: boolean; tooManySteps: boolean;
 }) {
   const command = entry.kind === "command" ? entry : null;
+  const steps = useRef<EditorView | null>(null);
+  const explanation = useId();
+
   function insertToken(token: string) {
-    const field = stepsField.current;
-    if (!field || !token || !command) return;
-    const start = field.selectionStart;
-    const value = field.value.slice(0, start) + `{{${token}}}` + field.value.slice(field.selectionEnd);
-    update({ ...command, steps: value.split("\n") });
-    requestAnimationFrame(() => { field.focus(); field.setSelectionRange(start + token.length + 4, start + token.length + 4); });
+    const field = steps.current;
+    if (!field || !token || field.state.readOnly) return;
+    field.dispatch({ ...field.state.replaceSelection(`{{${token}}}`), scrollIntoView: true });
+    field.focus();
   }
 
   return <>
     {command && <div className="user-menu-commands">
-      <label>{t("Shell commands")}<textarea ref={stepsField} rows={3} value={command.steps.join("\n")}
-        onChange={(event) => update({ ...command, steps: event.target.value.split("\n") })} spellCheck={false} /></label>
+      <span>{t("Shell commands")}</span>
+      <CodeSurface editing active locked={locked} focusOnActivate={false} fieldLabel={t("Shell commands")}
+        fieldDescriptionId={explanation} value={command.steps.join("\n")} syntaxOverride={syntax}
+        onChange={(value) => update({ ...command, steps: value.split("\n") })} onEditorView={(view) => { steps.current = view; }} />
       <div className="user-menu-command-tools">
-        <small>{t("One step per line")}</small>
+        <small id={explanation}>{t("Each nonempty line runs as one step, in order.")}</small>
         <select aria-label={t("Insert value")} value="" onChange={(event) => insertToken(event.target.value)}>
           <option value="">{t("Insert value")}</option>
           {menuTokens.map((token) => <option key={token} value={token}>{t(tokenLabels[token])}</option>)}
@@ -506,6 +530,7 @@ function EntryFields({ entry, update, stepsField }: {
             <option key={`${name}-${index}`} value={`prompt:${name}`}>{label || name}</option>)}
         </select>
       </div>
+      {tooManySteps && <p className="user-menu-step-error" role="alert">{t("A command can contain up to {0} steps.", maxCommandSteps)}</p>}
     </div>}
     <details className="user-menu-advanced">
       <summary>{t("Advanced options")}</summary>

@@ -168,11 +168,13 @@ function symbolAtPoint(view: EditorView, { x, y }: { x: number; y: number }) {
 }
 
 export default function CodeSurface({ file, editing, viewingDraft = false, locked, active, focusOnActivate = true, fontSize, readingWidth, value, onChange, indentationShortcuts,
-  textTabWidth = defaultTextTabWidth, showTextWhitespace = false,
+  textTabWidth = defaultTextTabWidth, showTextWhitespace = false, fieldLabel, fieldDescriptionId,
   ref, syntaxOverride = "auto", onSyntaxInfo, onSourceStatus, bookmarkLines, onBookmarkLine, bookmarkJump, onBookmarkResult,
   firstLine = 1, showLineNumbers = true, wrapLines = true, onEditorView, showSearchSelection = false, searchQuery = "", allowFolding = false, pageStart, partialEnd = false,
   codeJump, textMenu, diagnostics }: {
-  file: NamedFile;
+  file?: NamedFile;
+  fieldLabel?: string;
+  fieldDescriptionId?: string;
   editing: boolean;
   viewingDraft?: boolean;
   locked: boolean;
@@ -222,11 +224,11 @@ export default function CodeSurface({ file, editing, viewingDraft = false, locke
   const jumped = useRef<number | undefined>(undefined);
   const codeJumped = useRef<number | undefined>(undefined);
   const previousPageStart = useRef(pageStart);
-  const fileName = file.name;
+  const fileName = file?.name ?? "";
   const editSurface = editing && !viewingDraft;
-  const label = t(editSurface ? "Edit {0}" : "View {0}", fileName);
+  const label = fieldLabel ?? t(editSurface ? "Edit {0}" : "View {0}", fileName);
   const [unavailable, setUnavailable] = useState(false);
-  const detected = useMemo(() => detectLanguage(file), [file]);
+  const detected = useMemo(() => file ? detectLanguage(file) : undefined, [file]);
   const language = syntaxOverride === "auto" ? detected : languageChoices.find(({ name }) => name === syntaxOverride);
   const managed = Boolean(ref);
   const configurableStructure = Boolean(indentationShortcuts);
@@ -486,8 +488,9 @@ export default function CodeSurface({ file, editing, viewingDraft = false, locke
   }, [editing, fileName, diagnostics, managed, configurableStructure]);
 
   useEffect(() => {
-    editor.current?.dispatch({ effects: labelSlot.reconfigure(EditorView.contentAttributes.of({ "aria-label": label, spellcheck: "false" })) });
-  }, [label, labelSlot]);
+    editor.current?.dispatch({ effects: labelSlot.reconfigure(EditorView.contentAttributes.of({ "aria-label": label, spellcheck: "false",
+      ...(fieldDescriptionId ? { "aria-describedby": fieldDescriptionId } : {}) })) });
+  }, [label, fieldDescriptionId, labelSlot]);
 
   useEffect(() => {
     const view = editor.current;
