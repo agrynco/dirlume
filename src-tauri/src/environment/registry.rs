@@ -283,68 +283,6 @@ pub(super) fn rename(scope: Scope, expected: &Definition, name: &str) -> io::Res
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use windows_sys::Win32::System::Registry::RegDeleteKeyW;
-
-    struct TemporaryKey(String);
-
-    impl Drop for TemporaryKey {
-        fn drop(&mut self) {
-            let path = wide(&self.0);
-            unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, path.as_ptr()) };
-        }
-    }
-
-    #[test]
-    fn registry_rename_preserves_expandable_value_and_refuses_existing_destination() {
-        let path = TemporaryKey(format!(
-            r"Software\DirlumeRenameTest-{}",
-            uuid::Uuid::new_v4()
-        ));
-        let root = HKEY_CURRENT_USER;
-        let load = || {
-            read_definitions(
-                &open_key(root, &path.0, KEY_QUERY_VALUE, false).unwrap(),
-                &path.0,
-            )
-            .unwrap()
-        };
-        {
-            let key = open_key(root, &path.0, KEY_SET_VALUE, true).unwrap();
-            set_value(
-                &key,
-                "Source",
-                r"%USERPROFILE%\folder",
-                ValueKind::Expandable,
-            )
-            .unwrap();
-            set_value(&key, "Taken", "leave intact", ValueKind::Literal).unwrap();
-        }
-        let mut rows = load();
-        let source = rows.swap_remove(rows.iter().position(|row| row.name == "Source").unwrap());
-        let conflict = rename_value(root, &path.0, &source, "tAkEn").unwrap_err();
-        assert_eq!(conflict.kind(), io::ErrorKind::AlreadyExists);
-        assert_eq!(load().len(), 2);
-        let mut stale = source.clone();
-        stale.value = "stale source".to_owned();
-        let conflict = rename_value(root, &path.0, &stale, "New").unwrap_err();
-        assert_eq!(conflict.kind(), io::ErrorKind::AlreadyExists);
-        assert_eq!(load().len(), 2);
-        rename_value(root, &path.0, &source, "New").unwrap();
-        let rows = load();
-        assert_eq!(rows.len(), 2);
-        assert!(!rows.iter().any(|row| row.name == "Source"));
-        assert!(rows
-            .iter()
-            .any(|row| row.name == "Taken" && row.value == "leave intact"));
-        let renamed = rows.iter().find(|row| row.name == "New").unwrap();
-        assert_eq!(renamed.value, source.value);
-        assert!(renamed.kind == ValueKind::Expandable);
-    }
-}
-
 fn notify_environment() {
     let environment = wide("Environment");
     unsafe {
@@ -409,4 +347,66 @@ pub(super) fn elevate(request: &Path) -> io::Result<bool> {
         CloseHandle(handle);
     }
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::System::Registry::RegDeleteKeyW;
+
+    struct TemporaryKey(String);
+
+    impl Drop for TemporaryKey {
+        fn drop(&mut self) {
+            let path = wide(&self.0);
+            unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, path.as_ptr()) };
+        }
+    }
+
+    #[test]
+    fn registry_rename_preserves_expandable_value_and_refuses_existing_destination() {
+        let path = TemporaryKey(format!(
+            r"Software\DirlumeRenameTest-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let root = HKEY_CURRENT_USER;
+        let load = || {
+            read_definitions(
+                &open_key(root, &path.0, KEY_QUERY_VALUE, false).unwrap(),
+                &path.0,
+            )
+            .unwrap()
+        };
+        {
+            let key = open_key(root, &path.0, KEY_SET_VALUE, true).unwrap();
+            set_value(
+                &key,
+                "Source",
+                r"%USERPROFILE%\folder",
+                ValueKind::Expandable,
+            )
+            .unwrap();
+            set_value(&key, "Taken", "leave intact", ValueKind::Literal).unwrap();
+        }
+        let mut rows = load();
+        let source = rows.swap_remove(rows.iter().position(|row| row.name == "Source").unwrap());
+        let conflict = rename_value(root, &path.0, &source, "tAkEn").unwrap_err();
+        assert_eq!(conflict.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(load().len(), 2);
+        let mut stale = source.clone();
+        stale.value = "stale source".to_owned();
+        let conflict = rename_value(root, &path.0, &stale, "New").unwrap_err();
+        assert_eq!(conflict.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(load().len(), 2);
+        rename_value(root, &path.0, &source, "New").unwrap();
+        let rows = load();
+        assert_eq!(rows.len(), 2);
+        assert!(!rows.iter().any(|row| row.name == "Source"));
+        assert!(rows
+            .iter()
+            .any(|row| row.name == "Taken" && row.value == "leave intact"));
+        let renamed = rows.iter().find(|row| row.name == "New").unwrap();
+        assert_eq!(renamed.value, source.value);
+        assert!(renamed.kind == ValueKind::Expandable);
+    }
 }
