@@ -1,0 +1,6 @@
+{
+  "version": "0.1.108",
+  "highlights": [
+    "Reuse recent text searches across Editor tabs, including large files and SSH documents. Search history remains available after restarting Dirlume."
+  ]
+}

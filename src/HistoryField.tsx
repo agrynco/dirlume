@@ -32,10 +32,11 @@ export function useSuggestionPosition(anchor: RefObject<HTMLElement | null>, ope
   const [position, setPosition] = useState<CSSProperties>();
   useLayoutEffect(() => {
     const element = anchor.current;
-    if (!open || !element) return;
+    const view = element?.ownerDocument.defaultView;
+    if (!open || !element || !view) return;
     const dialog = element.closest("dialog");
     const place = (event?: Event) => {
-      if (event?.target instanceof Element && event.target.matches(".path-suggestions")) return;
+      if (event?.target instanceof view.Element && event.target.matches(".path-suggestions")) return;
       const bounds = element.getBoundingClientRect();
       const area = dialog?.getBoundingClientRect();
       const visible = element.closest(".settings-page-body, .dialog-body")?.getBoundingClientRect() ?? area;
@@ -44,23 +45,23 @@ export function useSuggestionPosition(anchor: RefObject<HTMLElement | null>, ope
         return;
       }
       const above = bounds.top - (area?.top ?? 0) - 8;
-      const below = (area?.bottom ?? window.innerHeight) - bounds.bottom - 8;
+      const below = (area?.bottom ?? view.innerHeight) - bounds.bottom - 8;
       const upward = below < 180 && above > below;
-      const width = Math.min(window.innerWidth - 16, Math.max(bounds.width, 160));
-      setPosition({ left: Math.min(bounds.left, window.innerWidth - width - 8), width,
+      const width = Math.min(view.innerWidth - 16, Math.max(bounds.width, 160));
+      setPosition({ left: Math.min(bounds.left, view.innerWidth - width - 8), width,
         maxHeight: Math.max(0, Math.min(260, upward ? above : below)),
-        ...(upward ? { bottom: window.innerHeight - bounds.top + 4 } : { top: bounds.bottom + 4 }) });
+        ...(upward ? { bottom: view.innerHeight - bounds.top + 4 } : { top: bounds.bottom + 4 }) });
     };
     place();
-    window.addEventListener("scroll", place, true);
-    window.addEventListener("resize", place);
+    view.addEventListener("scroll", place, true);
+    view.addEventListener("resize", place);
     const resize = new ResizeObserver(() => place());
     resize.observe(element);
     if (dialog) resize.observe(dialog);
     return () => {
       resize.disconnect();
-      window.removeEventListener("scroll", place, true);
-      window.removeEventListener("resize", place);
+      view.removeEventListener("scroll", place, true);
+      view.removeEventListener("resize", place);
     };
   }, [anchor, open]);
   return open ? position : undefined;
@@ -68,11 +69,13 @@ export function useSuggestionPosition(anchor: RefObject<HTMLElement | null>, ope
 
 type HistoryFieldProps = Omit<ComponentPropsWithRef<"input">, "value" | "onChange"> & {
   historyKey: string;
+  historyLabel?: string;
+  manualHistory?: boolean;
   value: string;
   onValueChange: (value: string) => void;
 };
 
-export function HistoryField({ historyKey, value, ref, onValueChange, onKeyDown, onBlur, ...props }: HistoryFieldProps) {
+export function HistoryField({ historyKey, historyLabel, manualHistory = false, value, ref, onValueChange, onKeyDown, onBlur, ...props }: HistoryFieldProps) {
   const input = useRef<HTMLInputElement>(null);
   const field = useRef<HTMLSpanElement>(null);
   const edited = useRef(false);
@@ -84,10 +87,11 @@ export function HistoryField({ historyKey, value, ref, onValueChange, onKeyDown,
   const position = useSuggestionPosition(field, mode === "history" || matches.length > 0);
   const expanded = position !== undefined;
   const optionId = (index: number) => id + "-" + index;
+  const owner = field.current?.ownerDocument;
 
   useLayoutEffect(() => {
-    if (expanded && selection >= 0) document.getElementById(id + "-" + selection)?.scrollIntoView({ block: "nearest" });
-  }, [expanded, id, selection]);
+    if (expanded && selection >= 0) owner?.getElementById(id + "-" + selection)?.scrollIntoView({ block: "nearest" });
+  }, [expanded, id, owner, selection]);
 
   function close() {
     setMode(undefined);
@@ -95,7 +99,7 @@ export function HistoryField({ historyKey, value, ref, onValueChange, onKeyDown,
   }
 
   function save(current: string) {
-    if (edited.current) rememberFieldValue(historyKey, current);
+    if (!manualHistory && edited.current) rememberFieldValue(historyKey, current);
     edited.current = false;
   }
 
@@ -112,7 +116,7 @@ export function HistoryField({ historyKey, value, ref, onValueChange, onKeyDown,
     else { setMode("history"); setSelection(-1); }
   }
 
-  const trigger = props.disabled || props.readOnly ? undefined : { popupId: id, expanded, onClick: toggleHistory };
+  const trigger = props.disabled || props.readOnly ? undefined : { popupId: id, expanded, onClick: toggleHistory, label: historyLabel };
   return <EditableDropdown className="history-field" ref={field} trigger={trigger}>
     <input {...props} ref={(element) => {
       input.current = element;
@@ -124,7 +128,7 @@ export function HistoryField({ historyKey, value, ref, onValueChange, onKeyDown,
       onChange={(event) => {
         edited.current = true;
         setSelection(-1);
-        setMode(event.target.value ? "matches" : undefined);
+        setMode(!manualHistory && event.target.value ? "matches" : undefined);
         onValueChange(event.target.value);
       }} onBlur={(event) => {
         save(event.currentTarget.value);
@@ -146,7 +150,10 @@ export function HistoryField({ historyKey, value, ref, onValueChange, onKeyDown,
             setSelection((start + offset + matches.length) % matches.length);
           } else if (expanded && key === "Enter" && matches[selection]) choose(matches[selection]);
           else {
-            if (key === "Enter") save(event.currentTarget.value);
+            if (key === "Enter") {
+              if (manualHistory) close();
+              else save(event.currentTarget.value);
+            }
             onKeyDown?.(event);
             return;
           }
@@ -154,14 +161,14 @@ export function HistoryField({ historyKey, value, ref, onValueChange, onKeyDown,
           event.stopPropagation();
         } else onKeyDown?.(event);
       }} />
-    {expanded && createPortal(
+    {expanded && owner && createPortal(
       <div id={id} role="listbox" className="path-suggestions"
-        style={position} aria-label={t("Entry history")}>
+        style={position} aria-label={historyLabel ?? t("Entry history")}>
         {matches.map((entry, index) => <div key={entry} id={optionId(index)} role="option" aria-selected={index === selection}
           data-tooltip={entry} onMouseDown={(event) => event.preventDefault()} onClick={() => choose(entry)}>
           <span>{entry}</span>
         </div>)}
         {!matches.length && <div className="history-empty" role="status">{t("No previous entries.")}</div>}
-      </div>, field.current?.closest("dialog") ?? document.body)}
+      </div>, field.current?.closest("dialog") ?? owner.body)}
   </EditableDropdown>;
 }

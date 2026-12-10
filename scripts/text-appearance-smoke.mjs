@@ -46,6 +46,7 @@ try {
         if (command === "list_directory") return { path, parent: null, entries, omitted: 0 };
         if (command === "file_icons") return args.items.map(() => null);
         if (command === "open_local_text_pages") return args.name === "large.txt" ? info : null;
+        if (command === "open_ssh_text_pages") return args.id === 17 && args.segments.at(-1) === "large.txt" ? info : null;
         if (command === "read_text_window") return pages.slice(args.start, args.start + args.count).map((text, offset) => {
           const index = args.start + offset;
           return { text: edits.get(index) ?? text, firstLine: index + 1,
@@ -685,6 +686,65 @@ try {
   assert.equal(await style(emptyTerminal, "color"), "rgb(46, 87, 131)");
   assert.equal(await style(emptyTerminal, "font-family"), defaultFamily);
   console.log("Verified Terminal empty-state preview, independent scheme overrides, reset, reload, and separate shell appearance.");
+
+  await showDocument("sample.rs", "F4");
+  const recentButton = exactButton(documentWindow, "Recent searches");
+  const recentSearches = page.getByRole("listbox", { name: "Recent searches", exact: true });
+  const historyEntries = () => recentSearches.getByRole("option").allTextContents();
+  const findNext = exactButton(documentWindow, "Find next");
+  const closeSearch = exactButton(documentWindow, "Close search");
+  await invokeDocumentMenu("Navigate", "Search");
+  await query.press("Alt+ArrowDown");
+  await recentSearches.getByText("No previous entries.", { exact: true }).waitFor();
+  await query.press("Escape");
+  await recentSearches.waitFor({ state: "hidden" });
+  await query.fill("value");
+  await findNext.click();
+  await documentWindow.locator(".cm-selectionBackground").first().waitFor();
+  await query.fill(" missing text ");
+  await query.press("Enter");
+  await documentWindow.getByText("No match", { exact: true }).waitFor();
+  await query.fill("a draft");
+  await closeSearch.click();
+  await invokeDocumentMenu("Navigate", "Search");
+  await recentButton.click();
+  await recentSearches.waitFor();
+  assert.deepEqual(await historyEntries(), [" missing text ", "value"]);
+  await recentSearches.getByRole("option", { name: "value", exact: true }).click();
+  assert.equal(await query.inputValue(), "value");
+  await recentButton.click();
+  await recentSearches.waitFor();
+  assert.deepEqual(await historyEntries(), [" missing text ", "value"]);
+  await query.press("Enter");
+  await recentSearches.waitFor({ state: "hidden" });
+  await closeDocument();
+
+  await pickSource(await openSourcePicker(page, "right"), "NetBox");
+  await file(right, "SSH fixture").click();
+  await right.press("Enter");
+  await file(right, "large.txt").click();
+  await right.press("F4");
+  await largeSurface.getByText("Middle", { exact: true }).waitFor();
+  await invokeDocumentMenu("Navigate", "Search");
+  await query.press("Alt+ArrowDown");
+  await recentSearches.waitFor();
+  assert.deepEqual(await historyEntries(), ["value", " missing text "]);
+  await query.press("ArrowDown");
+  await query.press("ArrowDown");
+  await query.press("Enter");
+  assert.equal(await query.inputValue(), " missing text ");
+  await recentSearches.waitFor({ state: "hidden" });
+  await query.fill("Middle");
+  await query.press("Enter");
+  await documentWindow.locator(".cm-selectionBackground").first().waitFor();
+  await closeDocument();
+  await page.reload();
+  await showDocument("other.rs", "F4");
+  await invokeDocumentMenu("Navigate", "Search");
+  await recentButton.click();
+  await recentSearches.waitFor();
+  assert.deepEqual(await historyEntries(), ["Middle", "value", " missing text "]);
+  console.log("Verified Editor search history with mouse and keyboard, submitted queries only, duplicate order, and persistence across local and SSH paged documents and reload.");
 } finally {
   await browser.close();
 }
