@@ -1121,6 +1121,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     const outputChanged = term.onWriteParsed(() => {
       hoveredLink = null;
       bashHighlight?.update();
+      if (options.length) renderSuggestions();
     });
     const bufferChanged = term.buffer.onBufferChange(() => bashHighlight?.refresh());
     const resize = new ResizeObserver(() => {
