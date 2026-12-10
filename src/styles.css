@@ -3080,7 +3080,7 @@ button.color-swatch {
 }
 .document-search-toolbar .viewer-actions > button:is(:hover, :focus-visible):not(:disabled) { background: var(--hover); }
 .document-search-toolbar .viewer-actions > button[aria-pressed="true"] { color: var(--on-accent); background: var(--accent-fill); }
-.markdown-search input { flex: 1; min-width: 100px; max-width: 320px; }
+.markdown-search > :is(input, .history-field) { flex: 1; min-width: 100px; max-width: 320px; }
 .markdown-search [role="status"] { color: inherit; padding-inline: 4px; }
 ::highlight(markdown-match) { background: color-mix(in srgb, var(--markdown-search) 30%, var(--markdown-bg)); color: var(--markdown-ink); }
 ::highlight(markdown-current) { background: var(--markdown-search); color: var(--markdown-search-ink); }

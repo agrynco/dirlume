@@ -19,6 +19,7 @@ import { LogViewer } from "./DiagnosticLog";
 import { SudoDialog } from "./SudoDialog";
 import { UnsavedTextDialog } from "./UnsavedTextDialog";
 import { HexViewer } from "./HexViewer";
+import { HistoryField, rememberFieldValue } from "./HistoryField";
 import { isMarkdownFile, type MarkdownPosition } from "./markdown";
 import type { TaskMarker } from "./MarkdownPreview";
 import { useMarkdownSearch } from "./MarkdownSearch";
@@ -1026,10 +1027,14 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
       </form>}
       {sourceVisible && searchOpen && <form className="markdown-search document-search-toolbar" onSubmit={(event) => {
         event.preventDefault();
+        if (editSurface) rememberFieldValue("editor-search", searchQuery);
         if (searchQuery) setMissingText(!sourceActions.current?.find(searchQuery));
       }}>
-        <input ref={searchField} type="search" aria-label={t("Search text")} value={searchQuery} maxLength={1024}
-          onChange={(event) => { setSearchQuery(event.target.value); setMissingText(false); }} />
+        {editSurface ? <HistoryField ref={searchField} historyKey="editor-search" historyLabel={t("Recent searches")}
+          manualHistory type="search" aria-label={t("Search text")} value={searchQuery} maxLength={1024}
+          onValueChange={(value) => { setSearchQuery(value); setMissingText(false); }} /> :
+          <input ref={searchField} type="search" aria-label={t("Search text")} value={searchQuery} maxLength={1024}
+            onChange={(event) => { setSearchQuery(event.target.value); setMissingText(false); }} />}
         {missingText && <span role="status">{t("No match")}</span>}
         <Button type="submit" className="icon-button" aria-label={t("Find next")} tooltip={t("Find next")} disabled={!searchQuery}>
           <ArrowDown aria-hidden="true" />

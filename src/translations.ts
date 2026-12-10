@@ -1456,6 +1456,7 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Search rendered Markdown": ["Пошук у перегляді Markdown", "Поиск в предпросмотре Markdown"],
   "Search in document": ["Пошук у документі", "Поиск в документе"],
   "Search text": ["Пошук у тексті", "Поиск в тексте"],
+  "Recent searches": ["Нещодавні пошуки", "Недавние поиски"],
   "Find next": ["Знайти наступний збіг", "Найти следующее совпадение"],
   "Close search": ["Закрити пошук", "Закрыть поиск"],
   "Previous match": ["Попередній збіг", "Предыдущее совпадение"],

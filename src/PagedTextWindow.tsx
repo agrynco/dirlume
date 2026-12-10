@@ -9,6 +9,7 @@ import { Button } from "./Button";
 import CodeSurface, { runStructureCommand, separateUndoGroup } from "./CodeSurface";
 import { DeletedDocumentNotice } from "./DeletedDocumentNotice";
 import { HexViewer } from "./HexViewer";
+import { HistoryField, rememberFieldValue } from "./HistoryField";
 import { errorText, locale, t } from "./i18n";
 import { SudoDialog } from "./SudoDialog";
 import { UnsavedTextDialog } from "./UnsavedTextDialog";
@@ -339,11 +340,18 @@ export function PagedTextWindow({ initial, file, active, editing, viewingDraft =
     </Button>
   </div>;
   const searchControls = (!hex && (logSource || searchOpen)) && <form className={logSource ? "log-source-search" : "markdown-search document-search-toolbar"}
-    onSubmit={(event) => { event.preventDefault(); nextMatch(); }}>
+    onSubmit={(event) => {
+      event.preventDefault();
+      if (editSurface && !busy) rememberFieldValue("editor-search", query);
+      nextMatch();
+    }}>
     {logSource && <Search aria-hidden="true" />}
-    <input ref={searchField} type="search" aria-label={t("Search text")} placeholder={logSource ? t("Search") : undefined}
-      value={query} maxLength={1024} onFocus={logSource ? () => setSearchOpen(true) : undefined}
-      onChange={(event) => { setQuery(event.target.value); setMissing(false); }} />
+    {editSurface ? <HistoryField ref={searchField} historyKey="editor-search" historyLabel={t("Recent searches")}
+      manualHistory type="search" aria-label={t("Search text")} value={query} maxLength={1024}
+      onValueChange={(value) => { setQuery(value); setMissing(false); }} /> :
+      <input ref={searchField} type="search" aria-label={t("Search text")} placeholder={logSource ? t("Search") : undefined}
+        value={query} maxLength={1024} onFocus={logSource ? () => setSearchOpen(true) : undefined}
+        onChange={(event) => { setQuery(event.target.value); setMissing(false); }} />}
     {(!logSource || query) && <Button type="submit" className="icon-button" aria-label={t("Find next")} tooltip={t("Find next")} disabled={busy || !query}>
       <ArrowDown aria-hidden="true" />
     </Button>}
