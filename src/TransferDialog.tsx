@@ -87,7 +87,7 @@ export function CollectionTransferDialog({ moving, count, collections, destinati
   </Dialog>;
 }
 
-type Decision = "overwrite" | "overwrite_all" | "skip";
+export type TransferDecision = "overwrite" | "overwrite_all" | "skip";
 let nextSession = 0;
 
 export const nextTransferId = () => ++nextSession;
@@ -326,7 +326,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
     if (id !== null) void api.finishTransfer(id).catch(() => {});
   }, []);
 
-  async function resolve(answer: Decision) {
+  async function resolve(answer: TransferDecision) {
     const id = running.current;
     if (id === null || !conflict || answering === conflict) return;
     setAnswering(conflict);
@@ -795,38 +795,46 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
     </Dialog>
     {sudo && running.current !== null && <TransferSudoPrompt key={sudo.ticket} id={running.current} request={sudo}
       operation="transfer" onClose={() => setSudo((current) => current?.ticket === sudo.ticket ? null : current)} />}
-    {conflict && (
-      <Dialog key={conflict.path} title={conflict.directory ? t("Folder already exists") : t("File already exists")} tone="warning" onClose={cancel}>
-        <div className="dialog-body transfer-body">
-          <p><strong>{conflict.path}</strong>{conflict.readOnly ? ` ${t("(read-only)")}` : ""}</p>
-          <table className="conflict-details">
-            <tbody>
-              {conflict.incoming && <ConflictDetails label={t("Incoming")} details={conflict.incoming} />}
-              <ConflictDetails label={t("Existing")} details={conflict.existing} />
-            </tbody>
-          </table>
-          {!conflict.replaceable && <p>{t("Skip this item or choose another destination.")}</p>}
-          {conflict.allowRemember && <label className="field-checkbox">
-            <span>{t(conflict.confirmReadOnly ? "Remember choice for read-only files" : "Remember choice")}</span>
-            <input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} />
-          </label>}
-        </div>
-        <footer className="dialog-footer">
-          {conflict.replaceable && (
-            <Button type="button" className="alert-confirm" disabled={answering === conflict}
-              onClick={() => { void resolve("overwrite"); }}>{t("Overwrite")}</Button>
-          )}
-          {conflict.replaceable && <Button type="button" disabled={answering === conflict}
-            onClick={() => { void resolve("overwrite_all"); }}>{t("Overwrite all")}</Button>}
-          <Button type="button" data-initial-focus disabled={answering === conflict} onClick={() => { void resolve("skip"); }}>{t("Skip")}</Button>
-          <Button type="button" onClick={cancel}>{t("Cancel")}</Button>
-        </footer>
-      </Dialog>
-    )}
+    {conflict && <TransferConflictDialog key={conflict.path} conflict={conflict} answering={answering === conflict} remember={remember}
+      onRemember={setRemember} onResolve={resolve} onCancel={cancel} />}
     {lockPaths && <LockDialog paths={lockPaths} elevation={phase === "done" && blocked?.place.kind === "local"
       ? { directory: blocked.place.path, side, selected: blocked.entry.name } : undefined} onClose={() => setLockPaths(null)} />}
     </>
   );
+}
+
+export function TransferConflictDialog({ conflict, answering, remember, onRemember, onResolve, onCancel }: {
+  conflict: TransferConflict;
+  answering: boolean;
+  remember: boolean;
+  onRemember: (remember: boolean) => void;
+  onResolve: (answer: TransferDecision) => void;
+  onCancel: () => void;
+}) {
+  return <Dialog title={conflict.directory ? t("Folder already exists") : t("File already exists")} tone="warning" onClose={onCancel}>
+    <div className="dialog-body transfer-body">
+      <p><strong>{conflict.path}</strong>{conflict.readOnly ? ` ${t("(read-only)")}` : ""}</p>
+      <table className="conflict-details">
+        <tbody>
+          {conflict.incoming && <ConflictDetails label={t("Incoming")} details={conflict.incoming} />}
+          <ConflictDetails label={t("Existing")} details={conflict.existing} />
+        </tbody>
+      </table>
+      {!conflict.replaceable && <p>{t("Skip this item or choose another destination.")}</p>}
+      {conflict.allowRemember && <label className="field-checkbox">
+        <span>{t(conflict.confirmReadOnly ? "Remember choice for read-only files" : "Remember choice")}</span>
+        <input type="checkbox" checked={remember} onChange={(event) => onRemember(event.target.checked)} />
+      </label>}
+    </div>
+    <footer className="dialog-footer">
+      {conflict.replaceable && <Button type="button" className="alert-confirm" disabled={answering}
+        onClick={() => onResolve("overwrite")}>{t("Overwrite")}</Button>}
+      {conflict.replaceable && <Button type="button" disabled={answering}
+        onClick={() => onResolve("overwrite_all")}>{t("Overwrite all")}</Button>}
+      <Button type="button" data-initial-focus disabled={answering} onClick={() => onResolve("skip")}>{t("Skip")}</Button>
+      <Button type="button" onClick={onCancel}>{t("Cancel")}</Button>
+    </footer>
+  </Dialog>;
 }
 
 function ConflictDetails({ label, details }: { label: string; details: TransferEntryDetails }) {
