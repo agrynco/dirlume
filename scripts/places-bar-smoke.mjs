@@ -298,10 +298,12 @@ async function testOverflow() {
   await more("left").click();
   await documents.press("Enter");
   await ready("left", root + "/Documents");
+  await page.locator("#left-files:focus").waitFor();
   await open();
   assert.equal(await documents.getAttribute("aria-checked"), "true");
   await documentMenu();
   await page.getByRole("menuitem", { name: "Move earlier", exact: true }).click();
+  await more("left").and(page.locator(":focus")).waitFor();
   await open();
   await documentMenu();
   await page.getByRole("menuitem", { name: "Remove from bar", exact: true }).click();
