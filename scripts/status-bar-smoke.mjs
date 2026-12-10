@@ -42,18 +42,22 @@ async function checkTerminalHint(page, statusShown) {
     assert.ok(Math.abs(question.y + question.height / 2 - close.y - close.height / 2) < 1);
   }
   const dialog = page.getByRole("dialog", { name: "Help", exact: true });
+  async function closeHelp() {
+    await button(dialog, "Close").click();
+    await dialog.waitFor({ state: "hidden" });
+    // Help returns focus to the terminal in an animation frame.
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+    await page.waitForFunction(() => document.activeElement?.matches(".xterm-helper-textarea"));
+  }
   await helpButton.focus();
   await hint.waitFor();
   await helpButton.press("Enter");
   await dialog.getByRole("heading", { name: "File shortcuts in the terminal", exact: true }).waitFor();
   await dialog.getByText("Configured file Copy shortcut: F5.", { exact: true }).waitFor();
-  await button(dialog, "Close").click();
-  await page.waitForFunction(() => document.activeElement?.matches(".xterm-helper-textarea"));
+  await closeHelp();
   await helpButton.click();
   await dialog.waitFor();
-  await button(dialog, "Close").click();
-  await dialog.waitFor({ state: "hidden" });
-  await page.waitForFunction(() => document.activeElement?.matches(".xterm-helper-textarea"));
+  await closeHelp();
   return { terminal, input };
 }
 
@@ -76,7 +80,7 @@ export async function testNativeOptionalStatusBar(page) {
   const commands = await openCommandTools(page);
   await commands.getByRole("menuitemradio", { name: "Environment variables", exact: true }).click();
   await checkResizeMarker(resizeMarker(page, ".app"));
-  await button(page, "Back to files").click();
+  await button(page.locator(".environment-container"), "Parent folder").click();
   await checkResizeMarker(fileGrip);
   await page.getByRole("listbox", { name: "left files", exact: true }).press("F12");
   const terminal = page.getByRole("region", { name: "Terminal", exact: true });
@@ -239,7 +243,7 @@ async function testStatusBar() {
       const commands = await openCommandTools(page);
       await commands.getByRole("menuitemradio", { name: "Environment variables", exact: true }).click();
       await checkResizeMarker(resizeMarker(page, ".app"));
-      await button(page, "Back to files").click();
+      await button(page.locator(".environment-container"), "Parent folder").click();
       await fileGrip.waitFor();
 
       await page.reload();

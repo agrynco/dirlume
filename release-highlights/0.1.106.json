@@ -1,0 +1,9 @@
+{
+  "version": "0.1.106",
+  "highlights": [
+    "Copy or move environment variables between scopes or through a JSON file, and paste structured definitions from the clipboard.",
+    "Rename and delete writable environment variables from either pane.",
+    "Review environment variable copies in a compact dialog with keyboard confirmation, automatic closing on success, and individual results for skipped or failed items.",
+    "Use standard parent navigation to return from Environment variables to your previous file view."
+  ]
+}

@@ -44,7 +44,9 @@ import type { SpaceAnalyzerHandle, SpaceNavigation } from "./SpaceAnalyzer";
 import { useFilePaneTree, usePaneTreeRevision } from "./filePaneTree";
 import { usePaneFolderSizes } from "./paneFolderSizes";
 import type { EnvironmentMode, EnvironmentPaneBindings, EnvironmentSelection } from "./EnvironmentPane";
-import { textEncodingLabels, type AppUpdate, type InstalledRelease, type TerminalCommand, type TerminalSession, type TextEncoding, type UpdateProgress } from "./api";
+import { writableEnvironmentScope, type EnvironmentTransfer, type EnvironmentTransferTarget } from "./environmentTransfer";
+import { environmentScopeNames, textEncodingLabels, type AppUpdate, type EnvironmentValue,
+  type InstalledRelease, type TerminalCommand, type TerminalSession, type TextEncoding, type UpdateProgress } from "./api";
 import { Dialog, readDialogSize } from "./Dialog";
 import { ReleaseNotes } from "./ReleaseNotes";
 import { KSwitcherUnavailableError, reportFrontendError, SshConnectionLostError } from "./diagnostics";
@@ -145,6 +147,7 @@ const QuickView = lazy(() => import("./QuickView"));
 const SpaceAnalyzer = lazy(() => import("./SpaceAnalyzer"));
 const GitView = lazy(() => import("./GitView"));
 const EnvironmentPane = lazy(() => import("./EnvironmentPane"));
+const EnvironmentTransferDialog = lazy(() => import("./EnvironmentPane").then((module) => ({ default: module.EnvironmentTransferDialog })));
 const ignoreVirtualPane = () => {};
 const previousTerminalHeights = [28, 28, 38, 48, 58];
 const noCommands: TerminalCommand[] = [];
@@ -213,7 +216,8 @@ type ActionModal = (
   | { kind: "recycle" | "delete"; path: string; names: string[]; directories?: string[]; relativePaths?: string[][]; searchSide?: Side; source?: DeletionSource; showPaths?: boolean }
 ) & { remote?: FtpPlace | SshPlace; archive?: ArchivePlace; kswitcher?: KSwitcherPlace; shared?: WritableServerPlace;
   drive?: { place: GoogleDrivePlace; itemIds: string[]; side: Side };
-  collection?: { place: CollectionPlace; itemIds: string[]; side: Side } };
+  collection?: { place: CollectionPlace; itemIds: string[]; side: Side };
+  environment?: { scope: "user" | "system"; expected: EnvironmentValue } };
 type DeleteAction = Extract<ActionModal, { names: string[] }>;
 
 function localRemovalContains(directory: string, segments: string[], file: NamedFile) {
@@ -228,7 +232,7 @@ function localRemovalContains(directory: string, segments: string[], file: Named
 
 function removalContains(action: DeleteAction, index: number, file: NamedFile) {
   const { place } = file;
-  if (action.collection) return false;
+  if (action.collection || action.environment) return false;
   if (action.drive) {
     const item = action.drive.itemIds[index];
     return place.kind === "googleDrive" && place.id === action.drive.place.id &&
@@ -273,6 +277,7 @@ type Modal =
   | { kind: "compare"; left: NamedFile; right: NamedFile }
   | { kind: "gitPane"; side: Side; target: GitPaneTarget | GitCommitDiffTarget }
   | { kind: "transfer"; side: Side; transfer: Transfer; temporary?: Resource[] }
+  | { kind: "environmentTransfer"; transfer: EnvironmentTransfer }
   | { kind: "fileHistory"; direction?: "undo" | "redo" }
   | { kind: "userMenu"; side: Side; context: MenuContext; target: Extract<Place, { kind: "local" | "ssh" }> | null }
   | { kind: "deletion"; deletion: Deletion; searchSide?: Side; sourceSide?: Side }
@@ -2525,6 +2530,44 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     if (!mode) focusRevealedSide(side);
   }
 
+  async function confirmEnvironmentDeletion(scope: "user" | "system", name: string, target: string) {
+    try {
+      const expected = await api.environmentValue(scope, name);
+      if (!expected || expected.source !== target) {
+        setStatus({ text: t("The variable is no longer available."), error: true });
+        return;
+      }
+      setModal((current) => current ?? { kind: "delete", names: [expected.name], path: target, environment: { scope, expected } });
+    } catch (error) {
+      setStatus({ text: errorText(describeError(error)), error: true });
+    }
+  }
+
+  function environmentTransferTarget(side: Side): EnvironmentTransferTarget | null {
+    const mode = environmentPanels[side];
+    if (mode) return writableEnvironmentScope(mode) ? { kind: "scope", scope: mode } : null;
+    const pane = panes[side];
+    const place = treeFolder(side) ?? pane.place;
+    return !paneCovered(side) && !processPanels[side] && !pane.loading && !pane.search && place?.kind === "local" && !smbHost(place)
+      ? { kind: "folder", directory: place.path } : null;
+  }
+
+  function openEnvironmentTransfer(transfer: EnvironmentTransfer) {
+    setModal((current) => current ?? { kind: "environmentTransfer", transfer });
+  }
+
+  function environmentTransferChanged(transfer: EnvironmentTransfer) {
+    setEnvironmentRevision((revision) => revision + 1);
+    const directory = transfer.target.kind === "folder" ? transfer.target.directory :
+      transfer.source.kind === "file" ? transfer.source.directory : undefined;
+    if (!directory) return;
+    fileLocationsChanged();
+    for (const side of ["left", "right"] as const) {
+      const place = panes[side].place;
+      if (!paneCovered(side) && place?.kind === "local" && place.path === directory) refresh(side);
+    }
+  }
+
   async function revealSpace(side: Side, place: SpacePlace, reveal?: string) {
     const target = opposite(side);
     if (place.kind !== "server" && !isFileServer(place) || sameConnection(connected.current[target], place)) {
@@ -3618,11 +3661,27 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   function transfer(kind: "copy" | "move", side = active, selected = current, useMarks = true) {
     const state = panes[side];
     const source = state.place;
+    const targetSide = opposite(side);
+    const environmentScope = environmentPanels[targetSide];
+    if (environmentScope) {
+      if (!writableEnvironmentScope(environmentScope)) {
+        setStatus({ text: t("Choose a writable environment scope."), error: true });
+        return;
+      }
+      const items = selected && !state.loading ? transferItems(side, selected, useMarks) : [];
+      const item = items.length === 1 ? items[0] : undefined;
+      if (item?.place.kind !== "local" || smbHost(item.place) || item.entry.directory || item.entry.link) {
+        setStatus({ text: t("Select one Dirlume environment export file."), error: true });
+        return;
+      }
+      openEnvironmentTransfer({ source: { kind: "file", directory: item.place.path, name: item.entry.name },
+        target: { kind: "scope", scope: environmentScope }, moving: kind === "move" });
+      return;
+    }
     if ((!isFilePlace(source) && source?.kind !== "collection") || !selected || state.loading) {
       setStatus({ text: "Select a file or folder in the active pane." });
       return;
     }
-    const targetSide = opposite(side);
     const path = collectionPanes[targetSide];
     if (source.kind === "collection") {
       const items = selectedEntries(side, selected, useMarks, false).flatMap(({ collection }) => collection ? [collection] : []);
@@ -4525,7 +4584,8 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     }
     const bookmark = folderGroupCommand(command);
     const folderShortcutCommand = !!bookmark || command === "folderShortcuts" || command === "addFolderShortcut";
-    if (environmentActive && ["open", "view", "edit", "newFile", "copy", "parent", "back", "forward", "refresh"].includes(command)) {
+    if (environmentActive && ["open", "view", "edit", "newFile", "copy", "move", "copyClipboard", "pasteClipboard", "recycle", "recycleAlternate",
+        "delete", "parent", "back", "forward", "refresh"].includes(command)) {
       document.getElementById(active + "-environment-pane")?.dispatchEvent(new CustomEvent("dirlume-environment-command", { detail: command }));
       return;
     }
@@ -5541,10 +5601,12 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
           return mode && <Suspense key={swappedPanes ? opposite(side) : side} fallback={<section className={"pane environment-pane environment-" + side} data-pane-side={side}>
             <p className="pane-empty" role="status">{t("Loading environment variables…")}</p>
           </section>}>
-            <EnvironmentPane side={side} mode={mode} oppositeMode={environmentPanels[opposite(side)]}
+            <EnvironmentPane side={side} mode={mode} oppositeTarget={environmentTransferTarget(opposite(side))}
               shortcuts={shortcuts} revision={environmentRevision} onMode={(mode) => showEnvironment(side, mode)}
               onClose={() => showEnvironment(side, null)} renderPane={(bindings) => renderFilePane(side, bindings)}
               onSelection={(selection) => setEnvironmentSelections((before) => ({ ...before, [side]: selection }))}
+              onDelete={(scope, name, target) => { void confirmEnvironmentDeletion(scope, name, target); }}
+              onTransfer={openEnvironmentTransfer} onStatus={(text, error) => setStatus({ text, error })}
               onChanged={() => setEnvironmentRevision((revision) => revision + 1)} />
           </Suspense>;
         })}
@@ -6330,6 +6392,10 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
           setStatus({ text: t(modal.deletion.permanent ? "Deleted {0}." : "Moved {0} to Trash.", countText(result.counts.completed, "item")) });
         }
       }} />}
+      {modal?.kind === "environmentTransfer" && <Suspense fallback={null}>
+        <EnvironmentTransferDialog transfer={modal.transfer} close={() => setModal(null)}
+          changed={() => environmentTransferChanged(modal.transfer)} />
+      </Suspense>}
       {(modal?.kind === "rename" || modal?.kind === "newFile" || modal?.kind === "recycle" || modal?.kind === "delete") && (
         <FileDialog modal={modal} onClose={() => setModal(null)}
           affectedDocuments={"names" in modal ? documents.filter(({ file }) =>
@@ -6346,6 +6412,16 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
             return false;
           } : undefined}
           onSubmit={async (operation, recursive, progress, sudoPassword) => {
+          if (modal.environment) {
+            const { scope, expected } = modal.environment;
+            const result = await api.deleteEnvironment(scope, expected);
+            if (result !== "saved") throw new Error(result === "conflict" ? "Changed since review" :
+              result === "denied" ? "Authorization declined or access denied" : "Could not delete the environment variable.");
+            setEnvironmentRevision((revision) => revision + 1);
+            setStatus({ text: t("Deleted {0}.", expected.name) });
+            setModal(null);
+            return;
+          }
           if (modal.collection) {
             const { place, side, itemIds } = modal.collection;
             const { items } = collectionsRef.current;
@@ -6686,7 +6762,7 @@ function FileDialog({ modal, affectedDocuments, onClose, onSubmit, hasNonemptyFo
   const titles = { newFile: "New file", rename: "Rename", recycle: "Move to Trash", delete: "Delete permanently" };
   const remoteRecycle = modal.kind === "recycle" && !!(modal.remote || modal.kswitcher);
   const canCancelRemote = remoteRecycle || modal.kind === "delete" && Boolean(modal.kswitcher || modal.shared || modal.remote?.kind === "ssh");
-  const title = t(modal.collection && modal.kind === "delete" ? "Remove from collection" :
+  const title = t(modal.environment ? "Delete environment variable" : modal.collection && modal.kind === "delete" ? "Remove from collection" :
     remoteRecycle ? "Move to remote recycle bin" : titles[modal.kind]);
   const removing = "names" in modal;
   const permanent = modal.kind === "delete";
@@ -6760,7 +6836,8 @@ function FileDialog({ modal, affectedDocuments, onClose, onSubmit, hasNonemptyFo
     <>
     <Dialog key={sshDeleting ? "ssh-deleting" : String(recursive)} title={sshDeleting ? t("Deletion progress") : recursive ?
       t(modal.remote?.kind === "ftp" ? "Delete FTP folder contents" : "Delete contents") : title}
-      tone={permanent && !sshDeleting ? "warning" : undefined} helpTopic={permanentSsh ? "operations" : undefined} onClose={close}>
+      tone={permanent && !sshDeleting ? "warning" : undefined}
+      helpTopic={modal.environment ? "environment" : permanentSsh ? "operations" : undefined} onClose={close}>
       <form className="dialog-form" onSubmit={(event) => { void submit(event); }}>
         <div className={sshDeleting ? "dialog-body deletion-body" : "dialog-body"}>
           {sshDeleting ? <div className="deletion-path">
@@ -6772,13 +6849,17 @@ function FileDialog({ modal, affectedDocuments, onClose, onSubmit, hasNonemptyFo
               <div>
                 <p>{recursive ? t(modal.kswitcher || modal.shared ? "Permanently delete the selected folders and all their contents?" :
                   "Permanently delete the selected FTP folders and all their contents?") :
-                  <Message text={modal.collection ? "Remove {0} from Collections?" :
+                  <Message text={modal.environment ? "Permanently delete the saved definition of {0}?" :
+                    modal.collection ? "Remove {0} from Collections?" :
                     permanent ? "Permanently delete {0}?" : remoteRecycle ? "Move {0} to the remote recycle bin?" : "Move {0} to Trash?"}>
                     <strong>{modal.names.length === 1 ? modal.names[0] : countText(modal.names.length, "item")}</strong>
                   </Message>}</p>
-                {permanent && <p className="permanent-delete-note">{t(modal.collection ? "Original files and folders stay in place." :
+                {permanent && !modal.environment && <p className="permanent-delete-note">{t(modal.collection ? "Original files and folders stay in place." :
                   modal.archive ? "These items will be permanently deleted from the archive." : "This action cannot be undone.")}</p>}
-                {permanent && !modal.collection && !modal.archive && <p>{t("The selected items will be deleted directly.")}</p>}
+                {modal.environment && <dl className="environment-source">
+                  <dt>{t("Scope")}</dt><dd>{t(environmentScopeNames[modal.environment.scope])}</dd>
+                </dl>}
+                {permanent && !modal.collection && !modal.archive && !modal.environment && <p>{t("The selected items will be deleted directly.")}</p>}
                 {affectedDocuments.length > 0 && <p>{t(affectedDocuments.length === 1
                   ? "The open document tab will close." : "The affected document tabs will close.")}</p>}
                 {affectedDocuments.includes(true) && <p className="permanent-delete-note">
@@ -6811,7 +6892,7 @@ function FileDialog({ modal, affectedDocuments, onClose, onSubmit, hasNonemptyFo
             <progress aria-label={t(remoteRecycle ? "Moving to the remote recycle bin" : "Deleting…")} max={modal.names.length} value={completed} />
             <p role="status">{t("{0} of {1} completed", completed, modal.names.length)}</p>
           </>}
-          {!modal.remote && !modal.archive && !modal.kswitcher && !modal.shared && windowsClient && isPermissionError(error) &&
+          {!modal.remote && !modal.archive && !modal.kswitcher && !modal.shared && !modal.environment && windowsClient && isPermissionError(error) &&
             <ElevationButton directory={modal.path} selected={modal.kind === "rename" ? modal.name : undefined} />}
           {!modal.remote && !modal.archive && !modal.kswitcher && !modal.shared && windowsClient && isLockError(error) && <div className="dialog-actions"><Button type="button" onClick={() => setLockPaths(
             ("names" in modal ? modal.names : [modal.name]).filter(Boolean).map((name) => placePath(childPlace(localPath(modal.path), name))),
@@ -6824,7 +6905,8 @@ function FileDialog({ modal, affectedDocuments, onClose, onSubmit, hasNonemptyFo
           </Button>
           {!sshDeleting && <Button type="submit" className={permanent ? "alert-confirm" : removing ? undefined : "primary"}
             disabled={waiting || (!removing && (!name || name === modal.name && modal.kind === "rename"))}>
-            {waiting ? t("Working…") : recursive ? t("Delete contents") : modal.kind === "newFile" ? t("Create") : title}
+            {waiting ? t("Working…") : recursive ? t("Delete contents") : modal.kind === "newFile" ? t("Create") :
+              modal.environment ? t("Delete") : title}
           </Button>}
         </footer>
       </form>

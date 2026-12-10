@@ -1,17 +1,19 @@
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { Copy, Pencil, Plus, ScanEye, Terminal, X } from "lucide-react";
+import { ArrowRight, Check, CircleAlert, Copy, Minus, Pencil, Plus, ScanEye, Terminal, Trash2 } from "lucide-react";
 import {
-  api, windowsClient, type EnvironmentEdit, type EnvironmentInfo, type EnvironmentKind, type EnvironmentOutcome,
-  environmentScopeNames, type Entry, type EnvironmentPlace, type EnvironmentSave, type EnvironmentScope, type EnvironmentValue,
+  api, placePath, windowsClient, type EnvironmentEdit, type EnvironmentInfo, type EnvironmentKind, type EnvironmentOutcome,
+  environmentScopeNames, type Entry, type EnvironmentPlace, type EnvironmentScope, type EnvironmentValue,
 } from "./api";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import { ContextMenuAction, FileContextMenu } from "./FileContextMenu";
 import { defaultFileSort, defaultSortSettings } from "./fileSort";
-import { t } from "./i18n";
-import { emptyPane, paneCursorIndex, selectableRange, visibleEntries, type PaneState, type Side } from "./panes";
+import { errorText, t } from "./i18n";
+import { childPlace, emptyPane, localPath, paneCursorIndex, selectableRange, visibleEntries, type PaneState, type Side } from "./panes";
 import type { PaneProps } from "./Pane";
 import { bindingMatches, eventShortcut, quickSearchSeed, type Bindings, type Command } from "./preferences";
+import { encodeEnvironmentExport, environmentTransferLabel, loadEnvironmentTransfer, sameEnvironmentValue, writableEnvironmentScope,
+  type EnvironmentTransfer, type EnvironmentTransferSource, type EnvironmentTransferTarget, type EnvironmentTransferValue } from "./environmentTransfer";
 
 export type EnvironmentMode = "root" | EnvironmentScope;
 const scopes = environmentScopeNames;
@@ -39,7 +41,7 @@ function environmentPlace(mode: EnvironmentMode): EnvironmentPlace {
   return { kind: "environment", scope: mode === "root" ? null : mode };
 }
 type DialogState = { kind: "inspect" | "edit"; name: string } | { kind: "new" | "integrate" }
-  | { kind: "copy"; names: string[]; to: EnvironmentScope };
+  | { kind: "rename"; name: string };
 
 function Source({ scope, info, value }: { scope: EnvironmentScope; info: EnvironmentInfo; value?: EnvironmentValue | null }) {
   return <dl className="environment-source">
@@ -73,6 +75,8 @@ function ValueDialog({ scope, info, kind, name, close, changed }: {
   const valueField = useRef<HTMLTextAreaElement>(null);
   const editable = kind !== "inspect";
   const pathReplacement = !!expected && pathName(draftName);
+  const canSave = editable && loaded && !busy && !!draftName && !review &&
+    (!pathReplacement || replacePath) && (kind !== "new" || !expected || confirmReplacement);
 
   useLayoutEffect(() => {
     if (kind === "edit" && loaded && document.activeElement === nameField.current) {
@@ -99,8 +103,7 @@ function ValueDialog({ scope, info, kind, name, close, changed }: {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (busy || !editable || !loaded || !draftName || pathReplacement && !replacePath ||
-        kind === "new" && expected && !confirmReplacement) return;
+    if (!canSave) return;
     setError("");
     setBusy(true);
     try {
@@ -128,8 +131,8 @@ function ValueDialog({ scope, info, kind, name, close, changed }: {
   return <Dialog title={t(kind === "inspect" ? "Inspect environment variable" : kind === "edit" ? "Edit environment variable" : "New environment variable")}
     onClose={busy ? undefined : close} resizeKey={editable ? "environment-value" : undefined} helpTopic="environment" footer={<>
       <Button onClick={close} disabled={busy}>{t(editable ? "Cancel" : "Close")}</Button>
-      {editable && <Button className="primary" type="submit" form={form} disabled={!loaded || busy || !draftName || !!review ||
-        pathReplacement && !replacePath || kind === "new" && !!expected && !confirmReplacement}>{t("Save")}</Button>}
+      {editable && <Button className={kind === "new" ? "primary environment-primary" : "primary"}
+        type="submit" form={form} disabled={!canSave}>{t("Save")}</Button>}
     </>}>
     <form id={form} className="dialog-body environment-form" onSubmit={(event) => void submit(event)}>
       <div className="environment-field-row">
@@ -164,6 +167,62 @@ function ValueDialog({ scope, info, kind, name, close, changed }: {
   </Dialog>;
 }
 
+function RenameDialog({ scope, name, source, close, renamed }: {
+  scope: EnvironmentScope;
+  name: string;
+  source: string;
+  close: () => void;
+  renamed: (name: string) => void;
+}) {
+  const form = useId();
+  const [nextName, setName] = useState(name);
+  const [expected, setExpected] = useState<EnvironmentValue | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const canRename = !!expected && !!nextName && nextName !== name && !busy;
+
+  useEffect(() => {
+    let ignored = false;
+    void api.environmentValue(scope, name).then((value) => {
+      if (ignored) return;
+      if (value?.source === source) setExpected(value);
+      else setError(t("The variable is no longer available."));
+    }, () => { if (!ignored) setError(t("Could not read the environment variable.")); });
+    return () => { ignored = true; };
+  }, [scope, name, source]);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!canRename || !expected) return;
+    setBusy(true);
+    setError("");
+    try {
+      const result = await api.renameEnvironment(scope, expected, nextName);
+      if (result === "saved") renamed(nextName);
+      else setError(t(result === "conflict" ? "The saved definition changed or the new name is already in use." :
+        result === "failed" ? "Could not rename the environment variable." : outcomes[result]));
+    } catch {
+      setError(t("Could not rename the environment variable."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <Dialog title={t("Rename environment variable")} helpTopic="environment" onClose={busy ? undefined : close} footer={<>
+    <Button type="button" disabled={busy} onClick={close}>{t("Cancel")}</Button>
+    <Button type="submit" className="primary environment-primary" form={form} disabled={!canRename}>{t("Rename")}</Button>
+  </>}>
+    <form id={form} className="dialog-body" onSubmit={(event) => void submit(event)}>
+      <label className="field">{t("Variable name")}
+        <input value={nextName} onChange={(event) => { setName(event.target.value); setError(""); }}
+          onFocus={(event) => event.currentTarget.select()} data-initial-focus readOnly={busy} />
+      </label>
+      <dl className="environment-source"><dt>{t("Scope")}</dt><dd>{scopeName(scope)}</dd></dl>
+      {error && <p role="alert" className="dialog-error">{error}</p>}
+    </form>
+  </Dialog>;
+}
+
 type CopyRow = {
   source: EnvironmentValue;
   destination: EnvironmentValue | null;
@@ -171,107 +230,273 @@ type CopyRow = {
   replacePath: boolean;
 };
 
-function sameValue(left: EnvironmentValue | null, right: EnvironmentValue) {
-  return !!left && left.name === right.name && left.source === right.source && left.value === right.value && left.kind === right.kind;
-}
-
-function CopyDialog({ scope, to, names, close, changed }: {
-  scope: EnvironmentScope;
+function CopyDialog({ source, to, moving, close, changed }: {
+  source: EnvironmentTransferSource;
   to: EnvironmentScope;
-  names: string[];
+  moving: boolean;
   close: () => void;
   changed: () => void;
 }) {
   const [rows, setRows] = useState<CopyRow[] | null>(null);
   const [destination, setDestination] = useState<EnvironmentInfo | null>(null);
+  const [exportText, setExportText] = useState<string | null>(null);
+  const [reviewSource, setReviewSource] = useState(source);
   const [error, setError] = useState("");
-  const [result, setResult] = useState<EnvironmentSave | null>(null);
+  const [result, setResult] = useState<Map<string, string> | null>(null);
+  const [movedNames, setMovedNames] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
+  const copyButton = useRef<HTMLButtonElement>(null);
   const [reload, setReload] = useState(0);
+  const action = moving ? "Move" : source.kind === "file" ? "Import" : source.kind === "clipboard" ? "Paste" : "Copy";
+  const title = moving ? "Move environment variables" : source.kind === "file" ? "Import environment variables" :
+    source.kind === "clipboard" ? "Paste environment variables" : "Copy environment variables";
+  const working = t(action === "Copy" ? "Copying…" : "Working…");
+  const successful = (outcome: string) => ["Copied", "Imported", "Moved"].includes(outcome);
+  const ready = !!rows && !!destination && !busy &&
+    rows.some((row) => row.choice === "copy" || row.choice === "replace") &&
+    rows.every((row) => row.choice !== "pending" && (row.choice !== "replace" || !pathName(row.source.name) || row.replacePath));
+  useLayoutEffect(() => {
+    if (action === "Copy" && ready && !result) copyButton.current?.focus({ preventScroll: true });
+  }, [action, ready, result]);
+
   useEffect(() => {
     let ignored = false;
-    void Promise.all([api.environmentScope(to), Promise.all(names.map(async (name): Promise<CopyRow> => {
-      const [source, destination] = await Promise.all([api.environmentValue(scope, name), api.environmentValue(to, name)]);
-      if (!source) throw new Error();
-      return { source, destination, choice: destination ? "pending" : "copy", replacePath: false };
-    }))]).then(([listing, rows]) => {
+    void Promise.all([api.environmentScope(to), loadEnvironmentTransfer(reviewSource)]).then(async ([listing, loaded]) => {
+      const review = await Promise.all(loaded.values.map(async (source): Promise<CopyRow> => {
+        const destination = await api.environmentValue(to, source.name);
+        return { source, destination, choice: destination ? "pending" : "copy", replacePath: false };
+      }));
       if (ignored) return;
-      setRows(rows);
+      setRows(review);
       setDestination(listing.info);
-    }, () => { if (!ignored) setError(t("Could not read the variables for review.")); });
+      setExportText(loaded.text);
+    }).catch((error: unknown) => {
+      if (!ignored) setError(reviewSource.kind === "scope" ? t("Could not read the variables for review.") : errorText(String(error instanceof Error ? error.message : error)));
+    });
     return () => { ignored = true; };
-  }, [scope, to, names, reload]);
+  }, [reviewSource, to, reload]);
 
   function update(name: string, patch: Partial<CopyRow>) {
     setRows((rows) => rows?.map((row) => row.source.name === name ? { ...row, ...patch } : row) ?? null);
   }
 
   async function copy() {
-    if (!rows || busy) return;
+    if (inFlight.current || !ready || !rows || !destination) return;
+    inFlight.current = true;
     setBusy(true);
     setError("");
     try {
       const edits: EnvironmentEdit[] = [];
-      const changedSources: EnvironmentSave["outcomes"] = [];
+      const messages = new Map<string, string>();
       for (const row of rows) {
-        if (row.choice !== "copy" && row.choice !== "replace") continue;
-        const latest = await api.environmentValue(scope, row.source.name);
-        if (!sameValue(latest, row.source)) {
-          changedSources.push({ name: row.source.name, result: "conflict" });
+        if (row.choice === "skip") {
+          messages.set(row.source.name, "Skipped");
+        } else if (source.kind === "scope" &&
+            !sameEnvironmentValue(await api.environmentValue(source.scope, row.source.name), row.source)) {
+          messages.set(row.source.name, "Changed since review");
         } else {
-          edits.push({ name: row.source.name, value: row.source.value, kind: row.source.kind,
+          edits.push({ name: row.source.name, value: row.source.value, kind: destination.expandable ? row.source.kind : "literal",
             expected: row.destination, replacePath: row.replacePath });
         }
       }
       const saved = edits.length ? await api.saveEnvironment(to, edits) : { outcomes: [], integration: null };
-      setResult({ ...saved, outcomes: [...saved.outcomes, ...changedSources] });
-      if (saved.outcomes.some(({ result }) => result === "saved")) changed();
+      const savedNames = new Set(saved.outcomes.filter(({ result }) => result === "saved").map(({ name }) => name));
+      const success = source.kind === "scope" ? "Copied" : "Imported";
+      for (const { name, result } of saved.outcomes) messages.set(name, result === "saved" ? success : outcomes[result]);
+      const removed: string[] = [];
+      if (moving && savedNames.size) {
+        try {
+          if (source.kind === "scope") {
+            const definitions = rows.filter(({ source }) => savedNames.has(source.name)).map(({ source }) => source);
+            const deleted = await api.deleteEnvironmentDefinitions(source.scope, definitions);
+            for (const { name, result } of deleted.outcomes) {
+              if (result === "saved") {
+                removed.push(name);
+                messages.set(name, "Moved");
+              } else messages.set(name, "Copied. Source kept.");
+            }
+            if (removed.length !== definitions.length) setError(t(deleted.outcomes.some(({ result }) => result === "denied") ?
+              "Authorization declined or access denied" : "Some source definitions could not be removed."));
+          } else if (source.kind === "file" && exportText !== null && savedNames.size === rows.length) {
+            await api.removeEnvironmentExport(source.directory, source.name, exportText);
+            for (const name of savedNames) messages.set(name, "Moved");
+          }
+        } catch (error) {
+          if (source.kind === "scope") {
+            for (const name of savedNames) messages.set(name, "Copied. Source kept.");
+            setError(t("Some source definitions could not be removed."));
+          } else {
+            setError(errorText(String(error instanceof Error ? error.message : error)));
+          }
+        }
+      }
+      if (moving && source.kind === "file" && savedNames.size !== rows.length) setError(t("The source export file was kept."));
+      if (savedNames.size) changed();
+      if (action === "Copy" && savedNames.size === rows.length) {
+        close();
+        return;
+      }
+      setMovedNames(removed);
+      setResult(messages);
     } catch {
-      setError(t("Could not copy the selected environment variables."));
+      setError(t("Could not transfer the selected environment variables."));
+    } finally {
+      inFlight.current = false;
+      setBusy(false);
+    }
+  }
+
+  return <Dialog title={t(title)} onClose={busy ? undefined : close} helpTopic="environment" wide={!!rows && rows.length > 1} footer={<>
+    {result && rows?.some(({ source }) => !successful(result.get(source.name) ?? "")) && <Button onClick={() => {
+      if (reviewSource.kind === "scope" && movedNames.length) {
+        const names = reviewSource.names.filter((name) => !movedNames.includes(name));
+        setReviewSource({ ...reviewSource, names });
+      }
+      setRows(null); setError(""); setResult(null); setReload((value) => value + 1);
+    }}>{t("Review current definitions")}</Button>}
+    <Button className={result ? "primary environment-primary" : undefined} onClick={close} disabled={busy}>
+      {t(result ? "Close" : "Cancel")}
+    </Button>
+    {!result && <Button ref={action === "Copy" ? copyButton : undefined} type="button"
+      className={action === "Copy" ? "primary environment-primary environment-copy-submit" : "primary environment-primary"}
+      disabled={!ready} onClick={() => void copy()} onKeyDown={(event) => {
+        if (event.key === "Enter" && event.repeat) event.preventDefault();
+      }}>{t(action)}</Button>}
+  </>}>
+    <div className="dialog-body environment-transfer">
+      <p className="environment-transfer-direction">{t("{0} → {1}", environmentTransferLabel(source), scopeName(to))}</p>
+      {destination && <Source scope={to} info={destination} />}
+      {destination && !destination.expandable && rows?.some(({ source }) => source.kind === "expandable") &&
+        <p>{t("Expandable values are saved as literal strings in this scope.")}</p>}
+      {busy && <div className="environment-transfer-progress" role="status">
+        <span>{working}</span><progress aria-label={working} />
+      </div>}
+      {result && <p className="environment-transfer-result" role="status">{t("Transfer results")}</p>}
+      {rows && <ul className="environment-copy">
+        {rows.map((row) => {
+          const outcome = result ? result.get(row.source.name) ?? "Could not save" : null;
+          const OutcomeIcon = outcome === "Skipped" ? Minus : outcome && successful(outcome) ? Check : CircleAlert;
+          return <li key={row.source.name}>
+            <div className="environment-transfer-row">
+              <strong>{row.source.name}</strong>
+              {!result && row.destination && <select aria-label={t("Action for {0}", row.source.name)} value={row.choice}
+                disabled={busy} onChange={(event) => update(row.source.name, { choice: event.target.value as CopyRow["choice"] })}>
+                <option value="pending">{t("Choose an action")}</option>
+                <option value="replace">{t("Replace")}</option><option value="skip">{t("Skip")}</option>
+              </select>}
+              {!result && !row.destination && <label className="field-checkbox environment-check">
+                <input type="checkbox" checked={row.choice === "copy"} disabled={busy}
+                  onChange={(event) => update(row.source.name, { choice: event.target.checked ? "copy" : "skip" })} /><span>{t(action)}</span>
+              </label>}
+              {outcome && <span className="environment-transfer-outcome" data-failed={OutcomeIcon === CircleAlert}>
+                <OutcomeIcon aria-hidden="true" size={14} />{t(outcome)}
+              </span>}
+            </div>
+            <details><summary>{t("Inspect values")}</summary>
+              <label>{t("Source value")}<textarea readOnly value={row.source.value} /></label>
+              {row.destination && <label>{t("Destination value")}<textarea readOnly value={row.destination.value} /></label>}
+            </details>
+            {!result && row.choice === "replace" && pathName(row.source.name) && <label className="field-checkbox environment-check">
+              <input type="checkbox" checked={row.replacePath} disabled={busy} onChange={(event) =>
+                update(row.source.name, { replacePath: event.target.checked })} /><span>{t("Replace the entire destination PATH definition.")}</span>
+            </label>}
+          </li>;
+        })}
+      </ul>}
+      {error && <p className="dialog-error" role="alert">{error}</p>}
+      {!rows && !error && <p role="status">{t("Loading environment variables…")}</p>}
+    </div>
+  </Dialog>;
+}
+
+function ExportDialog({ source, directory, moving, close, changed }: {
+  source: Extract<EnvironmentTransferSource, { kind: "scope" }>;
+  directory: string;
+  moving: boolean;
+  close: () => void;
+  changed: () => void;
+}) {
+  const form = useId();
+  const [fileName, setName] = useState("environment-variables.dirlume-env.json");
+  const [rows, setRows] = useState<EnvironmentTransferValue[]>();
+  const [results, setResults] = useState<Map<string, string>>();
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const validName = !!fileName && !/[\\/\0]/.test(fileName) && (!windowsClient || !/[:*?"<>|]/.test(fileName)) &&
+    fileName !== "." && fileName !== "..";
+  const path = validName ? placePath(childPlace(localPath(directory), fileName)) : directory;
+
+  useEffect(() => {
+    let ignored = false;
+    void loadEnvironmentTransfer(source).then(({ values }) => {
+      if (!ignored) setRows(values);
+    }, () => { if (!ignored) setError(t("Could not read the variables for review.")); });
+    return () => { ignored = true; };
+  }, [source]);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!rows?.length || !validName || busy || results) return;
+    setBusy(true);
+    setError("");
+    try {
+      for (const row of rows) {
+        if (!sameEnvironmentValue(await api.environmentValue(source.scope, row.name), row)) {
+          setError(t("Changed since review"));
+          return;
+        }
+      }
+      await api.saveTextAs(path, "utf8", encodeEnvironmentExport(rows));
+      const messages = new Map(rows.map(({ name }) => [name, "Exported"]));
+      if (moving) {
+        try {
+          const { outcomes: deleted } = await api.deleteEnvironmentDefinitions(source.scope, rows);
+          for (const { name, result } of deleted) messages.set(name, result === "saved" ? "Moved" : "Exported. Source kept.");
+          if (deleted.length !== rows.length || deleted.some(({ result }) => result !== "saved")) {
+            setError(t(deleted.some(({ result }) => result === "denied") ?
+              "Authorization declined or access denied" : "Some source definitions could not be removed."));
+          }
+        } catch {
+          for (const { name } of rows) messages.set(name, "Exported. Source kept.");
+          setError(t("Some source definitions could not be removed."));
+        }
+      }
+      setResults(messages);
+      changed();
+    } catch (error) {
+      setError(errorText(String(error instanceof Error ? error.message : error)));
     } finally {
       setBusy(false);
     }
   }
 
-  return <Dialog title={t("Copy environment variables")} onClose={busy ? undefined : close} helpTopic="terminal" wide footer={<>
-    <Button onClick={close} disabled={busy}>{t(result ? "Close" : "Cancel")}</Button>
-    {result ? result.outcomes.some(({ result }) => result !== "saved") && <Button onClick={() => {
-      setRows(null); setError(""); setResult(null); setReload((value) => value + 1);
-    }}>{t("Review current definitions")}</Button> :
-      <Button disabled={!rows || busy || rows.some((row) => row.choice === "pending" ||
-        row.choice === "replace" && pathName(row.source.name) && !row.replacePath)} onClick={() => void copy()}>{t("Copy")}</Button>}
-  </>}>
-    <p>{t("{0} → {1}", scopeName(scope), scopeName(to))}</p>
-    {destination && <Source scope={to} info={destination} />}
-    {rows && <ul className="environment-copy">
-      {rows.map((row) => {
-        const outcome = result?.outcomes.find(({ name }) => name === row.source.name)?.result;
-        return <li key={row.source.name}>
-          <strong>{row.source.name}</strong>
-          {!result && row.destination && <select aria-label={t("Action for {0}", row.source.name)} value={row.choice}
-            disabled={busy} onChange={(event) => update(row.source.name, { choice: event.target.value as CopyRow["choice"] })}>
-            <option value="pending">{t("Choose an action")}</option>
-            <option value="replace">{t("Replace")}</option><option value="skip">{t("Skip")}</option>
-          </select>}
-          {!result && !row.destination && <label className="field-checkbox environment-check">
-            <input type="checkbox" checked={row.choice === "copy"} disabled={busy}
-              onChange={(event) => update(row.source.name, { choice: event.target.checked ? "copy" : "skip" })} /><span>{t("Copy")}</span>
-          </label>}
-          {result && <span role="status">{t(outcome === "saved" ? "Copied" : outcome ? outcomes[outcome] : "Skipped")}</span>}
-          <details><summary>{t("Inspect values")}</summary>
-            <label>{t("Source value")}<textarea readOnly value={row.source.value} /></label>
-            {row.destination && <label>{t("Destination value")}<textarea readOnly value={row.destination.value} /></label>}
-          </details>
-          {!result && row.choice === "replace" && pathName(row.source.name) && <label className="field-checkbox environment-check">
-            <input type="checkbox" checked={row.replacePath} disabled={busy} onChange={(event) =>
-              update(row.source.name, { replacePath: event.target.checked })} /><span>{t("Replace the entire destination PATH definition.")}</span>
-          </label>}
-        </li>;
-      })}
-    </ul>}
-    {error && <p role="alert">{error}</p>}
-    {!rows && !error && <p role="status">{t("Loading environment variables…")}</p>}
+  return <Dialog title={t(moving ? "Move environment variables to a file" : "Export environment variables")} helpTopic="environment"
+    onClose={busy ? undefined : close} footer={<>
+      <Button onClick={close} disabled={busy}>{t(results ? "Close" : "Cancel")}</Button>
+      {!results && <Button className="primary environment-primary" type="submit" form={form}
+        disabled={!rows?.length || !validName || busy}>{t(moving ? "Move" : "Export")}</Button>}
+    </>}>
+    <form id={form} className="dialog-body" onSubmit={(event) => void submit(event)}>
+      <label className="field">{t("File name")}
+        <input value={fileName} readOnly={busy || !!results} data-initial-focus onChange={(event) => setName(event.target.value)} />
+      </label>
+      <p className="deletion-progress-path" dir="auto">{path}</p>
+      {rows && <ul className="environment-copy">{rows.map(({ name }) => <li key={name}>
+        <strong>{name}</strong>{results && <span role="status">{t(results.get(name) ?? "Exported")}</span>}
+      </li>)}</ul>}
+      {error && <p role="alert" className="dialog-error">{error}</p>}
+      {!rows && !error && <p role="status">{t("Loading environment variables…")}</p>}
+    </form>
   </Dialog>;
+}
+
+export function EnvironmentTransferDialog({ transfer, close, changed }: {
+  transfer: EnvironmentTransfer; close: () => void; changed: () => void;
+}) {
+  const { source, target, moving } = transfer;
+  if (target.kind === "scope") return <CopyDialog source={source} to={target.scope} moving={moving} close={close} changed={changed} />;
+  return source.kind === "scope" ? <ExportDialog source={source} directory={target.directory} moving={moving} close={close} changed={changed} /> : null;
 }
 
 function IntegrationDialog({ scope, info, close, changed }: {
@@ -306,16 +531,20 @@ function IntegrationDialog({ scope, info, close, changed }: {
   </Dialog>;
 }
 
-export default function EnvironmentPane({ side, mode, oppositeMode, shortcuts, revision, onMode, onClose, onChanged, onSelection, renderPane }: {
+export default function EnvironmentPane({ side, mode, oppositeTarget, shortcuts, revision, onMode, onClose, onChanged,
+  onSelection, onDelete, onTransfer, onStatus, renderPane }: {
   side: Side;
   mode: EnvironmentMode;
-  oppositeMode: EnvironmentMode | null;
+  oppositeTarget: EnvironmentTransferTarget | null;
   shortcuts: Bindings;
   revision: number;
   onMode: (mode: EnvironmentMode) => void;
   onClose: () => void;
   onChanged: () => void;
   onSelection: (selection: EnvironmentSelection | null) => void;
+  onDelete: (scope: "user" | "system", name: string, target: string) => void;
+  onTransfer: (transfer: EnvironmentTransfer) => void;
+  onStatus: (text: string, error?: boolean) => void;
   renderPane: (bindings: EnvironmentPaneBindings) => ReactNode;
 }) {
   const scope = mode === "root" ? null : mode;
@@ -348,8 +577,7 @@ export default function EnvironmentPane({ side, mode, oppositeMode, shortcuts, r
   const cursor = entries[index];
   const chosen = scope && cursor?.name !== ".." ? cursor?.environmentName : undefined;
   const writable = scope === "user" || scope === "system";
-  const copyTo = writable && (oppositeMode === "user" || oppositeMode === "system") && oppositeMode !== scope
-    ? oppositeMode : null;
+  const target = oppositeTarget?.kind === "scope" && oppositeTarget.scope === scope ? null : oppositeTarget;
 
   const publishSelection = useEffectEvent(onSelection);
   useEffect(() => {
@@ -406,12 +634,51 @@ export default function EnvironmentPane({ side, mode, oppositeMode, shortcuts, r
     if (name && listing && (kind !== "edit" || writable)) setDialog({ kind, name });
   }
 
-  function copy(name = chosen) {
-    if (!copyTo || !listing) return;
-    const names = marked.length
+  function selectedNames(name = chosen) {
+    if (!listing) return [];
+    return marked.length
       ? listing.rows.filter((row) => marked.includes("variable:" + row.name)).map(({ name }) => name)
       : name ? [name] : [];
-    if (names.length) setDialog({ kind: "copy", names, to: copyTo });
+  }
+
+  function transfer(moving: boolean, name = chosen) {
+    if (!target || !writableEnvironmentScope(scope)) return;
+    const names = selectedNames(name);
+    if (!names.length || moving && !names.every(canChangeDefinition)) return;
+    onTransfer({ source: { kind: "scope", scope, names }, target, moving });
+  }
+
+  async function copyClipboard(name = chosen) {
+    if (!writableEnvironmentScope(scope)) return;
+    const names = selectedNames(name);
+    if (!names.length) return;
+    try {
+      const { values } = await loadEnvironmentTransfer({ kind: "scope", scope, names });
+      await api.copyText(encodeEnvironmentExport(values));
+      onStatus(t("Environment variables copied to the clipboard."));
+    } catch {
+      onStatus(t("Could not copy the selected environment variables."), true);
+    }
+  }
+
+  function pasteClipboard() {
+    if (listing && writableEnvironmentScope(scope)) {
+      onTransfer({ source: { kind: "clipboard" }, target: { kind: "scope", scope }, moving: false });
+    }
+  }
+
+  function canChangeDefinition(name: string | undefined) {
+    return writable && !!name && !!listing && listing.rows.some((row) => row.name === name && row.source === listing.info.target);
+  }
+
+  function requestDelete(name = chosen) {
+    if ((scope === "user" || scope === "system") && name && listing && canChangeDefinition(name)) {
+      onDelete(scope, name, listing.info.target);
+    }
+  }
+
+  function rename(name = chosen) {
+    if (name && canChangeDefinition(name)) setDialog({ kind: "rename", name });
   }
 
   function open(entry: Entry) {
@@ -448,7 +715,13 @@ export default function EnvironmentPane({ side, mode, oppositeMode, shortcuts, r
       case "view": inspect("inspect"); break;
       case "edit": inspect("edit"); break;
       case "newFile": if (listing && writable) setDialog({ kind: "new" }); break;
-      case "copy": copy(); break;
+      case "copy": transfer(false); break;
+      case "move": if (target) transfer(true); else rename(); break;
+      case "copyClipboard": void copyClipboard(); break;
+      case "pasteClipboard": pasteClipboard(); break;
+      case "recycle":
+      case "recycleAlternate":
+      case "delete": requestDelete(); break;
       case "mark":
         if (cursor) updateMarks([cursor.name], !marked.includes(cursor.name));
         break;
@@ -471,7 +744,8 @@ export default function EnvironmentPane({ side, mode, oppositeMode, shortcuts, r
     if (event.defaultPrevented || event.nativeEvent.isComposing || dialog || menu || !(target instanceof HTMLElement) ||
         target !== list()) return;
     const key = eventShortcut(event);
-    const commands = ["refresh", "cancelMeasure", "parent", "back", "forward", "open", "view", "edit", "newFile", "copy", "mark", "clearMarks"] as const;
+    const commands = ["refresh", "cancelMeasure", "parent", "back", "forward", "open", "view", "edit", "newFile", "copy", "move", "copyClipboard", "pasteClipboard",
+      "recycle", "recycleAlternate", "delete", "mark", "clearMarks"] as const;
     const command = commands.find((command) => bindingMatches(shortcuts[command], key));
     const matches = (command: Command) => bindingMatches(shortcuts[command], key);
     const next = matches("upRow") ? index - 1 : matches("downRow") ? index + 1 :
@@ -502,6 +776,8 @@ export default function EnvironmentPane({ side, mode, oppositeMode, shortcuts, r
   }
 
   const menuVariable = scope ? menu?.entry?.environmentName : undefined;
+  const selection = selectedNames();
+  const menuSelection = menuVariable ? selectedNames(menuVariable) : [];
   return <div className="environment-container" onKeyDown={keyDown}>
     {renderPane({
       pane, entries, onRow: select, onOpen: open, onParent: parent, onHistory: moveHistory,
@@ -510,8 +786,7 @@ export default function EnvironmentPane({ side, mode, oppositeMode, shortcuts, r
       onSort: (column) => setSort((current) => ({ ...current, column, asc: current.column !== column || !current.asc })),
       onFilter: setFilter, onDismissError: () => { setError(""); refreshScope(); }, onCancelFolderOperation: parent,
       onContext: (x, y, entry) => { if (entry) setSelected(entry.name); setMenu({ x, y, entry }); },
-      extraTools: <>
-        {scope && <>
+      extraTools: scope && <>
           <Button className="icon-button" aria-label={t("Inspect")} shortcut={shortcuts.view.join(" / ")}
             disabled={!chosen} onClick={() => inspect("inspect")}><ScanEye /></Button>
           {writable && <>
@@ -520,13 +795,13 @@ export default function EnvironmentPane({ side, mode, oppositeMode, shortcuts, r
             <Button className="icon-button" aria-label={t("New variable")} shortcut={shortcuts.newFile.join(" / ")}
               disabled={!listing} onClick={() => setDialog({ kind: "new" })}><Plus /></Button>
             <Button className="icon-button" aria-label={t("Copy")} shortcut={shortcuts.copy.join(" / ")}
-              disabled={!copyTo || !chosen && !marked.length} onClick={() => copy()}><Copy /></Button>
+              disabled={!target || !selection.length} onClick={() => transfer(false)}><Copy /></Button>
+            {target && <Button className="icon-button" aria-label={t("Move")} shortcut={shortcuts.move.join(" / ")}
+              disabled={!selection.length || !selection.every(canChangeDefinition)} onClick={() => transfer(true)}><ArrowRight /></Button>}
           </>}
           {listing?.info.startupFile && !listing.info.integrationEnabled &&
             <Button className="icon-button" aria-label={t("Enable login shell integration")}
               onClick={() => setDialog({ kind: "integrate" })}><Terminal /></Button>}
-        </>}
-        <Button className="icon-button" aria-label={t("Back to files")} onClick={onClose}><X /></Button>
       </>,
     })}
     {menu && <FileContextMenu x={menu.x} y={menu.y} label="Environment variables" helpTopic="environment"
@@ -536,16 +811,28 @@ export default function EnvironmentPane({ side, mode, oppositeMode, shortcuts, r
       {writable && <>
         {menuVariable && <>
           <ContextMenuAction bindings={shortcuts.edit} onClick={afterMenu(() => inspect("edit", menuVariable))}>{t("Edit")}</ContextMenuAction>
-          <ContextMenuAction bindings={shortcuts.copy} disabled={!copyTo} onClick={afterMenu(() => copy(menuVariable))}>{t("Copy")}</ContextMenuAction>
+          <ContextMenuAction bindings={shortcuts.copy} disabled={!target} onClick={afterMenu(() => transfer(false, menuVariable))}>{t("Copy")}</ContextMenuAction>
+          {target && <ContextMenuAction icon={<ArrowRight />} bindings={shortcuts.move} disabled={!menuSelection.every(canChangeDefinition)}
+            onClick={afterMenu(() => transfer(true, menuVariable))}>{t("Move")}</ContextMenuAction>}
+          <ContextMenuAction bindings={shortcuts.copyClipboard} onClick={afterMenu(() => { void copyClipboard(menuVariable); })}>
+            {t("Copy variables to clipboard")}</ContextMenuAction>
+          {canChangeDefinition(menuVariable) && <>
+            <ContextMenuAction icon={<Pencil />} bindings={target ? [] : shortcuts.move} onClick={afterMenu(() => rename(menuVariable))}>
+              {t("Rename")}</ContextMenuAction>
+            <ContextMenuAction icon={<Trash2 />} bindings={[...shortcuts.recycle, ...shortcuts.delete, ...shortcuts.recycleAlternate]}
+              onClick={afterMenu(() => requestDelete(menuVariable))}>{t("Delete")}</ContextMenuAction>
+          </>}
         </>}
+        <ContextMenuAction bindings={shortcuts.pasteClipboard} disabled={!listing} onClick={afterMenu(pasteClipboard)}>
+          {t("Paste environment variables")}</ContextMenuAction>
         <ContextMenuAction bindings={shortcuts.newFile} disabled={!listing} onClick={afterMenu(() => setDialog({ kind: "new" }))}>{t("New variable")}</ContextMenuAction>
       </>}
       <ContextMenuAction bindings={shortcuts.refresh} onClick={afterMenu(refreshScope)}>{t("Refresh")}</ContextMenuAction>
       <ContextMenuAction bindings={shortcuts.parent} onClick={afterMenu(parent)}>{t("Parent folder")}</ContextMenuAction>
     </FileContextMenu>}
-    {dialog && scope && listing && (dialog.kind === "copy" ?
-      <CopyDialog scope={scope} to={dialog.to} names={dialog.names} close={closeDialog} changed={onChanged} /> :
-      dialog.kind === "integrate" ? <IntegrationDialog scope={scope} info={listing.info} close={closeDialog} changed={onChanged} /> :
+    {dialog && scope && listing && (dialog.kind === "integrate" ? <IntegrationDialog scope={scope} info={listing.info} close={closeDialog} changed={onChanged} /> :
+      dialog.kind === "rename" ? <RenameDialog scope={scope} name={dialog.name} source={listing.info.target} close={closeDialog}
+        renamed={(name) => { setSelected("variable:" + name); onChanged(); closeDialog(); }} /> :
         <ValueDialog scope={scope} info={listing.info} kind={dialog.kind} name={"name" in dialog ? dialog.name : ""}
           close={closeDialog} changed={onChanged} />)}
   </div>;

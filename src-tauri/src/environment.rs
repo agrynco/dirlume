@@ -2,7 +2,7 @@ use std::{
     fs,
     io::{self, Read, Write},
     net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
         Mutex,
@@ -85,6 +85,59 @@ pub struct Edit {
     replace_path: bool,
 }
 
+#[derive(Serialize, Deserialize)]
+enum Change {
+    Save(Edit),
+    Delete(Definition),
+    Rename { expected: Definition, name: String },
+}
+
+impl Change {
+    fn name(&self) -> &str {
+        match self {
+            Self::Save(edit) => &edit.name,
+            Self::Delete(definition)
+            | Self::Rename {
+                expected: definition,
+                ..
+            } => &definition.name,
+        }
+    }
+
+    fn expected(&self) -> Option<&Definition> {
+        match self {
+            Self::Save(edit) => edit.expected.as_ref(),
+            Self::Delete(definition)
+            | Self::Rename {
+                expected: definition,
+                ..
+            } => Some(definition),
+        }
+    }
+
+    fn valid(&self) -> bool {
+        platform::valid_name(self.name())
+            && match self {
+                Self::Save(edit) => {
+                    platform::valid_value(&edit.value, edit.kind)
+                        && (!platform::same_name(&edit.name, "PATH")
+                            || edit.expected.is_none()
+                            || edit.replace_path)
+                }
+                Self::Delete(_) => true,
+                Self::Rename { name, .. } => platform::valid_name(name),
+            }
+    }
+
+    fn apply(&self, scope: Scope) -> io::Result<()> {
+        match self {
+            Self::Save(edit) => platform::write(scope, edit),
+            Self::Delete(definition) => platform::remove(scope, definition),
+            Self::Rename { expected, name } => platform::rename(scope, expected, name),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum ResultKind {
@@ -103,7 +156,7 @@ pub struct Outcome {
 
 #[derive(Serialize, Deserialize)]
 struct Request {
-    edits: Vec<Edit>,
+    changes: Vec<Change>,
     integrate: bool,
     port: u16,
     nonce: String,
@@ -193,30 +246,22 @@ fn error(error: io::Error) -> ResultKind {
     }
 }
 
-fn valid(edit: &Edit) -> bool {
-    platform::valid_name(&edit.name)
-        && platform::valid_value(&edit.value, edit.kind)
-        && (!platform::same_name(&edit.name, "PATH")
-            || edit.expected.is_none()
-            || edit.replace_path)
-}
-
-fn apply(scope: Scope, edits: &[Edit], integrate: bool) -> SaveResult {
+fn apply(scope: Scope, changes: &[Change], integrate: bool) -> SaveResult {
     let Ok(_guard) = WRITES.lock() else {
-        return unavailable(edits, integrate, ResultKind::Failed);
+        return unavailable(changes, integrate, ResultKind::Failed);
     };
-    let outcomes = edits
+    let outcomes = changes
         .iter()
-        .map(|edit| {
-            let result = if !valid(edit) || scope == Scope::Process {
+        .map(|change| {
+            let result = if !change.valid() || scope == Scope::Process {
                 ResultKind::Invalid
             } else {
                 match definitions(scope) {
                     Ok(rows) => {
                         let current = rows
                             .iter()
-                            .find(|row| platform::same_name(&edit.name, &row.name));
-                        let matches = match (current, edit.expected.as_ref()) {
+                            .find(|row| platform::same_name(change.name(), &row.name));
+                        let matches = match (current, change.expected()) {
                             (Some(current), Some(expected)) => {
                                 current.name == expected.name
                                     && current.value == expected.value
@@ -226,17 +271,21 @@ fn apply(scope: Scope, edits: &[Edit], integrate: bool) -> SaveResult {
                             (None, None) => true,
                             _ => false,
                         };
-                        if !matches {
+                        let destination_exists = matches!(change, Change::Rename { name, .. }
+                            if rows.iter().any(|row| platform::same_name(name, &row.name)));
+                        if !matches || destination_exists {
                             ResultKind::Conflict
                         } else {
-                            platform::write(scope, edit).map_or_else(error, |()| ResultKind::Saved)
+                            change
+                                .apply(scope)
+                                .map_or_else(error, |()| ResultKind::Saved)
                         }
                     }
                     Err(failure) => error(failure),
                 }
             };
             Outcome {
-                name: edit.name.clone(),
+                name: change.name().to_owned(),
                 result,
             }
         })
@@ -254,12 +303,12 @@ fn apply(scope: Scope, edits: &[Edit], integrate: bool) -> SaveResult {
     }
 }
 
-fn unavailable(edits: &[Edit], integrate: bool, result: ResultKind) -> SaveResult {
+fn unavailable(changes: &[Change], integrate: bool, result: ResultKind) -> SaveResult {
     SaveResult {
-        outcomes: edits
+        outcomes: changes
             .iter()
-            .map(|edit| Outcome {
-                name: edit.name.clone(),
+            .map(|change| Outcome {
+                name: change.name().to_owned(),
                 result,
             })
             .collect(),
@@ -267,11 +316,11 @@ fn unavailable(edits: &[Edit], integrate: bool, result: ResultKind) -> SaveResul
     }
 }
 
-fn elevated(edits: Vec<Edit>, integrate: bool) -> io::Result<SaveResult> {
+fn elevated(changes: Vec<Change>, integrate: bool) -> io::Result<SaveResult> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
     let mut file = tempfile::Builder::new().prefix("dirlume-env-").tempfile()?;
     let request = Request {
-        edits,
+        changes,
         integrate,
         port: listener.local_addr()?.port(),
         nonce: uuid::Uuid::new_v4().to_string(),
@@ -279,7 +328,11 @@ fn elevated(edits: Vec<Edit>, integrate: bool) -> io::Result<SaveResult> {
     serde_json::to_writer(file.as_file_mut(), &request)?;
     file.as_file().sync_all()?;
     if file.as_file().metadata()?.len() > MAX_REQUEST {
-        return Ok(unavailable(&request.edits, integrate, ResultKind::Invalid));
+        return Ok(unavailable(
+            &request.changes,
+            integrate,
+            ResultKind::Invalid,
+        ));
     }
     // The helper returns statuses using a local connection. It never writes to the request path.
     listener.set_nonblocking(true)?;
@@ -318,10 +371,26 @@ fn elevated(edits: Vec<Edit>, integrate: bool) -> io::Result<SaveResult> {
             .join()
             .map_err(|_| io::Error::other("Environment authorization failed."))??;
         if !launcher? {
-            return Ok(unavailable(&request.edits, integrate, ResultKind::Denied));
+            return Ok(unavailable(&request.changes, integrate, ResultKind::Denied));
         }
-        Ok(result.unwrap_or_else(|| unavailable(&request.edits, integrate, ResultKind::Failed)))
+        Ok(result.unwrap_or_else(|| unavailable(&request.changes, integrate, ResultKind::Failed)))
     })
+}
+
+fn change_environment(
+    scope: Scope,
+    changes: Vec<Change>,
+    integrate: bool,
+) -> Result<SaveResult, String> {
+    if scope == Scope::System
+        && platform::needs_admin()
+        && (integrate || changes.iter().any(Change::valid))
+    {
+        elevated(changes, integrate)
+            .map_err(|_| "Could not authorize the environment change.".to_owned())
+    } else {
+        Ok(apply(scope, &changes, integrate))
+    }
 }
 
 #[tauri::command]
@@ -331,15 +400,138 @@ pub async fn save_environment(
     integrate: bool,
 ) -> Result<SaveResult, String> {
     crate::desktop::blocking(move || {
-        if scope == Scope::System
-            && platform::needs_admin()
-            && (integrate || edits.iter().any(valid))
-        {
-            elevated(edits, integrate)
-                .map_err(|_| "Could not authorize the environment change.".to_owned())
-        } else {
-            Ok(apply(scope, &edits, integrate))
-        }
+        change_environment(
+            scope,
+            edits.into_iter().map(Change::Save).collect(),
+            integrate,
+        )
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn delete_environment(scope: Scope, expected: Definition) -> Result<ResultKind, String> {
+    environment_definition_change(scope, Change::Delete(expected)).await
+}
+
+#[tauri::command]
+pub async fn rename_environment(
+    scope: Scope,
+    expected: Definition,
+    name: String,
+) -> Result<ResultKind, String> {
+    environment_definition_change(scope, Change::Rename { expected, name }).await
+}
+
+#[tauri::command]
+pub async fn delete_environment_definitions(
+    scope: Scope,
+    expected: Vec<Definition>,
+) -> Result<SaveResult, String> {
+    crate::desktop::blocking(move || {
+        change_environment(
+            scope,
+            expected.into_iter().map(Change::Delete).collect(),
+            false,
+        )
+    })
+    .await
+}
+
+fn export_path(directory: &str, name: &str) -> io::Result<PathBuf> {
+    Ok(crate::local::absolute(directory)?.join(crate::local::name_component(name)?))
+}
+
+fn read_export(path: &Path) -> io::Result<String> {
+    let metadata = fs::symlink_metadata(path)?;
+    if !metadata.is_file() || metadata.len() > MAX_REQUEST {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    }
+    let mut contents = String::new();
+    fs::File::open(path)?
+        .take(MAX_REQUEST + 1)
+        .read_to_string(&mut contents)?;
+    if contents.len() as u64 > MAX_REQUEST {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    }
+    Ok(contents)
+}
+
+#[tauri::command]
+pub async fn read_environment_export(directory: String, name: String) -> Result<String, String> {
+    crate::desktop::blocking(move || {
+        export_path(&directory, &name)
+            .and_then(|path| read_export(&path))
+            .map_err(|_| "Could not read the environment export file.".to_owned())
+    })
+    .await
+}
+
+fn remove_export(path: &Path, expected: &str) -> Result<(), String> {
+    if expected.len() as u64 > MAX_REQUEST {
+        return Err("The environment export is too large.".to_owned());
+    }
+    let payload: serde_json::Value = serde_json::from_str(expected)
+        .map_err(|_| "This data is not a Dirlume environment export.".to_owned())?;
+    if payload["format"] != "dirlume-environment"
+        || payload["version"] != 1
+        || !payload["variables"]
+            .as_array()
+            .is_some_and(|rows| !rows.is_empty())
+    {
+        return Err("This data is not a Dirlume environment export.".to_owned());
+    }
+    let contents =
+        read_export(path).map_err(|_| "Could not read the environment export file.".to_owned())?;
+    if contents != expected {
+        return Err("The export file changed after review.".to_owned());
+    }
+    fs::remove_file(path).map_err(|_| "Could not remove the source export file.".to_owned())
+}
+
+#[cfg(test)]
+mod transfer_tests {
+    use super::*;
+
+    #[test]
+    fn moving_an_export_file_keeps_a_changed_or_unrecognized_source() {
+        let temporary = tempfile::tempdir().unwrap();
+        let path = temporary.path().join("variables.dirlume-env.json");
+        let export = r#"{"format":"dirlume-environment","version":1,"variables":[{"name":"EXAMPLE","kind":"literal","value":"example","scope":"user","source":"fixture","overriddenBy":null}]}"#;
+        let changed = export.replace(r#""value":"example""#, r#""value":"new value""#);
+        fs::write(&path, &changed).unwrap();
+        assert!(remove_export(&path, export).is_err());
+        assert_eq!(read_export(&path).unwrap(), changed);
+        fs::write(&path, "ordinary source file").unwrap();
+        assert!(remove_export(&path, "ordinary source file").is_err());
+        assert_eq!(read_export(&path).unwrap(), "ordinary source file");
+        fs::write(&path, export).unwrap();
+        remove_export(&path, export).unwrap();
+        assert!(!path.exists());
+    }
+}
+
+#[tauri::command]
+pub async fn remove_environment_export(
+    directory: String,
+    name: String,
+    expected: String,
+) -> Result<(), String> {
+    crate::desktop::blocking(move || {
+        let path = export_path(&directory, &name)
+            .map_err(|_| "Could not remove the source export file.".to_owned())?;
+        remove_export(&path, &expected)
+    })
+    .await
+}
+
+async fn environment_definition_change(scope: Scope, change: Change) -> Result<ResultKind, String> {
+    crate::desktop::blocking(move || {
+        let result = change_environment(scope, vec![change], false)?;
+        Ok(result
+            .outcomes
+            .first()
+            .map_or(ResultKind::Failed, |outcome| outcome.result))
     })
     .await
 }
@@ -357,7 +549,7 @@ pub fn helper() -> Option<i32> {
 fn helper_request(path: &Path) -> io::Result<()> {
     let request_file = fs::File::open(path)?;
     let request: Request = serde_json::from_reader(request_file.take(MAX_REQUEST))?;
-    let result = apply(Scope::System, &request.edits, request.integrate);
+    let result = apply(Scope::System, &request.changes, request.integrate);
     let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, request.port).into();
     let mut response = TcpStream::connect_timeout(&address, Duration::from_secs(2))?;
     response.set_write_timeout(Some(Duration::from_secs(2)))?;

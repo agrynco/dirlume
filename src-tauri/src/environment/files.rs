@@ -344,6 +344,61 @@ pub(super) fn write(scope: Scope, edit: &Edit) -> io::Result<()> {
     )
 }
 
+fn change_definition(
+    path: &Path,
+    expected: &Definition,
+    new_name: Option<&str>,
+    mode: u32,
+) -> io::Result<()> {
+    let old = read(path)?;
+    let definitions = assignments(&old, true);
+    if new_name.is_some_and(|name| definitions.iter().any(|item| item.name == name)) {
+        return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+    }
+    let matches = definitions
+        .into_iter()
+        .filter(|item| item.name == expected.name)
+        .collect::<Vec<_>>();
+    let Some((last, earlier)) = matches
+        .split_last()
+        .filter(|(last, _)| last.value == expected.value)
+    else {
+        return Err(io::Error::from(io::ErrorKind::AlreadyExists));
+    };
+    let mut updated = old.clone();
+    let replacement = new_name.map_or_else(String::new, |name| line(name, &last.value));
+    updated.replace_range(last.span.clone(), &replacement);
+    for item in earlier.iter().rev() {
+        updated.replace_range(item.span.clone(), "");
+    }
+    replace(path, &old, &updated, mode)
+}
+
+fn update_managed_definition(
+    scope: Scope,
+    expected: &Definition,
+    new_name: Option<&str>,
+) -> io::Result<()> {
+    let path = managed(scope)?;
+    if path.to_string_lossy() != expected.source {
+        return Err(io::Error::from(io::ErrorKind::PermissionDenied));
+    }
+    change_definition(
+        &path,
+        expected,
+        new_name,
+        if scope == Scope::User { 0o600 } else { 0o644 },
+    )
+}
+
+pub(super) fn remove(scope: Scope, expected: &Definition) -> io::Result<()> {
+    update_managed_definition(scope, expected, None)
+}
+
+pub(super) fn rename(scope: Scope, expected: &Definition, name: &str) -> io::Result<()> {
+    update_managed_definition(scope, expected, Some(name))
+}
+
 #[cfg(target_os = "macos")]
 fn startup(scope: Scope) -> io::Result<PathBuf> {
     if scope == Scope::System {
@@ -457,6 +512,42 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].value, value);
         assert_eq!(rows[0].span, 0..formatted.len());
+    }
+
+    #[test]
+    fn removing_a_definition_checks_its_latest_value_and_preserves_other_assignments() {
+        let temporary = tempfile::tempdir().unwrap();
+        let path = temporary.path().join("managed");
+        let first = line("REMOVE", "old value");
+        let last = line("REMOVE", "new\nvalue");
+        let untouched = format!("# Comment\n{}", line("KEEP", "unchanged"));
+        let original = format!("{first}{untouched}{last}");
+        fs::write(&path, &original).unwrap();
+        let rows = definitions_in(&path, true).unwrap();
+        let stale = change_definition(&path, &rows[0], None, 0o600).unwrap_err();
+        assert_eq!(stale.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        change_definition(&path, &rows[2], None, 0o600).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), untouched);
+    }
+
+    #[test]
+    fn renaming_a_definition_keeps_its_value_and_preserves_other_assignments() {
+        let temporary = tempfile::tempdir().unwrap();
+        let path = temporary.path().join("managed");
+        let value = "  literal $VALUE\nover two lines  ";
+        let other = line("TAKEN", "untouched");
+        let original = format!("# Comment\n{}{other}", line("BEFORE", value));
+        fs::write(&path, &original).unwrap();
+        let source = definitions_in(&path, true).unwrap().remove(0);
+        let collision = change_definition(&path, &source, Some("TAKEN"), 0o600).unwrap_err();
+        assert_eq!(collision.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read_to_string(&path).unwrap(), original);
+        change_definition(&path, &source, Some("AFTER"), 0o600).unwrap();
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            format!("# Comment\n{}{other}", line("AFTER", value))
+        );
     }
 
     #[cfg(target_os = "macos")]
