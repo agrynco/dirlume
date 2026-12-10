@@ -597,6 +597,8 @@ try {
   const disabled = await fixture(browser, windows, "C:\\fixture", "C:\\", {
     commandPath: [], openInSystem: [], open: [], returnToFilePane: [], quickSearch: [], commandName: [], search: [],
   });
+  await disabled.waitForFunction(() =>
+    document.querySelector(".terminal-card:not([hidden]) .xterm-accessibility-tree")?.textContent.includes("fixture>"));
   await row(disabled, "left", "ordinary.txt").click();
   await list(disabled, "left").press("Alt+o");
   await list(disabled, "left").press("Control+Enter");
@@ -610,6 +612,7 @@ try {
   assert.ok(!(await writes(disabled)).includes("C:\\fixture\\ordinary.txt"));
   await commandLine(disabled).press("Control+c");
   await commandLine(disabled).pressSequentially("clear me");
+  await disabled.waitForFunction(() => window.fileOpenFixture.shellWrites.map(({ data }) => data).join("").endsWith("clear me"));
   await commandLine(disabled).press("Escape");
   await disabled.waitForFunction(() => window.fileOpenFixture.shellWrites.at(-1)?.data === "\x7f".repeat(8));
   await commandLine(disabled).press("Escape");
