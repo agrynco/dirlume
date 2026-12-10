@@ -31,6 +31,8 @@ try {
       process: { VALUE: row("VALUE", "inherited value", "Dirlume process"), PROMPT: row("PROMPT", "prompt value", "Dirlume process") },
     };
     window.environmentExports = {};
+    window.environmentExportReadOnly = [];
+    const exportSessions = new Map();
     window.environmentClipboard = "";
     const locationKey = (location) => location.replaceAll("\\", "/");
     const exportKey = (directory, name) => locationKey(directory) + "/" + name;
@@ -48,11 +50,46 @@ try {
         if (command === "file_icons") return [null];
         if (command === "copy_path") { window.environmentClipboard = args.path; return null; }
         if (command === "clipboard_text") return window.environmentClipboard;
-        if (command === "save_text_as") {
-          const path = locationKey(args.path);
-          if (Object.hasOwn(window.environmentExports, path)) throw "A file already exists at that path. Choose a new file name.";
+        if (command === "begin_transfer") {
+          exportSessions.set(args.id, { cancelled: false, remembered: [], answer: null });
+          return;
+        }
+        if (command === "cancel_transfer" || command === "finish_transfer") {
+          const session = exportSessions.get(args.id);
+          if (session) {
+            session.cancelled = true;
+            session.answer?.("cancel");
+          }
+          if (command === "finish_transfer") exportSessions.delete(args.id);
+          return;
+        }
+        if (command === "resolve_transfer") {
+          const session = exportSessions.get(args.id);
+          if (args.decision === "overwrite_all") session.remembered = ["overwrite", "overwrite"];
+          else if (args.remember) session.remembered[session.readOnly ? 1 : 0] = args.decision;
+          session.answer(args.decision);
+          session.answer = null;
+          return;
+        }
+        if (command === "export_environment_file") {
+          const name = args.variable + ".json";
+          const path = exportKey(args.directory, name);
+          const session = exportSessions.get(args.id);
+          if (window.failEnvironmentExport === args.variable) throw "Fixture write error.";
+          if (Object.hasOwn(window.environmentExports, path)) {
+            const readOnly = window.environmentExportReadOnly.includes(name);
+            session.readOnly = readOnly;
+            const answer = session.remembered[readOnly ? 1 : 0] ?? await new Promise((resolve) => {
+              session.answer = resolve;
+              args.output.onmessage({ kind: "conflict", conflict: { path, directory: false, readOnly, confirmReadOnly: readOnly,
+                replaceable: true, allowRemember: true, incoming: { directory: false, size: args.text.length, modified: null },
+                existing: { directory: false, size: window.environmentExports[path].length, modified: null } } });
+            });
+            if (answer === "skip") return false;
+          }
+          if (session.cancelled) throw "Transfer canceled.";
           window.environmentExports[path] = args.text;
-          return null;
+          return true;
         }
         if (command === "read_environment_export") return window.environmentExports[exportKey(args.directory, args.name)] ?? "ordinary file";
         if (command === "remove_environment_export") {
@@ -314,6 +351,7 @@ try {
   for (const [theme, name, value] of [["light", "EMPTY_VALUE", ""], ["dark", "NEW_VALUE", "é with whitespace "]]) {
     await page.emulateMedia({ colorScheme: theme });
     await page.locator(`html[data-theme="${theme}"]`).waitFor();
+    await page.mouse.move(2, 2);
     await leftList.press("Shift+F4");
     const create = dialog("New environment variable");
     const createName = create.getByLabel("Variable name");
@@ -597,51 +635,143 @@ try {
   await leaveScope(right);
   const rightFiles = page.locator("#right-files");
   const exportRow = (name) => rightFiles.locator(`[role="option"][data-tooltip="${name}"]`);
-  await leftList.press("Space");
-  await leftList.locator(".file-row.marked").first().waitFor({ state: "hidden" });
-  for (const name of ["EXPORT_ONE", "EXPORT_TWO"]) {
-    await focusVariable(name);
-    await leftList.press("Insert");
+  async function selectExports(names) {
+    await leftList.press("Space");
+    await leftList.locator(".file-row.marked").first().waitFor({ state: "hidden" });
+    for (const name of names) {
+      await focusVariable(name);
+      if (names.length > 1) await leftList.press("Insert");
+    }
   }
-  const moveToFile = dialog("Move environment variables to a file");
+  const moveToFile = dialog("Move environment variables to files");
   const exportDialog = dialog("Export environment variables");
   const importDialog = dialog("Import environment variables");
-  const exportName = "environment-variables.dirlume-env.json";
+  const fileConflict = dialog("File already exists");
+  const exportNames = ["EXPORT_ONE", "EXPORT_TWO"];
+  const exportRoot = (await page.locator("#right-path").getAttribute("data-path")).replaceAll("\\", "/");
+  const exportKey = (name) => exportRoot + "/" + name;
+  const exported = (name) => page.evaluate((key) => window.environmentExports[key], exportKey(name));
+  const exportResult = (review, name) => review.getByRole("listitem").filter({ hasText: name + ".json" });
+  async function startExport(review, label, key) {
+    await leftList.press(key);
+    const submit = button(review, label).and(review.locator(":focus"));
+    await submit.waitFor();
+    assert.ok(await submit.evaluate((element) => getComputedStyle(element).outlineStyle === "solid"));
+    await page.keyboard.press("Shift+Tab");
+    assert.ok(await button(review, "Cancel").evaluate((element) => document.activeElement === element));
+    await page.keyboard.press("Tab");
+    await submit.waitFor();
+    await page.keyboard.press("Enter");
+  }
+  const closeExport = (review) => button(review, "Close").click();
+  const handleConflict = async (name, decision, readOnly = false, remember = false) => {
+    await fileConflict.getByText(exportKey(name), { exact: true }).waitFor();
+    assert.ok(await fileConflict.getByRole("rowheader", { name: "Incoming", exact: true }).isVisible());
+    assert.ok(await fileConflict.getByRole("rowheader", { name: "Existing", exact: true }).isVisible());
+    if (remember) await fileConflict.getByRole("checkbox", { name: readOnly ? "Remember choice for read-only files" : "Remember choice", exact: true }).check();
+    if (readOnly) assert.ok(await fileConflict.getByText("(read-only)", { exact: false }).isVisible());
+    await button(fileConflict, decision).click();
+  };
+  await selectExports(exportNames);
   await variable(left, "EXPORT_ONE").click({ button: "right" });
   await variableMenu.getByRole("menuitem", { name: "Rename", exact: true }).click();
   assert.equal(await renameName.inputValue(), "EXPORT_ONE");
   await button(renameVariable, "Cancel").click();
-  await leftList.press("F5");
-  await button(exportDialog, "Export").click();
-  await exportDialog.getByText("Exported", { exact: true }).first().waitFor();
-  await button(exportDialog, "Close").click();
-  await exportRow(exportName).waitFor();
-  const payload = await page.evaluate(() => JSON.parse(Object.values(window.environmentExports)[0]));
+  await selectExports(["EXPORT_ONE"]);
+  await startExport(exportDialog, "Export", "F5");
+  await exportResult(exportDialog, "EXPORT_ONE").getByText("Exported", { exact: true }).waitFor();
+  await closeExport(exportDialog);
+  await exportRow("EXPORT_ONE.json").waitFor();
+  const payload = JSON.parse(await exported("EXPORT_ONE.json"));
   assert.equal(payload.format, "dirlume-environment");
-  assert.deepEqual(payload.variables.map(({ name }) => name).sort(), ["EXPORT_ONE", "EXPORT_TWO"]);
-  assert.deepEqual(payload.variables.find(({ name }) => name === "EXPORT_ONE"), {
+  assert.deepEqual(payload.variables, [{
     name: "EXPORT_ONE", value: " %USERPROFILE%\\one\nnext line ", kind: "expandable",
     source: "HKCU", overriddenBy: "fixture overlay", scope: "user",
-  });
-  await exportRow(exportName).click();
-  await rightFiles.press("F5");
-  for (const name of ["EXPORT_ONE", "EXPORT_TWO"]) await importDialog.getByLabel("Action for " + name).selectOption("replace");
-  await button(importDialog, "Import").click();
-  await importDialog.getByText("Imported", { exact: true }).first().waitFor();
-  await button(importDialog, "Close").click();
-  await exportRow(exportName).waitFor();
+  }]);
+  assert.equal(await page.evaluate(() => Object.keys(window.environmentExports).length), 1);
 
-  await leftList.press("F6");
-  await button(moveToFile, "Move").click();
-  await moveToFile.getByRole("alert").getByText("A file already exists at that path. Choose a new file name.").waitFor();
+  for (const [decision, outcome, overwritten] of [
+    ["Skip", "Skipped", false], ["Cancel", "Canceled", false], ["Overwrite", "Exported", true],
+  ]) {
+    await page.evaluate((key) => { window.environmentExports[key] = "existing fixture"; }, exportKey("EXPORT_ONE.json"));
+    await selectExports(["EXPORT_ONE"]);
+    await startExport(exportDialog, "Export", "F5");
+    await handleConflict("EXPORT_ONE.json", decision);
+    await exportResult(exportDialog, "EXPORT_ONE").getByText(outcome, { exact: true }).waitFor();
+    assert.equal(await exported("EXPORT_ONE.json"), overwritten ? JSON.stringify(payload, null, 2) + "\n" : "existing fixture");
+    await closeExport(exportDialog);
+  }
+
+  await page.evaluate(() => { window.environmentExports = {}; });
+  await selectExports(exportNames);
+  await startExport(exportDialog, "Export", "F5");
+  for (const name of exportNames) await exportResult(exportDialog, name).getByText("Exported", { exact: true }).waitFor();
+  await closeExport(exportDialog);
+  assert.equal(await page.evaluate(() => Object.keys(window.environmentExports).length), 2);
+  const secondPayload = JSON.parse(await exported("EXPORT_TWO.json"));
+  assert.equal(secondPayload.variables[0].name, "EXPORT_TWO");
+  assert.equal(secondPayload.variables[0].value, "");
+  for (const name of exportNames) {
+    await exportRow(name + ".json").click();
+    await rightFiles.press("F5");
+    await importDialog.getByLabel("Action for " + name).selectOption("replace");
+    await button(importDialog, "Import").click();
+    await importDialog.getByText("Imported", { exact: true }).waitFor();
+    await button(importDialog, "Close").click();
+  }
+
+  await page.evaluate((key) => {
+    window.environmentExportReadOnly = ["EXPORT_TWO.json"];
+    window.environmentExports[key] = "read-only fixture";
+  }, exportKey("EXPORT_TWO.json"));
+  await selectExports(exportNames);
+  await startExport(exportDialog, "Export", "F5");
+  await handleConflict("EXPORT_ONE.json", "Overwrite", false, true);
+  await handleConflict("EXPORT_TWO.json", "Skip", true, true);
+  await exportResult(exportDialog, "EXPORT_ONE").getByText("Exported", { exact: true }).waitFor();
+  await exportResult(exportDialog, "EXPORT_TWO").getByText("Skipped", { exact: true }).waitFor();
+  assert.equal(await exported("EXPORT_TWO.json"), "read-only fixture");
+  await closeExport(exportDialog);
+
+  await startExport(exportDialog, "Export", "F5");
+  await handleConflict("EXPORT_ONE.json", "Overwrite all");
+  for (const name of exportNames) await exportResult(exportDialog, name).getByText("Exported", { exact: true }).waitFor();
+  assert.deepEqual(JSON.parse(await exported("EXPORT_TWO.json")), secondPayload);
+  await closeExport(exportDialog);
+
+  await startExport(moveToFile, "Move", "F6");
+  await handleConflict("EXPORT_ONE.json", "Cancel");
+  await exportResult(moveToFile, "EXPORT_ONE").getByText("Canceled", { exact: true }).waitFor();
   assert.ok(await variable(left, "EXPORT_ONE").isVisible());
-  const movedExport = "move.dirlume-env.json";
-  await moveToFile.getByLabel("File name").fill(movedExport);
-  await button(moveToFile, "Move").click();
-  await moveToFile.getByText("Moved", { exact: true }).first().waitFor();
-  await button(moveToFile, "Close").click();
-  await exportRow(movedExport).waitFor();
+  await closeExport(moveToFile);
+  await page.evaluate(() => { window.failEnvironmentExport = "EXPORT_TWO"; });
+  await startExport(moveToFile, "Move", "F6");
+  await handleConflict("EXPORT_ONE.json", "Overwrite");
+  await exportResult(moveToFile, "EXPORT_ONE").getByText("Moved", { exact: true }).waitFor();
+  await exportResult(moveToFile, "EXPORT_TWO").getByText("Fixture write error.").waitFor();
+  await closeExport(moveToFile);
   await variable(left, "EXPORT_ONE").waitFor({ state: "detached" });
+  assert.ok(await variable(left, "EXPORT_TWO").isVisible());
+  assert.deepEqual(JSON.parse(await exported("EXPORT_TWO.json")), secondPayload);
+
+  await selectExports(["EXPORT_TWO"]);
+  await startExport(moveToFile, "Move", "F6");
+  await exportResult(moveToFile, "EXPORT_TWO").getByText("Failed", { exact: true }).waitFor();
+  await closeExport(moveToFile);
+  await page.evaluate(() => { window.failEnvironmentExport = null; });
+  await startExport(moveToFile, "Move", "F6");
+  await handleConflict("EXPORT_TWO.json", "Skip", true);
+  await exportResult(moveToFile, "EXPORT_TWO").getByText("Skipped", { exact: true }).waitFor();
+  await closeExport(moveToFile);
+  assert.ok(await variable(left, "EXPORT_TWO").isVisible());
+
+  const movedExport = "legacy.dirlume-env.json";
+  await page.evaluate(({ key, legacy }) => {
+    window.environmentExports[key] = JSON.stringify(legacy);
+    delete window.environment.user.EXPORT_TWO;
+  }, { key: exportKey(movedExport), legacy: { ...payload, variables: [...payload.variables, ...secondPayload.variables] } });
+  await button(page.locator("#right-pane"), "Refresh folder").click();
+  await exportRow(movedExport).waitFor();
   await page.evaluate(() => { window.failEnvironmentMoveName = "EXPORT_TWO"; });
   await exportRow(movedExport).click();
   await rightFiles.press("F6");
@@ -730,7 +860,7 @@ try {
     assert.equal(await moveToFile.count(), 0);
     await leftList.press("Control+Alt+q");
     if (binding.length) {
-      await moveToFile.getByText("VALUE", { exact: true }).waitFor();
+      await moveToFile.getByText("VALUE.json", { exact: true }).waitFor();
       await button(moveToFile, "Cancel").click();
     } else assert.equal(await moveToFile.count(), 0);
     await leftList.press("Alt+p");

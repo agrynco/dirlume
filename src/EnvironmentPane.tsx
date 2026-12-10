@@ -1,17 +1,19 @@
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowRight, Check, CircleAlert, Copy, Minus, Pencil, Plus, ScanEye, Terminal, Trash2 } from "lucide-react";
+import { Channel } from "@tauri-apps/api/core";
 import {
-  api, placePath, windowsClient, type EnvironmentEdit, type EnvironmentInfo, type EnvironmentKind, type EnvironmentOutcome,
-  environmentScopeNames, type Entry, type EnvironmentPlace, type EnvironmentScope, type EnvironmentValue,
+  api, windowsClient, type EnvironmentEdit, type EnvironmentInfo, type EnvironmentKind, type EnvironmentOutcome,
+  environmentScopeNames, type Entry, type EnvironmentPlace, type EnvironmentScope, type EnvironmentValue, type TransferConflict, type TransferEvent,
 } from "./api";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import { ContextMenuAction, FileContextMenu } from "./FileContextMenu";
 import { defaultFileSort, defaultSortSettings } from "./fileSort";
 import { errorText, t } from "./i18n";
-import { childPlace, emptyPane, localPath, paneCursorIndex, selectableRange, visibleEntries, type PaneState, type Side } from "./panes";
+import { emptyPane, paneCursorIndex, selectableRange, visibleEntries, type PaneState, type Side } from "./panes";
 import type { PaneProps } from "./Pane";
 import { bindingMatches, eventShortcut, quickSearchSeed, type Bindings, type Command } from "./preferences";
+import { nextTransferId, TransferConflictDialog, type TransferDecision } from "./TransferDialog";
 import { encodeEnvironmentExport, environmentTransferLabel, loadEnvironmentTransfer, sameEnvironmentValue, writableEnvironmentScope,
   type EnvironmentTransfer, type EnvironmentTransferSource, type EnvironmentTransferTarget, type EnvironmentTransferValue } from "./environmentTransfer";
 
@@ -359,7 +361,7 @@ function CopyDialog({ source, to, moving, close, changed }: {
       {t(result ? "Close" : "Cancel")}
     </Button>
     {!result && <Button ref={action === "Copy" ? copyButton : undefined} type="button"
-      className={action === "Copy" ? "primary environment-primary environment-copy-submit" : "primary environment-primary"}
+      className={action === "Copy" ? "primary environment-primary environment-transfer-submit" : "primary environment-primary"}
       disabled={!ready} onClick={() => void copy()} onKeyDown={(event) => {
         if (event.key === "Enter" && event.repeat) event.preventDefault();
       }}>{t(action)}</Button>}
@@ -418,14 +420,29 @@ function ExportDialog({ source, directory, moving, close, changed }: {
   changed: () => void;
 }) {
   const form = useId();
-  const [fileName, setName] = useState("environment-variables.dirlume-env.json");
+  const action = useRef<HTMLButtonElement>(null);
+  const running = useRef<number | null>(null);
+  const cancelled = useRef(false);
   const [rows, setRows] = useState<EnvironmentTransferValue[]>();
-  const [results, setResults] = useState<Map<string, string>>();
+  const [results, setResults] = useState<Map<string, { label: string; detail?: string }>>();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const validName = !!fileName && !/[\\/\0]/.test(fileName) && (!windowsClient || !/[:*?"<>|]/.test(fileName)) &&
-    fileName !== "." && fileName !== "..";
-  const path = validName ? placePath(childPlace(localPath(directory), fileName)) : directory;
+  const [canceling, setCanceling] = useState(false);
+  const [conflict, setConflict] = useState<TransferConflict | null>(null);
+  const [answering, setAnswering] = useState<TransferConflict | null>(null);
+  const [remember, setRemember] = useState(false);
+  const ready = !!rows?.length && !busy && !results;
+  const working = t(canceling ? "Canceling…" : "Working…");
+
+  useLayoutEffect(() => {
+    if (ready) action.current?.focus({ preventScroll: true });
+  }, [ready]);
+
+  useEffect(() => () => {
+    if (running.current === null) return;
+    cancelled.current = true;
+    void api.finishTransfer(running.current).catch(() => {});
+  }, []);
 
   useEffect(() => {
     let ignored = false;
@@ -435,60 +452,135 @@ function ExportDialog({ source, directory, moving, close, changed }: {
     return () => { ignored = true; };
   }, [source]);
 
+  function cancel() {
+    const id = running.current;
+    if (id === null) {
+      close();
+      return;
+    }
+    cancelled.current = true;
+    setCanceling(true);
+    setConflict(null);
+    void api.cancelTransfer(id).catch((failure: unknown) => {
+      setError(errorText(String(failure instanceof Error ? failure.message : failure)));
+      void api.finishTransfer(id).catch(() => {});
+    });
+  }
+
+  async function resolve(answer: TransferDecision) {
+    const id = running.current;
+    if (id === null || !conflict || answering === conflict) return;
+    setAnswering(conflict);
+    try {
+      await api.resolveTransfer(id, answer, remember);
+      setConflict((current) => current === conflict ? null : current);
+    } catch (failure) {
+      setError(errorText(String(failure instanceof Error ? failure.message : failure)));
+      cancel();
+    } finally {
+      setAnswering((current) => current === conflict ? null : current);
+    }
+  }
+
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!rows?.length || !validName || busy || results) return;
+    if (!rows || !ready || running.current !== null) return;
+    const id = nextTransferId();
+    running.current = id;
+    cancelled.current = false;
     setBusy(true);
     setError("");
+    const messages = new Map<string, { label: string; detail?: string }>();
+    const written: EnvironmentTransferValue[] = [];
     try {
+      await api.beginTransfer(id);
+      const events = new Channel<TransferEvent>((event) => {
+        if (running.current !== id || cancelled.current || event.kind !== "conflict") return;
+        setRemember(false);
+        setConflict(event.conflict);
+      });
       for (const row of rows) {
-        if (!sameEnvironmentValue(await api.environmentValue(source.scope, row.name), row)) {
-          setError(t("Changed since review"));
-          return;
+        if (cancelled.current) break;
+        try {
+          const current = await api.environmentValue(source.scope, row.name);
+          if (cancelled.current) break;
+          if (!sameEnvironmentValue(current, row)) {
+            messages.set(row.name, { label: "Changed since review" });
+            continue;
+          }
+          const saved = await api.exportEnvironmentFile(id, directory, row.name, encodeEnvironmentExport([row]), events);
+          if (saved) written.push(row);
+          messages.set(row.name, { label: saved ? "Exported" : "Skipped" });
+        } catch (failure) {
+          if (cancelled.current) break;
+          messages.set(row.name, {
+            label: "Failed", detail: errorText(String(failure instanceof Error ? failure.message : failure)),
+          });
         }
       }
-      await api.saveTextAs(path, "utf8", encodeEnvironmentExport(rows));
-      const messages = new Map(rows.map(({ name }) => [name, "Exported"]));
-      if (moving) {
+      if (moving && written.length) {
+        for (const { name } of written) messages.set(name, { label: "Exported. Source kept." });
         try {
-          const { outcomes: deleted } = await api.deleteEnvironmentDefinitions(source.scope, rows);
-          for (const { name, result } of deleted) messages.set(name, result === "saved" ? "Moved" : "Exported. Source kept.");
-          if (deleted.length !== rows.length || deleted.some(({ result }) => result !== "saved")) {
-            setError(t(deleted.some(({ result }) => result === "denied") ?
-              "Authorization declined or access denied" : "Some source definitions could not be removed."));
+          const { outcomes: deleted } = await api.deleteEnvironmentDefinitions(source.scope, written);
+          for (const { name, result } of deleted) {
+            messages.set(name, result === "saved" ? { label: "Moved" } : { label: "Exported. Source kept.", detail: t(outcomes[result]) });
           }
         } catch {
-          for (const { name } of rows) messages.set(name, "Exported. Source kept.");
           setError(t("Some source definitions could not be removed."));
         }
       }
-      setResults(messages);
-      changed();
-    } catch (error) {
-      setError(errorText(String(error instanceof Error ? error.message : error)));
+    } catch (failure) {
+      setError(errorText(String(failure instanceof Error ? failure.message : failure)));
     } finally {
+      running.current = null;
+      await api.finishTransfer(id).catch(() => {});
+      setConflict(null);
+      if (written.length) changed();
+      if (messages.size || cancelled.current) {
+        for (const { name } of rows) if (!messages.has(name)) messages.set(name, { label: "Canceled" });
+        setResults(messages);
+      }
+      setCanceling(false);
       setBusy(false);
     }
   }
 
-  return <Dialog title={t(moving ? "Move environment variables to a file" : "Export environment variables")} helpTopic="environment"
-    onClose={busy ? undefined : close} footer={<>
-      <Button onClick={close} disabled={busy}>{t(results ? "Close" : "Cancel")}</Button>
-      {!results && <Button className="primary environment-primary" type="submit" form={form}
-        disabled={!rows?.length || !validName || busy}>{t(moving ? "Move" : "Export")}</Button>}
-    </>}>
-    <form id={form} className="dialog-body" onSubmit={(event) => void submit(event)}>
-      <label className="field">{t("File name")}
-        <input value={fileName} readOnly={busy || !!results} data-initial-focus onChange={(event) => setName(event.target.value)} />
-      </label>
-      <p className="deletion-progress-path" dir="auto">{path}</p>
-      {rows && <ul className="environment-copy">{rows.map(({ name }) => <li key={name}>
-        <strong>{name}</strong>{results && <span role="status">{t(results.get(name) ?? "Exported")}</span>}
-      </li>)}</ul>}
-      {error && <p role="alert" className="dialog-error">{error}</p>}
-      {!rows && !error && <p role="status">{t("Loading environment variables…")}</p>}
-    </form>
-  </Dialog>;
+  return <>
+    <Dialog title={t(moving ? "Move environment variables to files" : "Export environment variables")} helpTopic="environment"
+      wide={!!rows && rows.length > 1} onClose={canceling ? undefined : cancel} footer={<>
+        <Button onClick={cancel} disabled={canceling} className={results ? "primary environment-primary" : undefined}>
+          {t(results ? "Close" : "Cancel")}
+        </Button>
+        {!results && <Button ref={action} className="primary environment-primary environment-transfer-submit"
+          type="submit" form={form} disabled={!ready}>{t(moving ? "Move" : "Export")}</Button>}
+      </>}>
+      <form id={form} className="dialog-body environment-transfer" onSubmit={(event) => void submit(event)}>
+        <dl className="environment-source">
+          <dt>{t("Destination")}</dt><dd dir="auto">{directory}</dd>
+        </dl>
+        {busy && <div className="environment-transfer-progress" role="status">
+          <span>{working}</span><progress aria-label={working} />
+        </div>}
+        {results && <p className="environment-transfer-result" role="status">{t("Transfer results")}</p>}
+        {rows && <ul className="environment-copy">{rows.map(({ name }) => {
+          const result = results?.get(name);
+          return <li key={name}>
+            <div className="environment-transfer-row">
+              <strong dir="auto">{name}.json</strong>
+              {result && <span className="environment-transfer-outcome" data-failed={!!result.detail || result.label === "Changed since review"}>
+                {t(result.label)}
+              </span>}
+            </div>
+            {result?.detail && <p className="dialog-error">{result.detail}</p>}
+          </li>;
+        })}</ul>}
+        {error && <p role="alert" className="dialog-error">{error}</p>}
+        {!rows && !error && <p role="status">{t("Loading environment variables…")}</p>}
+      </form>
+    </Dialog>
+    {conflict && <TransferConflictDialog key={conflict.path} conflict={conflict} answering={answering === conflict}
+      remember={remember} onRemember={setRemember} onResolve={resolve} onCancel={cancel} />}
+  </>;
 }
 
 export function EnvironmentTransferDialog({ transfer, close, changed }: {

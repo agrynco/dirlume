@@ -165,7 +165,7 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Copy environment variables": ["Копіювати змінні середовища", "Копировать переменные среды"],
   "Transfer results": ["Результати перенесення", "Результаты переноса"],
   "Move environment variables": ["Перемістити змінні середовища", "Переместить переменные среды"],
-  "Move environment variables to a file": ["Перемістити змінні середовища у файл", "Переместить переменные среды в файл"],
+  "Move environment variables to files": ["Перемістити змінні середовища у файли", "Переместить переменные среды в файлы"],
   "Export environment variables": ["Експортувати змінні середовища", "Экспортировать переменные среды"],
   "Import environment variables": ["Імпортувати змінні середовища", "Импортировать переменные среды"],
   "Paste environment variables": ["Вставити змінні середовища", "Вставить переменные среды"],

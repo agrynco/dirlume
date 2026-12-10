@@ -1350,6 +1350,29 @@ fn resolve_transfer(
 }
 
 #[tauri::command]
+async fn export_environment_file(
+    id: u32,
+    directory: String,
+    variable: String,
+    text: String,
+    output: Channel<TransferEvent>,
+    state: State<'_, TransferSessions>,
+) -> Result<bool> {
+    let session = state.get(id)?;
+    blocking(move || {
+        crate::environment::write_export_file(
+            &directory,
+            &variable,
+            &text,
+            || session.ensure_running(),
+            |conflict| session.ask(conflict, &output),
+        )
+        .map_err(message)
+    })
+    .await
+}
+
+#[tauri::command]
 async fn authorize_transfer_sudo(
     id: u32,
     ticket: uuid::Uuid,
@@ -5661,6 +5684,7 @@ pub fn run() {
         crate::environment::delete_environment,
         crate::environment::rename_environment,
         crate::environment::delete_environment_definitions,
+        export_environment_file,
         crate::environment::read_environment_export,
         crate::environment::remove_environment_export,
         crate::timestamps::format_timestamps,

@@ -1,0 +1,6 @@
+{
+  "version": "0.1.107",
+  "highlights": [
+    "Export or move each environment variable to its own JSON file, with keyboard confirmation and standard overwrite prompts."
+  ]
+}

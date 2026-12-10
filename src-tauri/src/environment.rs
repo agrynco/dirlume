@@ -8,7 +8,7 @@ use std::{
         Mutex,
     },
     thread,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use serde::{Deserialize, Serialize};
@@ -442,6 +442,58 @@ fn export_path(directory: &str, name: &str) -> io::Result<PathBuf> {
     Ok(crate::local::absolute(directory)?.join(crate::local::name_component(name)?))
 }
 
+pub(crate) fn write_export_file(
+    directory: &str,
+    variable: &str,
+    text: &str,
+    check: impl Fn() -> io::Result<()>,
+    mut ask: impl FnMut(crate::local_transfer::Conflict) -> io::Result<crate::local_transfer::Decision>,
+) -> io::Result<bool> {
+    use crate::{local, local_transfer};
+
+    if text.len() as u64 > MAX_REQUEST {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "The environment export is too large.",
+        ));
+    }
+    let directory = local::absolute(directory)?.canonicalize()?;
+    let name = format!("{variable}.json");
+    let target = directory.join(local::name_component(&name)?);
+    let incoming = local_transfer::Incoming::remote_metadata(
+        Some(text.len() as u64),
+        Some(SystemTime::now()),
+        false,
+        true,
+    );
+    let options = local_transfer::Options {
+        moving: false,
+        policy: local_transfer::Policy::Ask,
+        ask_read_only: true,
+        copy: Default::default(),
+    };
+    check()?;
+    let Some(plan) = local_transfer::plan_target(&target, incoming, None, &options, &mut ask)?
+    else {
+        return Ok(false);
+    };
+    check()?;
+    let mut staged = tempfile::NamedTempFile::new_in(directory)?;
+    staged.write_all(text.as_bytes())?;
+    staged.as_file().sync_all()?;
+    check()?;
+    if let Some(existing) = plan.replace {
+        let staged = staged.into_temp_path();
+        existing.verify(&plan.path)?;
+        local::replace_file(&staged, &plan.path)?;
+    } else {
+        staged
+            .persist_noclobber(plan.path)
+            .map_err(|error| error.error)?;
+    }
+    Ok(true)
+}
+
 fn read_export(path: &Path) -> io::Result<String> {
     let metadata = fs::symlink_metadata(path)?;
     if !metadata.is_file() || metadata.len() > MAX_REQUEST {
@@ -492,6 +544,80 @@ fn remove_export(path: &Path, expected: &str) -> Result<(), String> {
 #[cfg(test)]
 mod transfer_tests {
     use super::*;
+    use crate::local_transfer::Decision;
+
+    #[test]
+    fn environment_export_reuses_safe_overwrite_and_read_only_checks() {
+        let temporary = tempfile::tempdir().unwrap();
+        let directory = temporary.path().to_str().unwrap();
+        let target = temporary.path().join("EXAMPLE.json");
+        let written =
+            write_export_file(directory, "EXAMPLE", "first", || Ok(()), |_| unreachable!());
+        assert!(written.unwrap());
+        let mut permissions = fs::metadata(&target).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&target, permissions).unwrap();
+
+        let skipped = write_export_file(
+            directory,
+            "EXAMPLE",
+            "next",
+            || Ok(()),
+            |conflict| {
+                assert!(conflict.confirm_read_only);
+                assert!(conflict.replaceable);
+                assert!(conflict.allow_remember);
+                Ok(Decision::Skip)
+            },
+        );
+        assert!(!skipped.unwrap());
+        assert_eq!(fs::read_to_string(&target).unwrap(), "first");
+        let replaced = write_export_file(
+            directory,
+            "EXAMPLE",
+            "next",
+            || Ok(()),
+            |_| Ok(Decision::Overwrite),
+        );
+        assert!(replaced.unwrap());
+        assert_eq!(fs::read_to_string(&target).unwrap(), "next");
+
+        let changed = write_export_file(
+            directory,
+            "EXAMPLE",
+            "unwritten",
+            || Ok(()),
+            |_| {
+                fs::write(&target, "concurrent replacement")?;
+                Ok(Decision::Overwrite)
+            },
+        );
+        assert!(changed.is_err());
+        assert_eq!(
+            fs::read_to_string(&target).unwrap(),
+            "concurrent replacement"
+        );
+        let canceled = write_export_file(
+            directory,
+            "EXAMPLE",
+            "unwritten",
+            || Ok(()),
+            |_| Err(io::ErrorKind::Interrupted.into()),
+        );
+        assert_eq!(canceled.unwrap_err().kind(), io::ErrorKind::Interrupted);
+        assert_eq!(
+            fs::read_to_string(&target).unwrap(),
+            "concurrent replacement"
+        );
+        assert!(write_export_file(
+            directory,
+            "../escape",
+            "unwritten",
+            || Ok(()),
+            |_| unreachable!()
+        )
+        .is_err());
+    }
 
     #[test]
     fn moving_an_export_file_keeps_a_changed_or_unrecognized_source() {
