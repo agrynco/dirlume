@@ -17,14 +17,12 @@ export function commandSuggestions(draft: string, history: readonly string[], ba
       options.push({ label, text, index: range.index, length: range.length, directory });
     }
   }
-  appendMatches(batch?.workingDirectory);
-  if (!batch?.exclusive) {
-    for (const line of history) {
-      if (seen.has(line)) continue;
-      seen.add(line);
-      options.push({ label: line, text: line, index: 0, length: draft.length, history: true });
-    }
+  for (const line of history) {
+    if (seen.has(line)) continue;
+    seen.add(line);
+    options.push({ label: line, text: line, index: 0, length: draft.length, history: true });
   }
+  appendMatches(batch?.workingDirectory);
   if (batch) appendMatches(batch);
   return options;
 }

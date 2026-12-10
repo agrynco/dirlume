@@ -561,9 +561,13 @@ try {
     await input.pressSequentially("docker co");
     await choices.getByRole("option", { name: "container", exact: true }).waitFor();
     assert.equal(await terminal.isVisible(), true);
+    const active = await page.evaluate(() => {
+      const { id, request } = window.sshFixture.activeTerminal();
+      return { id, sessionKey: request.promptToken };
+    });
     assert.deepEqual(await page.evaluate(() => window.sshFixture.completion.at(-1)),
-      { id: await page.evaluate(() => window.sshFixture.activeTerminal().id),
-        request: { directory: "/destination", searchPath: "/usr/bin", line: "docker co", caret: 9, shellEnvironment: undefined } });
+      { id: active.id, request: { sessionKey: active.sessionKey, directory: "/destination",
+        searchPath: "/usr/bin", line: "docker co", caret: 9, shellEnvironment: undefined } });
     await page.evaluate(() => { window.sshFixture.holdCompletion = true; });
     await input.press("n");
     await page.waitForFunction(() => window.sshFixture.releaseCompletion);

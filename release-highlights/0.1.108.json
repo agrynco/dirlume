@@ -1,6 +1,7 @@
 {
   "version": "0.1.108",
   "highlights": [
-    "Reuse recent text searches across Editor tabs, including large files and SSH documents. Search history remains available after restarting Dirlume."
+    "Reuse recent text searches across Editor tabs, including large files and SSH documents. Search history remains available after restarting Dirlume.",
+    "See matching commands from history immediately in both terminal sizes. Shell and tool suggestions appear below, and recent completion results are reused in the same context."
   ]
 }

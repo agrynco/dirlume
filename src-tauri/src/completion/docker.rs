@@ -155,6 +155,25 @@ fn is_docker(program: &str, windows: bool) -> bool {
     }
 }
 
+pub(super) fn stable_subcommands(context: &Context, windows: bool) -> bool {
+    let Some((program, words)) = context.words.split_first() else {
+        return false;
+    };
+    is_docker(program, windows)
+        && match words {
+            [] => true,
+            [group] => matches!(
+                group.as_str(),
+                "compose" | "container" | "image" | "network" | "volume" | "system"
+            ),
+            _ => false,
+        }
+}
+
+pub(super) fn dynamic_arguments(context: &Context, windows: bool) -> bool {
+    query(context, windows).is_some_and(|query| query.output != Output::Completions)
+}
+
 pub(super) fn query(context: &Context, windows: bool) -> Option<Query> {
     let (program, words) = context.words.split_first()?;
     if !is_docker(program, windows) {
@@ -711,6 +730,7 @@ exec /bin/cat -- "${COMPOSE_FILE:-compose.yaml}"
             ("COMPOSE_FILE".to_owned(), None),
         ]);
         let request = CompletionRequest {
+            session_key: None,
             line: line.to_owned(),
             caret: line.len(),
             directory: local_project.to_string_lossy().into_owned(),
@@ -723,6 +743,7 @@ exec /bin/cat -- "${COMPOSE_FILE:-compose.yaml}"
         );
         environment.insert("COMPOSE_FILE".to_owned(), Some("selected.yaml".to_owned()));
         let remote = RemoteCompletionRequest {
+            session_key: None,
             line: line.to_owned(),
             caret: line.len(),
             directory: remote_project.to_string_lossy().into_owned(),

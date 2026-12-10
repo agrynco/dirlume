@@ -1348,10 +1348,10 @@ export const api = {
       userMenu: session.kind === "local" ? session.userMenu : undefined,
       ssh: session.kind === "ssh" ? { connection: session.connection, segments: session.segments } : undefined,
     }, output }),
-  completeCommand: (line: string, caret: number, directory: string, refreshEnvironment: boolean, shellEnvironment?: ShellCompletionEnvironment) =>
-    invoke<CommandCompletion>("complete_command", { request: { line, caret, directory, refreshEnvironment, shellEnvironment } }),
-  completeSshTerminal: (id: number, line: string, caret: number, directory: string, searchPath: string, shellEnvironment?: ShellCompletionEnvironment) =>
-    invoke<CommandCompletion>("complete_ssh_terminal", { id, request: { line, caret, directory, searchPath, shellEnvironment } }),
+  completeCommand: (sessionKey: string, line: string, caret: number, directory: string, refreshEnvironment: boolean, shellEnvironment?: ShellCompletionEnvironment) =>
+    invoke<CommandCompletion>("complete_command", { request: { sessionKey, line, caret, directory, refreshEnvironment, shellEnvironment } }),
+  completeSshTerminal: (id: number, sessionKey: string, line: string, caret: number, directory: string, searchPath: string, shellEnvironment?: ShellCompletionEnvironment) =>
+    invoke<CommandCompletion>("complete_ssh_terminal", { id, request: { sessionKey, line, caret, directory, searchPath, shellEnvironment } }),
   completeSshCommand: (id: number, segments: string[], line: string, caret: number) =>
     invoke<CommandCompletion>("complete_ssh_command", { id, segments, line, caret }),
   writeTerminal: (id: number, data: string) => invoke<void>("write_terminal", { id, data }),
