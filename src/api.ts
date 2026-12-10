@@ -1134,6 +1134,8 @@ export const api = {
     invoke<EnvironmentOutcome>("rename_environment", { scope, expected, name }),
   deleteEnvironmentDefinitions: (scope: EnvironmentScope, expected: EnvironmentValue[]) =>
     invoke<EnvironmentSave>("delete_environment_definitions", { scope, expected }),
+  exportEnvironmentFile: (id: number, directory: string, variable: string, text: string, output: Channel<TransferEvent>) =>
+    invoke<boolean>("export_environment_file", { id, directory, variable, text, output }),
   readEnvironmentExport: (directory: string, name: string) =>
     invoke<string>("read_environment_export", { directory, name }),
   removeEnvironmentExport: (directory: string, name: string, expected: string) =>
