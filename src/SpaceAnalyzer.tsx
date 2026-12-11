@@ -5,7 +5,7 @@ import { ArrowLeft, ChevronDown, ChevronRight, File, Folder, HardDrive, LoaderCi
 import { AddressBreadcrumbs } from "./AddressField";
 import { Button } from "./Button";
 import { MenuEntry } from "./Menu";
-import { api, describeError, smbHost, watchDirectory, windowsClient } from "./api";
+import { api, describeError, smbHost, windowsClient } from "./api";
 import { ContextMenuAction, FileContextMenu } from "./FileContextMenu";
 import { errorText, locale, t } from "./i18n";
 import { formatSize, type Side } from "./panes";
@@ -315,7 +315,7 @@ export type SpaceAnalyzerHandle = { focus: () => void; runAction: (command: Spac
 type ItemMenu = { x: number; y: number } & ({ kind: "tree"; item: SpaceLocalItem } |
   { kind: "chart"; path: string[]; returnFocus?: HTMLElement });
 
-export default function SpaceAnalyzer({ ref, side, place, currentFolder, navigation, active, layout, fontSize, fileRevision, shortcuts, operationsAvailable,
+export default function SpaceAnalyzer({ ref, side, place, currentFolder, navigation, active, layout, fontSize, shortcuts, operationsAvailable,
   rightClickSelection, initialView, onViewChoice, onItemAction, onClose, onFocus, onNavigate, onLocation, onReveal, resolvePlace, authorize }: {
   ref?: Ref<SpaceAnalyzerHandle>;
   side: Side;
@@ -325,7 +325,6 @@ export default function SpaceAnalyzer({ ref, side, place, currentFolder, navigat
   active: boolean;
   layout: PanelLayout;
   fontSize?: number;
-  fileRevision: number;
   shortcuts: Bindings;
   operationsAvailable: boolean;
   rightClickSelection: boolean;
@@ -342,8 +341,6 @@ export default function SpaceAnalyzer({ ref, side, place, currentFolder, navigat
 }) {
   const [result, setResult] = useState(() => initialSpaceResult(place));
   const scan = useRef<AbortController | null>(null);
-  const watchRefresh = useRef<number | undefined>(undefined);
-  const lastFileRevision = useRef(fileRevision);
   const tree = useRef<HTMLDivElement>(null);
   const viewModes = useRef<HTMLDivElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -368,7 +365,6 @@ export default function SpaceAnalyzer({ ref, side, place, currentFolder, navigat
     const node = nearestSpaceNode(result.root, path);
     return spaceSegments(node).length === path.length ? [node.id] : [];
   })), [expandedPaths, result]);
-  const watchPath = currentFolder.kind === "local" ? currentFolder.path : undefined;
 
   function focus() {
     (tree.current ?? viewModes.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]') ?? closeButton.current)
@@ -388,39 +384,14 @@ export default function SpaceAnalyzer({ ref, side, place, currentFolder, navigat
   }, [navigation]);
   useEffect(() => () => { menuRequest.current++; }, []);
   useEffect(() => {
-    window.clearTimeout(watchRefresh.current);
     const controller = new AbortController();
     scan.current = controller;
     void scanSpace(resolvePlace(place), controller.signal, (next) => {
       if (controller.signal.aborted) return;
       setResult(next);
-    }, authorize).finally(() => {
-      if (scan.current === controller) scan.current = null;
-    });
+    }, authorize);
     return () => { controller.abort(); revealRequest.current += 1; };
   }, [revision, place, resolvePlace, authorize]);
-
-  useEffect(() => {
-    const changed = lastFileRevision.current !== fileRevision;
-    lastFileRevision.current = fileRevision;
-    if (changed && place.kind === "local" && !scan.current) setRevision((value) => value + 1);
-  }, [fileRevision, place.kind]);
-
-  useEffect(() => {
-    if (!isTauri() || !watchPath) return;
-    const watch = watchDirectory(watchPath, () => {
-      if (scan.current) return;
-      window.clearTimeout(watchRefresh.current);
-      watchRefresh.current = window.setTimeout(() => {
-        if (!scan.current) setRevision((value) => value + 1);
-      }, 180);
-    });
-    void watch.ready.catch(() => {});
-    return () => {
-      window.clearTimeout(watchRefresh.current);
-      watch.stop();
-    };
-  }, [watchPath]);
 
   function select(id: number) {
     const node = result.nodes[id] ?? result.root;
@@ -529,11 +500,9 @@ export default function SpaceAnalyzer({ ref, side, place, currentFolder, navigat
     const request = ++menuRequest.current;
     setMenu(null);
     if (!isTauri() || !windowsClient || marked.size > 0) { setMenu({ kind: "tree", item, x, y }); return; }
-    void api.windowsItemMenu(item.place.path, item.entry.name).then((invoked) => {
+    void api.windowsItemMenu(item.place.path, item.entry.name).then(() => {
       if (menuRequest.current !== request) return;
       tree.current?.focus({ preventScroll: true });
-      if (!invoked || scan.current) return;
-      setRevision((value) => value + 1);
     }).catch(() => {
       if (menuRequest.current === request) setMenu({ kind: "tree", item, x, y });
     });

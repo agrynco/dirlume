@@ -5645,7 +5645,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
                 setAnalysisPanes((current) => current[side]?.id === analyzer.id ?
                   { ...current, [side]: { ...current[side], initialView: view } } : current);
               }}
-              shortcuts={shortcuts} fileRevision={fileRevision} operationsAvailable={!busy && !modal}
+              shortcuts={shortcuts} operationsAvailable={!busy && !modal}
               rightClickSelection={preferences.rightClickSelection}
               onItemAction={(items, command) => spaceItemAction(side, items, command)}
               authorize={folderScanSudo.authorize}
