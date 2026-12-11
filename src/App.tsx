@@ -5809,7 +5809,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
             directory={key === terminalKey && terminalPlace && !processPanels[active] ? placePath(terminalPlace) : null}
             directoryRequest={key === terminalKey ? gitView?.terminal?.request : undefined}
             visible={key === terminalKey && terminalShown && !fileOpensVisible && activeDocument === null}
-            compact={compactTerminal} theme={theme} scheme={scheme}
+            compact={compactTerminal} theme={theme} scheme={scheme} debugMode={preferences.debugMode}
             fontSize={preferences.viewFontSizes[compactTerminal ? "command" : "terminal"]}
             history={localTerminalHistory}
             rowHeight={terminalRowHeight} focusRequested={terminalFocus}

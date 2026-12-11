@@ -371,6 +371,7 @@ export interface Preferences {
   showTitlebarScheme: boolean;
   alternatingRows: boolean;
   showStatusBar: boolean;
+  debugMode: boolean;
   activeScheme: string | null;
   schemes: Scheme[];
   retainedFonts?: RetainedFonts;
@@ -616,6 +617,7 @@ function customSchemeReference(value: unknown) {
 
 export const preferenceDefinitions: { [K in keyof Preferences]-?: PreferenceDefinition<K> } = {
   language: { group: "general", portable: true, read: readLanguage },
+  debugMode: { group: "general", portable: false, read: (value) => value === true },
   mainMenuAlignment: { group: "general", portable: true, read: (value) => readMenuAlignment(value) ?? "center" },
   showMainMenu: { group: "appearance", portable: true, read: (value) => value !== false },
   provider: { group: "general", portable: true, read: (value) => value === "kswitcher" ? "kswitcher" : "server" },

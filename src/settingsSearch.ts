@@ -89,7 +89,8 @@ export function matchesShortcutSetting(terms: readonly string[], command: Comman
 
 const pages: Page[] = [
   { id: "general", path: ["General"], controls: [
-    setting("Language", ...Object.values(languages)), setting("Main menu position", ...menuAlignmentTerms), setting("Version"),
+    setting("Language", ...Object.values(languages)), setting("Main menu position", ...menuAlignmentTerms),
+    setting("Debug mode", "Diagnostic log"), setting("Version"),
   ] },
   { id: "profiles", path: ["Profiles"], controls: settings(["Current profile", "Save current setup as profile", "Duplicate profile"]) },
   { id: "computers", path: ["Computers"], controls: [

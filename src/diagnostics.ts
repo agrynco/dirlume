@@ -10,6 +10,21 @@ type Summary = keyof typeof vocabulary.messages;
 type FrontendReport = { origin: FrontendOrigin; source: FrontendSource | null; frames: FrontendSource[];
   exceptionName?: string; exceptionSummary?: Summary };
 export type BackgroundListing = { scope: number; signal?: AbortSignal };
+export type TerminalDebugEvent = "layout" | "focus" | "blur" | "resize_requested" | "resize_applied" | "resize_failed" | "pty_resized";
+type TerminalSize = { rows: number; columns: number };
+type TerminalDebug = TerminalSize & {
+  event: TerminalDebugEvent; timestampMs: number; session: number;
+  mode: "compact" | "expanded"; visible: boolean;
+  cursorRow: number; cursorColumn: number; viewportRow: number; bufferBaseRow: number;
+  requested?: TerminalSize;
+};
+
+let terminalDebugQueue = Promise.resolve();
+
+export function recordTerminalDebug(terminal: TerminalDebug) {
+  if (!isTauri()) return;
+  terminalDebugQueue = terminalDebugQueue.then(() => invoke<void>("record_terminal_debug", { terminal })).catch(() => {});
+}
 
 const reported = new WeakSet<object>();
 const frameLimit = 4;
