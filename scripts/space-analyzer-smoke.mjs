@@ -159,7 +159,7 @@ async function fixture(browser, layout, source = "local", diskBinding) {
             const closed = (id, error = null) => ({ closed: id, error, partial: !!error });
             if (window.holdVolumeScan && args.root === base) {
               send({ kind: "start", strategy: "walk" });
-              batch(child(0, dir("open")), child(0, file("already-scanned.dat", 4096, 4096)), closed(0));
+              batch(child(0, dir("Temp")), child(0, file("already-scanned.dat", 4096, 4096)), closed(0));
               await new Promise((resolve) => { window.finishVolumeScan = resolve; });
               batch(child(1, file("last-file.dat", 8192, 8192)), closed(1));
               send({ kind: "finished" });
@@ -554,13 +554,9 @@ try {
   await button(volume, "Tree").click();
   await row(volume, "already-scanned.dat").waitFor();
   const volumeRoot = "C:\\fixture\\mount";
-  await busyVolume.waitForFunction((path) => [...window.spaceWatches.values()].some((watch) => watch.path === path), volumeRoot);
-  await row(volume, "open").dblclick();
-  const watchedFolder = volumeRoot + "\\open";
-  await busyVolume.waitForFunction(({ root, folder }) => {
-    const watches = [...window.spaceWatches.values()];
-    return watches.some((watch) => watch.path === folder) && !watches.some((watch) => watch.path === root);
-  }, { root: volumeRoot, folder: watchedFolder });
+  const branch = row(volume, "Temp");
+  await branch.dblclick();
+  const watchedFolder = volumeRoot + "\\Temp";
   const scanCalls = () => busyVolume.evaluate(() => window.spaceCalls.filter(({ command }) =>
     command === "scan_local_space" || command === "cancel_space_scan"));
   const initialScan = [{ command: "scan_local_space", root: volumeRoot }];
@@ -575,11 +571,14 @@ try {
   await button(otherPane, "Locations for left pane").click();
   await pickSource(sourcePicker(busyVolume, "left"), "Downloads");
   await button(otherPane, "Tree").click();
-  await busyVolume.locator("#left-files").press("F7");
-  const newFolder = busyVolume.getByRole("dialog", { name: "New folder", exact: true });
-  await newFolder.getByLabel("Name", { exact: true }).fill("outside-scan");
-  await button(newFolder, "Create").click();
-  await otherPane.getByRole("tree", { name: "left files", exact: true }).getByText("outside-scan", { exact: true }).waitFor();
+  async function createOutsideFolder(name) {
+    await busyVolume.locator("#left-files").press("F7");
+    const newFolder = busyVolume.getByRole("dialog", { name: "New folder", exact: true });
+    await newFolder.getByLabel("Name", { exact: true }).fill(name);
+    await button(newFolder, "Create").click();
+    await otherPane.getByRole("tree", { name: "left files", exact: true }).getByText(name, { exact: true }).waitFor();
+  }
+  await createOutsideFolder("outside-scan");
   assert.deepEqual(await busyVolume.evaluate(() => window.spaceCalls.find(({ command }) => command === "create_folders")),
     { command: "create_folders", directory: "D:\\other" });
   await button(volume, "Stop").waitFor();
@@ -589,13 +588,30 @@ try {
     window.finishVolumeScan();
   }, watchedFolder);
   await finished(volume);
-  await row(volume, "open").dblclick();
+  await branch.locator(".space-expand").click();
   await row(volume, "last-file.dat").getByText("8 KiB", { exact: true }).waitFor();
   await row(volume, "already-scanned.dat").getByText("4 KiB", { exact: true }).waitFor();
   await busyVolume.clock.runFor(220);
   assert.deepEqual(await scanCalls(), initialScan);
+  const tree = volume.getByRole("treegrid");
+  await branch.click();
+  await tree.press("ArrowLeft");
+  assert.equal(await branch.getAttribute("aria-expanded"), "false");
+  await tree.press("ArrowRight");
+  await row(volume, "last-file.dat").waitFor();
+  await busyVolume.evaluate((path) => window.notifySpaceFolder(path), watchedFolder);
+  await busyVolume.clock.runFor(220);
+  assert.deepEqual(await scanCalls(), initialScan);
+  await createOutsideFolder("after-scan");
+  assert.deepEqual(await scanCalls(), initialScan);
+  await row(volume, "last-file.dat").getByText("8 KiB", { exact: true }).waitFor();
+  await busyVolume.evaluate(() => { window.holdVolumeScan = false; });
+  await button(volume, "Rescan").click();
+  await finished(volume);
+  await row(volume, "root-only").waitFor();
+  assert.deepEqual(await scanCalls(), [...initialScan, ...initialScan]);
   await busyVolume.close();
-  console.log("Verified one complete volume pass during successive folder notifications and an app-wide refresh from the other pane.");
+  console.log("Verified one volume pass despite tree navigation and file changes during and after the scan, and one more pass on Rescan.");
 
   for (const source of ["local", "unc", "mounted"]) {
     const page = await fixture(browser, "standard", source);
@@ -1088,12 +1104,15 @@ try {
     await move.waitFor({ state: "hidden" });
     const transfer = await page.evaluate(() => window.spaceCalls.find(({ command }) => command === "transfer_item").request);
     assert.deepEqual(transfer.source, { kind: "local", directory: basedir + "/beta", name: "same.txt" });
+    assert.equal(await row(tree, "new.txt").count(), 0);
+    assert.equal(await duplicate.count(), 2);
+    assert.equal(await tree.evaluate((element) => document.activeElement === element), true);
+    await button(analyzer, "Rescan").click();
     await row(tree, "new.txt").waitFor();
     await finished(analyzer);
     assert.equal(await duplicate.count(), 1);
     assert.equal(await alpha.getAttribute("aria-expanded"), "true");
     assert.equal(await beta.getAttribute("aria-expanded"), "true");
-    assert.equal(await tree.evaluate((element) => document.activeElement === element), true);
     await button(right, "Locations for right pane").click();
     await button(right, "NetBox").click();
     await right.getByRole("option", { name: /^FTP fixture/ }).waitFor();
