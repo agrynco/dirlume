@@ -1568,7 +1568,7 @@ button.menu-entry {
 .actionbar-row { background-color: var(--file-actions-bg, transparent); }
 .actionbar-row[hidden] { display: none; }
 :is(.actionbar-row, .document-bar-row):has(> .window-resize-marker) { padding-right: 28px; }
-.document-bar-row:has(> .window-resize-marker) { background: var(--surface); }
+.document-bar-row[data-populated] { background: var(--raised); box-shadow: inset 0 1px var(--line); }
 .actionbar button { justify-content: flex-start; gap: 7px; min-width: 0; min-height: 30px; padding: 0 7px; background: var(--button-tint); border-color: var(--button-outline); overflow: hidden; }
 .actionbar button:hover:not(:disabled) { background: var(--button-hover); }
 .actionbar button[aria-pressed="true"] { border-color: var(--button-highlight); background: var(--button-selected); }
@@ -1584,7 +1584,7 @@ button.menu-entry {
 .document-bar button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .document-bar.document-workspace-tabs:not(:empty) {
   align-items: stretch; gap: 0; padding: 0; overflow: hidden;
-  background: var(--raised); box-shadow: inset 0 1px var(--line);
+  background: transparent;
 }
 .document-workspace-tabs > .document-files-tab {
   align-self: center; margin-inline: 5px; padding-inline: 9px; position: relative;
@@ -1594,7 +1594,9 @@ button.menu-entry {
   content: ""; position: absolute; inset-block: 4px; inset-inline-end: -5px;
   inline-size: 1px; background: var(--line);
 }
-.document-workspace-tabs > .document-files-tab[aria-pressed="true"] { background: var(--active-row); }
+.document-workspace-tabs > .document-files-tab[aria-pressed="true"] {
+  background: var(--panel-selection); color: var(--panel-selected-ink);
+}
 .document-tab-scroll {
   flex: 1; min-width: 0; display: flex; overflow: auto hidden; scrollbar-width: thin;
 }
@@ -1645,7 +1647,8 @@ button.menu-entry {
 .document-strip-tab:is([data-active], :hover, :has(> button:focus-visible)) > .document-tab-close {
   opacity: 1; pointer-events: auto;
 }
-.document-strip-tab > .document-tab-close:hover, .document-workspace-tabs > .document-files-tab:hover:not(:disabled) { background: var(--hover); }
+.document-strip-tab > .document-tab-close:hover,
+.document-workspace-tabs > .document-files-tab[aria-pressed="false"]:hover:not(:disabled) { background: var(--hover); }
 .document-workspace-tabs button:focus-visible { outline-offset: -2px; }
 .document-tab-folder { flex: 0 1 auto; max-width: 45%; color: var(--muted); font-weight: normal; font-size: .88em; }
 .document-workspace {
@@ -3659,7 +3662,6 @@ button.color-swatch {
 }
 [data-look="modern"] body, .preview-frame[data-look="modern"] { background: var(--backdrop, var(--canvas)); }
 [data-look="modern"] :is(.topbar, .statusbar, .document-bar) { background: transparent; border-color: transparent; }
-[data-look="modern"] .document-bar-row { background: transparent; }
 [data-look="modern"] .topbar { min-height: 46px; background: var(--titlebar-bg, transparent); }
 [data-look="modern"] .brand h1 { font-size: 1.32em; font-weight: 700; }
 [data-look="modern"] .brand-icon { width: 32px; height: 32px; }
