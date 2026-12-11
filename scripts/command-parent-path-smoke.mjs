@@ -135,29 +135,26 @@ async function fixture(browser, userAgent, directory, parent, bindings, terminal
 async function checkTerminalCursor(page) {
   const command = commandLine(page);
   const terminal = page.locator(".terminal-card:not([hidden])");
-  const cursor = terminal.locator(".xterm-rows.xterm-focus .xterm-cursor-underline.xterm-cursor-blink");
-  const left = () => cursor.evaluate((node) => node.getBoundingClientRect().left);
+  const cursorSelector = ".terminal-card:not([hidden]) .xterm-rows.xterm-focus .xterm-cursor-underline.xterm-cursor-blink";
   for (const compact of [true, false]) {
     await command.focus();
-    await cursor.waitFor();
-    assert.equal(await terminal.getAttribute("data-compact") !== null, compact);
     const color = compact ? "rgb(132, 72, 187)" : "rgb(19, 184, 117)";
-    await page.waitForFunction((color) => {
-      const cursor = document.querySelector(".terminal-card:not([hidden]) .xterm-cursor-underline");
-      return cursor && getComputedStyle(cursor).borderBottomColor === color;
-    }, color);
-    const style = await cursor.evaluate((node) => {
+    // xterm can replace the cursor span while applying the new layout and theme.
+    const snapshot = await page.waitForFunction(({ color, compact, cursorSelector }) => {
+      const node = document.querySelector(cursorSelector);
+      if (!node || node.closest(".terminal-card").hasAttribute("data-compact") !== compact) return null;
       const [blink] = node.getAnimations();
-      if (blink) {
-        blink.pause();
-        blink.currentTime = 0;
-      }
+      if (!blink) return null;
+      blink.pause();
+      blink.currentTime = 0;
       const style = getComputedStyle(node);
-      return { color: style.borderBottomColor, border: style.borderBottomStyle,
+      if (style.borderBottomColor !== color) return null;
+      return { border: style.borderBottomStyle,
         height: parseFloat(style.borderBottomWidth), cellHeight: node.offsetHeight,
-        blinking: blink?.effect.getTiming().iterations === Infinity };
-    });
-    assert.equal(style.color, color);
+        blinking: blink.effect.getTiming().iterations === Infinity };
+    }, { color, compact, cursorSelector });
+    const style = await snapshot.jsonValue();
+    await snapshot.dispose();
     assert.equal(style.border, "solid");
     assert.ok(style.height > 0 && style.height < style.cellHeight / 4);
     assert.equal(style.blinking, true);
@@ -165,12 +162,17 @@ async function checkTerminalCursor(page) {
       await command.pressSequentially("echo");
       await terminal.locator(".xterm-rows").getByText("fixture> echo").waitFor();
     }
-    const before = await left();
+    const position = await page.waitForFunction((selector) => {
+      const node = document.querySelector(selector);
+      return node?.getBoundingClientRect().width ? node.getBoundingClientRect().left : null;
+    }, cursorSelector);
+    const before = await position.jsonValue();
+    await position.dispose();
     await command.press("ArrowLeft");
-    await page.waitForFunction((position) => {
-      const cursor = document.querySelector(".terminal-card:not([hidden]) .xterm-cursor-underline");
+    await page.waitForFunction(({ position, cursorSelector }) => {
+      const cursor = document.querySelector(cursorSelector);
       return cursor && cursor.getBoundingClientRect().left < position;
-    }, before);
+    }, { position: before, cursorSelector });
     if (compact) await command.press("F12");
   }
   console.log("Verified the blinking bottom cursor, independent cursor colors, and caret movement in both terminal views.");
