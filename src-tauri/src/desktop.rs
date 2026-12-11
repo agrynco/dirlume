@@ -5561,6 +5561,7 @@ pub fn run() {
     let builder = builder.on_page_load(crate::updates::fixture::page_loaded);
     let dispatch: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool = tauri::generate_handler![
         diagnostics::report_diagnostic,
+        diagnostics::record_terminal_debug,
         diagnostics::error_log,
         diagnostics::clear_error_log,
         diagnostics::diagnostic_archives,

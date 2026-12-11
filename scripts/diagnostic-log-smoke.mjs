@@ -260,9 +260,142 @@ async function testClearFromViewer() {
       assert.equal(await item(file, "Clear error log").count(), 0);
       await page.close();
     }
+    for (const platform of ["Windows NT 10.0; Win64; x64", "X11; Linux x86_64"]) {
+      await testTerminalDebugMode(browser, platform);
+    }
     console.log("Verified the compact Log Viewer, numbered JSON Lines, archive selection, wrap settings, detached reattachment, and safe clearing across desktop platforms.");
   } finally {
     await browser.close();
+  }
+}
+
+async function testTerminalDebugMode(browser, platform) {
+  const page = await browser.newPage({ userAgent: "Mozilla/5.0 (" + platform + ")", viewport: { width: 1080, height: 700 } });
+  try {
+    page.setDefaultTimeout(8000);
+    await page.route("http://dirlume.test/**", (route) => {
+      const path = new URL(route.request().url()).pathname;
+      return route.fulfill({ path: resolve("dist", path === "/" ? "index.html" : "." + path) });
+    });
+    await page.addInitScript(() => {
+      const windows = navigator.userAgent.includes("Windows");
+      const home = windows ? "C:\\private-fixture" : "/private-fixture";
+      const state = window.terminalDebugFixture = { entries: [], resizes: 0, rejectResize: false };
+      let output;
+      window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
+      window.__TAURI_INTERNALS__ = {
+        metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main", windowLabel: "main" } },
+        transformCallback: () => 1,
+        invoke: async (command, args) => {
+          if (command === "locations") return [{ label: "Home", path: home }];
+          if (command === "list_directory") return { path: home, parent: null, entries: [], omitted: 0 };
+          if (command === "file_icons") return [];
+          if (command === "plugin:window|is_resizable") return true;
+          if (command === "open_terminal") {
+            output = args.output;
+            const { directory, promptToken } = args.request;
+            const shell = windows ? "powershell" : "bash";
+            const prompt = "\x1b]2;" + promptToken + ":0:" + btoa(directory) + ":0::" + shell + "\x07fixture> ";
+            output.onmessage({ event: "data", data: btoa(prompt) });
+            return true;
+          }
+          if (command === "write_terminal" && args.data.endsWith("\r")) {
+            output.onmessage({ event: "data", data: btoa("\r\nprivate-output-fixture\r\nfixture> ") });
+          }
+          if (command === "resize_terminal") {
+            state.resizes++;
+            if (state.rejectResize) throw new Error("Fixture resize failed.");
+          }
+          if (command === "report_diagnostic") {
+            state.entries.push({ timestampMs: Date.now(), operation: args.operation, code: args.code, recentActions: [] });
+          }
+          if (command === "record_terminal_debug") {
+            const { timestampMs, ...terminal } = args.terminal;
+            state.entries.push({ timestampMs, operation: "terminal", code: "debug", terminal });
+          }
+          if (command === "error_log") return home + (windows ? "\\" : "/") + "diagnostics.jsonl";
+          if (command === "open_diagnostic_text") return { id: 1, encoding: "utf8", length: 1, pageCount: 1 };
+          if (command === "diagnostic_archives") return [];
+          if (command === "read_diagnostic_entries") {
+            return { entries: state.entries.map((entry, offset) => ({ offset, text: JSON.stringify(entry) })).reverse(), older: null };
+          }
+          return null;
+        },
+      };
+    });
+    await page.goto("http://dirlume.test/");
+    const terminal = page.locator(".terminal-card:not([hidden])");
+    const input = terminal.locator(".xterm-helper-textarea");
+    const files = page.getByRole("listbox", { name: "left files", exact: true });
+    const options = page.getByRole("dialog", { name: "Options", exact: true });
+    const mode = options.getByRole("checkbox", { name: "Debug mode", exact: false });
+    const button = (scope, name) => scope.getByRole("button", { name, exact: true });
+    const setMode = async (previous, next) => {
+      await page.evaluate(() => { window.isTauri = false; });
+      await button(page, "Options").press("Enter");
+      const search = options.getByRole("searchbox", { name: "Search settings" });
+      await search.fill("Debug mode");
+      await search.press("Enter");
+      await mode.waitFor();
+      assert.equal(await mode.isChecked(), previous);
+      await mode.setChecked(next);
+      await page.evaluate(() => { window.isTauri = true; });
+      if (previous !== next) await button(options, "Apply").click();
+      await button(options, "Done").click();
+      await options.waitFor({ state: "hidden" });
+    };
+    const debugEntries = () => page.evaluate(() => window.terminalDebugFixture.entries.filter(({ code }) => code === "debug"));
+    await terminal.locator(".xterm-rows").getByText("fixture>").waitFor();
+    await setMode(false, false);
+    await page.evaluate(() => { window.terminalDebugFixture.rejectResize = true; });
+    await input.press("F12");
+    await page.waitForFunction(() => window.terminalDebugFixture.entries.some(({ operation, code }) =>
+      operation === "resize_terminal" && code !== "debug"));
+    assert.deepEqual(await debugEntries(), []);
+    await page.evaluate(() => { window.terminalDebugFixture.rejectResize = false; });
+    await input.press("F12");
+    await page.locator(".terminal-card[data-compact]:not([hidden])").waitFor();
+    await setMode(false, true);
+    await input.focus();
+    await files.focus();
+    await input.focus();
+    await input.press("F12");
+    await input.pressSequentially("private-command-fixture");
+    await input.press("Enter");
+    await terminal.locator(".xterm-rows").getByText("private-output-fixture", { exact: true }).waitFor();
+    await page.waitForFunction(() => {
+      const observed = window.terminalDebugFixture.entries.filter(({ code }) => code === "debug").map(({ terminal }) => terminal);
+      return ["compact", "expanded"].every((mode) => observed.some((entry) => entry.mode === mode && entry.event === "layout")) &&
+        ["focus", "blur", "resize_requested", "resize_applied", "pty_resized"].every((event) => observed.some((entry) => entry.event === event));
+    });
+    const entries = await debugEntries();
+    assert.deepEqual(entries.map(({ timestampMs }) => timestampMs), entries.map(({ timestampMs }) => timestampMs).sort((a, b) => a - b));
+    assert.doesNotMatch(JSON.stringify(entries), /private-(?:command|output|fixture)/);
+    for (const { terminal } of entries) {
+      for (const key of ["rows", "columns", "cursorRow", "cursorColumn", "viewportRow", "bufferBaseRow"]) {
+        assert.ok(Number.isInteger(terminal[key]), key);
+      }
+    }
+    await setMode(true, false);
+    const previous = await debugEntries();
+    const resizes = await page.evaluate(() => window.terminalDebugFixture.resizes);
+    await input.press("F12");
+    await files.focus();
+    await input.focus();
+    await page.waitForFunction((resizes) => window.terminalDebugFixture.resizes > resizes, resizes);
+    assert.deepEqual(await debugEntries(), previous);
+
+    const menu = page.getByRole("menubar", { name: "Main menu", exact: true });
+    await menu.getByRole("menuitem", { name: "Help", exact: true }).click();
+    await menu.getByRole("menuitem", { name: "Open error log", exact: true }).click();
+    const viewer = page.getByRole("region", { name: "Diagnostic entries", exact: true });
+    const debugRow = viewer.locator("details").filter({ has: page.getByText("Debug", { exact: true }) }).first();
+    await debugRow.locator("summary").click();
+    await debugRow.getByText(/"cursorRow":/).waitFor();
+    assert.equal(await viewer.getByText("resize_terminal", { exact: true }).count(), 1);
+    console.log("Verified Debug mode, immediate toggling, filtered terminal metadata, and normal errors with " + platform + " client settings.");
+  } finally {
+    await page.close();
   }
 }
 

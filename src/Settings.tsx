@@ -592,6 +592,12 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
           </label>
           <MenuAlignmentSetting label="Main menu position" value={preferences.mainMenuAlignment}
             onChange={(mainMenuAlignment) => onChange({ ...preferences, mainMenuAlignment })} />
+          <label className="field-checkbox">
+            <input type="checkbox" checked={preferences.debugMode} aria-describedby="debug-mode-note"
+              onChange={(event) => onChange({ ...preferences, debugMode: event.target.checked })} />
+            <SettingSearchLabel label="Debug mode" aliases={["Diagnostic log"]} />
+          </label>
+          <p id="debug-mode-note">{t("Record terminal layout and focus in the local diagnostic log.")}</p>
           {buildVersion && <div className="setting"><SettingSearchLabel label="Version" /><code>{buildVersion}</code></div>}
         </div>
       ) : isFeaturePage(page) ? (
