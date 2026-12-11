@@ -1,4 +1,4 @@
-use std::{ffi::OsString, fmt::Write as _};
+use std::fmt::Write as _;
 
 use super::*;
 
@@ -395,29 +395,10 @@ fn local_output(request: &CompletionRequest, query: &Query, cwd: &Path) -> Optio
         crate::windows_environment::variables(request.refresh_environment).ok()?;
     #[cfg(not(windows))]
     let mut environment: Vec<(OsString, OsString)> = std::env::vars_os().collect();
-    let same_name = |left: &str, right: &str| {
-        if cfg!(windows) {
-            left.eq_ignore_ascii_case(right)
-        } else {
-            left == right
-        }
-    };
-    if let Some(shell) = &request.shell_environment {
-        for name in ENVIRONMENT {
-            if let Some(value) = shell.get(*name) {
-                environment.retain(|(key, _)| !same_name(&key.to_string_lossy(), name));
-                if let Some(value) = value
-                    .as_ref()
-                    .filter(|value| value.len() <= 16_384 && !value.contains('\0'))
-                {
-                    environment.push((OsString::from(name), value.into()));
-                }
-            }
-        }
-    }
+    apply_shell_environment(&mut environment, request, ENVIRONMENT);
     let path = environment
         .iter()
-        .find(|(key, _)| same_name(&key.to_string_lossy(), "PATH"))?;
+        .find(|(key, _)| environment_name_matches(key, "PATH"))?;
     let executable_name = if cfg!(windows) {
         "docker.exe"
     } else {
