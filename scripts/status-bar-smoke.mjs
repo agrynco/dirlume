@@ -8,6 +8,92 @@ const button = (scope, name) => scope.getByRole("button", { name, exact: true })
 const optionsOf = (page) => page.getByRole("dialog", { name: "Options", exact: true });
 const showStatusBar = (options) => options.getByRole("checkbox", { name: "Show status bar", exact: true });
 const resizeMarker = (page, parent) => page.locator(`${parent} > .window-resize-marker`);
+const longDocument = "a-long-document-name-to-test-the-narrow-tab-strip-and-resize-grip.txt";
+
+async function checkDocumentBar(page, list) {
+  const row = page.locator(".document-bar-row");
+  const bar = page.getByRole("navigation", { name: "Open documents" });
+  const grip = resizeMarker(page, ".document-bar-row");
+  const files = button(bar, "Files");
+  const notes = button(bar, "View notes.txt");
+  const setMaximized = (maximized) => page.evaluate((value) => {
+    window.statusFixture.maximized = value;
+    window.statusFixture.resizeEvent();
+  }, maximized);
+  const colors = () => row.evaluate((element) => {
+    const probe = document.createElement("span");
+    element.append(probe);
+    const resolve = (token) => {
+      probe.style.color = "var(--" + token + ")";
+      return getComputedStyle(probe).color;
+    };
+    const style = getComputedStyle(element);
+    const expected = {
+      background: resolve("raised"),
+      separator: resolve("line") + " 0px 1px 0px 0px inset",
+      selection: resolve("panel-selection"),
+      ink: resolve("panel-selected-ink"),
+    };
+    const actual = { background: style.backgroundColor, separator: style.boxShadow };
+    probe.remove();
+    return { expected, actual };
+  });
+  const fileColors = () => files.evaluate((element) => {
+    const style = getComputedStyle(element);
+    return [style.backgroundColor, style.color];
+  });
+  await files.click();
+  await list.getByRole("option", { name: new RegExp("^" + longDocument.replace(".", "\\.")) }).click();
+  await list.press("F3");
+  const longTab = button(bar, "View " + longDocument);
+  await longTab.waitFor();
+  await page.setViewportSize({ width: 365, height: 560 });
+  for (const colorScheme of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme });
+    await page.waitForFunction((theme) => document.documentElement.dataset.theme === theme,
+      colorScheme === "light" ? "lavender" : "dark");
+    await files.press("Enter");
+    assert.equal(await files.getAttribute("aria-pressed"), "true");
+    const { expected, actual } = await colors();
+    assert.deepEqual(actual, { background: expected.background, separator: expected.separator });
+    assert.equal(await bar.evaluate((node) => getComputedStyle(node).backgroundColor), "rgba(0, 0, 0, 0)");
+    await files.hover();
+    assert.deepEqual(await fileColors(), [expected.selection, expected.ink]);
+    if (colorScheme === "light") {
+      assert.equal(expected.selection, "rgb(201, 182, 250)");
+      assert.equal(expected.ink, "rgb(45, 25, 72)");
+    }
+    await notes.press("Shift+Tab");
+    assert.ok(await files.evaluate((node) => node.matches(":focus-visible")));
+    await setMaximized(true);
+    await grip.waitFor({ state: "hidden" });
+    assert.deepEqual((await colors()).actual, actual);
+    await setMaximized(false);
+    await checkResizeMarker(grip);
+    await longTab.click();
+    assert.equal(await files.getAttribute("aria-pressed"), "false");
+    const strip = bar.locator(".document-tab-scroll");
+    assert.ok(await strip.evaluate((node) => node.scrollWidth > node.clientWidth));
+    const stripBounds = await strip.boundingBox();
+    const tabBounds = await longTab.boundingBox();
+    const gripBounds = await grip.boundingBox();
+    assert.ok(tabBounds.x + tabBounds.width <= stripBounds.x + stripBounds.width + 1);
+    assert.ok(stripBounds.x + stripBounds.width <= gripBounds.x + 1);
+  }
+  const { x, y, width, height } = await grip.boundingBox();
+  const previousCalls = await page.evaluate(() => window.statusFixture.resizeCalls.length);
+  await page.mouse.move(x + width / 2, y + height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x + width / 2 - 10, y + height / 2 - 10);
+  await page.mouse.up();
+  await page.waitForFunction((count) => window.statusFixture.resizeCalls.length > count &&
+    window.statusFixture.resizeCalls.at(-1) === "plugin:window|start_resize_dragging", previousCalls);
+  await page.setViewportSize({ width: 600, height: 560 });
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.locator('.text-window[aria-label="' + longDocument + '"]').press("F10");
+  await longTab.waitFor({ state: "detached" });
+  await notes.click();
+}
 
 async function openStatusSetting(options) {
   const search = options.getByRole("searchbox", { name: "Search settings" });
@@ -119,9 +205,20 @@ async function testStatusBar() {
         const path = new URL(route.request().url()).pathname;
         return route.fulfill({ path: resolve("dist", path === "/" ? "index.html" : "." + path) });
       });
-      await page.addInitScript(() => {
+      await page.addInitScript(({ platform, longDocument }) => {
         const home = (/Windows/.test(navigator.userAgent) ? "C:\\fixture\\" : "/fixture/") + "directory-".repeat(12);
         const file = { name: "notes.txt", directory: false, hidden: false, link: false, size: 4, modified: null };
+        const entries = [file];
+        if (platform === "Windows") {
+          entries.push({ ...file, name: longDocument });
+          const key = "dirlume.preferences.v1";
+          if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({
+            theme: "system",
+            systemLightScheme: "custom:lavender-contrast",
+            schemes: [{ id: "lavender-contrast", name: "Light — Lavender Contrast", base: "lavender",
+              colors: { "panel-selection": "#c9b6fa", "panel-selected-ink": "#2d1948" } }],
+          }));
+        }
         const callbacks = new Map();
         const events = new Map();
         let next = 0;
@@ -140,7 +237,7 @@ async function testStatusBar() {
           invoke: async (command, args = {}) => {
             switch (command) {
               case "locations": return [{ label: "Home", path: home }];
-              case "list_directory": return { path: args.path, parent: null, entries: [file], omitted: 0 };
+              case "list_directory": return { path: args.path, parent: null, entries, omitted: 0 };
               case "file_icons": return args.items.map(() => null);
               case "read_text": return { text: "Note", encoding: "utf8" };
               case "copy_path": if (window.statusFixture.copyError) throw new Error("Fixture clipboard error."); return null;
@@ -158,7 +255,8 @@ async function testStatusBar() {
             }
           },
         };
-      });
+      }, { platform, longDocument });
+      await page.emulateMedia({ colorScheme: "light" });
       await page.goto("http://dirlume.test/");
       const status = page.locator(".statusbar");
       const workspace = page.locator(".workspace");
@@ -218,6 +316,7 @@ async function testStatusBar() {
 
       await list.press("F3");
       await checkResizeMarker(resizeMarker(page, ".document-bar-row"));
+      if (platform === "Windows") await checkDocumentBar(page, list);
       await page.locator('.text-window[aria-label="notes.txt"]').press("F10");
       await fileGrip.waitFor();
       await list.press("F12");
@@ -252,7 +351,9 @@ async function testStatusBar() {
       await openStatusSetting(options);
       assert.equal(await showStatusBar(options).isChecked(), false);
       await settingsArchiveAction(options, "Export settings");
-      await button(page.getByRole("dialog", { name: "Export settings", exact: true }), "Export").click();
+      const exportDialog = page.getByRole("dialog", { name: "Export settings", exact: true });
+      if (platform === "Windows") await exportDialog.getByRole("checkbox", { name: "Select all color schemes", exact: true }).uncheck();
+      await button(exportDialog, "Export").click();
       await page.waitForFunction(() => Boolean(window.statusFixture.exported));
       assert.equal(await page.evaluate(() => window.statusFixture.exported.groups.appearance.showStatusBar), false);
       await showStatusBar(options).check();
