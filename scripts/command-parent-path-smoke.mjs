@@ -16,7 +16,7 @@ const focused = (locator) => locator.evaluate((element) => element === document.
 const mediaFiles = ["audio.mp3", "video.mp4", "image.png", "document.pdf"];
 const archiveFiles = ["archive.zip", "archive.7z"];
 
-async function fixture(browser, userAgent, directory, parent, bindings, terminalUnavailable = false) {
+async function fixture(browser, userAgent, directory, parent, bindings, terminalUnavailable = false, cursorFixture = false) {
   const page = await browser.newPage({ viewport: { width: 1100, height: 710 }, userAgent, locale: "en-US" });
   page.setDefaultTimeout(8000);
   await page.route("http://dirlume.test/**", (route) => {
@@ -24,9 +24,14 @@ async function fixture(browser, userAgent, directory, parent, bindings, terminal
     return route.fulfill({ path: resolve("dist", path === "/" ? "index.html" : "." + path) });
   });
   await installTerminalOutputFixture(page);
-  await page.addInitScript(({ directory, parent, bindings, terminalUnavailable, mediaFiles, archiveFiles }) => {
+  await page.addInitScript(({ directory, parent, bindings, terminalUnavailable, cursorFixture, mediaFiles, archiveFiles }) => {
     if (bindings) localStorage.setItem("dirlume.preferences.v1", JSON.stringify({ bindingDefaults: 9,
       activeShortcutScheme: "fixture", shortcutSchemes: [{ id: "fixture", name: "Fixture keys", bindings }] }));
+    if (cursorFixture) localStorage.setItem("dirlume.preferences.v1", JSON.stringify({
+      activeScheme: "cursor-colors",
+      schemes: [{ id: "cursor-colors", name: "Cursor colors", base: "light",
+        colors: { "command-caret": "#8448bb", "terminal-cursor": "#13b875" } }],
+    }));
     const entries = [
       { name: "ordinary.txt", hidden: false, directory: false, link: false, size: 3, modified: null },
       { name: "Звіт дня.txt", hidden: false, directory: false, link: false, size: 3, modified: null },
@@ -106,6 +111,9 @@ async function fixture(browser, userAgent, directory, parent, bindings, terminal
         if (command === "write_terminal") {
           const fixture = window.fileOpenFixture;
           fixture.shellWrites.push(args);
+          if (cursorFixture && (/^[\x20-\x7e]+$/.test(args.data) || args.data === "\x1b[D")) {
+            sessions.get(args.id)?.emit({ event: "data", data: btoa(args.data) });
+          }
           if (!fixture.holdPrompt && (args.data.endsWith("\r") || args.data === "\x03")) {
             const command = fixture.recordCommand;
             const recorded = command && fixture.shellWrites.map(({ data }) => data).join("").endsWith(command + "\r");
@@ -119,9 +127,53 @@ async function fixture(browser, userAgent, directory, parent, bindings, terminal
         return null;
       },
     };
-  }, { directory, parent, bindings, terminalUnavailable, mediaFiles, archiveFiles });
+  }, { directory, parent, bindings, terminalUnavailable, cursorFixture, mediaFiles, archiveFiles });
   await page.goto("http://dirlume.test/");
   return page;
+}
+
+async function checkTerminalCursor(page) {
+  const command = commandLine(page);
+  const terminal = page.locator(".terminal-card:not([hidden])");
+  const cursor = terminal.locator(".xterm-rows.xterm-focus .xterm-cursor-underline.xterm-cursor-blink");
+  const left = () => cursor.evaluate((node) => node.getBoundingClientRect().left);
+  for (const compact of [true, false]) {
+    await command.focus();
+    await cursor.waitFor();
+    assert.equal(await terminal.getAttribute("data-compact") !== null, compact);
+    const color = compact ? "rgb(132, 72, 187)" : "rgb(19, 184, 117)";
+    await page.waitForFunction((color) => {
+      const cursor = document.querySelector(".terminal-card:not([hidden]) .xterm-cursor-underline");
+      return cursor && getComputedStyle(cursor).borderBottomColor === color;
+    }, color);
+    const style = await cursor.evaluate((node) => {
+      const [blink] = node.getAnimations();
+      if (blink) {
+        blink.pause();
+        blink.currentTime = 0;
+      }
+      const style = getComputedStyle(node);
+      return { color: style.borderBottomColor, border: style.borderBottomStyle,
+        height: parseFloat(style.borderBottomWidth), cellHeight: node.offsetHeight,
+        blinking: blink?.effect.getTiming().iterations === Infinity };
+    });
+    assert.equal(style.color, color);
+    assert.equal(style.border, "solid");
+    assert.ok(style.height > 0 && style.height < style.cellHeight / 4);
+    assert.equal(style.blinking, true);
+    if (compact) {
+      await command.pressSequentially("echo");
+      await terminal.locator(".xterm-rows").getByText("fixture> echo").waitFor();
+    }
+    const before = await left();
+    await command.press("ArrowLeft");
+    await page.waitForFunction((position) => {
+      const cursor = document.querySelector(".terminal-card:not([hidden]) .xterm-cursor-underline");
+      return cursor && cursor.getBoundingClientRect().left < position;
+    }, before);
+    if (compact) await command.press("F12");
+  }
+  console.log("Verified the blinking bottom cursor, independent cursor colors, and caret movement in both terminal views.");
 }
 
 async function checkWorkingDirectorySuggestions(page, windows, parent) {
@@ -551,6 +603,9 @@ try {
     const pathsPage = await fixture(browser, userAgent, directory, parent);
     await checkWorkingDirectorySuggestions(pathsPage, userAgent === windows, parent);
     await pathsPage.close();
+    const cursorPage = await fixture(browser, userAgent, directory, parent, undefined, false, true);
+    await checkTerminalCursor(cursorPage);
+    await cursorPage.close();
   }
 
   const page = await fixture(browser, windows, "C:\\fixture", "C:\\", {

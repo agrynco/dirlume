@@ -181,7 +181,8 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     let hoveredLink: { href: string; range: IBufferRange } | null = null;
     let dismissLinkTooltip: (() => void) | undefined;
     const term = new Terminal({
-      ...terminalAppearance(surface.parentElement?.hasAttribute("data-compact") ?? false), cursorBlink: true, screenReaderMode: true, rightClickSelectsWord: false,
+      ...terminalAppearance(surface.parentElement?.hasAttribute("data-compact") ?? false),
+      cursorStyle: "underline", cursorBlink: true, screenReaderMode: true, rightClickSelectsWord: false,
       allowProposedApi: session.kind === "ssh",
       linkHandler: { activate: activateLink, hover: hoverLink, leave: hideLinkTooltip },
     });
