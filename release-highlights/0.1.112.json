@@ -1,0 +1,9 @@
+{
+  "version": "0.1.112",
+  "highlights": [
+    "The compact and expanded Terminal prompts use a low horizontal cursor.",
+    "Terminal and Compact terminal offer monospaced fonts, including GoMono Nerd Font Mono.",
+    "Options → General has a Debug mode for recording terminal layout, focus, and resize details in the local diagnostic log.",
+    "In Windows, selecting a drive can reopen the other pane’s exact location inside a local archive on that drive."
+  ]
+}

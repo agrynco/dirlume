@@ -45,6 +45,7 @@ try {
       const paired = [{ id: "paired:test", name: "Dirlume test PC", online: true }];
       const file = { name: "note.txt", directory: false, link: false, hidden: false, size: 4, modified: null };
       const listing = { entries: [file], omitted: 0 };
+      const archiveListing = { ...listing, entries: [{ ...file, name: "nested", directory: true }] };
       const gib = 1024 ** 3;
       const drive = (name, total, available) => ({ name, total: total == null ? null : total * gib, available: available == null ? null : available * gib });
       const pairedDrives = () => [drive("Files", 200, window.fixtureFree ?? 50), drive("Full disk", 100, 0), drive("Older disk", null, null)];
@@ -68,7 +69,10 @@ try {
               return null;
             case "list_directory": return { path: args.path, parent: null, ...listing,
               entries: sessionStorage.getItem("collection-extension-fixture")
-                ? ["a.md", "longer-filename.md", ".editorconfig", "LICENSE"].map((name) => ({ ...file, name })) : listing.entries };
+                ? ["a.md", "longer-filename.md", ".editorconfig", "LICENSE"].map((name) => ({ ...file, name }))
+                : sessionStorage.getItem("archive-drive-fixture") ? [{ ...file, name: "drive-selection.zip" }, file] : listing.entries };
+            case "open_archive": return { id: 41, path: args.path, parent: downloads, canAdd: true, writable: true, listing: archiveListing };
+            case "list_archive": return args.segments.length ? listing : archiveListing;
             case "disk_space": return { total: 10 * gib, available: 4 * gib };
             case "list_processes": return [];
             case "read_text": return { text: window.collectionEdit?.text ?? "Test", encoding: "utf8" };
@@ -1159,6 +1163,53 @@ try {
         await page.keyboard.press("Escape");
       }
       await page.setViewportSize({ width: 1400, height: 760 });
+    }
+    if (windows) {
+      await page.evaluate(() => {
+        sessionStorage.removeItem("collection-extension-fixture");
+        sessionStorage.removeItem("extra-user-folder");
+        sessionStorage.setItem("archive-drive-fixture", "yes");
+        sessionStorage.setItem("source-drive-fixture", JSON.stringify([{ label: "C:", path: "C:\\" }, { label: "D:", path: "D:\\" }]));
+        const key = "dirlume.preferences.v1";
+        const preferences = JSON.parse(localStorage.getItem(key));
+        const scheme = { id: "archive-drive", name: "Archive drive", bindings: { driveCSources: ["X"] } };
+        localStorage.setItem(key, JSON.stringify({ ...preferences, activeShortcutScheme: scheme.id,
+          shortcutSchemes: [scheme], profileBindings: undefined }));
+      });
+      await page.reload();
+      await waitForPath("left", home);
+      await waitForPath("right", downloads);
+      const root = downloads + "\\drive-selection.zip!/";
+      await files("right").locator('[role="option"][data-tooltip="drive-selection.zip"]').dblclick();
+      await waitForPath("right", root);
+      await files("left").press(sourceKey("left"));
+      await button(sources("left"), "C:").click();
+      await waitForPath("left", root);
+      assert.equal(await page.locator("#right-path").getAttribute("data-path"), root);
+      await files("left").getByRole("option", { name: /^nested/ }).dblclick();
+      await waitForPath("left", root + "nested");
+      await files("right").press(sourceKey("right"));
+      assert.equal(await button(sources("right"), "C:").locator("kbd").textContent(), "X");
+      await page.keyboard.press("x");
+      await waitForPath("right", root + "nested");
+      assert.equal(await page.locator("#left-path").getAttribute("data-path"), root + "nested");
+      await files("right").press(sourceKey("right"));
+      await button(sources("right"), "D:").click();
+      await waitForPath("right", "D:\\");
+      assert.equal(await page.locator("#left-path").getAttribute("data-path"), root + "nested");
+      await files("left").press(sourceKey("left"));
+      await pickSource(sources("left"), "Home");
+      await waitForPath("left", home);
+      await files("right").press(sourceKey("right"));
+      await button(sources("right"), "C:").click();
+      await waitForPath("right", home);
+      console.log("Verified the same-drive archive root and nested folder, remapped drive key, and regular drive destinations.");
+    } else if (client === "Ubuntu") {
+      const other = await page.locator("#right-path").getAttribute("data-path");
+      await files("left").press(sourceKey("left"));
+      await button(sources("left"), "File system").click();
+      await waitForPath("left", "/");
+      assert.equal(await page.locator("#right-path").getAttribute("data-path"), other);
     }
     console.log(`Verified workspace sources and numbered bookmarks with ${client} bindings.`);
     console.log(`Verified one-row bookmark controls, localized labels, focus and remapped shortcuts with ${client} settings.`);

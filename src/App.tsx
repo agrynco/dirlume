@@ -1690,11 +1690,12 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       void openLanGroupDrive(side, host.id, host.name, [drive]);
     } else {
       const other = panes[opposite(side)].place;
-      const otherDrive = other?.kind === "local" && /^([a-z]:)(?:[\\/]|$)/i.exec(other.path)?.[1]?.toUpperCase();
-      const path = driveSourceCommand(source) && other?.kind === "local" && otherDrive === source.label.toUpperCase()
-        ? other.path : source.path;
+      const otherPath = other?.kind === "local" || (other?.kind === "archive" && !other.remoteArchive) ? other.path : "";
+      const otherDrive = /^([a-z]:)(?:[\\/]|$)/i.exec(otherPath)?.[1]?.toUpperCase();
+      const place = other && driveSourceCommand(source) && otherDrive === source.label.toUpperCase()
+        ? other : filesystemPlace(source.path);
       showProcesses(side, false);
-      void load(side, filesystemPlace(path));
+      void load(side, place);
     }
     focusRevealedSide(side);
   }
