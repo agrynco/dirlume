@@ -521,17 +521,50 @@ fn requested_location() -> Option<String> {
 }
 
 #[tauri::command]
-async fn installed_fonts() -> Result<Vec<String>> {
-    blocking(|| {
-        let mut families = font_kit::source::SystemSource::new()
-            .all_families()
-            .map_err(message)?;
-        families.retain(|name| !name.trim().is_empty());
-        families.sort_by_cached_key(|name| name.to_lowercase());
-        families.dedup();
-        Ok(families)
-    })
-    .await
+async fn installed_fonts(monospaced: Option<bool>) -> Result<Vec<String>> {
+    blocking(move || installed_font_families(monospaced.unwrap_or(false))).await
+}
+
+fn installed_font_families(monospaced: bool) -> Result<Vec<String>> {
+    use font_kit::{family_name::FamilyName, properties::Properties, source::SystemSource};
+
+    let source = SystemSource::new();
+    let mut families = source.all_families().map_err(message)?;
+    families.retain(|name| !name.trim().is_empty());
+    families.sort_by_cached_key(|name| name.to_lowercase());
+    families.dedup();
+    if monospaced {
+        families.retain(|name| {
+            source
+                .select_best_match(&[FamilyName::Title(name.clone())], &Properties::new())
+                .ok()
+                .and_then(|handle| handle.load().ok())
+                .is_some_and(|font| font.is_monospace())
+        });
+    }
+    Ok(families)
+}
+
+#[cfg(all(test, any(target_os = "linux", windows)))]
+#[test]
+fn installed_terminal_fonts_filter_regular_faces() {
+    let installed = installed_font_families(false).unwrap();
+    let monospaced = installed_font_families(true).unwrap();
+    assert!(monospaced.iter().all(|name| installed.contains(name)));
+    for (name, fixed_width) in [
+        ("Consolas", true),
+        ("DejaVu Sans Mono", true),
+        ("Arial", false),
+        ("DejaVu Sans", false),
+    ] {
+        if installed.iter().any(|family| family == name) {
+            assert_eq!(
+                monospaced.iter().any(|family| family == name),
+                fixed_width,
+                "regular face of {name}"
+            );
+        }
+    }
 }
 
 #[tauri::command]

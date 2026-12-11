@@ -405,13 +405,13 @@ export async function testAppearancePicker() {
           system: name === "system.svg", size: 7, modified: null }));
       window.__TAURI_INTERNALS__ = {
         transformCallback: () => 1,
-        invoke: async (command) => {
+        invoke: async (command, args) => {
           if (command === "locations") return [{ label: "Home", path }];
           if (command === "list_directory") return { path, parent: null, entries: files, omitted: 0 };
           if (command === "file_icons") return [];
           if (command === "read_text") return { text: "Fixture text", encoding: "utf8" };
           if (command === "open_terminal") return false;
-          if (command === "installed_fonts") return ["Arial", "Courier New"];
+          if (command === "installed_fonts") return args?.monospaced ? ["Courier New"] : ["Arial", "Courier New"];
           return null;
         },
       };
@@ -779,6 +779,45 @@ export async function testAppearancePicker() {
     assert.equal((await appearance(filename("left", "logo.SVG")))[1], (await appearance(filename("left", "art.svg")))[1]);
     await testDocumentHeaders(browser, "Windows NT 10.0; Win64; x64");
     await testDocumentHeaders(browser, "X11; Linux x86_64");
+    await page.evaluate(() => {
+      const key = "dirlume.preferences.v1";
+      const preferences = JSON.parse(localStorage.getItem(key));
+      preferences.activeScheme = "legacy-terminal-fonts";
+      preferences.schemes.push({ id: "legacy-terminal-fonts", name: "Legacy terminal fonts", base: "light",
+        colors: {}, fonts: { terminal: { family: "Arial" }, command: { family: "Arial" } } });
+      localStorage.setItem(key, JSON.stringify(preferences));
+      localStorage.removeItem("dirlume.field-history.font-family");
+    });
+    await page.reload();
+    await open();
+    await selectPage("Terminal");
+    const fontInput = (name) => options.getByRole("combobox", { name: name + " font family", exact: true });
+    const fontList = (name) => options.getByRole("listbox", { name: name + " font suggestions", exact: true });
+    const browseFonts = (name) => options.getByRole("button", {
+      name: "Browse installed fonts for " + name.toLowerCase(), exact: true,
+    }).click();
+    for (const name of ["Terminal", "Compact terminal"]) {
+      assert.equal(await fontInput(name).inputValue(), "Arial");
+    }
+    await browseFonts("Terminal empty state");
+    await fontList("Terminal empty state").getByRole("option", { name: "Arial", exact: true }).click();
+    assert.ok(await page.evaluate(() => JSON.parse(localStorage.getItem("dirlume.field-history.font-family")).includes("Arial")));
+    for (const name of ["Terminal", "Compact terminal"]) {
+      const choices = fontList(name);
+      await browseFonts(name);
+      await choices.getByRole("option", { name: "Courier New", exact: true }).waitFor();
+      await choices.getByRole("option", { name: "GoMono Nerd Font Mono", exact: true }).waitFor();
+      assert.equal(await choices.getByRole("option", { name: "Arial", exact: true }).count(), 0);
+      await fontInput(name).fill("ari");
+      await options.getByText("No matching fonts.", { exact: true }).waitFor();
+      assert.equal(await choices.getByRole("option").count(), 0);
+      await fontInput(name).press("Escape");
+    }
+    await selectPage("Fonts");
+    await browseFonts("Main window");
+    await fontList("Main window").getByRole("option", { name: "Arial", exact: true }).waitFor();
+    assert.equal((await saved()).schemes.find(({ id }) => id === "legacy-terminal-fonts").fonts.command.family, "Arial");
+    console.log("Verified monospaced terminal lists, filtered history, other font pickers, and preserved saved fonts.");
     console.log("Verified Classic blue document headers, controls, legacy scheme overrides, and appearance picking on both desktop platforms.");
     console.log("Verified appearance targets, grouped controls, draft preview, cancellation, and private date-grouped history.");
   } finally {
