@@ -25,6 +25,7 @@ import { pickedSurface, type AppearancePick } from "./appearancePick";
 export type AppearanceSection = keyof typeof colorGroups | "fonts";
 const dialogFonts = ["dialog", "options"] as const;
 const sharedFonts = ["ui", "panel", ...dialogFonts, "mono"] as const;
+const terminalFont = (group: FontGroup) => group === "terminal" || group === "command";
 
 export function ViewFontSettings({ preferences, onChange, views }: {
   preferences: Preferences;
@@ -83,6 +84,7 @@ export function AppearanceSettings({ section, preferences, onChange, fontGroup, 
   const [palette, setPalette] = useState<Palette>({});
   const [picker, setPicker] = useState<{ color: Color; label: string; initial: string; previous: Preferences; surface?: Surface } | null>(null);
   const [installed, setInstalled] = useState<InstalledFonts>(null);
+  const [monospaced, setMonospaced] = useState<InstalledFonts>(null);
   const active = preferences.schemes.find(({ id }) => id === preferences.activeScheme);
   const { scheme: applied, theme } = resolveAppearance(preferences, system);
   const managed = preferences.schemes.find(({ id }) => id === managedId) ?? applied ?? preferences.schemes[0];
@@ -95,6 +97,7 @@ export function AppearanceSettings({ section, preferences, onChange, fontGroup, 
   const groups = surfaces.length ? [] : selection ? selection.font ? [selection.font] : [] :
     fontGroup ? [fontGroup] : section === "fonts" ? sharedFonts : section === "dialogs" ? dialogFonts : [];
   const showingFonts = groups.length > 0 || surfaces.length > 0;
+  const showingTerminalFonts = surfaces.some(terminalFont) || groups.some(terminalFont);
   const colorSections = selection || section === "fonts" ? [] : section === "panels" && fontGroup === "panel" ? ["panels", "files"] as const : [section];
 
   useLayoutEffect(() => setPalette(basePalette(base, applied)), [base, applied]);
@@ -102,12 +105,16 @@ export function AppearanceSettings({ section, preferences, onChange, fontGroup, 
   useEffect(() => {
     if (!showingFonts && section !== "files") return;
     let current = true;
-    void api.installedFonts().then(
-      (families) => { if (current) setInstalled({ families }); },
-      (error: unknown) => { if (current) setInstalled({ families: [], error: describeError(error) }); },
-    );
+    const load = (setFonts: typeof setInstalled, monospaced = false) => {
+      void api.installedFonts(monospaced).then(
+        (families) => { if (current) setFonts({ families }); },
+        (error: unknown) => { if (current) setFonts({ families: [], error: describeError(error) }); },
+      );
+    };
+    load(setInstalled);
+    if (showingTerminalFonts) load(setMonospaced, true);
     return () => { current = false; };
-  }, [section, showingFonts]);
+  }, [section, showingFonts, showingTerminalFonts]);
 
   function select(value: string) {
     onChange(selectAppearance(preferences, value));
@@ -273,7 +280,7 @@ export function AppearanceSettings({ section, preferences, onChange, fontGroup, 
         const surfaceViews = (selection ? selection.view ? [selection.view] : [] : views ?? []).filter((view) => viewFonts[view].group === surface);
         return <FontFields key={surface} group={surface} surface
           font={applied?.fonts[surface]} inherited={inheritedFont(applied, surface, installed?.error ? undefined : installed?.families)}
-          installed={installed} disabled={!applied} onChange={(font) => setFont(surface, font)}>
+          installed={installed} monospaced={monospaced} disabled={!applied} onChange={(font) => setFont(surface, font)}>
           <div className="color-settings">{colorFields(colorKeysForSurface(surface), surface)}</div>
           {surfaceViews.length > 0 && <ViewFontSettings views={surfaceViews} preferences={preferences} onChange={onChange} />}
           {!selection && fontGroup === "viewer" && surface === "markdown" &&
@@ -283,7 +290,8 @@ export function AppearanceSettings({ section, preferences, onChange, fontGroup, 
       {showingFonts && (
         <div className="font-settings">
           {groups.map((group) => <FontFields key={group} group={group}
-            font={applied?.fonts[group]} inherited={inheritedFont(applied, group)} installed={installed} disabled={!active}
+            font={applied?.fonts[group]} inherited={inheritedFont(applied, group)} installed={installed}
+            monospaced={monospaced} disabled={!active}
             onChange={(font) => setFont(group, font)}>
             {!!(selection?.view || views?.length) && <ViewFontSettings views={selection?.view ? [selection.view] : views}
               preferences={preferences} onChange={onChange} />}
@@ -545,11 +553,12 @@ function ColorField({ label, value, custom, surface, onChange, onOpen }: {
   );
 }
 
-function FontFields({ group, font, inherited, installed, disabled, surface, onChange, children }: {
+function FontFields({ group, font, inherited, installed, monospaced, disabled, surface, onChange, children }: {
   group: FontGroup;
   font: Font | undefined;
   inherited: Required<Font>;
   installed: InstalledFonts;
+  monospaced: InstalledFonts;
   disabled: boolean;
   surface?: boolean;
   onChange: (value?: Font) => void;
@@ -563,7 +572,8 @@ function FontFields({ group, font, inherited, installed, disabled, surface, onCh
     <fieldset className={surface ? "font-setting text-surface-settings" : "font-setting"}>
       <legend><SettingSearchLabel label={label} /></legend>
       <div className={surface ? "surface-font-family" : undefined}>
-        <FontFamilyField label={label} value={font?.family ?? ""} fallback={t(inherited.family)} installed={installed} builtIn={disabled}
+        <FontFamilyField label={label} value={font?.family ?? ""} fallback={t(inherited.family)}
+          installed={terminalFont(group) ? monospaced : installed} limitHistoryToInstalled={terminalFont(group)} builtIn={disabled}
           onChange={(family) => onChange({ ...font, family: family || undefined })} />
         {surface && <>
           <Button type="button" className="icon-button" aria-label={t("Reset {0} font family", t(label).toLocaleLowerCase())}

@@ -1,17 +1,18 @@
 import { errorText, t } from "./i18n";
 import { useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
-import { bundledFontFamily, maxFontFamilyLength } from "./appearance";
+import { bundledFontFamily, isAvailableFont, maxFontFamilyLength } from "./appearance";
 import { EditableDropdown } from "./EditableDropdown";
 import { SettingSearchLabel } from "./SettingSearchLabel";
 import { readFieldHistory, rememberFieldValue } from "./HistoryField";
 
 export type InstalledFonts = { families: string[]; error?: string } | null;
 
-export function FontFamilyField({ label, value, fallback, installed, builtIn, onChange }: {
+export function FontFamilyField({ label, value, fallback, installed, limitHistoryToInstalled = false, builtIn, onChange }: {
   label: string;
   value: string;
   fallback: string;
   installed: InstalledFonts;
+  limitHistoryToInstalled?: boolean;
   builtIn: boolean;
   onChange: (family: string) => void;
 }) {
@@ -25,7 +26,10 @@ export function FontFamilyField({ label, value, fallback, installed, builtIn, on
   const matches = useMemo(() => {
     const prefix = query?.trim().toLocaleLowerCase();
     const unique = new Map<string, string>();
-    for (const family of [...readFieldHistory("font-family"), bundledFontFamily, ...(installed?.families ?? [])]) {
+    const installedFamilies = installed?.families ?? [];
+    const history = readFieldHistory("font-family");
+    const recent = limitHistoryToInstalled ? history.filter((family) => isAvailableFont(family, installedFamilies)) : history;
+    for (const family of [...recent, bundledFontFamily, ...installedFamilies]) {
       const key = family.toLocaleLowerCase();
       if (!unique.has(key)) unique.set(key, family);
     }
@@ -39,7 +43,7 @@ export function FontFamilyField({ label, value, fallback, installed, builtIn, on
       else if (name.includes(prefix)) contains.push(family);
     }
     return [...starts, ...contains];
-  }, [installed, query, open]);
+  }, [installed, limitHistoryToInstalled, query, open]);
   const expanded = open && position !== undefined;
   const optionId = (index: number) => `${id}-${index}`;
 
