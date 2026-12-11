@@ -342,6 +342,8 @@ export default function SpaceAnalyzer({ ref, side, place, currentFolder, navigat
 }) {
   const [result, setResult] = useState(() => initialSpaceResult(place));
   const scan = useRef<AbortController | null>(null);
+  const watchRefresh = useRef<number | undefined>(undefined);
+  const lastFileRevision = useRef(fileRevision);
   const tree = useRef<HTMLDivElement>(null);
   const viewModes = useRef<HTMLDivElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
@@ -367,7 +369,6 @@ export default function SpaceAnalyzer({ ref, side, place, currentFolder, navigat
     return spaceSegments(node).length === path.length ? [node.id] : [];
   })), [expandedPaths, result]);
   const watchPath = currentFolder.kind === "local" ? currentFolder.path : undefined;
-  const localRevision = place.kind === "local" ? fileRevision : 0;
 
   function focus() {
     (tree.current ?? viewModes.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]') ?? closeButton.current)
@@ -387,28 +388,36 @@ export default function SpaceAnalyzer({ ref, side, place, currentFolder, navigat
   }, [navigation]);
   useEffect(() => () => { menuRequest.current++; }, []);
   useEffect(() => {
+    window.clearTimeout(watchRefresh.current);
     const controller = new AbortController();
     scan.current = controller;
     void scanSpace(resolvePlace(place), controller.signal, (next) => {
       if (controller.signal.aborted) return;
       setResult(next);
-    }, authorize);
+    }, authorize).finally(() => {
+      if (scan.current === controller) scan.current = null;
+    });
     return () => { controller.abort(); revealRequest.current += 1; };
-  }, [revision, localRevision, place, resolvePlace, authorize]);
+  }, [revision, place, resolvePlace, authorize]);
+
+  useEffect(() => {
+    const changed = lastFileRevision.current !== fileRevision;
+    lastFileRevision.current = fileRevision;
+    if (changed && place.kind === "local" && !scan.current) setRevision((value) => value + 1);
+  }, [fileRevision, place.kind]);
 
   useEffect(() => {
     if (!isTauri() || !watchPath) return;
-    let timer: number | undefined;
     const watch = watchDirectory(watchPath, () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        scan.current?.abort();
-        setRevision((value) => value + 1);
+      if (scan.current) return;
+      window.clearTimeout(watchRefresh.current);
+      watchRefresh.current = window.setTimeout(() => {
+        if (!scan.current) setRevision((value) => value + 1);
       }, 180);
     });
     void watch.ready.catch(() => {});
     return () => {
-      window.clearTimeout(timer);
+      window.clearTimeout(watchRefresh.current);
       watch.stop();
     };
   }, [watchPath]);
@@ -523,8 +532,7 @@ export default function SpaceAnalyzer({ ref, side, place, currentFolder, navigat
     void api.windowsItemMenu(item.place.path, item.entry.name).then((invoked) => {
       if (menuRequest.current !== request) return;
       tree.current?.focus({ preventScroll: true });
-      if (!invoked) return;
-      scan.current?.abort();
+      if (!invoked || scan.current) return;
       setRevision((value) => value + 1);
     }).catch(() => {
       if (menuRequest.current === request) setMenu({ kind: "tree", item, x, y });
