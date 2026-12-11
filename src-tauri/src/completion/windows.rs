@@ -26,7 +26,7 @@ pub(super) fn native(
     if let Some(batch) = windows_options(context) {
         return Some(batch);
     }
-    if let Some(batch) = git_options(context, cwd, request.refresh_environment) {
+    if let Some(batch) = git_options(context, cwd, request) {
         return Some(batch);
     }
     let script = STANDARD.encode(
@@ -67,7 +67,7 @@ pub(super) fn native(
 fn git_options(
     context: &Context,
     cwd: &Path,
-    refresh_environment: bool,
+    request: &CompletionRequest,
 ) -> Option<CompletionBatch> {
     let (program, arguments) = context.words.split_first()?;
     if !program.eq_ignore_ascii_case("git") && !program.eq_ignore_ascii_case("git.exe") {
@@ -101,12 +101,12 @@ fn git_options(
         }
         _ => return None,
     };
-    let environment = crate::windows_environment::variables(refresh_environment).ok()?;
-    let path = environment.iter().find_map(|(name, value)| {
-        name.to_str()
-            .is_some_and(|name| name.eq_ignore_ascii_case("PATH"))
-            .then_some(value)
-    })?;
+    let mut environment =
+        crate::windows_environment::variables(request.refresh_environment).ok()?;
+    apply_shell_environment(&mut environment, request, &["PATH"]);
+    let (_, path) = environment
+        .iter()
+        .find(|(name, _)| environment_name_matches(name, "PATH"))?;
     let git = std::env::split_paths(path)
         .filter(|path| path.is_absolute())
         .map(|path| path.join("git.exe"))

@@ -139,6 +139,36 @@ fn completion_environment(request: &CompletionRequest) -> Vec<(OsString, OsStrin
     environment
 }
 
+fn environment_name_matches(left: &std::ffi::OsStr, right: &str) -> bool {
+    if cfg!(windows) {
+        left.to_str()
+            .is_some_and(|name| name.eq_ignore_ascii_case(right))
+    } else {
+        left == right
+    }
+}
+
+fn apply_shell_environment(
+    environment: &mut Vec<(OsString, OsString)>,
+    request: &CompletionRequest,
+    names: &[&str],
+) {
+    let Some(shell) = &request.shell_environment else {
+        return;
+    };
+    for name in names {
+        if let Some(value) = shell.get(*name) {
+            environment.retain(|(key, _)| !environment_name_matches(key, name));
+            if let Some(value) = value
+                .as_ref()
+                .filter(|value| value.len() <= 16_384 && !value.contains('\0'))
+            {
+                environment.push((OsString::from(name), value.into()));
+            }
+        }
+    }
+}
+
 impl CompletionQueue {
     fn complete_local(
         &self,
