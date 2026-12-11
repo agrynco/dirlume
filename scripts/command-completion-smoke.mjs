@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { pasteTerminal } from "./terminal-smoke-helpers.mjs";
 import { execFileSync } from "node:child_process";
 import { copyFile, mkdir, readdir, writeFile } from "node:fs/promises";
-import { basename, join, parse } from "node:path";
+import { basename, dirname, join, parse } from "node:path";
 import { closeToolWindow, openOptionsWindow } from "./tool-window-smoke.mjs";
 
 export async function makeDockerFixture(directory) {
@@ -273,8 +273,10 @@ export async function testCommandCompletion(page, root, docker) {
   await openTerminal();
   const screen = terminal.locator(".xterm-accessibility-tree");
   await atPrompt();
-  // Keep the completion fixture first in this PowerShell session after an environment refresh.
-  await terminalInput.pressSequentially(`$env:PATH = '${docker.replaceAll("'", "''")};' + $env:PATH; Write-Output ('fixture-' + 'cli-ready')`);
+  // Use the same Git that initialized the fixture, even if a refreshed registry PATH differs.
+  const [gitExecutable] = execFileSync("where.exe", ["git.exe"], { cwd, encoding: "utf8", windowsHide: true }).trim().split(/\r?\n/);
+  const toolsPath = [docker, dirname(gitExecutable)].join(";").replaceAll("'", "''");
+  await terminalInput.pressSequentially(`$env:PATH = '${toolsPath};' + $env:PATH; Write-Output ('fixture-' + 'cli-ready')`);
   await terminalInput.press("Enter");
   await page.waitForFunction(() => document.querySelector(".xterm-accessibility-tree")?.textContent?.includes("fixture-cli-ready"));
   await atPrompt();
@@ -297,9 +299,10 @@ export async function testCommandCompletion(page, root, docker) {
     await terminalInput.press("Escape");
     await atPrompt();
   }
-  await terminalInput.pressSequentially("git ch --quiet");
+  await pasteTerminal(terminalInput, "git ch --quiet");
+  await waitForDraft("git ch --quiet");
   for (let i = 0; i < " --quiet".length; i++) await terminalInput.press("ArrowLeft");
-  await terminalOptions.getByRole("option", { name: "checkout", exact: true }).click();
+  await terminalOption("checkout").click({ timeout: 15_000 });
   await screen.getByText(/git checkout --quiet/).waitFor();
   await terminalInput.press("Escape");
   const cancel = async () => {
@@ -395,7 +398,8 @@ export async function testCommandCompletion(page, root, docker) {
   await cancel();
   await remember("Set-Location -LiteralPath './completion folder/Child Folder'");
   await remember("$env:DOCKER_CONTEXT = 'fixture-offline'");
-  await terminalInput.pressSequentially("docker container logs web");
+  // Use a container prefix that has no matching command in history.
+  await terminalInput.pressSequentially("docker container logs wor");
   const dockerObserved = (name) => page.waitForFunction(async ({ docker, name }) =>
     (await window.__TAURI_INTERNALS__.invoke("list_directory", { path: docker })).entries.some((entry) => entry.name === name),
     { docker, name });

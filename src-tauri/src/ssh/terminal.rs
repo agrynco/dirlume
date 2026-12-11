@@ -1,5 +1,11 @@
 use base64::{engine::general_purpose::STANDARD, Engine};
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Arc,
+    },
+    time::Duration,
+};
 
 use russh::{client::Msg, ChannelMsg, ChannelWriteHalf};
 use tauri::async_runtime;
@@ -17,6 +23,8 @@ pub struct RemoteTerminal {
     writer: ChannelWriteHalf<Msg>,
     reader: async_runtime::JoinHandle<()>,
     output: Arc<Mutex<mpsc::Receiver<Output>>>,
+    completion_serial: AtomicU64,
+    completion_worker: Mutex<()>,
 }
 
 impl RemoteTerminal {
@@ -36,6 +44,18 @@ impl RemoteTerminal {
 
     pub(crate) async fn complete(&self, script: &str) -> Result<Vec<u8>> {
         complete(&self.client, script).await
+    }
+
+    pub(crate) fn next_completion(&self) -> u64 {
+        self.completion_serial.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    pub(crate) async fn completion_turn(
+        &self,
+        serial: u64,
+    ) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        let turn = self.completion_worker.lock().await;
+        (self.completion_serial.load(Ordering::Relaxed) == serial).then_some(turn)
     }
 }
 
@@ -194,5 +214,7 @@ pub fn open_shell(
         writer,
         reader,
         output: Arc::new(Mutex::new(output)),
+        completion_serial: AtomicU64::new(0),
+        completion_worker: Mutex::new(()),
     })
 }

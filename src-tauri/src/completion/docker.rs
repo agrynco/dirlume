@@ -1,4 +1,4 @@
-use std::{ffi::OsString, fmt::Write as _};
+use std::fmt::Write as _;
 
 use super::*;
 
@@ -153,6 +153,25 @@ fn is_docker(program: &str, windows: bool) -> bool {
     } else {
         program == "docker"
     }
+}
+
+pub(super) fn stable_subcommands(context: &Context, windows: bool) -> bool {
+    let Some((program, words)) = context.words.split_first() else {
+        return false;
+    };
+    is_docker(program, windows)
+        && match words {
+            [] => true,
+            [group] => matches!(
+                group.as_str(),
+                "compose" | "container" | "image" | "network" | "volume" | "system"
+            ),
+            _ => false,
+        }
+}
+
+pub(super) fn dynamic_arguments(context: &Context, windows: bool) -> bool {
+    query(context, windows).is_some_and(|query| query.output != Output::Completions)
 }
 
 pub(super) fn query(context: &Context, windows: bool) -> Option<Query> {
@@ -376,29 +395,10 @@ fn local_output(request: &CompletionRequest, query: &Query, cwd: &Path) -> Optio
         crate::windows_environment::variables(request.refresh_environment).ok()?;
     #[cfg(not(windows))]
     let mut environment: Vec<(OsString, OsString)> = std::env::vars_os().collect();
-    let same_name = |left: &str, right: &str| {
-        if cfg!(windows) {
-            left.eq_ignore_ascii_case(right)
-        } else {
-            left == right
-        }
-    };
-    if let Some(shell) = &request.shell_environment {
-        for name in ENVIRONMENT {
-            if let Some(value) = shell.get(*name) {
-                environment.retain(|(key, _)| !same_name(&key.to_string_lossy(), name));
-                if let Some(value) = value
-                    .as_ref()
-                    .filter(|value| value.len() <= 16_384 && !value.contains('\0'))
-                {
-                    environment.push((OsString::from(name), value.into()));
-                }
-            }
-        }
-    }
+    apply_shell_environment(&mut environment, request, ENVIRONMENT);
     let path = environment
         .iter()
-        .find(|(key, _)| same_name(&key.to_string_lossy(), "PATH"))?;
+        .find(|(key, _)| environment_name_matches(key, "PATH"))?;
     let executable_name = if cfg!(windows) {
         "docker.exe"
     } else {
@@ -711,6 +711,7 @@ exec /bin/cat -- "${COMPOSE_FILE:-compose.yaml}"
             ("COMPOSE_FILE".to_owned(), None),
         ]);
         let request = CompletionRequest {
+            session_key: None,
             line: line.to_owned(),
             caret: line.len(),
             directory: local_project.to_string_lossy().into_owned(),
@@ -723,6 +724,7 @@ exec /bin/cat -- "${COMPOSE_FILE:-compose.yaml}"
         );
         environment.insert("COMPOSE_FILE".to_owned(), Some("selected.yaml".to_owned()));
         let remote = RemoteCompletionRequest {
+            session_key: None,
             line: line.to_owned(),
             caret: line.len(),
             directory: remote_project.to_string_lossy().into_owned(),

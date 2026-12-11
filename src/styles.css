@@ -1924,17 +1924,22 @@ kbd { background: var(--raised); border-radius: 3px; color: var(--muted); paddin
 .user-menu-body { display: grid; gap: 10px; min-width: 0; }
 .user-menu-body label { display: grid; gap: 4px; min-width: 0; }
 .user-menu-body label.user-menu-check { display: flex; align-items: center; gap: 8px; }
-.user-menu-body :is(input:not([type="checkbox"]), select, textarea) { min-width: 0; width: 100%; }
-.user-menu-body textarea { resize: vertical; }
+.user-menu-body :is(input:not([type="checkbox"]), select) { min-width: 0; width: 100%; }
 .user-menu-source { max-width: min(210px, 38vw); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .user-menu-manage { margin-inline-end: auto; }
 .user-menu-notice { color: var(--muted); }
 .user-menu-editor { display: grid; align-content: start; gap: 12px; min-width: 0; border: none; margin: 0; padding: 0; }
-.user-menu-commands { display: grid; gap: 5px; }
-.user-menu-commands textarea { font-family: var(--panel-font); }
+.dialog:has(> .user-menu-command-body) { width: min(720px, calc(100vw - 36px)); height: min(540px, calc(100vh - 42px)); }
+.dialog:has(> .user-menu-command-body) > .dialog-heading { flex: none; }
+.user-menu-command-body, .user-menu-command-body .user-menu-editor, .user-menu-commands { display: flex; flex: 1; flex-direction: column; }
+.user-menu-command-body { min-height: 0; }
+.user-menu-commands { min-width: 0; gap: 5px; }
+.user-menu-commands > .code-surface { min-height: 105px; margin: 0; }
+.user-menu-commands > .code-surface:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
 .user-menu-command-tools { display: flex; flex-wrap: wrap; gap: 5px 12px; align-items: center; justify-content: space-between; }
 .user-menu-command-tools small { color: var(--muted); }
 .user-menu-body .user-menu-command-tools select { width: auto; max-width: 100%; }
+.user-menu-step-error { color: var(--danger); }
 .user-menu-advanced { min-width: 0; border-block-start: 1px solid var(--line); }
 .user-menu-advanced > summary { padding: 8px 4px 5px; cursor: pointer; color: var(--ink); }
 .user-menu-advanced-fields, .user-menu-review-entries { display: grid; gap: 8px; }
@@ -2307,18 +2312,20 @@ button.primary { color: var(--button-highlight); background: var(--button-select
 button.primary:hover:not(:disabled, [aria-disabled="true"]) {
   background: color-mix(in srgb, var(--button-highlight) 25%, transparent);
 }
-button.primary.environment-primary {
+:is(.dialog button.primary, button.primary.environment-primary) {
   color: var(--on-accent);
   background: var(--accent-fill);
   border-color: var(--accent-fill);
 }
-button.primary.environment-primary:hover:enabled {
-  background: color-mix(in srgb, var(--accent-fill) 90%, var(--on-accent));
+:is(.dialog button.primary, button.primary.environment-primary):hover:not(:disabled, [aria-disabled="true"]) {
+  border-color: var(--on-accent);
 }
-button.primary.environment-primary:disabled {
+:is(.dialog button.primary, button.primary.environment-primary):is(:disabled, [aria-disabled="true"]) {
   color: var(--muted);
   background: var(--button-tint);
   border-color: var(--button-outline);
+  opacity: .65;
+  cursor: default;
 }
 .transfer-confirm[aria-disabled="true"] { opacity: .45; cursor: default; filter: none; }
 button.negative, button.negative:hover:not(:disabled) { color: var(--danger); background: var(--danger-bg); border-color: currentColor; }
@@ -3080,7 +3087,7 @@ button.color-swatch {
 }
 .document-search-toolbar .viewer-actions > button:is(:hover, :focus-visible):not(:disabled) { background: var(--hover); }
 .document-search-toolbar .viewer-actions > button[aria-pressed="true"] { color: var(--on-accent); background: var(--accent-fill); }
-.markdown-search input { flex: 1; min-width: 100px; max-width: 320px; }
+.markdown-search > :is(input, .history-field) { flex: 1; min-width: 100px; max-width: 320px; }
 .markdown-search [role="status"] { color: inherit; padding-inline: 4px; }
 ::highlight(markdown-match) { background: color-mix(in srgb, var(--markdown-search) 30%, var(--markdown-bg)); color: var(--markdown-ink); }
 ::highlight(markdown-current) { background: var(--markdown-search); color: var(--markdown-search-ink); }
@@ -3543,7 +3550,7 @@ button.color-swatch {
   --accent: #4aa3ff;
   --accent-fill: #2f7dff;
   --accent-alt: #1d4ed8;
-  --on-accent: #ffffff;
+  --on-accent: #071328;
   --active-row: #0f3266;
   --active-neutral: #13284c;
   --folder: #3d95ff;

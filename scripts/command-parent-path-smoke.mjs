@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { browseArchiveEntry } from "./archive-smoke.mjs";
-import { installTerminalOutputFixture } from "./terminal-smoke-helpers.mjs";
+import { installTerminalOutputFixture, pasteTerminal } from "./terminal-smoke-helpers.mjs";
 
 const windows = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)";
 const linux = "Mozilla/5.0 (X11; Linux x86_64)";
@@ -34,13 +34,15 @@ async function fixture(browser, userAgent, directory, parent, bindings, terminal
       ...[...archiveFiles, ...mediaFiles].map((name) => ({ name, hidden: false, directory: false, link: false, size: 3, modified: null })),
     ];
     window.fixtureOpens = [];
-    window.fileOpenFixture = { delay: false, pending: new Map(), shellWrites: [] };
+    window.fileOpenFixture = { delay: false, pending: new Map(), shellWrites: [], completionRequests: new Map(), holdCompletions: new Set() };
     localStorage.setItem("dirlume.command-history", JSON.stringify([{ text: "run from history", date: null, source: "local" }]));
     const sessions = new Map();
-    const showPrompt = ({ request, emit }) => {
+    const showPrompt = (session, command = "") => {
+      const { request, emit } = session;
       const encode = (value) => btoa(String.fromCharCode(...new TextEncoder().encode(value)));
       const editor = request.ssh || !navigator.userAgent.includes("Windows") ? "bash" : "powershell";
-      emit({ event: "data", data: encode(`\x1b]2;${request.promptToken}:0:${encode(request.directory)}:::${editor}:::overwrite\x07fixture> `) });
+      if (command) session.sequence++;
+      emit({ event: "data", data: encode(`\x1b]2;${request.promptToken}:0:${encode(request.directory)}:${session.sequence}:${encode(command)}:${editor}:::overwrite\x07fixture> `) });
     };
     window.fileOpenFixture.resumePrompt = () => {
       window.fileOpenFixture.holdPrompt = false;
@@ -63,6 +65,9 @@ async function fixture(browser, userAgent, directory, parent, bindings, terminal
           segments: ["Remote space", "child"], listing: { entries, omitted: 0, elevated: false } };
         if (command === "list_ssh") return { entries, omitted: 0, elevated: false };
         if (command === "read_text" || command === "read_ssh_text") return { text: "File view fixture", encoding: "utf8" };
+        if (command === "complete_command" && window.fileOpenFixture.holdCompletions.has(args.request.line)) {
+          return new Promise((resolve) => window.fileOpenFixture.completionRequests.set(args.request.line, resolve));
+        }
         if ((command === "complete_command" || command === "complete_ssh_terminal") && args.request.line === "git status") return {
           index: 0, length: "git status".length, matches: [{ label: "git status --short", text: "git status --short", directory: false }],
         };
@@ -88,7 +93,7 @@ async function fixture(browser, userAgent, directory, parent, bindings, terminal
         }
         if (command === "open_terminal") {
           if (terminalUnavailable) throw "Shell is unavailable in the fixture.";
-          const session = { request: args.request, emit: window.terminalOutputFixture.open(args.request, args.output) };
+          const session = { request: args.request, emit: window.terminalOutputFixture.open(args.request, args.output), sequence: 0 };
           sessions.set(args.request.id, session);
           showPrompt(session);
           return true;
@@ -99,8 +104,14 @@ async function fixture(browser, userAgent, directory, parent, bindings, terminal
           return window.terminalOutputFixture.close(args.id);
         }
         if (command === "write_terminal") {
-          window.fileOpenFixture.shellWrites.push(args);
-          if (!window.fileOpenFixture.holdPrompt && (args.data.endsWith("\r") || args.data === "\x03")) showPrompt(sessions.get(args.id));
+          const fixture = window.fileOpenFixture;
+          fixture.shellWrites.push(args);
+          if (!fixture.holdPrompt && (args.data.endsWith("\r") || args.data === "\x03")) {
+            const command = fixture.recordCommand;
+            const recorded = command && fixture.shellWrites.map(({ data }) => data).join("").endsWith(command + "\r");
+            if (recorded) fixture.recordCommand = null;
+            showPrompt(sessions.get(args.id), recorded ? command : "");
+          }
         }
         if (command === "open_archive") return { id: 3, path: args.path, parent: directory, writable: false, canAdd: false,
           listing: { entries: [], omitted: 0 } };
@@ -135,7 +146,8 @@ async function checkWorkingDirectorySuggestions(page, windows, parent) {
     const before = (await writes(page)).length;
     await command.pressSequentially("run");
     await completion.getByRole("option", { name: relative, exact: true }).waitFor();
-    assert.deepEqual(await completion.locator(".command-suggestion-label").allTextContents(), [relative, "run from history", filename]);
+    assert.deepEqual(await completion.locator(".command-suggestion-label").allTextContents(), ["run from history", relative, filename]);
+    await command.press("ArrowDown");
     await command.press("ArrowDown");
     assert.equal(await completion.getByRole("option", { name: relative, exact: true }).getAttribute("aria-selected"), "true");
     await command.press("Tab");
@@ -147,6 +159,66 @@ async function checkWorkingDirectorySuggestions(page, windows, parent) {
     await page.waitForFunction(() => window.fileOpenFixture.shellWrites.at(-1)?.data === "\r");
   }
   await toggle.click();
+}
+
+async function checkHistoryBeforeCompletion(page) {
+  const command = commandLine(page);
+  const toggle = page.getByRole("button", { name: "Toggle terminal", exact: true });
+  const suggestions = page.getByRole("listbox", { name: "Command suggestions", exact: true });
+  const labels = () => suggestions.locator(".command-suggestion-label").allTextContents();
+  const latestPrompt = () => page.waitForFunction(() =>
+    document.querySelector(".terminal-card:not([hidden]) .xterm-accessibility-tree")?.textContent.includes("fixture>"));
+  const submit = async (text) => {
+    await page.evaluate((text) => { window.fileOpenFixture.recordCommand = text; }, text);
+    await pasteTerminal(command, text);
+    await command.press("Enter");
+    await page.waitForFunction((text) => JSON.parse(localStorage.getItem("dirlume.command-history")).some((row) => row.text === text), text);
+  };
+  const hold = async (text) => {
+    await page.evaluate((text) => window.fileOpenFixture.holdCompletions.add(text), text);
+    await command.focus();
+    const started = await command.evaluate((element, text) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", text);
+      element.dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+      return window.fileOpenFixture.completionRequests.has(text);
+    }, text);
+    assert.equal(started, true, "The draft change should request completion without waiting for a timer.");
+  };
+  const release = (text, names) => page.evaluate(({ text, names }) => {
+    const fixture = window.fileOpenFixture;
+    fixture.completionRequests.get(text)({ index: 0, length: text.length, exclusive: true,
+      matches: names.map((label) => ({ label, text: label })) });
+    fixture.completionRequests.delete(text);
+    fixture.holdCompletions.delete(text);
+  }, { text, names });
+  await latestPrompt();
+  for (const [prefix, history, provider] of [["docker", "docker --help", "docker compose"], ["echo", "echo sample", "echo other"]]) {
+    await submit(history);
+    for (const compact of [true, false]) {
+      if ((await toggle.getAttribute("aria-pressed") === "true") === compact) await toggle.click();
+      await latestPrompt();
+      await hold(prefix);
+      const entry = suggestions.getByRole("option", { name: new RegExp("^" + history) });
+      await entry.waitFor();
+      assert.deepEqual(await labels(), [history]);
+      await command.press("ArrowDown");
+      await release(prefix, [history, provider]);
+      await suggestions.getByRole("option", { name: provider, exact: true }).waitFor();
+      assert.deepEqual(await labels(), [history, provider]);
+      assert.equal(await entry.getAttribute("aria-selected"), "true");
+      await command.press("Control+c");
+      await suggestions.waitFor({ state: "hidden" });
+    }
+  }
+  await hold("docker");
+  await command.press("Control+c");
+  await hold("echo");
+  await release("docker", ["stale suggestion"]);
+  await release("echo", ["current suggestion"]);
+  await suggestions.getByRole("option", { name: "current suggestion", exact: true }).waitFor();
+  assert.deepEqual(await labels(), ["echo sample", "current suggestion"]);
+  console.log("Verified immediate command history, exclusive completions, preserved selection, and stale-response rejection in both terminal sizes.");
 }
 
 async function expectPath(page, side, name, shortcut, expected, location) {
@@ -474,8 +546,11 @@ try {
     [linux, "/fixture/project", "/fixture"],
   ]) {
     const page = await fixture(browser, userAgent, directory, parent);
-    await checkWorkingDirectorySuggestions(page, userAgent === windows, parent);
+    await checkHistoryBeforeCompletion(page);
     await page.close();
+    const pathsPage = await fixture(browser, userAgent, directory, parent);
+    await checkWorkingDirectorySuggestions(pathsPage, userAgent === windows, parent);
+    await pathsPage.close();
   }
 
   const page = await fixture(browser, windows, "C:\\fixture", "C:\\", {
@@ -522,6 +597,8 @@ try {
   const disabled = await fixture(browser, windows, "C:\\fixture", "C:\\", {
     commandPath: [], openInSystem: [], open: [], returnToFilePane: [], quickSearch: [], commandName: [], search: [],
   });
+  await disabled.waitForFunction(() =>
+    document.querySelector(".terminal-card:not([hidden]) .xterm-accessibility-tree")?.textContent.includes("fixture>"));
   await row(disabled, "left", "ordinary.txt").click();
   await list(disabled, "left").press("Alt+o");
   await list(disabled, "left").press("Control+Enter");
@@ -535,6 +612,7 @@ try {
   assert.ok(!(await writes(disabled)).includes("C:\\fixture\\ordinary.txt"));
   await commandLine(disabled).press("Control+c");
   await commandLine(disabled).pressSequentially("clear me");
+  await disabled.waitForFunction(() => window.fileOpenFixture.shellWrites.map(({ data }) => data).join("").endsWith("clear me"));
   await commandLine(disabled).press("Escape");
   await disabled.waitForFunction(() => window.fileOpenFixture.shellWrites.at(-1)?.data === "\x7f".repeat(8));
   await commandLine(disabled).press("Escape");

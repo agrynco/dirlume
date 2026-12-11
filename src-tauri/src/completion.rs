@@ -1,5 +1,6 @@
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, VecDeque},
+    ffi::OsString,
     fs,
     io::{Read, Write},
     path::Path,
@@ -32,10 +33,14 @@ mod platform;
 
 const MAX_DRAFT: usize = 8192;
 const MAX_MATCHES: usize = 60;
+const CACHE_LIMIT: usize = 64;
+const DYNAMIC_LIFETIME: Duration = Duration::from_secs(2);
+const STABLE_LIFETIME: Duration = Duration::from_secs(60);
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct CompletionRequest {
+    session_key: Option<String>,
     line: String,
     caret: usize,
     directory: String,
@@ -44,7 +49,7 @@ pub struct CompletionRequest {
     shell_environment: Option<HashMap<String, Option<String>>>,
 }
 
-#[derive(Default, Deserialize, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
 pub struct CompletionBatch {
     #[serde(default)]
     index: usize,
@@ -56,7 +61,7 @@ pub struct CompletionBatch {
     exclusive: bool,
 }
 
-#[derive(Default, Serialize)]
+#[derive(Clone, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalCompletion {
     #[serde(flatten)]
@@ -65,7 +70,7 @@ pub struct LocalCompletion {
     working_directory: Option<CompletionBatch>,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 struct Suggestion {
     label: String,
     text: String,
@@ -77,6 +82,146 @@ struct Suggestion {
 pub struct CompletionQueue {
     serial: AtomicU64,
     worker: Mutex<()>,
+    local: Mutex<CompletionCache<LocalCacheKey, LocalCompletion>>,
+    remote: Mutex<CompletionCache<(u32, RemoteCompletionRequest), CompletionBatch>>,
+}
+
+#[derive(PartialEq, Eq)]
+struct LocalCacheKey {
+    request: CompletionRequest,
+    environment: Vec<(OsString, OsString)>,
+}
+
+struct CompletionCache<Key, Value> {
+    entries: VecDeque<(Key, Value, Instant)>,
+}
+
+impl<Key, Value> Default for CompletionCache<Key, Value> {
+    fn default() -> Self {
+        Self {
+            entries: VecDeque::new(),
+        }
+    }
+}
+
+impl<Key: Eq, Value: Clone> CompletionCache<Key, Value> {
+    fn get(&mut self, key: &Key, now: Instant) -> Option<Value> {
+        self.entries.retain(|(_, _, expires)| *expires > now);
+        let index = self
+            .entries
+            .iter()
+            .position(|(stored, _, _)| stored == key)?;
+        let entry = self.entries.remove(index)?;
+        let value = entry.1.clone();
+        self.entries.push_back(entry);
+        Some(value)
+    }
+
+    fn insert(&mut self, key: Key, value: Value, now: Instant, lifetime: Duration) {
+        self.entries
+            .retain(|(stored, _, expires)| *expires > now && *stored != key);
+        if self.entries.len() == CACHE_LIMIT {
+            self.entries.pop_front();
+        }
+        self.entries.push_back((key, value, now + lifetime));
+    }
+}
+
+fn completion_environment(request: &CompletionRequest) -> Vec<(OsString, OsString)> {
+    #[cfg(windows)]
+    let mut environment = crate::windows_environment::variables(request.refresh_environment)
+        .unwrap_or_else(|_| std::env::vars_os().collect());
+    #[cfg(not(windows))]
+    let mut environment: Vec<_> = std::env::vars_os().collect();
+    #[cfg(not(windows))]
+    let _ = request;
+    environment.sort_unstable();
+    environment
+}
+
+fn environment_name_matches(left: &std::ffi::OsStr, right: &str) -> bool {
+    if cfg!(windows) {
+        left.to_str()
+            .is_some_and(|name| name.eq_ignore_ascii_case(right))
+    } else {
+        left == right
+    }
+}
+
+fn apply_shell_environment(
+    environment: &mut Vec<(OsString, OsString)>,
+    request: &CompletionRequest,
+    names: &[&str],
+) {
+    let Some(shell) = &request.shell_environment else {
+        return;
+    };
+    for name in names {
+        if let Some(value) = shell.get(*name) {
+            environment.retain(|(key, _)| !environment_name_matches(key, name));
+            if let Some(value) = value
+                .as_ref()
+                .filter(|value| value.len() <= 16_384 && !value.contains('\0'))
+            {
+                environment.push((OsString::from(name), value.into()));
+            }
+        }
+    }
+}
+
+impl CompletionQueue {
+    fn complete_local(
+        &self,
+        request: CompletionRequest,
+        serial: u64,
+        run: impl FnOnce(&CompletionRequest) -> LocalCompletion,
+    ) -> Result<LocalCompletion> {
+        let mut key = LocalCacheKey {
+            environment: completion_environment(&request),
+            request,
+        };
+        if let Some(hit) = self
+            .local
+            .lock()
+            .map_err(message)?
+            .get(&key, Instant::now())
+        {
+            return Ok(hit);
+        }
+        let _worker = self.worker.lock().map_err(message)?;
+        if self.serial.load(Ordering::Relaxed) != serial {
+            return Ok(LocalCompletion::default());
+        }
+        key.environment = completion_environment(&key.request);
+        if let Some(hit) = self
+            .local
+            .lock()
+            .map_err(message)?
+            .get(&key, Instant::now())
+        {
+            return Ok(hit);
+        }
+        let result = run(&key.request);
+        if key.environment == completion_environment(&key.request) {
+            let lifetime = if result.working_directory.is_some() {
+                DYNAMIC_LIFETIME
+            } else {
+                completion_lifetime(
+                    &key.request.line,
+                    key.request.caret,
+                    &result.batch,
+                    cfg!(windows),
+                )
+            };
+            self.local.lock().map_err(message)?.insert(
+                key,
+                result.clone(),
+                Instant::now(),
+                lifetime,
+            );
+        }
+        Ok(result)
+    }
 }
 
 #[tauri::command]
@@ -90,11 +235,7 @@ pub async fn complete_command(
     let serial = queue.serial.fetch_add(1, Ordering::Relaxed) + 1;
     let queue = queue.inner().clone();
     blocking_for("complete_command", move || {
-        let _worker = queue.worker.lock().map_err(message)?;
-        if queue.serial.load(Ordering::Relaxed) != serial {
-            return Ok(LocalCompletion::default());
-        }
-        Ok(complete(&request))
+        queue.complete_local(request, serial, complete)
     })
     .await
 }
@@ -274,6 +415,32 @@ fn shell_context(line: &str, caret: usize, windows: bool) -> Option<Context> {
     })
 }
 
+fn completion_lifetime(
+    line: &str,
+    caret: usize,
+    batch: &CompletionBatch,
+    windows: bool,
+) -> Duration {
+    let stable = !batch.matches.is_empty()
+        && shell_context(line, caret, windows).is_some_and(|context| {
+            if docker::dynamic_arguments(&context, windows) {
+                return false;
+            }
+            let flags = !context.allows_path_fallback(windows)
+                && batch.matches.iter().all(|item| {
+                    !item.directory
+                        && item.label.starts_with('-')
+                        && !matches!(item.label.as_str(), "-" | "--")
+                });
+            flags || batch.exclusive && docker::stable_subcommands(&context, windows)
+        });
+    if stable {
+        STABLE_LIFETIME
+    } else {
+        DYNAMIC_LIFETIME
+    }
+}
+
 fn starts_with(value: &str, prefix: &str) -> bool {
     if cfg!(windows) {
         value.to_lowercase().starts_with(&prefix.to_lowercase())
@@ -305,9 +472,10 @@ fn quote_word(value: &str, windows: bool) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteCompletionRequest {
+    session_key: Option<String>,
     line: String,
     caret: usize,
     directory: String,
@@ -321,13 +489,45 @@ pub async fn complete_ssh_terminal(
     id: u32,
     request: RemoteCompletionRequest,
     terminals: State<'_, terminal::Terminals>,
+    queue: State<'_, std::sync::Arc<CompletionQueue>>,
 ) -> Result<CompletionBatch> {
     let terminal = terminals.remote(id)?;
-    complete_remote(request, false, |script| {
+    if !request.valid() {
+        return Ok(CompletionBatch::default());
+    }
+    let serial = terminal.next_completion();
+    let key = (id, request);
+    if let Some(hit) = queue
+        .remote
+        .lock()
+        .map_err(message)?
+        .get(&key, Instant::now())
+    {
+        return Ok(hit);
+    }
+    let Some(_turn) = terminal.completion_turn(serial).await else {
+        return Ok(CompletionBatch::default());
+    };
+    if let Some(hit) = queue
+        .remote
+        .lock()
+        .map_err(message)?
+        .get(&key, Instant::now())
+    {
+        return Ok(hit);
+    }
+    let result = complete_remote(&key.1, false, |script| {
         let terminal = std::sync::Arc::clone(&terminal);
         async move { terminal.complete(&script).await }
     })
-    .await
+    .await?;
+    let lifetime = completion_lifetime(&key.1.line, key.1.caret, &result, false);
+    queue
+        .remote
+        .lock()
+        .map_err(message)?
+        .insert(key, result.clone(), Instant::now(), lifetime);
+    Ok(result)
 }
 
 #[tauri::command]
@@ -340,13 +540,14 @@ pub async fn complete_ssh_command(
 ) -> Result<CompletionBatch> {
     let connection = ssh.connection(id)?;
     let request = RemoteCompletionRequest {
+        session_key: None,
         line,
         caret,
         directory: crate::ssh::Session::absolute(&segments)?,
         search_path: None,
         shell_environment: None,
     };
-    complete_remote(request, true, |script| {
+    complete_remote(&request, true, |script| {
         let connection = std::sync::Arc::clone(&connection);
         async move { connection.complete(&script).await }
     })
@@ -354,6 +555,20 @@ pub async fn complete_ssh_command(
 }
 
 const REMOTE_OUTPUT: &[u8] = b"\0DIRLUME-COMPLETION\0";
+
+impl RemoteCompletionRequest {
+    fn valid(&self) -> bool {
+        self.line.len() <= MAX_DRAFT
+            && !self.line.contains(['\0', '\r', '\n'])
+            && self.directory.starts_with('/')
+            && self.directory.len() <= MAX_DRAFT
+            && !self.directory.contains('\0')
+            && self
+                .search_path
+                .as_ref()
+                .is_none_or(|path| path.len() <= MAX_DRAFT && !path.contains('\0'))
+    }
+}
 
 fn remote_command(request: &RemoteCompletionRequest, script: &str, linux_only: bool) -> String {
     let mut command = String::new();
@@ -386,23 +601,14 @@ fn remote_output(output: &[u8]) -> &[u8] {
 }
 
 async fn complete_remote<F>(
-    request: RemoteCompletionRequest,
+    request: &RemoteCompletionRequest,
     linux_only: bool,
     run: impl Fn(String) -> F,
 ) -> Result<CompletionBatch>
 where
     F: std::future::Future<Output = Result<Vec<u8>>>,
 {
-    if request.line.len() > MAX_DRAFT
-        || request.line.contains(['\0', '\r', '\n'])
-        || !request.directory.starts_with('/')
-        || request.directory.len() > MAX_DRAFT
-        || request.directory.contains('\0')
-        || request
-            .search_path
-            .as_ref()
-            .is_some_and(|path| path.len() > MAX_DRAFT || path.contains('\0'))
-    {
+    if !request.valid() {
         return Ok(CompletionBatch::default());
     }
     let Some(context) = shell_context(&request.line, request.caret, false) else {
@@ -413,7 +619,7 @@ where
     if let Some(query) = docker_legacy.or_else(|| docker::extended_query(&context, false)) {
         let script = docker::remote_script(request.shell_environment.as_ref(), &query);
         let output = run(remote_command(
-            &request,
+            request,
             &script,
             linux_only || docker_requires_linux,
         ))
@@ -428,7 +634,7 @@ where
         );
         if let Some(flags) = docker::flag_query(&context) {
             let script = docker::remote_script(request.shell_environment.as_ref(), &flags);
-            let output = run(remote_command(&request, &script, true))
+            let output = run(remote_command(request, &script, true))
                 .await
                 .unwrap_or_default();
             docker::add_flags(
@@ -483,7 +689,7 @@ where
             .collect::<Vec<_>>()
             .join(" "),
     );
-    let output = run(remote_command(&request, &script, linux_only)).await?;
+    let output = run(remote_command(request, &script, linux_only)).await?;
     let mut seen = BTreeSet::new();
     let (flags, mut matches): (Vec<_>, Vec<_>) = remote_output(&output)
         .split(|&byte| byte == 0)
@@ -862,6 +1068,111 @@ fn read_process_with_timeout(
 mod tests {
     use super::*;
 
+    #[test]
+    fn local_completion_reuses_a_valid_result_and_refreshes_an_expired_one() {
+        let queue = CompletionQueue::default();
+        let folder = tempfile::tempdir().unwrap();
+        let other = folder.path().join("other");
+        let mut calls = 0;
+        let mut complete = |session_id: u32, caret, directory: &Path, path: &str| {
+            let serial = queue.serial.fetch_add(1, Ordering::Relaxed) + 1;
+            queue
+                .complete_local(
+                    CompletionRequest {
+                        session_key: Some(session_id.to_string()),
+                        line: "ls file".to_owned(),
+                        caret,
+                        directory: directory.to_string_lossy().into_owned(),
+                        refresh_environment: false,
+                        shell_environment: Some(HashMap::from([(
+                            "PATH".to_owned(),
+                            Some(path.to_owned()),
+                        )])),
+                    },
+                    serial,
+                    |_| {
+                        calls += 1;
+                        LocalCompletion {
+                            batch: CompletionBatch {
+                                index: calls,
+                                ..Default::default()
+                            },
+                            ..Default::default()
+                        }
+                    },
+                )
+                .unwrap()
+                .batch
+                .index
+        };
+        assert_eq!(complete(1, 7, folder.path(), "first"), 1);
+        assert_eq!(complete(1, 7, folder.path(), "first"), 1);
+        assert_eq!(complete(1, 7, &other, "first"), 2);
+        assert_eq!(complete(1, 7, folder.path(), "second"), 3);
+        assert_eq!(complete(2, 7, folder.path(), "first"), 4);
+        assert_eq!(complete(1, 6, folder.path(), "first"), 5);
+        for (_, _, expires) in &mut queue.local.lock().unwrap().entries {
+            *expires = Instant::now();
+        }
+        assert_eq!(complete(1, 7, folder.path(), "first"), 6);
+    }
+
+    #[test]
+    fn cache_lifetime_distinguishes_flags_and_subcommands_from_dynamic_values() {
+        for (line, label, expected) in [
+            ("docker co", "compose", STABLE_LIFETIME),
+            ("docker ps --a", "--all", STABLE_LIFETIME),
+            ("docker container logs ", "web", DYNAMIC_LIFETIME),
+            ("docker compose logs ", "--web", DYNAMIC_LIFETIME),
+            ("cd workspace", "workspace/", DYNAMIC_LIFETIME),
+            ("cat file", "file.txt", DYNAMIC_LIFETIME),
+        ] {
+            let batch = CompletionBatch {
+                matches: vec![Suggestion {
+                    label: label.to_owned(),
+                    text: label.to_owned(),
+                    directory: label.ends_with('/'),
+                }],
+                exclusive: true,
+                ..Default::default()
+            };
+            assert_eq!(
+                completion_lifetime(line, line.len(), &batch, false),
+                expected,
+                "{line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn remote_completions_are_scoped_and_the_cache_is_bounded() {
+        let mut cache = CompletionCache::default();
+        let now = Instant::now();
+        let key = |id, path: &str| {
+            (
+                id,
+                RemoteCompletionRequest {
+                    session_key: None,
+                    line: "docker co".to_owned(),
+                    caret: 9,
+                    directory: "/project".to_owned(),
+                    search_path: Some(path.to_owned()),
+                    shell_environment: None,
+                },
+            )
+        };
+        cache.insert(key(0, "/usr/bin"), 0, now, STABLE_LIFETIME);
+        assert_eq!(cache.get(&key(0, "/usr/bin"), now), Some(0));
+        assert_eq!(cache.get(&key(1, "/usr/bin"), now), None);
+        assert_eq!(cache.get(&key(0, "/opt/bin"), now), None);
+        for id in 1..=CACHE_LIMIT {
+            cache.insert(key(id, "/usr/bin"), id, now, DYNAMIC_LIFETIME);
+        }
+        assert_eq!(cache.entries.len(), CACHE_LIMIT);
+        assert_eq!(cache.get(&key(0, "/usr/bin"), now), None);
+        assert_eq!(cache.get(&key(1, "/usr/bin"), now + DYNAMIC_LIFETIME), None);
+    }
+
     #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn local_executable_suggestions_follow_the_prompt_and_quote_paths() {
@@ -1035,6 +1346,7 @@ esac
             ("docker container inspect cc", "ccdd"),
         ] {
             let batch = complete(&CompletionRequest {
+                session_key: None,
                 line: line.into(),
                 caret: line.len(),
                 directory: local.to_string_lossy().into_owned(),
@@ -1052,6 +1364,7 @@ esac
         }
         for line in ["local-only-tool local-", "docker ps --format "] {
             let batch = complete(&CompletionRequest {
+                session_key: None,
                 line: line.into(),
                 caret: line.len(),
                 directory: local.to_string_lossy().into_owned(),
@@ -1092,7 +1405,8 @@ esac
             .chain(live.then_some(("remote-only-tool report ", "--summary")))
             {
                 let batch = complete_remote(
-                    RemoteCompletionRequest {
+                    &RemoteCompletionRequest {
+                        session_key: None,
                         line: line.into(),
                         caret: if line.ends_with("/'") {
                             line.len() - 1
@@ -1219,6 +1533,7 @@ esac
             ("where.exe .\\completion-", true),
         ] {
             let batch = complete(&CompletionRequest {
+                session_key: None,
                 line: draft.to_owned(),
                 caret: draft.len(),
                 directory: directory.path().to_string_lossy().into_owned(),

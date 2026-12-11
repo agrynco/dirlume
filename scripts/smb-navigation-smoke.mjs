@@ -78,6 +78,7 @@ export async function testSmbNavigation() {
                 return true;
               }
               window.sshTerminalStarts++;
+              window.sshPromptToken = promptToken;
               window.terminalWrites = [];
               const emit = window.terminalOutputFixture.open(args.request, args.output);
               window.sshPrompt = (path, environment) => {
@@ -284,8 +285,10 @@ export async function testSmbNavigation() {
     await suggestions.getByRole("option", { name: "remote-fixture", exact: true }).waitFor();
     assert.ok((await suggestions.boundingBox()).width < 320, "Short suggestions should stay compact.");
     const sshSession = Number(await sshTerminal.locator(".terminal-surface").getAttribute("data-terminal-session"));
+    const sessionKey = await page.evaluate(() => window.sshPromptToken);
+    assert.ok(sessionKey);
     assert.deepEqual(await page.evaluate(() => window.lastSshCompletion), {
-      id: sshSession, line: "remote-fi", caret: 9, directory: "/var/log", searchPath: "/fixture/bin:/usr/bin", shellEnvironment: undefined,
+      id: sshSession, sessionKey, line: "remote-fi", caret: 9, directory: "/var/log", searchPath: "/fixture/bin:/usr/bin", shellEnvironment: undefined,
     });
     assert.equal(await page.evaluate(() => !!window.unexpectedLocalCompletion), false);
     await sshInput.press("Tab");
@@ -295,13 +298,16 @@ export async function testSmbNavigation() {
     await suggestions.waitFor({ state: "hidden" });
     assert.equal(await page.evaluate(() => window.lastSshCompletion.line), "remote-fi");
     const originalViewport = page.viewportSize();
-    await page.evaluate(() => {
-      window.sshPrompt("/var/log");
-      window.sshOutput("\r\x1b[115G");
-    });
+    await page.evaluate(() => window.sshPrompt("/var/log"));
+    await terminalHint.waitFor();
     await sshInput.pressSequentially("long-fi");
     const longRow = suggestions.getByRole("option", { name: /^long-fixture-/ });
     await longRow.waitFor();
+    await page.evaluate(() => window.sshOutput("\r\x1b[115G"));
+    await page.waitForFunction(() => {
+      const popup = document.querySelector(".terminal-card:not([hidden]) .command-suggestions");
+      return Number.parseFloat(popup?.style.left ?? "") > document.documentElement.clientWidth / 2;
+    });
     const placement = await suggestions.evaluate((list) => ({
       left: list.getBoundingClientRect().left, right: list.getBoundingClientRect().right,
       caret: Number.parseFloat(list.style.left), width: document.documentElement.clientWidth,

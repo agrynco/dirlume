@@ -278,9 +278,6 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     let overwrite = false;
     const sessionHistory: string[] = [];
     let revision = 0;
-    let completionTimer = 0;
-    let activeRequest: symbol | null = null;
-    let pending = false;
     let options: CommandSuggestion[] = [];
     let selected = -1;
     const promptToken = `Dirlume-${crypto.getRandomValues(new Uint32Array(4)).join("-")}`;
@@ -357,8 +354,6 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
 
     function hideSuggestions() {
       revision++;
-      window.clearTimeout(completionTimer);
-      pending = false;
       options = [];
       selected = -1;
       setPopup(null);
@@ -401,34 +396,26 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     }
 
     async function completeDraft() {
-      if (activeRequest) {
-        pending = true;
-        return;
-      }
       const current = editable;
       const directory = currentDirectory;
       if (!current?.text.trim() || !directory || !clipboard.current.visible || !term.textarea?.matches(":focus")) return;
       const requested = revision;
-      const request = Symbol();
-      activeRequest = request;
       const history = remote ? sessionHistory : localHistory.current;
       const prefix = windows ? current.text.toLowerCase() : current.text;
       const recent = current.caret === current.text.length ? [...new Set(history.filter((line) =>
         (windows ? line.toLowerCase() : line).startsWith(prefix)))].slice(0, 5) : [];
+      options = commandSuggestions(current.text, recent);
+      renderSuggestions();
       const completion = remote
-        ? sshSearchPath === null ? Promise.resolve(null) : api.completeSshTerminal(session.id, current.text, current.caret, directory, sshSearchPath, shellEnvironment)
-        : api.completeCommand(current.text, current.caret, directory, session.refreshEnvironment, shellEnvironment);
+        ? sshSearchPath === null ? Promise.resolve(null) : api.completeSshTerminal(session.id, promptToken, current.text, current.caret, directory, sshSearchPath, shellEnvironment)
+        : api.completeCommand(promptToken, current.text, current.caret, directory, session.refreshEnvironment, shellEnvironment);
       const batch = await completion.catch(() => null);
-      if (activeRequest !== request) return;
-      activeRequest = null;
-      if (requested === revision && clipboard.current.visible && !closed && !stopped) {
-        options = commandSuggestions(current.text, recent, batch);
-        renderSuggestions();
-      }
-      if (pending) {
-        pending = false;
-        void completeDraft();
-      }
+      if (requested !== revision || !clipboard.current.visible || closed || stopped || !batch) return;
+      const previous = options[selected];
+      options = commandSuggestions(current.text, recent, batch);
+      selected = previous ? options.findIndex((option) => option.history === previous.history &&
+        option.text === previous.text && option.index === previous.index && option.length === previous.length) : -1;
+      renderSuggestions();
     }
 
     chooseSuggestion.current = (option) => {
@@ -445,13 +432,9 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       }
       hideSuggestions();
       term.focus();
-      if (replacement && (windows || remote) && option.directory) completionTimer = window.setTimeout(() => void completeDraft(), 160);
+      if (replacement && (windows || remote) && option.directory) void completeDraft();
     };
-    suspendSuggestions.current = () => {
-      // A request from the previous visit must not delay edits after switching back.
-      activeRequest = null;
-      hideSuggestions();
-    };
+    suspendSuggestions.current = hideSuggestions;
     function blurTerminal(event: FocusEvent) {
       snippetInputHasTerminalFocus = snippetInput !== null && event.relatedTarget === snippetInput;
       if (event.relatedTarget && !snippetInputHasTerminalFocus) {
@@ -934,7 +917,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
         if (observe && atPrompt && editable) {
           hideSuggestions();
           editable = trackTerminalDraft(editable, data, overwrite);
-          if (editable?.text.trim()) completionTimer = window.setTimeout(() => void completeDraft(), 160);
+          if (editable?.text.trim()) void completeDraft();
         }
       }
       syncSnippetInput();
@@ -1138,6 +1121,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     const outputChanged = term.onWriteParsed(() => {
       hoveredLink = null;
       bashHighlight?.update();
+      if (options.length) renderSuggestions();
     });
     const bufferChanged = term.buffer.onBufferChange(() => bashHighlight?.refresh());
     const resize = new ResizeObserver(() => {
