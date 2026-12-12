@@ -1,4 +1,6 @@
 import { t } from "./i18n";
+import { isTauri } from "@tauri-apps/api/core";
+import { Check, Copy, TriangleAlert } from "lucide-react";
 import { createContext, isValidElement, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -173,6 +175,25 @@ function PreviewLink({ href, children, ...props }: ComponentProps<"a">) {
 }
 
 function MarkdownCodeBlock({ source, language, className }: { source: string; language: string; className?: string }) {
+  const [result, setResult] = useState<"copied" | "failed">();
+  useEffect(() => {
+    if (!result) return;
+    const timer = window.setTimeout(() => setResult(undefined), 2000);
+    return () => window.clearTimeout(timer);
+  }, [result]);
+  async function copyBlock() {
+    // The Markdown renderer appends one newline to nonempty code nodes.
+    const text = source.replace(/\n$/, "");
+    try {
+      if (isTauri()) await api.copyText(text);
+      else await navigator.clipboard.writeText(text);
+      setResult("copied");
+    } catch {
+      setResult("failed");
+    }
+  }
+  const Icon = result === "copied" ? Check : result === "failed" ? TriangleAlert : Copy;
+  const label = result === "copied" ? t("Copied") : result === "failed" ? t("Could not copy to the clipboard.") : t("Copy to clipboard");
   const [colored, setColored] = useState<{ source: string; language: string; parts: MarkdownCodePart[] }>();
   useEffect(() => {
     if (!language || !source || source.length > 65_536) return;
@@ -183,9 +204,15 @@ function MarkdownCodeBlock({ source, language, className }: { source: string; la
     return () => { disposed = true; };
   }, [source, language]);
   const parts = colored?.source === source && colored.language === language ? colored.parts : undefined;
-  return <pre className="markdown-code-block" tabIndex={0}><code className={className}>
-    {parts ? parts.map(({ text, style }, index) => style ? <span key={index} className={style}>{text}</span> : text) : source}
-  </code></pre>;
+  return <div className="markdown-code-container">
+    <pre className="markdown-code-block" tabIndex={0}><code className={className}>
+      {parts ? parts.map(({ text, style }, index) => style ? <span key={index} className={style}>{text}</span> : text) : source}
+    </code></pre>
+    <button type="button" className="markdown-code-copy" aria-label={t("Copy to clipboard")} data-tooltip={label}
+      onMouseDown={(event) => event.preventDefault()} onClick={copyBlock}>
+      <Icon size={16} aria-hidden="true" />
+    </button>
+  </div>;
 }
 
 function PreviewCode({ children }: ComponentProps<"pre">) {
