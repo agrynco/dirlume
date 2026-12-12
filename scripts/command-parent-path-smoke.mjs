@@ -542,6 +542,9 @@ async function checkPromptPaneActions(page, side, findShortcut) {
     await command.press("F3");
     await viewer.getByText("File view fixture", { exact: true }).waitFor();
     await viewer.press("F10");
+    // Closing Viewer restores pane focus on the next frame. Let it finish before
+    // targeting the terminal so the pane cannot intercept Enter or F7.
+    await page.waitForFunction((side) => document.activeElement === document.getElementById(side + "-files"), side);
     assert.equal((await writes(page)).length, before);
 
     await page.evaluate(() => { window.fileOpenFixture.holdPrompt = true; });
