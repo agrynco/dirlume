@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { artifactVersion, resolveBuild } from "./build-version.mjs";
+import { artifactVersion, latestPublishedVersion, resolveBuild } from "./build-version.mjs";
 
 const run = { runNumber: "42", runAttempt: "1", refType: "branch", refName: "main" };
 
@@ -36,6 +36,20 @@ test("tagged release requires matching source manifests and a higher version", (
   assert.throws(() => resolveBuild("0.1.0", "0.1.9", tag), /tag must match/);
   assert.throws(() => resolveBuild("0.2.0", "0.2.0", tag), /must be higher/);
   assert.throws(() => resolveBuild("0.2.0-beta.2", "0.2.0-beta.10", { ...tag, refName: "v0.2.0-beta.2" }), /must be higher/);
+});
+
+test("release resolution accounts for a stable release missing from the listing", async (context) => {
+  const env = { GITHUB_API_URL: "https://example.test", GITHUB_REPOSITORY: "owner/repo", GH_TOKEN: "fixture" };
+  const stable = { tag_name: "v0.1.111" };
+  let releases = [{ tag_name: "v0.1.110" }, { tag_name: "v0.1.113", draft: true }];
+  context.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(options.cache, "no-store");
+    return Response.json(url.endsWith("/latest") ? stable : releases);
+  });
+  const latest = await latestPublishedVersion(env);
+  assert.equal(resolveBuild("0.1.0", latest, { ...run, publishRequested: true }).version, "0.1.112");
+  releases = [{ tag_name: "v0.1.113-beta.1" }];
+  assert.equal(await latestPublishedVersion(env), "0.1.113-beta.1");
 });
 
 test("the resolved product version is stamped into both manifests and lockfiles", async (context) => {
