@@ -15,7 +15,8 @@ import type { Scheme, Theme } from "./appearance";
 import { changeShellDirectory } from "./shell";
 import { bindingMatches, eventShortcut } from "./preferences";
 import { CommandSuggestions, commandSuggestions, moveSuggestion, type CommandSuggestion } from "./CommandSuggestions";
-import { createTerminalSnippetTicket, replaceTerminalRange, replaceTerminalSnippet, trackTerminalDraft, type TerminalDraft } from "./terminalDraft";
+import { createTerminalSnippetTicket, replaceTerminalRange, replaceTerminalSnippet, terminalDraftCells,
+  terminalWordBoundary, trackTerminalDraft, type TerminalDraft } from "./terminalDraft";
 import { createTerminalCommandHighlight } from "./terminalCommandHighlight";
 import { recordTerminalDebug, type TerminalDebugEvent } from "./diagnostics";
 import { terminalBufferText, terminalMcpCommand, type TerminalMcpCompletion, type TerminalMcpHandle, type TerminalMcpPrompt } from "./terminalMcp";
@@ -30,6 +31,14 @@ const sshDirectoryKey = "\x1b[999~";
 const directoryTimeout = 8_000;
 const insertModeKey = "\x1b[2~";
 const terminalAnnouncementLimit = 4096;
+const terminalSelectionKeys = [
+  { command: "selectTerminalCharacterLeft", key: "Shift+ArrowLeft", direction: -1, word: false, wire: "\x1b[15;8~" },
+  { command: "selectTerminalCharacterRight", key: "Shift+ArrowRight", direction: 1, word: false, wire: "\x1b[17;8~" },
+  { command: "selectTerminalWordLeft", key: "Ctrl+Shift+ArrowLeft", direction: -1, word: true, wire: "\x1b[18;8~" },
+  { command: "selectTerminalWordRight", key: "Ctrl+Shift+ArrowRight", direction: 1, word: true, wire: "\x1b[19;8~" },
+] as const;
+type TerminalSelectionShortcuts = Record<(typeof terminalSelectionKeys)[number]["command"], readonly string[]>;
+const terminalCharacters = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 function limitTerminalAnnouncements(terminal: Terminal) {
   const region = terminal.element?.querySelector(".xterm-accessibility .live-region");
@@ -90,7 +99,7 @@ function terminalAppearance(compact: boolean): ITerminalOptions {
 }
 
 export default function TerminalPanel({ session, directory, directoryRequest, visible, compact, theme, scheme, fontSize, pendingCommands, watchEnvironment,
-  history, copyShortcut, pasteShortcut, pasteOnRightClick, onClipboardError, onTerminalError, onDisconnected,
+  history, copyShortcut, pasteShortcut, selectionShortcuts, pasteOnRightClick, onClipboardError, onTerminalError, onDisconnected,
   onCommandsQueued, rowHeight, onCommandSubmitted, onDirectoryChange, focusRequested, focusHint, onFileOpens,
   returnShortcut, onReturnToPane, onPromptKey, onDraftSubmitted, onRestart, onRunFinished, onClose, mcpTerminals, debugMode }: {
   session: TerminalSession;
@@ -108,6 +117,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
   history: readonly string[];
   copyShortcut: readonly string[];
   pasteShortcut: readonly string[];
+  selectionShortcuts: TerminalSelectionShortcuts;
   pasteOnRightClick: boolean;
   onClipboardError: (error: unknown) => void;
   onTerminalError: (message: string) => void;
@@ -143,8 +153,8 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
   const stopRun = useRef<(() => void) | null>(null);
   const runFinished = useRef(onRunFinished);
   runFinished.current = onRunFinished;
-  const draftActions = useRef({ returnShortcut, onReturnToPane, onPromptKey, onDraftSubmitted });
-  draftActions.current = { returnShortcut, onReturnToPane, onPromptKey, onDraftSubmitted };
+  const draftActions = useRef({ returnShortcut, selectionShortcuts, onReturnToPane, onPromptKey, onDraftSubmitted });
+  draftActions.current = { returnShortcut, selectionShortcuts, onReturnToPane, onPromptKey, onDraftSubmitted };
   const [menu, setMenu] = useState<{ x: number; y: number; selection: string; href: string | null } | null>(null);
   const suggestionId = useId();
   const [popup, setPopup] = useState<{ options: CommandSuggestion[]; selected: number; style: CSSProperties } | null>(null);
@@ -298,6 +308,9 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     let editorSupported = false;
     let insertModeSupported = false;
     let promptSelectionSupported = false;
+    let powershellSelectionKeys = false;
+    let cmdInputStart: { marker: IMarker; column: number } | null = null;
+    let cmdSelectionAnchor: number | null = null;
     let selectionRequest: { receive: (value: string) => void; timer: number } | null = null;
     let overwrite = false;
     const sessionHistory: string[] = [];
@@ -802,7 +815,8 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
         if (currentDirectory !== previousDirectory) directoryRevision++;
         editorSupported = cmd ? editor === "cmd" : windows ? editor === "powershell" : editor === "bash" || editor === "zsh";
         insertModeSupported = editorSupported && modeKey === "overwrite";
-        promptSelectionSupported = windows && editorSupported && selection === "selection";
+        powershellSelectionKeys = windows && editorSupported && selection === "selection-keys";
+        promptSelectionSupported = powershellSelectionKeys || windows && editorSupported && selection === "selection";
         if (windows) {
           quietDirectorySupported = quiet === "directory";
           directoryDeferred = directoryResult === "deferred";
@@ -854,8 +868,15 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       return true;
     }
     const titles = [0, 2].map((code) => term.parser.registerOscHandler(code, prompt));
-    if (cmd) titles.push(term.parser.registerOscHandler(133, (value) =>
-      value.startsWith("A;" + promptPrefix) && prompt(promptPrefix + "1:" + encode(value.slice(promptPrefix.length + 2)) + ":::cmd")));
+    if (cmd) titles.push(term.parser.registerOscHandler(133, (value) => {
+      if (value === "B;" + promptToken) {
+        cmdInputStart?.marker.dispose();
+        cmdInputStart = { marker: term.registerMarker(), column: activeCursor().column };
+        return true;
+      }
+      return value.startsWith("A;" + promptPrefix) &&
+        prompt(promptPrefix + "1:" + encode(value.slice(promptPrefix.length + 2)) + ":::cmd");
+    }));
     moveTo.current = (path) => {
       if (cmd) return;
       if (path !== null && path !== currentDirectory) directoryRevision++;
@@ -942,6 +963,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     }
     function send(data: string, observe = true, onFailure?: (error: unknown) => void) {
       if (closed || stopped) return;
+      if (!terminalReport.test(data)) clearCmdSelection();
       if (data === "\x03" || internalPrefix && data.startsWith(internalPrefix)) bashHighlight?.cancel();
       if (cmd && atPrompt && observe && data === "\r" && editable?.text.trim()) {
         reportCommand(editable.text);
@@ -964,7 +986,9 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
         draft = true;
         if (observe && atPrompt && editable) {
           hideSuggestions();
-          editable = trackTerminalDraft(editable, data, overwrite);
+          if (cmd && (data === "\x1b[1;5D" || data === "\x1b[1;5C")) {
+            editable = { ...editable, caret: terminalWordBoundary(editable.text, editable.caret, data.endsWith("D") ? -1 : 1) };
+          } else editable = trackTerminalDraft(editable, data, overwrite);
           if (editable?.text.trim()) void completeDraft();
         }
       }
@@ -1044,7 +1068,10 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       request.receive(value);
     }
     function readSelection(receive: (value: string) => void) {
-      const selection = term.getSelection();
+      const selection = cmdSelectionAnchor !== null && editable
+        ? (term.hasSelection()
+          ? editable.text.slice(Math.min(cmdSelectionAnchor, editable.caret), Math.max(cmdSelectionAnchor, editable.caret)) : "")
+        : term.getSelection();
       if (selection || !atPrompt || !draft || !promptSelectionSupported || closed || stopped) {
         receive(selection);
         return;
@@ -1057,8 +1084,75 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       // Query the prompt editor without passing a document or changing the shell draft.
       writeTerminal("\x1b[24;8~");
     }
+    function clearCmdSelection() {
+      if (cmdSelectionAnchor === null) return;
+      cmdSelectionAnchor = null;
+      term.clearSelection();
+    }
+    function drawCmdSelection() {
+      if (cmdSelectionAnchor === null || !editable || !cmdInputStart) return;
+      const { text, caret } = editable;
+      const buffer = term.buffer.active;
+      const { line, column } = activeCursor();
+      const cursor = line * term.cols + column;
+      const cellsAt = (start: number) => {
+        if (start < 0 || start > cursor) return null;
+        const cells = terminalDraftCells(buffer, term.cols, start, text);
+        return cells && cursor <= (cells.get(text.length) ?? -1) ? cells : null;
+      };
+      let cells = cellsAt(cmdInputStart.marker.line * term.cols + cmdInputStart.column);
+      if (!cells && currentDirectory) {
+        // ConPTY can redraw the live prompt above its original marker after a resize.
+        const promptText = currentDirectory + "> ";
+        const earliest = Math.max(0, line - Math.ceil(text.length * 2 / term.cols));
+        for (let row = line; !cells && row >= earliest; row--) {
+          const rendered = buffer.getLine(row);
+          if (rendered?.translateToString(false, 0, cmdInputStart.column) === promptText) {
+            cells = cellsAt(row * term.cols + cmdInputStart.column);
+          }
+        }
+      }
+      const from = cells?.get(Math.min(cmdSelectionAnchor, caret));
+      const to = cells?.get(Math.max(cmdSelectionAnchor, caret));
+      if (from === undefined || to === undefined || from === to) term.clearSelection();
+      else term.select(from % term.cols, Math.floor(from / term.cols), to - from);
+    }
+    function extendPromptSelection(shortcut: string) {
+      if (!atPrompt || closed || stopped || !clipboard.current.visible || term.buffer.active.type !== "normal" ||
+          !(cmd || powershellSelectionKeys)) return false;
+      const binding = terminalSelectionKeys.find(({ command }) => bindingMatches(draftActions.current.selectionShortcuts[command], shortcut));
+      if (!binding) return terminalSelectionKeys.some(({ key }) => key === shortcut);
+      hideSuggestions();
+      if (!cmd) {
+        if (draft) editable = null;
+        syncSnippetInput();
+        writeTerminal(binding.wire);
+        return true;
+      }
+      if (!editable?.text) return true;
+      const { text, caret } = editable;
+      const graphemes = terminalCharacters.segment(text);
+      const character = graphemes.containing(caret + (binding.direction < 0 ? -1 : 0));
+      const next = binding.word ? terminalWordBoundary(text, caret, binding.direction) : character
+        ? character.index + (binding.direction > 0 ? character.segment.length : 0) : caret;
+      if (next === caret) return true;
+      cmdSelectionAnchor ??= caret;
+      editable = { text, caret: next };
+      const arrow = next < caret ? "D" : "C";
+      const prefix = term.modes.applicationCursorKeysMode ? "\x1bO" : "\x1b[";
+      writeTerminal((prefix + arrow).repeat(Array.from(text.slice(Math.min(caret, next), Math.max(caret, next))).length));
+      syncSnippetInput();
+      drawCmdSelection();
+      return true;
+    }
     term.attachCustomKeyEventHandler((event) => {
       if (event.type !== "keydown" || event.isComposing) return true;
+      const command = eventShortcut(event);
+      if (command && !event.getModifierState("AltGraph") && extendPromptSelection(command)) {
+        event.preventDefault();
+        event.stopPropagation();
+        return false;
+      }
       if (atPrompt && !closed && !stopped && clipboard.current.visible && term.buffer.active.type === "normal" &&
           draftActions.current.onPromptKey?.(event, () => { if (!closed && !stopped && clipboard.current.visible) term.focus(); })) {
         event.preventDefault();
@@ -1076,7 +1170,6 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
         event.preventDefault();
         return false;
       }
-      const command = eventShortcut(event);
       const escape = event.key === "Escape" && !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey;
       const returnRequested = bindingMatches(draftActions.current.returnShortcut, command);
       if (escape && atPrompt && editorSupported && draft && !editable) {
@@ -1134,6 +1227,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     }
     function preserveSelection(event: MouseEvent) {
       handledSecondaryDown = event.button === 2 || (macClient && event.button === 0 && event.ctrlKey);
+      if (event.button === 0 && !handledSecondaryDown) clearCmdSelection();
       linkMouseDown = event.button === 0 && !handledSecondaryDown ? { x: event.clientX, y: event.clientY, dragged: false } : null;
       // Handle the gesture before xterm changes the selection, including in WebViews that suppress contextmenu.
       if (handledSecondaryDown) secondaryClick(event);
@@ -1176,6 +1270,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     const outputChanged = term.onWriteParsed(() => {
       hoveredLink = null;
       bashHighlight?.update();
+      drawCmdSelection();
       if (options.length) renderSuggestions();
     });
     const bufferChanged = term.buffer.onBufferChange(() => bashHighlight?.refresh());
@@ -1186,6 +1281,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     resize.observe(surface);
     return () => {
       stopped = true;
+      cmdInputStart?.marker.dispose();
       if (mcpTerminals.get(session.id) === mcpHandle) mcpTerminals.delete(session.id);
       if (mcpCommand?.start) finishMcpCommand("closed");
       else rejectMcpCommand(new Error("This terminal session has closed."));

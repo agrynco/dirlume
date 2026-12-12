@@ -5818,6 +5818,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
             focusHint={!preferences.showStatusBar && key === terminalKey ? terminalFocusHint : undefined}
             watchEnvironment={session.kind === "local" && !session.userMenu && preferences.refreshEnvironment}
             copyShortcut={shortcuts.copyTerminalText} pasteShortcut={shortcuts.pasteTerminalText} pasteOnRightClick={preferences.terminalPasteOnRightClick}
+            selectionShortcuts={shortcuts}
             onClipboardError={(error) => setStatus({ text: describeError(error), error: true })}
             onTerminalError={(message) => setStatus({ text: message, error: true })}
             onDisconnected={session.kind === "ssh" ? () => { void checkSshTerminal(session); } : undefined}

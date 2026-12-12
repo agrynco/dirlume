@@ -33,7 +33,7 @@ import { testRetainedTerminalDirectory } from "./terminal-directory-smoke.mjs";
 import { testNativeTerminalLinks } from "./terminal-links-smoke.mjs";
 import { testNativeCompactTerminal } from "./compact-terminal-smoke.mjs";
 import { pasteTerminal } from "./terminal-smoke-helpers.mjs";
-import { testNativeTerminalMenu, testTerminalPaste } from "./terminal-paste-smoke.mjs";
+import { testNativeCmdPromptSelection, testNativeTerminalMenu, testTerminalPaste } from "./terminal-paste-smoke.mjs";
 import { testAppearancePicker, testNativeAppearancePicker } from "./appearance-picker-smoke.mjs";
 import { testArchives } from "./archive-smoke.mjs";
 import { testFilenameRendering } from "./filename-rendering-smoke.mjs";
@@ -341,6 +341,7 @@ try {
   await testCommandIcons(page, true);
   await testNativeOptionalStatusBar(page);
   await testNativeTerminalMenu(page);
+  await testNativeCmdPromptSelection(page);
   const paneDivider = page.getByRole("separator", { name: "Pane divider" });
   async function dragHorizontally(handle, delta) {
     const bounds = await handle.boundingBox();

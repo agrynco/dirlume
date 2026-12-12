@@ -59,6 +59,23 @@ if ($dirlumeReadLine) {
             }
             $global:DirlumeSelectionAvailable = 'selection'
         } catch {}
+        try {
+            $selectionKeys = @{
+                'Ctrl+Alt+Shift+F5' = 'SelectBackwardChar'
+                'Ctrl+Alt+Shift+F6' = 'SelectForwardChar'
+                'Ctrl+Alt+Shift+F7' = 'SelectBackwardWord'
+                'Ctrl+Alt+Shift+F8' = 'SelectNextWord'
+            }
+            foreach ($key in $selectionKeys.Keys) {
+                $binding = @{ Chord = $key; Function = $selectionKeys[$key]; ErrorAction = 'Stop' }
+                if ((Get-PSReadLineOption).EditMode -eq 'Vi') {
+                    Set-PSReadLineKeyHandler @binding -ViMode Insert
+                } else {
+                    Set-PSReadLineKeyHandler @binding
+                }
+            }
+            if ($global:DirlumeSelectionAvailable) { $global:DirlumeSelectionAvailable = 'selection-keys' }
+        } catch {}
     }
     if ($env:DIRLUME_DIRECTORY_REQUEST -and [Microsoft.PowerShell.PSConsoleReadLine].GetMethod('InvokePrompt')) {
         try {
@@ -534,7 +551,10 @@ fn create(request: OpenTerminal, output: Channel<Output>) -> Result<(Arc<Mutex<T
             command.args(["/d", "/v:off"]);
             command.env(
                 "PROMPT",
-                format!("$E]133;A;{}:$P$E\\$P$G$S", request.prompt_token),
+                format!(
+                    "$E]133;A;{0}:$P$E\\$P$G$S$E]133;B;{0}$E\\",
+                    request.prompt_token
+                ),
             );
             command
         } else {

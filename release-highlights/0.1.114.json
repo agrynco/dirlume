@@ -1,6 +1,7 @@
 {
   "version": "0.1.114",
   "highlights": [
-    "Copy a whole Markdown code block in Viewer or Quick View. Hover over the block or press Tab to reach the copy button."
+    "Copy a whole Markdown code block in Viewer or Quick View. Hover over the block or press Tab to reach the copy button.",
+    "In PowerShell and Command Prompt, select terminal input by character with Shift+Left or Shift+Right. Add Ctrl to select by word."
   ]
 }
