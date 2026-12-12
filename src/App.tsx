@@ -4060,7 +4060,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     const common = { id: ++nextSession.current, path: placePath(place), refreshEnvironment: preferences.refreshEnvironment };
     const session: TerminalSession = place.kind === "ssh"
       ? { ...common, kind: "ssh", connection: place.id, address: place.address, segments: place.segments }
-      : { ...common, kind: "local" };
+      : { ...common, kind: "local", shell: windowsClient ? preferences.windowsTerminalShell : undefined };
     if (moveFocus) terminalFocus.current = session.id;
     if (existing) clearTerminalState(existing.id);
     setTerminals((current) => ({ ...current, [key]: session }));
@@ -4261,7 +4261,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     }
   }
 
-  function recordCommand(text: string, source: "local" | "ssh") {
+  function recordCommand(text: string, source?: "local" | "ssh") {
     if (!text.trim()) return;
     const date = Date.now();
     setHistoryItems((history) => [{ text, date, source }, ...history].slice(0, historyLimit));
@@ -4290,7 +4290,8 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   }
 
   function insertCommand(value: string, windows = windowsClient) {
-    const quoted = /^[\p{Letter}\p{Number}_.:/\\-]+$/u.test(value) ? value : shellArgument(value, windows);
+    const cmd = windows && (terminals.local?.kind === "local" ? terminals.local.shell : preferences.windowsTerminalShell) === "cmd";
+    const quoted = /^[\p{Letter}\p{Number}_.:/\\-]+$/u.test(value) ? value : cmd ? `"${value}"` : shellArgument(value, windows);
     editTerminalDraft(quoted);
   }
 
@@ -5824,7 +5825,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
             onCommandsQueued={(count) => setPendingCommands((commands) => ({ ...commands,
               [session.id]: (commands[session.id] ?? []).slice(count),
             }))}
-            onCommandSubmitted={(text) => recordCommand(text, session.kind)} onDirectoryChange={(path) => followShellDirectory(session, path)}
+            onCommandSubmitted={(text) => recordCommand(text, session.kind === "local" && session.shell === "cmd" ? undefined : session.kind)} onDirectoryChange={(path) => followShellDirectory(session, path)}
             onRestart={session.kind === "local" && !session.userMenu && terminalPlace?.kind === "local"
               ? () => openTerminal(true, terminalPlace, session.id) : undefined}
             onFileOpens={showFileOpens}

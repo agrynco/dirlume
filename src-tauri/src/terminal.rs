@@ -1,3 +1,5 @@
+#[cfg(windows)]
+use std::ffi::OsString;
 use std::{
     collections::HashMap,
     io::{Read, Write},
@@ -398,6 +400,8 @@ struct Terminal {
     child: Box<dyn ChildKiller + Send + Sync>,
     #[cfg(windows)]
     directory_requests: Option<tempfile::TempDir>,
+    #[cfg(windows)]
+    cmd_path: Option<OsString>,
     #[cfg(unix)]
     _zsh_startup: Option<tempfile::TempDir>,
 }
@@ -433,6 +437,15 @@ impl Terminals {
             SharedTerminal::Local(_) => Err("This terminal is not an SSH session.".to_owned()),
         }
     }
+
+    #[cfg(windows)]
+    pub(crate) fn cmd_path(&self, id: u32) -> Result<OsString> {
+        match self.get(id)? {
+            SharedTerminal::Local(terminal) => terminal.lock().map_err(message)?.cmd_path.clone(),
+            SharedTerminal::Ssh(_) => None,
+        }
+        .ok_or_else(|| "This terminal is not a Command Prompt session.".to_owned())
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -464,6 +477,18 @@ pub struct OpenTerminal {
     refresh_environment: bool,
     ssh: Option<SshSource>,
     user_menu: Option<user_menu::Run>,
+    #[cfg(windows)]
+    #[serde(default)]
+    shell: WindowsShell,
+}
+
+#[cfg(windows)]
+#[derive(Clone, Copy, Default, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+enum WindowsShell {
+    #[default]
+    Powershell,
+    Cmd,
 }
 
 #[derive(Deserialize)]
@@ -487,27 +512,48 @@ fn create(request: OpenTerminal, output: Channel<Output>) -> Result<(Arc<Mutex<T
     let cwd = local::absolute(&request.directory).map_err(message)?;
     let shell = shell_program();
     #[cfg(windows)]
-    let directory_requests = tempfile::tempdir().ok();
+    let cmd = request.shell == WindowsShell::Cmd;
+    #[cfg(windows)]
+    let directory_requests = (!cmd).then(|| tempfile::tempdir().ok()).flatten();
     #[cfg(windows)]
     let mut command = {
-        let mut command = CommandBuilder::new(&shell);
+        let program = if cmd {
+            let root = std::env::var_os("SystemRoot")
+                .ok_or("The Windows system folder is unavailable.")?;
+            std::path::PathBuf::from(root)
+                .join("System32")
+                .join("cmd.exe")
+                .into_os_string()
+        } else {
+            shell.clone()
+        };
+        let mut command = CommandBuilder::new(program);
         crate::windows_environment::apply(&mut command, request.refresh_environment)
             .map_err(message)?;
-        if let Some(requests) = &directory_requests {
+        if cmd {
+            command.args(["/d", "/v:off"]);
             command.env(
-                "DIRLUME_DIRECTORY_REQUEST",
-                requests.path().join("directory"),
+                "PROMPT",
+                format!("$E]133;A;{}:$P$E\\$P$G$S", request.prompt_token),
             );
+            command
+        } else {
+            if let Some(requests) = &directory_requests {
+                command.env(
+                    "DIRLUME_DIRECTORY_REQUEST",
+                    requests.path().join("directory"),
+                );
+            }
+            // Pass the bootstrap as one argument through the Windows command line.
+            let startup = STANDARD.encode(
+                POWERSHELL_PROMPT
+                    .encode_utf16()
+                    .flat_map(u16::to_le_bytes)
+                    .collect::<Vec<_>>(),
+            );
+            command.args(["-NoLogo", "-NoExit", "-EncodedCommand", &startup]);
+            command
         }
-        // Pass the bootstrap as one argument through the Windows command line.
-        let startup = STANDARD.encode(
-            POWERSHELL_PROMPT
-                .encode_utf16()
-                .flat_map(u16::to_le_bytes)
-                .collect::<Vec<_>>(),
-        );
-        command.args(["-NoLogo", "-NoExit", "-EncodedCommand", &startup]);
-        command
     };
     #[cfg(not(windows))]
     let mut command = CommandBuilder::new(&shell);
@@ -524,6 +570,8 @@ fn create(request: OpenTerminal, output: Channel<Output>) -> Result<(Arc<Mutex<T
     command.cwd(cwd);
     command.env("TERM", "xterm-256color");
     command.env("DIRLUME_PROMPT_TOKEN", request.prompt_token);
+    #[cfg(windows)]
+    let cmd_path = cmd.then(|| command.get_env("PATH").unwrap_or_default().to_os_string());
     let terminal = start_pty(
         command,
         size(request.rows, request.cols),
@@ -534,6 +582,10 @@ fn create(request: OpenTerminal, output: Channel<Output>) -> Result<(Arc<Mutex<T
         #[cfg(unix)]
         zsh_startup,
     )?;
+    #[cfg(windows)]
+    if let Some(path) = cmd_path {
+        terminal.lock().map_err(message)?.cmd_path = Some(path);
+    }
     #[cfg(not(windows))]
     let tracks_prompt = zsh_tracks_prompt
         || install_prompt(&shell, &mut *terminal.lock().map_err(message)?.writer)
@@ -562,6 +614,8 @@ fn start_pty(
         child: child.clone_killer(),
         #[cfg(windows)]
         directory_requests,
+        #[cfg(windows)]
+        cmd_path: None,
         #[cfg(unix)]
         _zsh_startup: zsh_startup,
     }));
@@ -1197,7 +1251,10 @@ mod tests {
 
     const PROMPT_TOKEN: &str = "Dirlume-terminal-fixture";
 
-    fn open_fixture(directory: &str) -> (Arc<Mutex<Terminal>>, mpsc::Receiver<Vec<u8>>) {
+    fn open_fixture(
+        directory: &str,
+        shell: WindowsShell,
+    ) -> (Arc<Mutex<Terminal>>, mpsc::Receiver<Vec<u8>>) {
         let (send, receive) = mpsc::channel();
         let output = Channel::new(move |body| {
             if let InvokeResponseBody::Json(body) = body {
@@ -1218,6 +1275,7 @@ mod tests {
                 refresh_environment: false,
                 ssh: None,
                 user_menu: None,
+                shell,
             },
             output,
         )
@@ -1260,13 +1318,67 @@ mod tests {
     }
 
     #[test]
+    fn cmd_prompt_and_batch_scripts_work_in_the_real_pty() {
+        let fixture = tempfile::tempdir().unwrap();
+        let cwd = fixture.path().join("folder with spaces");
+        std::fs::create_dir(&cwd).unwrap();
+        std::fs::write(
+            cwd.join("first script.bat"),
+            "@echo off\r\necho CMD-bat-%DIRLUME_PROMPT_TOKEN%\r\n",
+        )
+        .unwrap();
+        std::fs::write(
+            cwd.join("second script.cmd"),
+            "@echo off\r\necho CMD-cmd-%DIRLUME_PROMPT_TOKEN%\r\n",
+        )
+        .unwrap();
+        let directory = local::display_path(&cwd).unwrap();
+        let marker = format!("\x1b]133;A;{PROMPT_TOKEN}:{}", cwd.display());
+        let (terminal, receive) = open_fixture(&directory, WindowsShell::Cmd);
+        let missed = read_until(&terminal, &receive, |output| output.contains(&marker));
+        assert!(
+            missed.is_none(),
+            "Missing CMD prompt {marker:?}: {missed:?}"
+        );
+        for (command, expected) in [
+            (
+                "echo BUILTIN-%DIRLUME_PROMPT_TOKEN%",
+                format!("BUILTIN-{PROMPT_TOKEN}"),
+            ),
+            (
+                "fir\x7f\x7f\x7f\".\\first script.bat\"",
+                format!("CMD-bat-{PROMPT_TOKEN}"),
+            ),
+            (
+                "\".\\second script.cmd\"",
+                format!("CMD-cmd-{PROMPT_TOKEN}"),
+            ),
+        ] {
+            {
+                let mut terminal = terminal.lock().unwrap();
+                write!(terminal.writer, "{command}\r").unwrap();
+                terminal.writer.flush().unwrap();
+            }
+            let missed = read_until(&terminal, &receive, |output| {
+                output
+                    .find(&expected)
+                    .is_some_and(|at| output[at..].contains(&marker))
+            });
+            assert!(
+                missed.is_none(),
+                "CMD did not reach the prompt after {command}: {missed:?}"
+            );
+        }
+    }
+
+    #[test]
     fn reports_powershell_submission_from_the_real_pty() {
         let fixture = tempfile::tempdir().unwrap();
         let directory = local::display_path(fixture.path()).unwrap();
         let initial_prompt = format!("{PROMPT_TOKEN}:1:");
         let mut attempt = 1;
         let (terminal, receive) = loop {
-            let (terminal, receive) = open_fixture(&directory);
+            let (terminal, receive) = open_fixture(&directory, WindowsShell::Powershell);
             let Some(output) = read_until(&terminal, &receive, |output| {
                 output.contains(&initial_prompt)
             }) else {

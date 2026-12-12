@@ -129,6 +129,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
 }) {
   const remoteTerminal = session.kind === "ssh";
   const menuRun = session.kind === "local" && !!session.userMenu;
+  const cmd = windowsClient && session.kind === "local" && session.shell === "cmd" && !menuRun;
   const container = useRef<HTMLDivElement>(null);
   const instance = useRef<{ term: Terminal; fit: () => void; paste: () => void; copy: (text: string) => void;
     openLink: (href: string) => void; refreshHighlight: () => void; reportLayout: () => void } | null>(null);
@@ -306,7 +307,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     const promptToken = `Dirlume-${crypto.getRandomValues(new Uint32Array(4)).join("-")}`;
     const promptPrefix = promptToken + ":";
     const decoder = new TextDecoder();
-    const internalPrefix = windows ? "$null = '" + promptToken + "'; " : ": '" + promptToken + "'; ";
+    const internalPrefix = cmd ? "" : windows ? "$null = '" + promptToken + "'; " : ": '" + promptToken + "'; ";
     let lastCommand = 0;
     let quietDirectorySupported = false;
     let quietDirectory: { path: string; phase: "request" | "payload" | "prompt"; deferredInput: string[]; timer: number } | null = null;
@@ -431,7 +432,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       renderSuggestions();
       const completion = remote
         ? sshSearchPath === null ? Promise.resolve(null) : api.completeSshTerminal(session.id, promptToken, current.text, current.caret, directory, sshSearchPath, shellEnvironment)
-        : api.completeCommand(promptToken, current.text, current.caret, directory, session.refreshEnvironment, shellEnvironment);
+        : api.completeCommand(promptToken, current.text, current.caret, directory, session.refreshEnvironment, shellEnvironment, cmd ? session.id : undefined);
       const batch = await completion.catch(() => null);
       if (requested !== revision || !clipboard.current.visible || closed || stopped || !batch) return;
       const previous = options[selected];
@@ -448,7 +449,8 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       if (replacement) {
         editable = replacement.draft;
         const trailingQuote = option.directory &&
-          (windows && option.text.startsWith("'") && option.text.endsWith("'") || remote && option.text.endsWith("/'"));
+          (cmd && option.text.startsWith('"') && option.text.endsWith('"') ||
+           windows && option.text.startsWith("'") && option.text.endsWith("'") || remote && option.text.endsWith("/'"));
         const arrow = term.modes.applicationCursorKeysMode ? "\x1bOD" : "\x1b[D";
         if (trailingQuote) editable = { ...editable, caret: editable.caret - 1 };
         sendInsert(replacement.data + (trailingQuote ? arrow : ""));
@@ -482,7 +484,10 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       const prefix = tracksPrompt ? internalPrefix : "";
       const location = changeShellDirectory(directory, windows);
       const guard = windows ? `try { ${location} } catch { Write-Error -ErrorRecord $_ -ErrorAction Continue; return }; ` : `${location} && `;
-      const text = prefix + guard + (tracksPrompt || menu ? shellCommand(command) : command);
+      // Local User Menu definitions retain their PowerShell syntax in a CMD session.
+      const text = cmd
+        ? menu ? '"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -NoLogo -NoProfile -EncodedCommand ' + encodePowerShell(guard + command) : command
+        : prefix + guard + (tracksPrompt || menu ? shellCommand(command) : command);
       menuInFlight = !!menu;
       if (!menu) {
         const prior = submitted.get(text);
@@ -546,6 +551,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     }
 
     function shellCommand(command: string) {
+      if (cmd) return command;
       const dnsFlush = windows && command.match(/^[ \t]*(ipconfig(?:\.exe)?)[ \t]+(\/flushdns)[ \t]*$/i);
       if (dnsFlush) return "Invoke-DirlumeDnsFlush '" + dnsFlush[1] + "' '" + dnsFlush[2] + "'";
       if (!/\p{Cc}/u.test(command)) return command;
@@ -556,6 +562,15 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
 
     function encode(value: string) {
       return btoa(Array.from(new TextEncoder().encode(value), (byte) => String.fromCharCode(byte)).join(""));
+    }
+
+    function encodePowerShell(value: string) {
+      let bytes = "";
+      for (let index = 0; index < value.length; index++) {
+        const unit = value.charCodeAt(index);
+        bytes += String.fromCharCode(unit & 255, unit >> 8);
+      }
+      return btoa(bytes);
     }
 
     function decode(value: string) {
@@ -579,6 +594,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     }
 
     function mcpPrompt(): TerminalMcpPrompt {
+      if (cmd) throw new Error("Terminal command approval is unavailable in Command Prompt.");
       if (!opened || closed || stopped || !clipboard.current.visible || !tracksPrompt || !currentDirectory) {
         throw new Error("There is no active Terminal session with a known working directory.");
       }
@@ -784,7 +800,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
         if (encoded) recordMarker(encoded, sequence);
         currentDirectory = directory ? decode(directory) : null;
         if (currentDirectory !== previousDirectory) directoryRevision++;
-        editorSupported = windows ? editor === "powershell" : editor === "bash" || editor === "zsh";
+        editorSupported = cmd ? editor === "cmd" : windows ? editor === "powershell" : editor === "bash" || editor === "zsh";
         insertModeSupported = editorSupported && modeKey === "overwrite";
         promptSelectionSupported = windows && editorSupported && selection === "selection";
         if (windows) {
@@ -828,7 +844,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       editable = editorSupported && !directoryDeferred ? { text: "", caret: 0 } : null;
       snippetTicket = "";
       syncSnippetInput();
-      if (!followingPane && nextDirectory === null && currentDirectory && currentDirectory !== previousDirectory) {
+      if (!cmd && !followingPane && nextDirectory === null && currentDirectory && currentDirectory !== previousDirectory) {
         reportDirectory.current(currentDirectory);
       }
       followingPane = false;
@@ -838,7 +854,10 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       return true;
     }
     const titles = [0, 2].map((code) => term.parser.registerOscHandler(code, prompt));
+    if (cmd) titles.push(term.parser.registerOscHandler(133, (value) =>
+      value.startsWith("A;" + promptPrefix) && prompt(promptPrefix + "1:" + encode(value.slice(promptPrefix.length + 2)) + ":::cmd")));
     moveTo.current = (path) => {
+      if (cmd) return;
       if (path !== null && path !== currentDirectory) directoryRevision++;
       nextDirectory = path;
       synchronize();
@@ -896,7 +915,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     };
     if (windows && !menuRun) {
       startupTimer = window.setTimeout(() => {
-        const reason = t("PowerShell did not reach its prompt in time.");
+        const reason = t(cmd ? "Command Prompt did not reach its prompt in time." : "PowerShell did not reach its prompt in time.");
         endSession(reason, new Error(reason));
       }, windowsStartupTimeout);
     }
@@ -912,7 +931,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       } else if (!runQueuedCommand()) synchronize();
     }, (error: unknown) => {
       if (!stopped && !closed) {
-        const reason = menuRun ? describeError(error) : t("PowerShell could not start.");
+        const reason = menuRun ? describeError(error) : t(cmd ? "Command Prompt could not start." : "PowerShell could not start.");
         endSession(reason, error);
         if (menuRun) { setRunStatus(errorText(reason)); runFinished.current?.(); }
         term.writeln(describeError(error));
@@ -923,7 +942,10 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     }
     function send(data: string, observe = true, onFailure?: (error: unknown) => void) {
       if (closed || stopped) return;
-      if (data === "\x03" || data.startsWith(internalPrefix)) bashHighlight?.cancel();
+      if (data === "\x03" || internalPrefix && data.startsWith(internalPrefix)) bashHighlight?.cancel();
+      if (cmd && atPrompt && observe && data === "\r" && editable?.text.trim()) {
+        reportCommand(editable.text);
+      }
       // Readline can redraw its current prompt after canceling an edit without running the prompt hook.
       const canceledDraft = data === "\x03" && atPrompt && editable !== null;
       if (canceledDraft) {
@@ -1255,7 +1277,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
   return (
     <section className="terminal-card" data-compact={compact || undefined} data-font-zoom={compact ? "command" : "terminal"} data-help-topic="terminal" aria-label={t("Terminal")} hidden={!visible}>
       <header onClick={(event) => { if (!(event.target as Element).closest("button")) instance.current?.term.focus(); }}>
-        <h2>{t(remoteTerminal ? "SSH terminal" : menuRun ? "User Menu command" : "Terminal")}</h2>
+        <h2>{t(remoteTerminal ? "SSH terminal" : menuRun ? "User Menu command" : cmd ? "Command Prompt (CMD)" : "Terminal")}</h2>
         <span className="terminal-location" data-tooltip={shellDirectory}>{remoteTerminal ? session.address + " · " : ""}{shellDirectory}</span>
         {focusHint}
         {menuRun && (runStatus ? <span role="status" className="terminal-location">{runStatus}</span> :

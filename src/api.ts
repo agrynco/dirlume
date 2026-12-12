@@ -820,7 +820,7 @@ export type TerminalInvocation = { command: string; directory: string; menu?: bo
 export type TerminalDraftInput = { type: "draft"; text: string; replace?: boolean };
 export type TerminalCommand = TerminalInvocation | TerminalDraftInput | null;
 export type TerminalSession = { id: number; path: string; refreshEnvironment: boolean } &
-  ({ kind: "local"; userMenu?: MenuRun } | { kind: "ssh"; connection: number; address: string; segments: string[] });
+  ({ kind: "local"; shell?: "powershell" | "cmd"; userMenu?: MenuRun } | { kind: "ssh"; connection: number; address: string; segments: string[] });
 type CommandCompletionRange = { index: number; length: number; matches: { label: string; text: string; directory: boolean }[] };
 export type CommandCompletion = CommandCompletionRange & { exclusive?: boolean; workingDirectory?: CommandCompletionRange };
 export type ShellCompletionEnvironment = Record<string, string | null>;
@@ -1345,11 +1345,12 @@ export const api = {
   openTerminal: (session: TerminalSession, promptToken: string, rows: number, cols: number, output: Channel<TerminalOutput>) =>
     invoke<boolean>("open_terminal", { request: { id: session.id, directory: session.path, promptToken, rows, cols,
       refreshEnvironment: session.refreshEnvironment,
+      shell: session.kind === "local" ? session.shell : undefined,
       userMenu: session.kind === "local" ? session.userMenu : undefined,
       ssh: session.kind === "ssh" ? { connection: session.connection, segments: session.segments } : undefined,
     }, output }),
-  completeCommand: (sessionKey: string, line: string, caret: number, directory: string, refreshEnvironment: boolean, shellEnvironment?: ShellCompletionEnvironment) =>
-    invoke<CommandCompletion>("complete_command", { request: { sessionKey, line, caret, directory, refreshEnvironment, shellEnvironment } }),
+  completeCommand: (sessionKey: string, line: string, caret: number, directory: string, refreshEnvironment: boolean, shellEnvironment?: ShellCompletionEnvironment, cmdSession?: number) =>
+    invoke<CommandCompletion>("complete_command", { request: { sessionKey, line, caret, directory, refreshEnvironment, shellEnvironment }, cmdSession }),
   completeSshTerminal: (id: number, sessionKey: string, line: string, caret: number, directory: string, searchPath: string, shellEnvironment?: ShellCompletionEnvironment) =>
     invoke<CommandCompletion>("complete_ssh_terminal", { id, request: { sessionKey, line, caret, directory, searchPath, shellEnvironment } }),
   completeSshCommand: (id: number, segments: string[], line: string, caret: number) =>
