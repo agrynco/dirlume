@@ -1,0 +1,6 @@
+{
+  "version": "0.1.113",
+  "highlights": [
+    "On Windows, choose Command Prompt (CMD) or PowerShell for new local Terminal sessions. CMD supports batch scripts and command, option, and path suggestions."
+  ]
+}

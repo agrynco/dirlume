@@ -8,6 +8,7 @@ import { viewFontKeys, viewFonts } from "./viewFonts";
 import { optionSurfaces, type FeaturePage } from "./featureOptions";
 import { pickedSurface, pickLabel, type AppearancePick } from "./appearancePick";
 import { GitStatusPreview } from "./GitStatusSettings";
+import { windowsClient } from "./api";
 
 type PreviewPage = AppearanceSection | FeaturePage | "viewFonts" | "general" | "shortcuts" | "gitColors" | "gitShortcuts";
 
@@ -86,7 +87,9 @@ function SurfacePreview({ surface, preferences }: { surface: Surface; preference
     background: `var(--${background})`, color: `var(--${ink})`,
     fontFamily: `var(--${surface}-font)`, fontSize: (view && preferences.viewFontSizes[view]) ?? `var(--${surface}-size)`,
   };
-  const sample = view ? viewFonts[view].sample : surface === "compare" ? "README.txt" : "$ dirlume";
+  const cmd = windowsClient && preferences.windowsTerminalShell === "cmd" &&
+    (surface === "terminal" || surface === "command");
+  const sample = cmd ? "dir /w" : view ? viewFonts[view].sample : surface === "compare" ? "README.txt" : "$ dirlume";
   return <div className="surface-preview">
     <div className="surface-preview-label">{t(fontGroups[surface].label)}</div>
     {surface === "viewer" || surface === "editor" ? <CodeSample surface={surface} style={style} /> :

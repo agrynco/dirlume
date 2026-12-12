@@ -603,6 +603,16 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
       ) : isFeaturePage(page) ? (
         <>
           {page === "terminal" && <div className="dialog-body settings-general">
+            {windowsClient && <>
+              <label className="setting"><SettingSearchLabel label="Local shell" aliases={["PowerShell", "Command Prompt", "CMD"]} />
+                <select aria-label={t("Local shell")} aria-describedby="terminal-shell-note" value={preferences.windowsTerminalShell}
+                  onChange={(event) => onChange({ ...preferences, windowsTerminalShell: event.target.value === "cmd" ? "cmd" : "powershell" })}>
+                  <option value="powershell">PowerShell</option>
+                  <option value="cmd">{t("Command Prompt (CMD)")}</option>
+                </select>
+              </label>
+              <p id="terminal-shell-note">{t("Applies to new local terminal sessions.")}</p>
+            </>}
             <label className="view-font-setting"><SettingSearchLabel label="Resize step (rows)" />
               <OptionalNumberInput label={t("Resize step (rows)")} size={preferences.terminalResizeRows === 1 ? undefined : preferences.terminalResizeRows}
                 fallback="1" min={1} max={maxTerminalResizeRows}
