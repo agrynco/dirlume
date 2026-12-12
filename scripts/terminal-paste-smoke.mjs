@@ -3,7 +3,6 @@ import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { openSourceSubmenu, sourcePicker } from "./pane-source-smoke-helpers.mjs";
 import { installTerminalOutputFixture } from "./terminal-smoke-helpers.mjs";
-import { openOptionsWindow } from "./tool-window-smoke.mjs";
 
 async function checkTerminalMenu(page, terminal, mac, { native = false, copyKey = mac ? "Meta+c" : "Control+Shift+c" } = {}) {
   const input = terminal.locator(".xterm-helper-textarea");
@@ -99,18 +98,21 @@ export async function testNativeTerminalMenu(page) {
 }
 
 export async function testNativeCmdPromptSelection(page) {
-  async function selectShell(shell) {
-    const options = await openOptionsWindow(page);
-    await options.getByRole("navigation", { name: "Options sections" }).getByRole("button", { name: "Terminal", exact: true }).click();
-    await options.getByRole("combobox", { name: "Local shell", exact: true }).selectOption(shell);
-    await Promise.all([options.waitForEvent("close"), options.getByRole("button", { name: "Done", exact: true }).click()]);
-    await page.waitForFunction((expected) => JSON.parse(localStorage.getItem("dirlume.preferences.v1"))?.windowsTerminalShell === expected, shell);
-  }
+  const preferencesKey = "dirlume.preferences.v1";
+  const original = await page.evaluate((key) => localStorage.getItem(key), preferencesKey);
+  // Deliver the same storage event as a saved Options change. The terminal
+  // test only needs to change which shell the next session starts.
+  const usePreferences = (value) => page.evaluate(({ key, value }) => {
+    const oldValue = localStorage.getItem(key);
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+    window.dispatchEvent(new StorageEvent("storage", { key, oldValue, newValue: value }));
+  }, { key: preferencesKey, value });
   const terminal = page.getByRole("region", { name: "Terminal", exact: true });
   const toggle = page.getByRole("button", { name: "Toggle terminal", exact: true });
   const close = terminal.getByRole("button", { name: "Close terminal", exact: true });
   const compact = page.locator(".terminal-card[data-compact]:not([hidden])");
-  await selectShell("cmd");
+  await usePreferences(JSON.stringify({ ...JSON.parse(original ?? "{}"), windowsTerminalShell: "cmd" }));
   try {
     if (!await close.isVisible()) await toggle.click();
     await close.click();
@@ -119,7 +121,7 @@ export async function testNativeCmdPromptSelection(page) {
     await terminal.getByText("Command Prompt (CMD)", { exact: true }).waitFor();
     await checkPromptSelection(page, terminal, true);
   } finally {
-    await selectShell("powershell");
+    await usePreferences(original);
     if (await close.isVisible()) await close.click();
   }
 }
