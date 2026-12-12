@@ -35,7 +35,7 @@ async function verifyCodeBlocks(markdown) {
     const reader = block.closest(".markdown");
     block.scrollLeft = block.scrollWidth;
     return block.scrollLeft > 0 && reader.scrollWidth <= reader.clientWidth && style.whiteSpace === "pre" &&
-      style.backgroundColor !== "rgba(0, 0, 0, 0)" && parseFloat(style.paddingLeft) > 0;
+      getComputedStyle(block.parentElement).backgroundColor !== "rgba(0, 0, 0, 0)" && parseFloat(style.paddingLeft) > 0;
   }), "Long lines scroll inside the padded code block.");
   assert.equal(await ps.evaluate((element) => {
     const selection = element.ownerDocument.getSelection();
@@ -43,6 +43,39 @@ async function verifyCodeBlocks(markdown) {
     return selection.toString();
   }), powerShell);
   return ps;
+}
+
+async function checkBlockCopy(page, markdown) {
+  const blocks = markdown.locator(".markdown-code-block");
+  const buttons = markdown.getByRole("button", { name: "Copy to clipboard", exact: true });
+  assert.equal(await buttons.count(), 4);
+  const visible = () => buttons.evaluateAll((items) => items.map((item) => Number(getComputedStyle(item).opacity) > 0));
+  const first = blocks.first();
+  const bounds = await first.boundingBox();
+  await first.hover({ position: { x: 8, y: 8 } });
+  assert.deepEqual(await visible(), [true, false, false, false]);
+  assert.deepEqual(await first.boundingBox(), bounds);
+  await buttons.first().hover();
+  assert.deepEqual(await visible(), [true, false, false, false]);
+  await page.evaluate(() => { window.markdownCodeCopy = null; });
+  await buttons.first().click();
+  await page.waitForFunction((text) => window.markdownCodeCopy === text, powerShell);
+  await markdown.locator("p > code").hover();
+  assert.deepEqual(await visible(), [false, false, false, false]);
+  const long = blocks.nth(1);
+  await long.focus();
+  await page.keyboard.press("Tab");
+  assert.deepEqual(await visible(), [false, true, false, false]);
+  const button = buttons.nth(1);
+  assert.ok(await button.evaluate((item) => item === document.activeElement));
+  const position = await button.boundingBox();
+  const codeArea = await long.boundingBox();
+  assert.ok(position.x >= codeArea.x + codeArea.width, "The button stays outside the selectable, scrolling text.");
+  assert.ok(await long.evaluate((block) => block.scrollLeft > 0));
+  await page.keyboard.press("Enter");
+  await page.waitForFunction((text) => window.markdownCodeCopy === text, typeScript);
+  await long.evaluate((block) => { block.scrollLeft = 0; });
+  assert.deepEqual(await button.boundingBox(), position);
 }
 
 const browser = await chromium.launch({ channel: "chrome" });
@@ -81,9 +114,11 @@ try {
     });
     await page.getByRole("menuitem", { name: "Copy", exact: true }).click();
     assert.equal(await page.evaluate(() => window.markdownCodeCopy), powerShell);
+    await checkBlockCopy(page, viewer.locator(".markdown"));
     await viewer.getByRole("button", { name: "Close document", exact: true }).click();
     await page.getByRole("button", { name: "Quick View", exact: true }).click();
     await verifyCodeBlocks(page.locator(".quick-view .markdown"));
+    await checkBlockCopy(page, page.locator(".quick-view .markdown"));
     await page.close();
   }
   console.log("Verified fenced code styling, PowerShell and TypeScript colors, copy fidelity, and scrolling in Viewer and Quick View.");
