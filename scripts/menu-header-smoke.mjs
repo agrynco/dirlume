@@ -315,6 +315,7 @@ async function testWorkspaceMenuIcons(page, names = ["Left", "Files", "Right", "
     assert.equal(await menu.locator('[data-menu-item="1"]').evaluate((row) => document.activeElement === row), true);
     await page.keyboard.press("Escape");
     await menu.waitFor({ state: "hidden" });
+    await page.waitForFunction(() => document.activeElement?.id === "left-files");
     assert.equal(await list.evaluate((element) => element === document.activeElement), true);
     groupRows.push(rows);
   }
