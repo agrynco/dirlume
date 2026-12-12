@@ -76,22 +76,28 @@ export function resolveBuild(manifest, latest, { runNumber, runAttempt, refType,
   return { version: latest && compareVersions(latest, manifest) >= 0 ? latest : manifest, number, publish: false };
 }
 
-async function latestPublishedVersion() {
-  const { GITHUB_API_URL, GITHUB_REPOSITORY, GH_TOKEN } = process.env;
+export async function latestPublishedVersion({ GITHUB_API_URL, GITHUB_REPOSITORY, GH_TOKEN } = process.env) {
   if (!GITHUB_API_URL || !GITHUB_REPOSITORY || !GH_TOKEN) throw new Error("GitHub release metadata is unavailable.");
   const url = `${GITHUB_API_URL}/repos/${GITHUB_REPOSITORY}/releases`;
+  const request = (endpoint) => fetch(endpoint, {
+    headers: { Authorization: `Bearer ${GH_TOKEN}`, Accept: "application/vnd.github+json" },
+    cache: "no-store",
+    signal: AbortSignal.timeout(30_000),
+  });
   let latest;
+  function recordRelease({ tag_name: tag, draft }) {
+    const version = tag.startsWith("v") ? tag.slice(1) : "";
+    if (!draft && product.test(version) && (!latest || compareVersions(version, latest) > 0)) latest = version;
+  }
+  // Check the current stable release even if the paginated listing lags behind it.
+  const stable = await request(`${url}/latest`);
+  if (stable.ok) recordRelease(await stable.json());
+  else if (stable.status !== 404) throw new Error(`GitHub latest release lookup failed (${stable.status}).`);
   for (let page = 1; ; page++) {
-    const response = await fetch(`${url}?per_page=100&page=${page}`, {
-      headers: { Authorization: `Bearer ${GH_TOKEN}`, Accept: "application/vnd.github+json" },
-      signal: AbortSignal.timeout(30_000),
-    });
+    const response = await request(`${url}?per_page=100&page=${page}`);
     if (!response.ok) throw new Error(`GitHub release lookup failed (${response.status}).`);
     const releases = await response.json();
-    for (const { tag_name: tag, draft } of releases) {
-      const version = tag.startsWith("v") ? tag.slice(1) : "";
-      if (!draft && product.test(version) && (!latest || compareVersions(version, latest) > 0)) latest = version;
-    }
+    for (const release of releases) recordRelease(release);
     if (releases.length < 100) return latest;
   }
 }
@@ -141,6 +147,7 @@ if (import.meta.main) {
         const candidate = resolveBuild(manifest, latest, { ...options, refType: "branch", refName: "main", publishRequested: true });
         await releaseNotes(candidate.version);
       }
+      console.log(`Resolved Dirlume ${build.version} (build ${build.number}; latest published: ${latest ?? "none"}).`);
       await appendFile(GITHUB_OUTPUT, `product-version=${build.version}\nbuild-number=${build.number}\npublish=${build.publish}\n`);
       break;
     }
