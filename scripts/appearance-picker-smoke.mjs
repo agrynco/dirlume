@@ -102,6 +102,10 @@ export async function testDocumentHeaders(browser, platform) {
     const options = optionsDialog(page);
     const openOptions = () => button(page, "Options").click();
     const background = (element) => element.evaluate((node) => getComputedStyle(node).backgroundColor);
+    const waitForPreviewBackground = (color) => page.waitForFunction((expected) => {
+      const preview = document.querySelector(".settings-preview .preview-picked-element");
+      return preview && getComputedStyle(preview).backgroundColor === expected;
+    }, color);
     const classic = "rgb(20, 32, 57)";
     const open = async (name, key) => {
       await left.locator(`[data-tooltip="${name}"]`).click();
@@ -194,10 +198,7 @@ export async function testDocumentHeaders(browser, platform) {
     const documentHeader = hex(page, "Document header");
     assert.equal(await documentHeader.inputValue(), "#142039");
     await documentHeader.fill("#203354");
-    await page.waitForFunction(() => {
-      const preview = document.querySelector(".settings-preview .preview-picked-element");
-      return preview && getComputedStyle(preview).backgroundColor === "rgb(32, 51, 84)";
-    });
+    await waitForPreviewBackground("rgb(32, 51, 84)");
     await button(options, "Done").click();
     const name = page.getByRole("dialog", { name: "Name color scheme", exact: true }).getByLabel("Scheme name");
     await name.press("Enter");
@@ -221,7 +222,7 @@ export async function testDocumentHeaders(browser, platform) {
       await active.locator(selector).click({ position: { x: 2, y: 2 } });
       await heading(page, title).waitFor();
       await hex(page, title + " background").fill(value);
-      assert.equal(await background(options.locator(".preview-picked-element")), expected);
+      await waitForPreviewBackground(expected);
       await button(options, "Done").click();
       await options.waitFor({ state: "hidden" });
       await page.waitForFunction(({ selector, expected }) => {
