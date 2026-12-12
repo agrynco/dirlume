@@ -1,6 +1,33 @@
+import type { IBuffer } from "@xterm/xterm";
+
 export type TerminalDraft = { text: string; caret: number };
 
 const controls = /\p{Cc}/u;
+
+export function terminalWordBoundary(text: string, caret: number, direction: -1 | 1) {
+  if (direction < 0) {
+    const previous = /\S+\s*$/.exec(text.slice(0, caret));
+    return previous?.index ?? 0;
+  }
+  const next = /^\S*\s*/.exec(text.slice(caret));
+  return caret + (next?.[0].length ?? 0);
+}
+
+export function terminalDraftCells(buffer: IBuffer, columns: number, start: number, text: string) {
+  // Map string offsets to screen cells only after the PTY has echoed the draft.
+  const positions = new Map([[0, start]]);
+  for (let offset = 0, position = start; offset < text.length;) {
+    const row = Math.floor(position / columns);
+    const cell = buffer.getLine(row)?.getCell(position % columns);
+    if (!cell) return null;
+    const visible = cell.getChars() || " ";
+    if (!cell.getWidth() || !text.startsWith(visible, offset)) return null;
+    offset += visible.length;
+    position += cell.getWidth();
+    positions.set(offset, position);
+  }
+  return positions;
+}
 
 export function createTerminalSnippetTicket() {
   // KSwitcher expects a UUID-shaped ticket. getRandomValues also works on non-secure origins.

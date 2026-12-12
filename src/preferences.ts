@@ -143,6 +143,10 @@ export const commands = {
   toggleTerminal: { label: "Toggle terminal", key: "F12" },
   pasteTerminalText: { label: "Paste text into terminal", key: "Ctrl+V" },
   copyTerminalText: { label: "Copy selected terminal text", key: macDocumentKeys ? "Meta+C" : "Ctrl+Shift+C" },
+  selectTerminalCharacterLeft: { label: "Extend terminal selection left by one character", key: windowsClient ? "Shift+ArrowLeft" : "" },
+  selectTerminalCharacterRight: { label: "Extend terminal selection right by one character", key: windowsClient ? "Shift+ArrowRight" : "" },
+  selectTerminalWordLeft: { label: "Extend terminal selection left by one word", key: windowsClient ? "Ctrl+Shift+ArrowLeft" : "" },
+  selectTerminalWordRight: { label: "Extend terminal selection right by one word", key: windowsClient ? "Ctrl+Shift+ArrowRight" : "" },
   expandTerminal: { label: "Make the terminal taller", key: "Ctrl+ArrowUp" },
   collapseTerminal: { label: "Make the terminal shorter", key: "Ctrl+ArrowDown" },
   commandPath: { label: "Insert selected path in terminal", key: "Ctrl+F" },
@@ -270,7 +274,7 @@ export function commandScope(command: Command) {
   if (command === "help" || command === "menu" || command === "menuAlternate" || command === "reopenClosedDocument") return "global";
   if (command === "searchHelp") return "help";
   if (command === "zoomFont") return "wheel";
-  if (command === "pasteTerminalText" || command === "copyTerminalText") return "terminal";
+  if (command === "pasteTerminalText" || command === "copyTerminalText" || command.startsWith("selectTerminal")) return "terminal";
   if (command === "returnToFilePane") return "terminal";
   if (command === "processContextMenu") return "processPane";
   if (command === "fileContextMenu") return "filePane";
