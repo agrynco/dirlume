@@ -3079,6 +3079,21 @@ button.color-swatch {
   background: color-mix(in srgb, currentColor 8%, transparent); white-space: pre; overflow-wrap: normal;
 }
 .markdown-code-block:focus-visible { outline-offset: -2px; }
+.markdown-code-container {
+  position: relative; margin-block: 1em; padding-inline-end: 36px;
+  border: 1px solid var(--line); border-radius: var(--radius);
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+.markdown-code-container .markdown-code-block { margin: 0; min-height: 36px; box-sizing: border-box; border: none; background: none; }
+.markdown-code-copy {
+  position: absolute; inset-block-start: 4px; inset-inline-end: 5px;
+  display: grid; place-items: center; width: 28px; height: 28px; min-height: 0; padding: 0;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius);
+  opacity: 0; pointer-events: none; user-select: none;
+}
+.markdown-code-container:hover .markdown-code-copy,
+.markdown-code-container:has(:focus-visible) .markdown-code-copy { opacity: .88; pointer-events: auto; }
+.markdown-code-container .markdown-code-copy:is(:hover, :focus-visible) { opacity: 1; background: var(--hover); }
 .markdown-search { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; padding: 4px 14px 8px; }
 .document-search-toolbar { background: var(--document-search-bg); color: var(--document-search-bg-ink, var(--ink)); }
 .document-search-toolbar :is(button, select, input):focus-visible { outline-color: var(--document-search-bg-ink, var(--ink)); }

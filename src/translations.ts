@@ -935,6 +935,7 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Start server": ["Запустити сервер", "Запустить сервер"],
   "Stop server": ["Зупинити сервер", "Остановить сервер"],
   "Copied": ["Скопійовано", "Скопировано"],
+  "Copy to clipboard": ["Копіювати до буфера обміну", "Копировать в буфер обмена"],
   "Main menu": ["Головне меню", "Главное меню"],
   "Main menu position": ["Розташування головного меню", "Расположение главного меню"],
   "Center": ["По центру", "По центру"],
