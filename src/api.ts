@@ -1336,7 +1336,7 @@ export const api = {
     rejectRetiredKSwitcher(),
   kswitcherCapabilities: (_peer: string): Promise<KSwitcherCapabilities> => rejectRetiredKSwitcher(),
   changeKSwitcher: (_peer: string, _path: string, _change: KSwitcherChange) => rejectRetiredKSwitcher(),
-  installedFonts: () => invoke<string[]>("installed_fonts"),
+  installedFonts: (monospaced = false) => invoke<string[]>("installed_fonts", { monospaced }),
   computerName: () => invoke<string | null>("computer_name"),
   userMenuSources: (folder: string | null) => invoke<MenuSource[]>("user_menu_sources", { folder }),
   prepareUserMenuCommand: (request: MenuRun, remote: number | null) => invoke<PreparedMenuRun>("prepare_user_menu_command", { request, remote }),

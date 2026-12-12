@@ -331,6 +331,60 @@ enum EntryDetail<'a> {
     Background(&'a BackgroundDetails),
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum TerminalDebugEvent {
+    Layout,
+    Focus,
+    Blur,
+    ResizeRequested,
+    ResizeApplied,
+    ResizeFailed,
+    PtyResized,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum TerminalMode {
+    Compact,
+    Expanded,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct TerminalSize {
+    rows: u32,
+    columns: u32,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct TerminalDebug {
+    #[serde(skip_serializing)]
+    timestamp_ms: u64,
+    session: u32,
+    event: TerminalDebugEvent,
+    mode: TerminalMode,
+    visible: bool,
+    rows: u32,
+    columns: u32,
+    cursor_row: u32,
+    cursor_column: u32,
+    viewport_row: u32,
+    buffer_base_row: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    requested: Option<TerminalSize>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TerminalDebugEntry {
+    timestamp_ms: u64,
+    operation: &'static str,
+    code: &'static str,
+    terminal: TerminalDebug,
+}
+
 #[derive(Deserialize)]
 pub(crate) struct BackgroundFailure {
     scope: u32,
@@ -687,7 +741,7 @@ impl Diagnostics {
         fs::rename(&self.path, self.archive_path(1))
     }
 
-    fn append(&self, entry: &Entry<'_>) -> std::io::Result<()> {
+    fn append(&self, entry: &impl Serialize) -> std::io::Result<()> {
         let mut line = serde_json::to_vec(entry)?;
         line.push(b'\n');
         let _lock = self.lock_file()?;
@@ -1084,6 +1138,19 @@ pub(crate) fn update_check(code: FailureCode, details: &crate::updates::UpdateCh
 }
 
 #[tauri::command]
+pub(crate) async fn record_terminal_debug(terminal: TerminalDebug) {
+    if let Some(log) = LOG.get() {
+        let entry = TerminalDebugEntry {
+            timestamp_ms: terminal.timestamp_ms,
+            operation: "terminal",
+            code: "debug",
+            terminal,
+        };
+        let _ = tauri::async_runtime::spawn_blocking(move || log.append(&entry)).await;
+    }
+}
+
+#[tauri::command]
 pub(crate) async fn report_diagnostic(
     window: tauri::WebviewWindow,
     operation: String,
@@ -1137,6 +1204,35 @@ pub(crate) async fn report_diagnostic(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_debug_entries_accept_only_layout_metadata() {
+        let mut payload = serde_json::json!({
+            "timestampMs": 42, "session": 5, "event": "resize_requested",
+            "mode": "expanded", "visible": true, "rows": 12, "columns": 80,
+            "cursorRow": 4, "cursorColumn": 8, "viewportRow": 6, "bufferBaseRow": 10,
+            "requested": { "rows": 20, "columns": 100 }
+        });
+        let terminal: TerminalDebug = serde_json::from_value(payload.clone()).unwrap();
+        payload["command"] = serde_json::json!("private text");
+        assert!(serde_json::from_value::<TerminalDebug>(payload).is_err());
+        let directory = tempfile::tempdir().unwrap();
+        let log = Diagnostics::new(directory.path().join("diagnostics.jsonl"));
+        log.append(&TerminalDebugEntry {
+            timestamp_ms: terminal.timestamp_ms,
+            operation: "terminal",
+            code: "debug",
+            terminal,
+        })
+        .unwrap();
+        let entry: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&log.path).unwrap()).unwrap();
+        assert_eq!(entry["timestampMs"], 42);
+        assert_eq!(entry["code"], "debug");
+        assert_eq!(entry["terminal"]["event"], "resize_requested");
+        assert_eq!(entry["terminal"]["requested"]["rows"], 20);
+        assert!(entry["terminal"].get("command").is_none());
+    }
 
     #[test]
     fn records_only_approved_frontend_details_and_bounded_asset_coordinates() {

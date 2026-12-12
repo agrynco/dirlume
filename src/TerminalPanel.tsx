@@ -17,6 +17,7 @@ import { bindingMatches, eventShortcut } from "./preferences";
 import { CommandSuggestions, commandSuggestions, moveSuggestion, type CommandSuggestion } from "./CommandSuggestions";
 import { createTerminalSnippetTicket, replaceTerminalRange, replaceTerminalSnippet, trackTerminalDraft, type TerminalDraft } from "./terminalDraft";
 import { createTerminalCommandHighlight } from "./terminalCommandHighlight";
+import { recordTerminalDebug, type TerminalDebugEvent } from "./diagnostics";
 import { terminalBufferText, terminalMcpCommand, type TerminalMcpCompletion, type TerminalMcpHandle, type TerminalMcpPrompt } from "./terminalMcp";
 import { showTooltipAtPointer } from "./tooltips";
 import "@xterm/xterm/css/xterm.css";
@@ -91,12 +92,13 @@ function terminalAppearance(compact: boolean): ITerminalOptions {
 export default function TerminalPanel({ session, directory, directoryRequest, visible, compact, theme, scheme, fontSize, pendingCommands, watchEnvironment,
   history, copyShortcut, pasteShortcut, pasteOnRightClick, onClipboardError, onTerminalError, onDisconnected,
   onCommandsQueued, rowHeight, onCommandSubmitted, onDirectoryChange, focusRequested, focusHint, onFileOpens,
-  returnShortcut, onReturnToPane, onPromptKey, onDraftSubmitted, onRestart, onRunFinished, onClose, mcpTerminals }: {
+  returnShortcut, onReturnToPane, onPromptKey, onDraftSubmitted, onRestart, onRunFinished, onClose, mcpTerminals, debugMode }: {
   session: TerminalSession;
   directory: string | null;
   directoryRequest?: number;
   visible: boolean;
   compact?: boolean;
+  debugMode: boolean;
   focusHint?: React.ReactNode;
   theme: Theme;
   scheme: Scheme | null;
@@ -128,7 +130,10 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
   const remoteTerminal = session.kind === "ssh";
   const menuRun = session.kind === "local" && !!session.userMenu;
   const container = useRef<HTMLDivElement>(null);
-  const instance = useRef<{ term: Terminal; fit: () => void; paste: () => void; copy: (text: string) => void; openLink: (href: string) => void; refreshHighlight: () => void } | null>(null);
+  const instance = useRef<{ term: Terminal; fit: () => void; paste: () => void; copy: (text: string) => void;
+    openLink: (href: string) => void; refreshHighlight: () => void; reportLayout: () => void } | null>(null);
+  const debug = useRef(debugMode);
+  debug.current = debugMode;
   const [shellDirectory, setShellDirectory] = useState(session.path);
   const [environmentChanged, setEnvironmentChanged] = useState(false);
   const [commandsWaiting, setCommandsWaiting] = useState(false);
@@ -181,7 +186,8 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     let hoveredLink: { href: string; range: IBufferRange } | null = null;
     let dismissLinkTooltip: (() => void) | undefined;
     const term = new Terminal({
-      ...terminalAppearance(surface.parentElement?.hasAttribute("data-compact") ?? false), cursorBlink: true, screenReaderMode: true, rightClickSelectsWord: false,
+      ...terminalAppearance(surface.parentElement?.hasAttribute("data-compact") ?? false),
+      cursorStyle: "underline", cursorBlink: true, screenReaderMode: true, rightClickSelectsWord: false,
       allowProposedApi: session.kind === "ssh",
       linkHandler: { activate: activateLink, hover: hoverLink, leave: hideLinkTooltip },
     });
@@ -234,18 +240,35 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       return (line > start.y || (line === start.y && column >= start.x)) &&
         (line < end.y || (line === end.y && column <= end.x)) ? hoveredLink.href : null;
     }
+    function reportDebug(event: TerminalDebugEvent, requested?: { rows: number; columns: number }) {
+      if (!debug.current) return;
+      const panel = terminalSurface.parentElement;
+      const buffer = term.buffer.active;
+      recordTerminalDebug({
+        event, timestampMs: Date.now(), session: session.id,
+        mode: panel?.hasAttribute("data-compact") ? "compact" : "expanded", visible: !panel?.hidden,
+        rows: term.rows, columns: term.cols, cursorRow: buffer.cursorY, cursorColumn: buffer.cursorX,
+        viewportRow: buffer.viewportY, bufferBaseRow: buffer.baseY, requested,
+      });
+    }
     const fit = () => {
       if (!surface.clientWidth || !surface.clientHeight) return;
       const dimensions = fitAddon.proposeDimensions();
       if (!dimensions) return;
-      term.resize(dimensions.cols, surface.parentElement?.hasAttribute("data-compact") ? 1 : dimensions.rows);
+      const rows = surface.parentElement?.hasAttribute("data-compact") ? 1 : dimensions.rows;
+      const requested = debug.current && (rows !== term.rows || dimensions.cols !== term.cols) ?
+        { rows, columns: dimensions.cols } : undefined;
+      if (requested) reportDebug("resize_requested", requested);
+      term.resize(dimensions.cols, rows);
+      if (requested) reportDebug("resize_applied", requested);
       const height = surface.querySelector(".xterm-screen")?.getBoundingClientRect().height;
       if (height && term.rows) {
         rowHeight.current = height / term.rows;
         surface.style.setProperty("--terminal-row-height", `${rowHeight.current}px`);
       }
     };
-    instance.current = { term, fit, paste, copy, openLink, refreshHighlight: () => bashHighlight?.refresh() };
+    instance.current = { term, fit, paste, copy, openLink, refreshHighlight: () => bashHighlight?.refresh(),
+      reportLayout: () => reportDebug("layout") };
     fit();
     const output = new Channel<TerminalOutput>();
     let stopped = false;
@@ -435,7 +458,9 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       if (replacement && (windows || remote) && option.directory) void completeDraft();
     };
     suspendSuggestions.current = hideSuggestions;
+    const focusTerminal = () => reportDebug("focus");
     function blurTerminal(event: FocusEvent) {
+      reportDebug("blur");
       snippetInputHasTerminalFocus = snippetInput !== null && event.relatedTarget === snippetInput;
       if (event.relatedTarget && !snippetInputHasTerminalFocus) {
         snippetTicket = "";
@@ -443,6 +468,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       }
       hideSuggestions();
     }
+    term.textarea?.addEventListener("focus", focusTerminal);
     term.textarea?.addEventListener("blur", blurTerminal);
 
     function runQueuedCommand() {
@@ -1109,7 +1135,14 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       bashHighlight?.refresh();
       resizing = resizing.then(async () => {
         await opening;
-        if (!closed && !stopped) await api.resizeTerminal(session.id, rows, cols);
+        if (closed || stopped) return;
+        const requested = { rows, columns: cols };
+        try {
+          await api.resizeTerminal(session.id, rows, cols);
+          if (!closed && !stopped) reportDebug("pty_resized", requested);
+        } catch {
+          if (!closed && !stopped) reportDebug("resize_failed", requested);
+        }
       }).catch(() => {});
     });
     const scrolled = term.onScroll(() => {
@@ -1152,6 +1185,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       scrolled.dispose();
       outputChanged.dispose();
       bufferChanged.dispose();
+      term.textarea?.removeEventListener("focus", focusTerminal);
       term.textarea?.removeEventListener("blur", blurTerminal);
       surface.removeEventListener("dirlume-terminal-draft", insertDraft);
       surface.removeEventListener("mousedown", preserveSelection, true);
@@ -1165,6 +1199,8 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       closeSession();
     };
   }, [session, rowHeight, suggestionId, mcpTerminals]);
+
+  useEffect(() => { instance.current?.reportLayout(); }, [debugMode, visible, compact, session.id]);
 
   useEffect(() => {
     if (!visible) { suspendSuggestions.current(); setMenu(null); return; }

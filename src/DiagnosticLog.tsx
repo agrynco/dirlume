@@ -67,7 +67,7 @@ function LogEntry({ row, format }: { row: DiagnosticRow; format: Intl.DateTimeFo
         <Time value={row.timestamp} format={format} />
         <code className="diagnostic-operation syntax-property">{String(fields.operation)}</code>
         <code className="diagnostic-code syntax-keyword" data-panic={code === "panic" || undefined}>
-          {code === "panic" && <TriangleAlert aria-hidden="true" />}{String(code)}
+          {code === "panic" && <TriangleAlert aria-hidden="true" />}{code === "debug" ? t("Debug") : String(code)}
         </code>
         {typeof osCode === "number" && <code className="diagnostic-os syntax-number">{t("OS {0}", osCode)}</code>}
       </> : <>
@@ -85,7 +85,7 @@ function LogEntry({ row, format }: { row: DiagnosticRow; format: Intl.DateTimeFo
             </div>
           ))}
         </dl>
-        <RecentActions values={fields.recentActions} format={format} />
+        {code !== "debug" && <RecentActions values={fields.recentActions} format={format} />}
       </> : row.raw === null ? <p>{t("Open Source to read this entry.")}</p> : <pre>{row.raw}</pre>}
     </div>}
   </details>;
