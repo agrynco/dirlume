@@ -1340,23 +1340,34 @@ mod tests {
             missed.is_none(),
             "Missing CMD prompt {marker:?}: {missed:?}"
         );
-        for (command, expected) in [
+        for (command, echo_end, expected) in [
             (
                 "echo BUILTIN-%DIRLUME_PROMPT_TOKEN%",
+                "TOKEN%",
                 format!("BUILTIN-{PROMPT_TOKEN}"),
             ),
             (
                 "fir\x7f\x7f\x7f\".\\first script.bat\"",
+                "bat\"",
                 format!("CMD-bat-{PROMPT_TOKEN}"),
             ),
             (
                 "\".\\second script.cmd\"",
+                "cmd\"",
                 format!("CMD-cmd-{PROMPT_TOKEN}"),
             ),
         ] {
             {
                 let mut terminal = terminal.lock().unwrap();
-                write!(terminal.writer, "{command}\r").unwrap();
+                terminal.writer.write_all(command.as_bytes()).unwrap();
+                terminal.writer.flush().unwrap();
+            }
+            // Synchronize with CMD's line editor before submitting a separate Enter key.
+            let missed = read_until(&terminal, &receive, |output| output.contains(echo_end));
+            assert!(missed.is_none(), "CMD did not echo {command}: {missed:?}");
+            {
+                let mut terminal = terminal.lock().unwrap();
+                terminal.writer.write_all(b"\r").unwrap();
                 terminal.writer.flush().unwrap();
             }
             let missed = read_until(&terminal, &receive, |output| {
