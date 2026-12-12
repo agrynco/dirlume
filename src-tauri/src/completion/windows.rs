@@ -137,7 +137,7 @@ fn git_options(
     })
 }
 
-fn windows_options(context: &Context) -> Option<CompletionBatch> {
+pub(super) fn windows_options(context: &Context) -> Option<CompletionBatch> {
     static OPTIONS: OnceLock<HashMap<&'static str, &'static str>> = OnceLock::new();
     let catalog = OPTIONS.get_or_init(|| {
         CATALOG

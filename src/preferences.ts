@@ -382,6 +382,7 @@ export interface Preferences {
   gitStatusColors: GitStatusColors;
   refreshEnvironment: boolean;
   terminalPasteOnRightClick: boolean;
+  windowsTerminalShell: "powershell" | "cmd";
   remoteScriptRoutes: Record<string, RemoteScriptRoute>;
   provider: Provider;
   kswitcher: string;
@@ -660,6 +661,7 @@ export const preferenceDefinitions: { [K in keyof Preferences]-?: PreferenceDefi
   gitStatusColors: { group: "git", portable: true, read: readGitStatusColors },
   refreshEnvironment: { group: "terminal", portable: true, read: (value) => value !== false },
   terminalPasteOnRightClick: { group: "terminal", portable: true, read: (value) => value === true },
+  windowsTerminalShell: { group: "terminal", portable: true, read: (value) => value === "cmd" ? "cmd" : "powershell" },
   remoteScriptRoutes: { group: "terminal", portable: false, read: readRemoteScriptRoutes },
   terminalResizeRows: { group: "terminal", portable: true, read: (value) => readInteger(value, 1, maxTerminalResizeRows) ?? 1 },
   viewerContentWidth: { group: "viewer", portable: true, read: (value) => readInteger(value, minViewerContentWidth, maxViewerContentWidth) },

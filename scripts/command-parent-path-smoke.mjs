@@ -45,6 +45,10 @@ async function fixture(browser, userAgent, directory, parent, bindings, terminal
     const showPrompt = (session, command = "") => {
       const { request, emit } = session;
       const encode = (value) => btoa(String.fromCharCode(...new TextEncoder().encode(value)));
+      if (request.shell === "cmd") {
+        emit({ event: "data", data: encode(`\x1b]133;A;${request.promptToken}:${request.directory}\x1b\\fixture> `) });
+        return;
+      }
       const editor = request.ssh || !navigator.userAgent.includes("Windows") ? "bash" : "powershell";
       if (command) session.sequence++;
       emit({ event: "data", data: encode(`\x1b]2;${request.promptToken}:0:${encode(request.directory)}:${session.sequence}:${encode(command)}:${editor}:::overwrite\x07fixture> `) });
@@ -72,6 +76,10 @@ async function fixture(browser, userAgent, directory, parent, bindings, terminal
         if (command === "read_text" || command === "read_ssh_text") return { text: "File view fixture", encoding: "utf8" };
         if (command === "complete_command" && window.fileOpenFixture.holdCompletions.has(args.request.line)) {
           return new Promise((resolve) => window.fileOpenFixture.completionRequests.set(args.request.line, resolve));
+        }
+        if (command === "complete_command" && args.cmdSession != null && args.request.line === "cd Wo") {
+          if (sessions.get(args.cmdSession)?.request.directory !== args.request.directory) throw new Error("Wrong CMD session directory");
+          return { index: 3, length: 2, matches: [{ label: "Work folder", text: '"Work folder"', directory: false }] };
         }
         if ((command === "complete_command" || command === "complete_ssh_terminal") && args.request.line === "git status") return {
           index: 0, length: "git status".length, matches: [{ label: "git status --short", text: "git status --short", directory: false }],
@@ -130,6 +138,54 @@ async function fixture(browser, userAgent, directory, parent, bindings, terminal
   }, { directory, parent, bindings, terminalUnavailable, cursorFixture, mediaFiles, archiveFiles });
   await page.goto("http://dirlume.test/");
   return page;
+}
+
+async function checkCmdOption(browser) {
+  const page = await browser.newPage({ viewport: { width: 1100, height: 735 }, userAgent: windows });
+  await page.route("http://dirlume.test/**", (route) => {
+    const path = new URL(route.request().url()).pathname;
+    return route.fulfill({ path: resolve("dist", path === "/" ? "index.html" : "." + path) });
+  });
+  await page.goto("http://dirlume.test/");
+  const openOptions = async () => {
+    await page.getByRole("button", { name: "Options", exact: true }).click();
+    const options = page.getByRole("dialog", { name: "Options", exact: true });
+    await options.getByRole("navigation", { name: "Options sections" }).getByRole("button", { name: "Terminal", exact: true }).click();
+    return options;
+  };
+  let options = await openOptions();
+  const shell = page.getByRole("combobox", { name: "Local shell", exact: true });
+  assert.equal(await shell.inputValue(), "powershell");
+  await shell.focus();
+  await shell.selectOption("cmd");
+  assert.equal(await shell.inputValue(), "cmd");
+  if (process.env.DIRLUME_CMD_SETTINGS_SCREENSHOT) await options.screenshot({ path: process.env.DIRLUME_CMD_SETTINGS_SCREENSHOT });
+  await options.getByRole("button", { name: "Done", exact: true }).click();
+  await page.reload();
+  options = await openOptions();
+  assert.equal(await options.getByRole("combobox", { name: "Local shell", exact: true }).inputValue(), "cmd");
+  await page.close();
+
+  const terminal = await fixture(browser, windows, "C:\\fixture", "C:\\");
+  await terminal.evaluate(() => {
+    const key = "dirlume.preferences.v1";
+    localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key) ?? "{}"), windowsTerminalShell: "cmd" }));
+  });
+  await terminal.reload();
+  const command = commandLine(terminal);
+  await terminal.getByText("Command Prompt (CMD)", { exact: true }).waitFor({ state: "attached" });
+  await command.pressSequentially("cd Wo");
+  await terminal.getByText("Work folder", { exact: true }).waitFor();
+  const surface = terminal.locator(".terminal-card:not([hidden]) .terminal-surface");
+  const session = await surface.getAttribute("data-terminal-session");
+  await command.press("Tab");
+  await terminal.waitForFunction(() => window.fileOpenFixture.shellWrites.some(({ data }) => data === '\x7f\x7f"Work folder"'));
+  await command.press("F12");
+  assert.equal(await surface.getAttribute("data-terminal-session"), session);
+  await command.press("Enter");
+  await terminal.waitForFunction(() => window.fileOpenFixture.shellWrites.at(-1)?.data === "\r");
+  await terminal.close();
+  console.log("Verified the saved Windows shell choice, CMD prompt suggestions, quoted path insertion, and shared compact and expanded session.");
 }
 
 async function checkTerminalCursor(page) {
@@ -549,6 +605,7 @@ async function checkOpenFeedback(page, directory, parent, separator) {
 
 const browser = await chromium.launch({ channel: "chrome" });
 try {
+  await checkCmdOption(browser);
   for (const [userAgent, directory, parent, inserted, shortcut] of [
     [windows, "C:\\Example\\Parent\\Current", "C:\\Example\\Parent", "C:\\Example\\Parent\\Current", "Control+f"],
     [windows, "C:\\Program Files\\Common Files", "C:\\Program Files", "'C:\\Program Files\\Common Files'", "Control+f"],

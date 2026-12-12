@@ -22,6 +22,8 @@ use crate::{
     terminal,
 };
 
+#[cfg(windows)]
+mod cmd;
 mod docker;
 #[cfg(not(windows))]
 #[path = "completion/unix.rs"]
@@ -228,10 +230,22 @@ impl CompletionQueue {
 pub async fn complete_command(
     request: CompletionRequest,
     queue: State<'_, std::sync::Arc<CompletionQueue>>,
+    cmd_session: Option<u32>,
+    terminals: State<'_, terminal::Terminals>,
 ) -> Result<LocalCompletion> {
     if request.line.len() > MAX_DRAFT || request.line.contains(['\0', '\r', '\n']) {
         return Ok(LocalCompletion::default());
     }
+    #[cfg(windows)]
+    if let Some(id) = cmd_session {
+        let path = terminals.cmd_path(id)?;
+        return blocking_for("complete_command", move || {
+            Ok(cmd::complete(&request, &path))
+        })
+        .await;
+    }
+    #[cfg(not(windows))]
+    let _ = (cmd_session, terminals);
     let serial = queue.serial.fetch_add(1, Ordering::Relaxed) + 1;
     let queue = queue.inner().clone();
     blocking_for("complete_command", move || {
@@ -332,12 +346,18 @@ fn byte_at_utf16(line: &str, caret: usize) -> Option<usize> {
     (units == caret).then_some(line.len())
 }
 
-fn unquote(word: &str, escape: char) -> String {
+fn unquote(word: &str, escape: char, cmd: bool) -> String {
     let mut result = String::new();
     let mut quote = None;
     let mut chars = word.chars().peekable();
     while let Some(letter) = chars.next() {
-        if letter == escape && quote != Some('\'') {
+        if letter == escape
+            && if cmd {
+                quote.is_none()
+            } else {
+                quote != Some('\'')
+            }
+        {
             if let Some(escaped) = chars.next() {
                 result.push(escaped);
             }
@@ -347,7 +367,7 @@ fn unquote(word: &str, escape: char) -> String {
             } else {
                 quote = None;
             }
-        } else if quote.is_none() && matches!(letter, '\'' | '"') {
+        } else if quote.is_none() && (letter == '"' || !cmd && letter == '\'') {
             quote = Some(letter);
         } else {
             result.push(letter);
@@ -361,8 +381,23 @@ fn context(line: &str, caret: usize) -> Option<Context> {
 }
 
 fn shell_context(line: &str, caret: usize, windows: bool) -> Option<Context> {
+    shell_context_with_syntax(line, caret, windows, false)
+}
+
+fn shell_context_with_syntax(
+    line: &str,
+    caret: usize,
+    windows: bool,
+    cmd: bool,
+) -> Option<Context> {
     let byte_caret = byte_at_utf16(line, caret)?;
-    let escape = if windows { '`' } else { '\\' };
+    let escape = if cmd {
+        '^'
+    } else if windows {
+        '`'
+    } else {
+        '\\'
+    };
     let mut words = Vec::new();
     let mut start = None;
     let mut quote = None;
@@ -372,7 +407,7 @@ fn shell_context(line: &str, caret: usize, windows: bool) -> Option<Context> {
         .char_indices()
         .chain(std::iter::once((line.len(), ' ')))
     {
-        let separator = matches!(letter, ';' | '|' | '&');
+        let separator = matches!(letter, '|' | '&') || !cmd && letter == ';';
         if at == line.len()
             || (!escaped && quote.is_none() && (letter.is_whitespace() || separator))
         {
@@ -382,7 +417,7 @@ fn shell_context(line: &str, caret: usize, windows: bool) -> Option<Context> {
                     break;
                 }
                 if at < byte_caret {
-                    words.push(unquote(&line[begin..at], escape));
+                    words.push(unquote(&line[begin..at], escape, cmd));
                 }
             }
             if at >= byte_caret {
@@ -396,11 +431,17 @@ fn shell_context(line: &str, caret: usize, windows: bool) -> Option<Context> {
         start.get_or_insert(at);
         if escaped {
             escaped = false;
-        } else if letter == escape && quote != Some('\'') {
+        } else if letter == escape
+            && if cmd {
+                quote.is_none()
+            } else {
+                quote != Some('\'')
+            }
+        {
             escaped = true;
         } else if quote == Some(letter) {
             quote = None;
-        } else if quote.is_none() && matches!(letter, '\'' | '"') {
+        } else if quote.is_none() && (letter == '"' || !cmd && letter == '\'') {
             quote = Some(letter);
         }
     }
@@ -408,7 +449,7 @@ fn shell_context(line: &str, caret: usize, windows: bool) -> Option<Context> {
     let length = line[current.clone()].encode_utf16().count();
     Some(Context {
         words,
-        prefix: unquote(&line[current.start..byte_caret], escape),
+        prefix: unquote(&line[current.start..byte_caret], escape, cmd),
         index,
         length,
         byte_caret,
@@ -756,6 +797,18 @@ fn append_flags(
 }
 
 fn paths(cwd: &Path, prefix: &str, directories_only: bool) -> Vec<Suggestion> {
+    path_suggestions(cwd, prefix, directories_only, false, |path| {
+        Some(shell_word(path))
+    })
+}
+
+fn path_suggestions(
+    cwd: &Path,
+    prefix: &str,
+    directories_only: bool,
+    cmd: bool,
+    quote: impl Fn(&str) -> Option<String>,
+) -> Vec<Suggestion> {
     let position = prefix.rfind(|c| c == '/' || (cfg!(windows) && c == '\\'));
     let separator = position.map_or(if cfg!(windows) { '\\' } else { '/' }, |at| {
         prefix.as_bytes()[at] as char
@@ -768,7 +821,7 @@ fn paths(cwd: &Path, prefix: &str, directories_only: bool) -> Vec<Suggestion> {
             None
         }
     });
-    let directory = if let Some(relative) = home_relative {
+    let directory = if let Some(relative) = home_relative.filter(|_| !cmd) {
         let Some(home) = dirs::home_dir() else {
             return Vec::new();
         };
@@ -795,7 +848,7 @@ fn paths(cwd: &Path, prefix: &str, directories_only: bool) -> Vec<Suggestion> {
             } else {
                 String::new()
             };
-            let text = shell_word(&format!("{base}{label}{suffix}"));
+            let text = quote(&format!("{base}{label}{suffix}"))?;
             Some(Suggestion {
                 label,
                 text,
