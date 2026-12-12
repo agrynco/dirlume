@@ -75,14 +75,17 @@ export async function testRetainedTerminalDirectory(page, root) {
   const completedLines = () => terminal.locator(".xterm-rows > div").evaluateAll((rows) =>
     rows.map((row) => row.textContent.trim()).filter(Boolean).slice(0, -1));
   const before = await completedLines();
-  for (const side of ["right", "left", "right"]) await files(side).focus();
-  await expectDirectory("right", right);
-  assert.deepEqual(await completedLines(), before);
+  // The direct backend probe shares the pending request file with pane changes.
+  // Run it at the established prompt before queuing rapid focus changes.
   await terminal.locator(".terminal-surface").evaluate((surface, directory) =>
     window.__TAURI_INTERNALS__.invoke("follow_terminal_directory", { id: Number(surface.dataset.terminalSession), directory }),
   join(root, "missing-directory-test"));
   const failed = page.getByRole("alert").filter({ hasText: "missing-directory-test" });
   await failed.waitFor();
+  await expectDirectory("left", left);
+  assert.equal(await appHistory(), beforeHistory);
+  assert.deepEqual(await completedLines(), before);
+  for (const side of ["right", "left", "right"]) await files(side).focus();
   await expectDirectory("right", right);
   assert.equal(await appHistory(), beforeHistory);
   assert.deepEqual(await completedLines(), before);
