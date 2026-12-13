@@ -112,11 +112,15 @@ async function checkExecutableAlignment(page, side) {
       numericAligned: numeric.length > 0 && [...numeric].every((cell) => getComputedStyle(cell).textAlign === "right"),
     };
   });
+  await grip.focus();
   const initial = await widths();
   for (const resize of [false, true]) {
     if (resize) {
       await grip.press("ArrowLeft");
-      assert.ok(await widths() < initial);
+      await page.waitForFunction(({ side, initial }) => {
+        const header = document.querySelector(`#${side}-files .process-col-executable`);
+        return header && header.getBoundingClientRect().width < initial;
+      }, { side, initial });
     }
     const { header, insets, clipped, overflow, numericAligned } = await check();
     assert.equal(header, "left");

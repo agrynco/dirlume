@@ -93,7 +93,97 @@ export async function testNativeTerminalMenu(page) {
   await input.press("Enter");
   await checkTerminalMenu(page, terminal, false, { native: true });
   await testPowerShellPromptCopy(page, terminal, input);
+  await checkPromptSelection(page, terminal, false);
   await terminal.getByRole("button", { name: "Close terminal", exact: true }).click();
+}
+
+export async function testNativeCmdPromptSelection(page) {
+  const preferencesKey = "dirlume.preferences.v1";
+  const original = await page.evaluate((key) => localStorage.getItem(key), preferencesKey);
+  // Deliver the same storage event as a saved Options change. The terminal
+  // test only needs to change which shell the next session starts.
+  const usePreferences = (value) => page.evaluate(({ key, value }) => {
+    const oldValue = localStorage.getItem(key);
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+    window.dispatchEvent(new StorageEvent("storage", { key, oldValue, newValue: value }));
+  }, { key: preferencesKey, value });
+  const terminal = page.getByRole("region", { name: "Terminal", exact: true });
+  const toggle = page.getByRole("button", { name: "Toggle terminal", exact: true });
+  const close = terminal.getByRole("button", { name: "Close terminal", exact: true });
+  const compact = page.locator(".terminal-card[data-compact]:not([hidden])");
+  await usePreferences(JSON.stringify({ ...JSON.parse(original ?? "{}"), windowsTerminalShell: "cmd" }));
+  try {
+    if (!await close.isVisible()) await toggle.click();
+    await close.click();
+    await compact.waitFor();
+    await toggle.click();
+    await terminal.getByText("Command Prompt (CMD)", { exact: true }).waitFor();
+    await checkPromptSelection(page, terminal, true);
+  } finally {
+    await usePreferences(original);
+    if (await close.isVisible()) await close.click();
+  }
+}
+
+async function checkPromptSelection(page, terminal, cmd) {
+  const input = terminal.locator(".xterm-helper-textarea");
+  const draft = "alpha beta gamma";
+  const draftVisible = () => page.waitForFunction((text) =>
+    document.querySelector(".terminal-card:not([hidden]) .xterm-rows")?.textContent.includes(text), draft);
+  const history = () => page.evaluate(() => localStorage.getItem("dirlume.command-history"));
+  const before = await history();
+  const select = async (key, expected) => {
+    await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("copy_path", { path: "selection fixture" }));
+    await input.press(key);
+    if (cmd) await terminal.locator(".xterm-selection > div").first().waitFor();
+    await input.press("Control+Shift+c");
+    await page.waitForFunction(async (value) =>
+      await window.__TAURI_INTERNALS__.invoke("clipboard_text") === value, expected);
+  };
+  await input.pressSequentially(draft);
+  await draftVisible();
+  await input.press("Shift+ArrowLeft");
+  await select("Shift+ArrowLeft", "ma");
+  await input.press("End");
+  await input.press("Shift+ArrowLeft");
+  await input.press("Shift+ArrowLeft");
+  await select("Shift+ArrowRight", "a");
+
+  await input.press("Home");
+  await select("Shift+ArrowRight", "a");
+  await input.press("Home");
+  await input.press("Shift+ArrowRight");
+  await input.press("Shift+ArrowLeft");
+  await terminal.locator(".terminal-surface").click({ button: "right" });
+  const menu = page.getByRole("menu", { name: "Terminal actions", exact: true });
+  const copy = menu.getByRole("menuitem", { name: "Copy", exact: true });
+  await copy.waitFor();
+  if (await copy.isEnabled()) {
+    await copy.click();
+    const selected = await page.evaluate(() => window.__TAURI_INTERNALS__.invoke("clipboard_text"));
+    assert.fail(`Reversing to the selection anchor should clear it, but Copy was available (${JSON.stringify(selected)}).`);
+  }
+  if (cmd) await terminal.locator(".xterm-selection > div").first().waitFor({ state: "hidden" });
+  await page.keyboard.press("Escape");
+
+  await input.press("End");
+  await select("Control+Shift+ArrowLeft", "gamma");
+  await input.press("End");
+  await input.press("Control+Shift+ArrowLeft");
+  await select("Control+Shift+ArrowLeft", "beta gamma");
+  await input.press("End");
+  await input.press("Control+Shift+ArrowLeft");
+  await input.press("Control+Shift+ArrowLeft");
+  await select("Control+Shift+ArrowRight", "gamma");
+  await input.press("Home");
+  await select("Control+Shift+ArrowRight", "alpha ");
+  await input.press("ArrowRight");
+  await input.press("End");
+  await select("Shift+ArrowLeft", "a");
+  await draftVisible();
+  assert.equal(await history(), before);
+  await input.press("Escape");
 }
 
 async function testPowerShellPromptCopy(page, terminal, input) {

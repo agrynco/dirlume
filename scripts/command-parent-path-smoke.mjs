@@ -169,7 +169,13 @@ async function checkCmdOption(browser) {
   const terminal = await fixture(browser, windows, "C:\\fixture", "C:\\");
   await terminal.evaluate(() => {
     const key = "dirlume.preferences.v1";
-    localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key) ?? "{}"), windowsTerminalShell: "cmd" }));
+    localStorage.setItem(key, JSON.stringify({
+      ...JSON.parse(localStorage.getItem(key) ?? "{}"), windowsTerminalShell: "cmd",
+      activeShortcutScheme: "fixture",
+      shortcutSchemes: [{ id: "fixture", name: "Fixture keys", bindings: {
+        selectTerminalCharacterLeft: ["Alt+Shift+F8"], selectTerminalWordLeft: [],
+      } }],
+    }));
   });
   await terminal.reload();
   const command = commandLine(terminal);
@@ -184,8 +190,16 @@ async function checkCmdOption(browser) {
   assert.equal(await surface.getAttribute("data-terminal-session"), session);
   await command.press("Enter");
   await terminal.waitForFunction(() => window.fileOpenFixture.shellWrites.at(-1)?.data === "\r");
+  await command.pressSequentially("abc");
+  await terminal.waitForFunction(() => window.fileOpenFixture.shellWrites.at(-1)?.data === "c");
+  const before = (await writes(terminal)).length;
+  await command.press("Shift+ArrowLeft");
+  await command.press("Control+Shift+ArrowLeft");
+  await command.press("Alt+Shift+F8");
+  await terminal.waitForFunction(() => window.fileOpenFixture.shellWrites.at(-1)?.data === "\x1b[D");
+  assert.deepEqual((await writes(terminal)).slice(before), ["\x1b[D"]);
   await terminal.close();
-  console.log("Verified the saved Windows shell choice, CMD prompt suggestions, quoted path insertion, and shared compact and expanded session.");
+  console.log("Verified the saved Windows shell choice, CMD prompt suggestions, quoted path insertion, compact and expanded session, and remapped and disabled selection keys.");
 }
 
 async function checkTerminalCursor(page) {
