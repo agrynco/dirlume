@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { installTerminalOutputFixture, pasteTerminal } from "./terminal-smoke-helpers.mjs";
+import { installTerminalOutputFixture, pasteTerminal, textPoint } from "./terminal-smoke-helpers.mjs";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 
@@ -10,26 +10,6 @@ const rejected = "Blocked file scheme";
 const malformed = "Broken web link";
 const output = [longUrl, `\x1b]8;;${labeledUrl}\x07${labeled}\x1b]8;;\x07`,
   `\x1b]8;;file:///tmp/example\x07${rejected}\x1b]8;;\x07`, `\x1b]8;;https://[invalid]\x07${malformed}\x1b]8;;\x07`].join("\r\n");
-
-async function textPoint(terminal, search, { nextRow = false, offset = 3 } = {}) {
-  return terminal.evaluate((element, { search, nextRow, offset }) => {
-    const rows = Array.from(element.querySelectorAll(".xterm-rows > div"));
-    const index = rows.findIndex((row) => row.textContent.replaceAll("\u00a0", " ").includes(search));
-    if (index < 0) throw new Error(`Missing terminal row for ${search}. Rows: ${rows.map((row) => row.textContent).join(" | ")}`);
-    const row = rows[index + Number(nextRow)];
-    let character = (nextRow ? 0 : row.textContent.replaceAll("\u00a0", " ").indexOf(search)) + offset;
-    const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (character >= node.length) { character -= node.length; continue; }
-      const range = new Range();
-      range.setStart(node, character);
-      range.setEnd(node, character + 1);
-      const { x, y, width, height } = range.getBoundingClientRect();
-      return { x: x + width / 2, y: y + height / 2 };
-    }
-    throw new Error(`No terminal character at offset ${offset} for ${search}`);
-  }, { search, nextRow, offset });
-}
 
 async function checkLinks(page, terminal, { mac = false, native = false } = {}) {
   const rows = terminal.locator(".xterm-rows");
@@ -210,7 +190,7 @@ async function testBrowserTerminalLinks() {
                 window.terminalLinks.ssh = Boolean(args.request.ssh);
                 powershell = windows && !args.request.ssh ? args : null;
                 const prompt = powershell
-                  ? `\x1b]2;${args.request.promptToken}:1:${btoa(path)}:::powershell:::overwrite:selection\x07`
+                  ? `\x1b]2;${args.request.promptToken}:1:${btoa(path)}:::powershell:::overwrite:selection-keys\x07`
                   : "";
                 const emit = window.terminalOutputFixture.open(args.request, args.output);
                 window.terminalLinks.emit = emit;
@@ -222,7 +202,9 @@ async function testBrowserTerminalLinks() {
               if (command === "write_terminal" && window.terminalLinks.ssh) window.terminalLinks.writes.push(args.data);
               if (command === "write_terminal" && powershell && args.data === "\x1b[24;8~") {
                 const sequence = ++window.terminalLinks.selectionRequests;
-                const title = `\x1b]2;${powershell.request.promptToken}:selection:${sequence}:\x07`;
+                const range = window.terminalLinks.range ?? "";
+                window.terminalLinks.range = "";
+                const title = `\x1b]2;${powershell.request.promptToken}:selection:${sequence}:${range}\x07`;
                 powershell.output.onmessage({ event: "data", data: btoa(title) });
               }
               if (command === "open_web_link") {
@@ -250,6 +232,51 @@ async function testBrowserTerminalLinks() {
         const state = await page.evaluate(() => window.terminalLinks);
         assert.equal(state.ssh, ssh);
         assert.equal(state.selectionRequests, 0, "Opening a link menu at an empty prompt does not query PSReadLine");
+        if (!ssh && platform.startsWith("Windows")) {
+          const input = terminal.locator(".xterm-helper-textarea");
+          const menu = page.getByRole("menu", { name: "Terminal actions" });
+          const highlight = terminal.locator(".xterm-selection > div").first();
+          await input.pressSequentially("alpha beta");
+          await input.press("Control+Shift+ArrowRight");
+          await page.evaluate(() => {
+            window.terminalLinks.range = btoa("alpha ") + ":end";
+            window.terminalLinks.emit({ event: "data", data: btoa("\r\nalpha beta\x1b[4D") });
+          });
+          await terminal.locator(".xterm-rows").getByText("alpha beta", { exact: false }).first().waitFor();
+          const point = await textPoint(terminal, "alpha beta");
+          const open = () => page.mouse.click(point.x, point.y, { button: "right" });
+          await open();
+          await menu.waitFor();
+          await highlight.waitFor();
+          const color = () => highlight.evaluate((el) => getComputedStyle(el).backgroundColor);
+          const before = await color();
+          await page.keyboard.press("Escape");
+          await menu.waitFor({ state: "hidden" });
+          await page.waitForFunction(() => document.activeElement.matches(".xterm-helper-textarea"));
+          assert.equal(await color(), before);
+          await open();
+          await menu.getByRole("menuitem", { name: "Copy", exact: true }).click();
+          await page.waitForFunction(() => window.terminalLinks.copies.at(-1) === "alpha ");
+          const start = await textPoint(terminal, "alpha beta", { offset: 0 });
+          const end = await textPoint(terminal, "alpha beta", { offset: 6 });
+          const inset = (end.x - start.x) / 24;
+          await page.mouse.move(start.x - inset, start.y);
+          await page.mouse.down();
+          await page.mouse.move(end.x - inset, end.y, { steps: 6 });
+          await page.mouse.up();
+          await open();
+          await menu.waitFor();
+          assert.equal(await color(), before);
+          await page.keyboard.press("Escape");
+          await menu.waitFor({ state: "hidden" });
+          assert.equal(await color(), before);
+          await page.evaluate(() => { window.terminalLinks.copies.length = 0; });
+          await open();
+          await menu.getByRole("menuitem", { name: "Copy", exact: true }).click();
+          await page.waitForFunction(() => window.terminalLinks.copies.length > 0);
+          assert.equal(await page.evaluate(() => window.terminalLinks.copies.at(-1)), "alpha ");
+          assert.equal(await page.evaluate(() => window.terminalLinks.selectionRequests), 1);
+        }
         if (ssh && platform.startsWith("Windows")) await checkSshScreenReaderAnnouncements(page, terminal);
         await page.close();
       }

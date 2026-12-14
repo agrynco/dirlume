@@ -55,7 +55,8 @@ if ($dirlumeReadLine) {
                 $selection = if ($start -ge 0 -and $length -gt 0) { $text.Substring($start, $length) } else { '' }
                 $encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($selection))
                 $global:DirlumeSelectionCount++
-                [Console]::Title = '{0}:selection:{1}:{2}' -f $env:DIRLUME_PROMPT_TOKEN, $global:DirlumeSelectionCount, $encoded
+                $edge = if ($cursor -eq $start) { 'start' } elseif ($cursor -eq ($start + $length)) { 'end' } else { '' }
+                [Console]::Title = '{0}:selection:{1}:{2}:{3}' -f $env:DIRLUME_PROMPT_TOKEN, $global:DirlumeSelectionCount, $encoded, $edge
             }
             $global:DirlumeSelectionAvailable = 'selection'
         } catch {}
