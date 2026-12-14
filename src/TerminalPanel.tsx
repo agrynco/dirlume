@@ -93,6 +93,7 @@ function terminalAppearance(compact: boolean): ITerminalOptions {
       background, foreground: value(`--${surface}-ink`),
       cursor: value(compact ? "--command-caret" : "--terminal-cursor"), cursorAccent: background,
       selectionBackground: value(`--${surface}-selection`),
+      selectionInactiveBackground: value(`--${surface}-selection`),
       selectionForeground: compact ? value("--command-selection-ink") : undefined,
     },
   };
@@ -799,8 +800,8 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       let directoryDeferred = false;
       try {
         if (kind === "selection" && windows) {
-          const [sequence, encoded] = path.split(":");
-          if (encoded !== undefined && /^\d+$/.test(sequence)) finishSelection(decode(encoded));
+          const [sequence, encoded, edge] = path.split(":");
+          if (encoded !== undefined && /^\d+$/.test(sequence)) finishSelection(decode(encoded), edge);
           return true;
         }
         if (kind === "command") {
@@ -963,7 +964,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     }
     function send(data: string, observe = true, onFailure?: (error: unknown) => void) {
       if (closed || stopped) return;
-      if (!terminalReport.test(data)) clearCmdSelection();
+      if (!terminalReport.test(data)) clearPromptSelection();
       if (data === "\x03" || internalPrefix && data.startsWith(internalPrefix)) bashHighlight?.cancel();
       if (cmd && atPrompt && observe && data === "\r" && editable?.text.trim()) {
         reportCommand(editable.text);
@@ -1060,14 +1061,46 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
         });
       }
     }
-    function finishSelection(value: string) {
+    // PSReadLine ends its selection after the query handler returns. Mirror the
+    // exact range in xterm, including spaces that getSelection() would trim.
+    let pendingRange: { text: string; edge: string } | null = null;
+    let mirrored: { text: string; start: number; end: number } | null = null;
+    function mirrorSelection(text: string, edge: string) {
+      if (!text || !atPrompt || (edge !== "start" && edge !== "end")) return;
+      const { line, column } = activeCursor();
+      const cursor = line * term.cols + column;
+      let start = cursor;
+      const buffer = term.buffer.active;
+      if (edge === "end") {
+        for (let remaining = text.length; remaining > 0;) {
+          if (--start < 0) return;
+          const cell = buffer.getLine(Math.floor(start / term.cols))?.getCell(start % term.cols);
+          if (!cell) return;
+          if (cell.getWidth()) remaining -= cell.getChars().length || 1;
+        }
+      }
+      const end = terminalDraftCells(buffer, term.cols, start, text)?.get(text.length);
+      if (end === undefined || (edge === "end" && end !== cursor)) return;
+      pendingRange = null;
+      mirrored = { text, start, end };
+      term.select(start % term.cols, Math.floor(start / term.cols), end - start);
+    }
+    function finishSelection(value: string, edge = "") {
       const request = selectionRequest;
       if (!request) return;
       clearTimeout(request.timer);
       selectionRequest = null;
+      // ConPTY can emit the title before the cursor update in the same frame.
+      if (value && edge) pendingRange = { text: value, edge };
       request.receive(value);
     }
     function readSelection(receive: (value: string) => void) {
+      const range = term.getSelectionPosition();
+      if (mirrored && range && range.start.y * term.cols + range.start.x === mirrored.start &&
+          range.end.y * term.cols + range.end.x === mirrored.end) {
+        receive(mirrored.text);
+        return;
+      }
       const selection = cmdSelectionAnchor !== null && editable
         ? (term.hasSelection()
           ? editable.text.slice(Math.min(cmdSelectionAnchor, editable.caret), Math.max(cmdSelectionAnchor, editable.caret)) : "")
@@ -1084,8 +1117,10 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       // Query the prompt editor without passing a document or changing the shell draft.
       writeTerminal("\x1b[24;8~");
     }
-    function clearCmdSelection() {
-      if (cmdSelectionAnchor === null) return;
+    function clearPromptSelection() {
+      pendingRange = null;
+      if (cmdSelectionAnchor === null && !mirrored) return;
+      mirrored = null;
       cmdSelectionAnchor = null;
       term.clearSelection();
     }
@@ -1124,6 +1159,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       if (!binding) return terminalSelectionKeys.some(({ key }) => key === shortcut);
       hideSuggestions();
       if (!cmd) {
+        clearPromptSelection();
         if (draft) editable = null;
         syncSnippetInput();
         writeTerminal(binding.wire);
@@ -1227,7 +1263,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     }
     function preserveSelection(event: MouseEvent) {
       handledSecondaryDown = event.button === 2 || (macClient && event.button === 0 && event.ctrlKey);
-      if (event.button === 0 && !handledSecondaryDown) clearCmdSelection();
+      if (event.button === 0 && !handledSecondaryDown) clearPromptSelection();
       linkMouseDown = event.button === 0 && !handledSecondaryDown ? { x: event.clientX, y: event.clientY, dragged: false } : null;
       // Handle the gesture before xterm changes the selection, including in WebViews that suppress contextmenu.
       if (handledSecondaryDown) secondaryClick(event);
@@ -1270,6 +1306,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     const outputChanged = term.onWriteParsed(() => {
       hoveredLink = null;
       bashHighlight?.update();
+      if (pendingRange) mirrorSelection(pendingRange.text, pendingRange.edge);
       drawCmdSelection();
       if (options.length) renderSuggestions();
     });
