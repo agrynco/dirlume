@@ -635,6 +635,11 @@ try {
       const name = side === "left" ? "ordinary.txt" : "subfolder";
       await expectPath(page, side, name, "Control+а", directory + (agent === windows ? "\\" : "/") + name, directory);
       await expectPath(page, side, name, "Control+Enter", name, directory);
+      if (side === "right") {
+        const path = directory + (agent === windows ? "\\" : "/") + "Звіт дня.txt";
+        await expectPath(page, side, "Звіт дня.txt", "Control+а", `'${path}'`, directory);
+        await expectPath(page, side, "Звіт дня.txt", "Control+Enter", "'Звіт дня.txt'", directory);
+      }
       const panel = pane(page, side);
       await panel.getByRole("button", { name: `Locations for ${side} pane`, exact: true }).click();
       await panel.getByRole("button", { name: "NetBox", exact: true }).click();
