@@ -1,0 +1,6 @@
+{
+  "version": "0.1.116",
+  "highlights": [
+    "Right-click selected text in PowerShell or Command Prompt and press Escape to keep the selection highlighted and ready to copy."
+  ]
+}

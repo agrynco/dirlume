@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { openSourceSubmenu, sourcePicker } from "./pane-source-smoke-helpers.mjs";
-import { installTerminalOutputFixture } from "./terminal-smoke-helpers.mjs";
+import { installTerminalOutputFixture, textPoint } from "./terminal-smoke-helpers.mjs";
 
 async function checkTerminalMenu(page, terminal, mac, { native = false, copyKey = mac ? "Meta+c" : "Control+Shift+c" } = {}) {
   const input = terminal.locator(".xterm-helper-textarea");
@@ -179,6 +179,24 @@ async function checkPromptSelection(page, terminal, cmd) {
   await input.press("Home");
   await select("Control+Shift+ArrowRight", "alpha ");
   await input.press("ArrowRight");
+  for (const key of ["Shift+ArrowLeft", "Control+Shift+ArrowLeft"]) {
+    await input.press("End");
+    await input.press(key);
+    const point = await textPoint(terminal, draft, { offset: draft.length - 1 });
+    const open = () => page.mouse.click(point.x, point.y, { button: "right" });
+    await open();
+    await copy.waitFor();
+    const highlight = terminal.locator(".xterm-selection > div").first();
+    await highlight.waitFor();
+    const box = await highlight.boundingBox();
+    await page.keyboard.press("Escape");
+    await menu.waitFor({ state: "hidden" });
+    assert.deepEqual(await highlight.boundingBox(), box);
+    await open();
+    await copy.click();
+    await page.waitForFunction(async (value) =>
+      await window.__TAURI_INTERNALS__.invoke("clipboard_text") === value, key.startsWith("Control") ? "gamma" : "a");
+  }
   await input.press("End");
   await select("Shift+ArrowLeft", "a");
   await draftVisible();
