@@ -123,7 +123,7 @@ import {
   type SearchQuery, type Side, type SortColumn,
 } from "./panes";
 import { acceptWindowsPreferences, commandNames, commands, commandScope, driveSourceCommand, eventShortcut, flushWindowsPreferences, folderGroupCommand, persistPreferences, bindingMatches, commandPanelMode, panelModeCommand, commandSortMode,
-  compactShortcut, preferenceKey, preferenceSnapshot, quickSearchSeed, readPreferences, shortcutBindings, showShortcut, type Command, type Preferences, type SpaceAnalyzerView } from "./preferences";
+  compactShortcut, defaultBindings, preferenceKey, preferenceSnapshot, quickSearchSeed, readPreferences, shortcutBindings, showShortcut, type Command, type Preferences, type SpaceAnalyzerView } from "./preferences";
 import { countText, errorText, setLanguage, t } from "./i18n";
 import { Message } from "./Message";
 import { restorePane, restoreWorkspaceListing, saveWorkspace, type DocumentWindow, type SavedFtpLocation, type SavedRemoteLocation, type Workspace, type WorkspaceViews } from "./workspace";
@@ -5033,6 +5033,16 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     const command = profileCommand ?? commandNames.find((command) => shortcut && command !== "settings" && commandScope(command) === "main" &&
       bindingMatches(shortcuts[command], shortcut)) ?? (["hidden", "attributes", "copyFullPath"] as const).find((command) =>
       commands[command].key === physical && shortcuts[command].includes(physical));
+    // WebView2 can still recognize Find by physical key on a non-Latin layout.
+    // Explicit bindings take priority, including reassignment of the default key.
+    const findKey = defaultBindings.commandPath[0];
+    if (!command && onFiles && pane.place && !catalog && !processPanels[active] &&
+        activeDocument === null && !panelsHidden && !target.closest("input, select, textarea, [contenteditable]") &&
+        (physical === findKey || shortcut === findKey)) {
+      event.preventDefault();
+      if (!event.repeat && bindingMatches(shortcuts.commandPath, findKey)) perform("commandPath");
+      return;
+    }
     if (atTerminal && (!command || command === "quickSearch" || command === "close" ||
         command === "terminal" || command === "toggleTerminal")) return;
     if (command === "commandSearch") {

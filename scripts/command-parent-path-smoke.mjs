@@ -358,7 +358,14 @@ async function expectPath(page, side, name, shortcut, expected, location) {
   await files.focus();
   await page.waitForFunction((side) => document.activeElement?.id === `${side}-files` &&
     document.getElementById(`${side}-pane`)?.classList.contains("active"), side);
-  await files.press(shortcut);
+  if (shortcut === "Control+а") {
+    // Ukrainian layout on physical F. An uncancelled keydown can open browser Find.
+    assert.equal(await files.evaluate((node) => node.dispatchEvent(new KeyboardEvent("keydown", {
+      key: "а", code: "KeyF", ctrlKey: true, bubbles: true, cancelable: true,
+    }))), false);
+  } else {
+    await files.press(shortcut);
+  }
   await page.waitForFunction((expected) => window.fileOpenFixture.shellWrites.at(-1)?.data === expected, expected);
   assert.equal(await focused(command), true);
 }
@@ -622,6 +629,22 @@ async function checkOpenFeedback(page, directory, parent, separator) {
 
 const browser = await chromium.launch({ channel: "chrome" });
 try {
+  for (const [agent, directory, parent] of [[windows, "C:\\fixture", "C:\\"], [linux, "/fixture", "/"]]) {
+    const page = await fixture(browser, agent, directory, parent);
+    for (const side of ["left", "right"]) {
+      const name = side === "left" ? "ordinary.txt" : "subfolder";
+      await expectPath(page, side, name, "Control+а", directory + (agent === windows ? "\\" : "/") + name, directory);
+      await expectPath(page, side, name, "Control+Enter", name, directory);
+      const panel = pane(page, side);
+      await panel.getByRole("button", { name: `Locations for ${side} pane`, exact: true }).click();
+      await panel.getByRole("button", { name: "NetBox", exact: true }).click();
+      await panel.getByRole("option", { name: /^Remote fixture/ }).dblclick();
+      const remote = "/Remote space/child";
+      await expectPath(page, side, name, "Control+f", `'${remote}/${name}'`, remote);
+      await expectPath(page, side, name, "Control+Enter", name, remote);
+    }
+    await page.close();
+  }
   await checkCmdOption(browser);
   for (const [userAgent, directory, parent, inserted, shortcut] of [
     [windows, "C:\\Example\\Parent\\Current", "C:\\Example\\Parent", "C:\\Example\\Parent\\Current", "Control+f"],
