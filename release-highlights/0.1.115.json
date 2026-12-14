@@ -1,0 +1,6 @@
+{
+  "version": "0.1.115",
+  "highlights": [
+    "Press Ctrl+F in a local or SSH file pane to insert the focused path in Terminal even with a Ukrainian keyboard layout. Ctrl+Enter inserts just the name."
+  ]
+}
