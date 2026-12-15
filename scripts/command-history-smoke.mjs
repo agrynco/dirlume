@@ -8,6 +8,7 @@ const unknown = 'echo --unknown "one" | second';
 const long = "echo " + "unbroken".repeat(40);
 const browser = await chromium.launch({ channel: "chrome" });
 try {
+  await testSharedHistory(browser);
   for (const [platform, userAgent, theme] of [
     ["Windows", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "light"],
     ["Ubuntu", "Mozilla/5.0 (X11; Linux x86_64)", "dark"],
@@ -86,4 +87,70 @@ try {
   }
 } finally {
   await browser.close();
+}
+
+async function testSharedHistory(browser) {
+  const context = await browser.newContext({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" });
+  try {
+    context.setDefaultTimeout(8000);
+    await context.route("https://dirlume.test/**", (route) => {
+      const path = new URL(route.request().url()).pathname;
+      return route.fulfill({ path: resolve("dist", path === "/" ? "index.html" : "." + path) });
+    });
+    await context.addInitScript(() => {
+      const path = "C:\\fixture";
+      window.writes = [];
+      window.__TAURI_INTERNALS__ = {
+        transformCallback: () => 1,
+        invoke: async (command, args) => {
+          if (command === "locations") return [{ label: "Home", path }];
+          if (command === "list_directory") return { path, parent: null, entries: [], omitted: 0 };
+          if (command === "file_icons" || command === "installed_fonts") return [];
+          if (command === "open_terminal") {
+            const marker = (value) => args.output.onmessage({ event: "data",
+              data: btoa("\x1b]2;" + args.request.promptToken + ":" + value + "\x07") });
+            window.submit = (text) => marker("command:1:" + btoa(text));
+            marker("0:" + btoa(path) + ":0::powershell");
+            return true;
+          }
+          if (command === "write_terminal") window.writes.push(args.data);
+          return null;
+        },
+      };
+    });
+    const pages = await Promise.all([1, 2, 3].map(async () => {
+      const page = await context.newPage();
+      await page.goto("https://dirlume.test/");
+      await page.waitForFunction(() => !!window.submit);
+      return page;
+    }));
+    await Promise.all(pages.map((page, i) => page.evaluate((n) => window.submit("echo " + n), i)));
+    const commands = await pages[0].evaluate(async () => {
+      const key = "dirlume.command-history";
+      for (let i = 0; i < 100; i++) {
+        const items = JSON.parse(localStorage.getItem(key) ?? "[]");
+        if (items.length === 3) return items.map(({ text }) => text);
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      }
+      return [];
+    });
+    assert.deepEqual([...commands].sort(), ["echo 0", "echo 1", "echo 2"]);
+    for (const page of pages) {
+      const input = page.locator(".terminal-card:not([hidden]) textarea");
+      await input.press("Alt+F8");
+      const choices = page.locator(".command-history-group button");
+      await choices.nth(2).waitFor();
+      assert.deepEqual(await choices.allTextContents(), commands);
+      await page.keyboard.press("Escape");
+      await input.press("ArrowUp");
+      await input.press("ArrowUp");
+      await input.press("ArrowDown");
+      await page.waitForFunction(() => window.writes.filter((s) => s.includes("echo")).length === 3);
+      assert.deepEqual(await page.evaluate(() => window.writes.filter((s) => s.includes("echo")).map((s) => s.replace(/^\x7f+/, ""))),
+        [commands[0], commands[1], commands[0]]);
+    }
+    console.log("Verified concurrent submissions and shared arrow recall in three windows.");
+  } finally {
+    await context.close();
+  }
 }

@@ -1829,6 +1829,7 @@ kbd { background: var(--raised); border-radius: 3px; color: var(--muted); paddin
 .terminal-shortcut-help svg { width: 15px; height: 15px; }
 .terminal-surface { flex: 1; min-height: 0; margin: 6px 8px; }
 .terminal-card[data-compact] { background: var(--command-strip-bg, var(--command-bg)); }
+.terminal-card[data-compact] > .terminal-surface { overflow: clip; }
 .terminal-card[data-compact] > header { display: none; }
 .terminal-card[data-compact] > :is(.terminal-surface, .pane-empty) {
   flex: none; height: var(--terminal-row-height, calc(var(--command-size) * 1.5)); min-height: 0; margin-block: 0;

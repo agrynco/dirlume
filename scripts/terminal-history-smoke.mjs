@@ -102,6 +102,9 @@ export async function testTerminalHistory({ page, root, startDesktop, exitDeskto
   await exitDesktop(page);
   page = await startDesktop();
   await terminalInput().waitFor({ state: "attached" });
+  await terminalInput().press("ArrowUp");
+  await terminal().locator(".xterm-rows > div").filter({ hasText: /PS .*?> Write-Output 'DNS cache'/ }).waitFor();
+  await terminalInput().press("ArrowDown");
   await terminalInput().press("Alt+F8");
   const historyDialog = page.getByRole("dialog", { name: "Command history", exact: true });
   const search = historyDialog.getByLabel("Search commands");
