@@ -24,10 +24,11 @@ export async function testTerminalHistory({ page, root, startDesktop, exitDeskto
   if (await closeTerminal().isVisible()) await closeTerminal().click();
   await toggleTerminal();
   await terminal().locator(".xterm-rows").waitFor();
-  await page.waitForFunction(() => document.querySelector(".xterm-accessibility-tree")?.textContent?.includes("PS "));
+  await page.waitForFunction(() => document.querySelector(".terminal-card:not([hidden]) .xterm-rows")
+    ?.textContent?.trimEnd().endsWith("history-right>"));
   const terminalInput = () => terminal().locator(".xterm-helper-textarea");
   const run = async (line) => {
-    await terminalInput().pressSequentially(line);
+    await terminalInput().pressSequentially(line, { delay: 15 });
     await terminalInput().press("Enter");
   };
   const waitForCommand = (text, count = 1) => page.waitForFunction(({ text, count }) => {
@@ -102,6 +103,9 @@ export async function testTerminalHistory({ page, root, startDesktop, exitDeskto
   await exitDesktop(page);
   page = await startDesktop();
   await terminalInput().waitFor({ state: "attached" });
+  await terminalInput().press("ArrowUp");
+  await terminal().locator(".xterm-rows > div").filter({ hasText: /PS .*?> Write-Output 'DNS cache'/ }).waitFor();
+  await terminalInput().press("ArrowDown");
   await terminalInput().press("Alt+F8");
   const historyDialog = page.getByRole("dialog", { name: "Command history", exact: true });
   const search = historyDialog.getByLabel("Search commands");
@@ -132,6 +136,11 @@ export async function testTerminalHistory({ page, root, startDesktop, exitDeskto
     const text = await terminal().locator(".xterm-rows").textContent();
     throw new Error(`The persisted command was missing from autocomplete. Terminal: ${text}`, { cause: error });
   }
+  await terminalInput().press("Escape");
+  await suggestion.waitFor({ state: "hidden" });
+  await terminalInput().press("Control+c");
+  await waitForPowerShellPrompt();
+  await page.locator(".pane.active .file-list").focus();
   console.log("Verified compact and expanded terminal history, repeats, failed commands, canceled input, restart, and topical filtering.");
   return page;
 }

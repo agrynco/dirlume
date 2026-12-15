@@ -11,7 +11,7 @@ import { HistoryField } from "./HistoryField";
 import { TitlebarScheme } from "./SchemeOptions";
 import { clampSplit, SplitDivider } from "./SplitDivider";
 import { timestampSeconds, useTimestamps } from "./useTimestamps";
-import { commandHistoryGroups, commandHistoryParts, historyLimit, readCommandHistory, saveCommandHistory, type CommandEntry } from "./commandHistory";
+import { commandHistoryGroups, commandHistoryParts, historyLimit, readCommandHistory, appendCommandHistory, historyKey, type CommandEntry } from "./commandHistory";
 import { Fragment, lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent, type PointerEvent } from "react";
 import { flushSync } from "react-dom";
 import type { TerminalMcpHandle } from "./terminalMcp";
@@ -597,7 +597,9 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   const [pendingCommands, setPendingCommands] = useState<Record<number, TerminalCommand[]>>({});
   const terminalReturnSide = useRef<Side>(active);
   const [historyItems, setHistoryItems] = useState(readCommandHistory);
-  const commandTexts = useMemo(() => historyItems.map(({ text }) => text), [historyItems]);
+  const commandTexts = useMemo(() => commandHistoryGroups(historyItems, "",
+    (seconds) => seconds === null ? null : new Date(seconds * 1000).toDateString(), "")
+    .flatMap(({ commands }) => commands.map(({ text }) => text)), [historyItems]);
   const localTerminalHistory = useMemo(() => historyItems.filter(({ source }) => source === "local").map(({ text }) => text), [historyItems]);
   const historyIndex = useRef(-1);
   const selectionAnchor = useRef<{ left: string | null; right: string | null }>({ left: null, right: null });
@@ -1375,6 +1377,10 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
 
   useEffect(() => {
     const sync = (event: StorageEvent) => {
+      if (event.key === historyKey || event.key === null) {
+        setHistoryItems(readCommandHistory());
+        historyIndex.current = -1;
+      }
       if (event.key !== preferenceKey) return;
       const next = readPreferences();
       acceptWindowsPreferences(next);
@@ -1391,10 +1397,6 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       return sizes === current.viewFontSizes ? current : { ...current, viewFontSizes: sizes };
     });
   }, detachedDocuments);
-
-  useEffect(() => {
-    saveCommandHistory(historyItems);
-  }, [historyItems]);
 
   useLayoutEffect(() => applyAppearance(theme, scheme, document.documentElement, preferences.retainedFonts, preferences.alternatingRows),
     [theme, scheme, preferences.retainedFonts, preferences.alternatingRows]);
@@ -4264,7 +4266,9 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   function recordCommand(text: string, source?: "local" | "ssh") {
     if (!text.trim()) return;
     const date = Date.now();
-    setHistoryItems((history) => [{ text, date, source }, ...history].slice(0, historyLimit));
+    const entry = { text, date, source };
+    appendCommandHistory(entry, setHistoryItems, () =>
+      setHistoryItems((history) => [entry, ...history].slice(0, historyLimit)));
     historyIndex.current = -1;
   }
 
@@ -5823,7 +5827,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
             visible={key === terminalKey && terminalShown && !fileOpensVisible && activeDocument === null}
             compact={compactTerminal} theme={theme} scheme={scheme} debugMode={preferences.debugMode}
             fontSize={preferences.viewFontSizes[compactTerminal ? "command" : "terminal"]}
-            history={localTerminalHistory}
+            history={localTerminalHistory} commandHistory={commandTexts}
             rowHeight={terminalRowHeight} focusRequested={terminalFocus}
             focusHint={!preferences.showStatusBar && key === terminalKey ? terminalFocusHint : undefined}
             watchEnvironment={session.kind === "local" && !session.userMenu && preferences.refreshEnvironment}

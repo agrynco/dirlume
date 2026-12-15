@@ -647,6 +647,12 @@ try {
       const remote = "/Remote space/child";
       await expectPath(page, side, name, "Control+f", `'${remote}/${name}'`, remote);
       await expectPath(page, side, name, "Control+Enter", name, remote);
+      const input = commandLine(page);
+      await input.press("Control+c");
+      await input.press("ArrowUp");
+      await input.press("ArrowDown");
+      await page.waitForFunction(() => window.fileOpenFixture.shellWrites.at(-1)?.data === "\x1b[B");
+      assert.deepEqual((await writes(page)).slice(-2), ["\x1b[A", "\x1b[B"]);
     }
     await page.close();
   }

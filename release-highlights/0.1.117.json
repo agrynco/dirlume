@@ -1,0 +1,7 @@
+{
+  "version": "0.1.117",
+  "highlights": [
+    "Use Up and Down at a local prompt to recall commands across windows and restarts. Down restores your draft after the newest command.",
+    "PowerShell keeps your input on the prompt line when you collapse and expand the terminal."
+  ]
+}
