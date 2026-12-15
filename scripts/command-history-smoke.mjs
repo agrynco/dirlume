@@ -8,12 +8,12 @@ const unknown = 'echo --unknown "one" | second';
 const long = "echo " + "unbroken".repeat(40);
 const browser = await chromium.launch({ channel: "chrome" });
 try {
-  await testSharedHistory(browser);
   for (const [platform, userAgent, theme] of [
     ["Windows", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "light"],
     ["Ubuntu", "Mozilla/5.0 (X11; Linux x86_64)", "dark"],
   ]) {
     const windows = platform === "Windows";
+    await testSharedHistory(browser, userAgent, windows);
     const page = await browser.newPage({ userAgent, viewport: { width: 1100, height: 680 } });
     try {
       page.setDefaultTimeout(8000);
@@ -89,16 +89,16 @@ try {
   await browser.close();
 }
 
-async function testSharedHistory(browser) {
-  const context = await browser.newContext({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" });
+async function testSharedHistory(browser, userAgent, windows) {
+  const context = await browser.newContext({ userAgent });
   try {
     context.setDefaultTimeout(8000);
     await context.route("https://dirlume.test/**", (route) => {
       const path = new URL(route.request().url()).pathname;
       return route.fulfill({ path: resolve("dist", path === "/" ? "index.html" : "." + path) });
     });
-    await context.addInitScript(() => {
-      const path = "C:\\fixture";
+    await context.addInitScript((windows) => {
+      const path = windows ? "C:\\fixture" : "/fixture";
       window.writes = [];
       window.__TAURI_INTERNALS__ = {
         transformCallback: () => 1,
@@ -110,14 +110,14 @@ async function testSharedHistory(browser) {
             const marker = (value) => args.output.onmessage({ event: "data",
               data: btoa("\x1b]2;" + args.request.promptToken + ":" + value + "\x07") });
             window.submit = (text) => marker("command:1:" + btoa(text));
-            marker("0:" + btoa(path) + ":0::powershell");
+            marker("0:" + btoa(path) + ":0::" + (windows ? "powershell" : "bash"));
             return true;
           }
           if (command === "write_terminal") window.writes.push(args.data);
           return null;
         },
       };
-    });
+    }, windows);
     const pages = await Promise.all([1, 2, 3].map(async () => {
       const page = await context.newPage();
       await page.goto("https://dirlume.test/");
@@ -148,6 +148,13 @@ async function testSharedHistory(browser) {
       await page.waitForFunction(() => window.writes.filter((s) => s.includes("echo")).length === 3);
       assert.deepEqual(await page.evaluate(() => window.writes.filter((s) => s.includes("echo")).map((s) => s.replace(/^\x7f+/, ""))),
         [commands[0], commands[1], commands[0]]);
+      await input.press("ArrowDown");
+      await input.pressSequentially("xyz");
+      await input.press("ArrowLeft");
+      await input.press("ArrowUp");
+      await input.press("ArrowDown");
+      await page.waitForFunction(() => window.writes.at(-1)?.endsWith("xyz\x1b[D"));
+      assert.equal(await page.evaluate(() => window.writes.some((s) => /[\r\n]/.test(s))), false);
     }
     console.log("Verified concurrent submissions and shared arrow recall in three windows.");
   } finally {

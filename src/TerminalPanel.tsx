@@ -1037,7 +1037,8 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       const browsing = recall ?? { entries: sharedHistory.current, index: -1, original: editable };
       const index = browsing.index + direction;
       if (index < -1 || index >= browsing.entries.length) return true;
-      const text = index < 0 ? browsing.original.text : shellCommand(browsing.entries[index]);
+      const text = index < 0 ? browsing.original.text : cmd
+        ? browsing.entries[index].replace(/\p{Cc}+/gu, " ") : shellCommand(browsing.entries[index]);
       const replacement = replaceTerminalRange(editable, 0, editable.text.length, text,
         term.modes.applicationCursorKeysMode, term.modes.bracketedPasteMode);
       if (!replacement) return true;

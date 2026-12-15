@@ -597,7 +597,9 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   const [pendingCommands, setPendingCommands] = useState<Record<number, TerminalCommand[]>>({});
   const terminalReturnSide = useRef<Side>(active);
   const [historyItems, setHistoryItems] = useState(readCommandHistory);
-  const commandTexts = useMemo(() => [...new Set(historyItems.map(({ text }) => text))], [historyItems]);
+  const commandTexts = useMemo(() => commandHistoryGroups(historyItems, "",
+    (seconds) => seconds === null ? null : new Date(seconds * 1000).toDateString(), "")
+    .flatMap(({ commands }) => commands.map(({ text }) => text)), [historyItems]);
   const localTerminalHistory = useMemo(() => historyItems.filter(({ source }) => source === "local").map(({ text }) => text), [historyItems]);
   const historyIndex = useRef(-1);
   const selectionAnchor = useRef<{ left: string | null; right: string | null }>({ left: null, right: null });

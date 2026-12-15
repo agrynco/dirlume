@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { editPaneAddress } from "./pane-address-smoke.mjs";
+import { pasteTerminal } from "./terminal-smoke-helpers.mjs";
 
 export async function testNativeCompactTerminal(page) {
   const terminal = page.locator(".terminal-card:not([hidden])");
@@ -50,6 +51,18 @@ export async function testNativeCompactTerminal(page) {
   await input.press("ArrowUp");
   await waitForScreen(/PS [^\n]*?> \$dirlumeCompactFixture = 'retained-session'\s*$/);
   await input.press("ArrowDown");
+  await waitForScreen(/PS [^\n]*?>\s*$/);
+  const longDraft = "echo " + "q".repeat(320) + "end";
+  await pasteTerminal(input, longDraft);
+  await waitForScreen(/end\s*$/);
+  for (let cycle = 0; cycle < 3; cycle++) {
+    await input.press("F12");
+    assert.equal(await compact(), 1);
+    await input.press("F12");
+    await sameSession();
+    await waitForScreen(/PS [^\n]*?> echo (?:q\s*){320}end\s*$/);
+  }
+  await input.press("Escape");
   await waitForScreen(/PS [^\n]*?>\s*$/);
   await input.press("F12");
   await input.pressSequentially("Write-Output $dirlumeCompactFixture");
