@@ -360,6 +360,8 @@ async function testTerminalDebugMode(browser, platform) {
     await files.focus();
     await input.focus();
     await input.press("F12");
+    // PowerShell keeps its row count when collapsed. Change the width to force a real PTY resize.
+    await page.setViewportSize({ width: 1150, height: 700 });
     await input.pressSequentially("private-command-fixture");
     await input.press("Enter");
     await terminal.locator(".xterm-rows").getByText("private-output-fixture", { exact: true }).waitFor();
@@ -382,6 +384,7 @@ async function testTerminalDebugMode(browser, platform) {
     await input.press("F12");
     await files.focus();
     await input.focus();
+    await page.setViewportSize({ width: 1080, height: 700 });
     await page.waitForFunction((resizes) => window.terminalDebugFixture.resizes > resizes, resizes);
     assert.deepEqual(await debugEntries(), previous);
 

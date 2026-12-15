@@ -1,11 +1,19 @@
 import assert from "node:assert/strict";
 import { editPaneAddress } from "./pane-address-smoke.mjs";
+import { pasteTerminal } from "./terminal-smoke-helpers.mjs";
 
 export async function testNativeCompactTerminal(page) {
   const terminal = page.locator(".terminal-card:not([hidden])");
   const input = terminal.locator(".xterm-helper-textarea");
   const files = (side) => page.getByRole("listbox", { name: `${side} files`, exact: true });
-  const compact = () => page.locator(".terminal-card[data-compact]:not([hidden]) .xterm-rows > div").count();
+  const compact = () => terminal.evaluate((card) => {
+    if (!card.hasAttribute("data-compact")) return 0;
+    const surface = card.querySelector(".terminal-surface").getBoundingClientRect();
+    return [...card.querySelectorAll(".xterm-rows > div")].filter((row) => {
+      const { top, height } = row.getBoundingClientRect();
+      return top + height / 2 >= surface.top && top + height / 2 < surface.bottom;
+    }).length;
+  });
   const isFocused = (locator) => locator.evaluate((element) => document.activeElement === element);
   const waitForScreen = (pattern) => page.waitForFunction(({ source, flags }) => {
     const screen = document.querySelector(".terminal-card:not([hidden]) .xterm-accessibility-tree");
@@ -35,10 +43,28 @@ export async function testNativeCompactTerminal(page) {
 
   await input.pressSequentially("$dirlumeCompactFixture = 'retained-session'");
   await input.press("Enter");
-  await waitForScreen(/PS .*?>\s*$/);
+  await waitForScreen(/'retained-session'\s*PS [^\n]*?>\s*$/);
   await input.press("F12");
   assert.equal(await compact(), 1);
   await sameSession();
+  await input.press("F12");
+  await input.press("ArrowUp");
+  await waitForScreen(/PS [^\n]*?> \$dirlumeCompactFixture = 'retained-session'\s*$/);
+  await input.press("ArrowDown");
+  await waitForScreen(/PS [^\n]*?>\s*$/);
+  const longDraft = "echo " + "q".repeat(320) + "end";
+  await pasteTerminal(input, longDraft);
+  await waitForScreen(/end\s*$/);
+  for (let cycle = 0; cycle < 3; cycle++) {
+    await input.press("F12");
+    assert.equal(await compact(), 1);
+    await input.press("F12");
+    await sameSession();
+    await waitForScreen(/PS [^\n]*?> echo (?:q\s*){320}end\s*$/);
+  }
+  await input.press("Escape");
+  await waitForScreen(/PS [^\n]*?>\s*$/);
+  await input.press("F12");
   await input.pressSequentially("Write-Output $dirlumeCompactFixture");
   await input.press("Enter");
   await waitForScreen(/\bretained-session\s*PS .*?>\s*$/);

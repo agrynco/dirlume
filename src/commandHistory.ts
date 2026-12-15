@@ -34,7 +34,7 @@ export function commandHistoryParts(entry: CommandEntry, windows: boolean) {
   return parts;
 }
 
-const historyKey = "dirlume.command-history";
+export const historyKey = "dirlume.command-history";
 export const historyLimit = 1000;
 
 export function readCommandHistory(): CommandEntry[] {
@@ -54,8 +54,17 @@ export function readCommandHistory(): CommandEntry[] {
   } catch { return []; }
 }
 
-export function saveCommandHistory(history: CommandEntry[]) {
-  try { localStorage.setItem(historyKey, JSON.stringify(history)); } catch { /* History remains available in memory. */ }
+export function appendCommandHistory(entry: CommandEntry, update: (items: CommandEntry[]) => void,
+  fallback: () => void) {
+  // WebViews sharing the profile must read the latest list inside the same lock as the write.
+  const append = () => {
+    const items = [entry, ...readCommandHistory()].slice(0, historyLimit);
+    try { localStorage.setItem(historyKey, JSON.stringify(items)); }
+    catch { fallback(); return; }
+    update(items);
+  };
+  if (navigator.locks) void navigator.locks.request(historyKey, append).catch(fallback);
+  else append();
 }
 
 // Topic matching follows the KSwitcher Files command history.
