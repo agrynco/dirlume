@@ -1,7 +1,7 @@
 use super::{
     bounded, comparison::resolve_commit, directory, executable, oid, optional_line, parse_changes,
-    query, relative_file, run, text_patch, working_changes, working_file, worktree_root, Change,
-    ChangeGroup, Commit, GitError, Result, WorkingChange, PAGE_SIZE, PATCH_LIMIT, STATUS_LIMIT,
+    query, relative_file, run, working_changes, working_file, worktree_root, Change, ChangeGroup,
+    Commit, GitError, Result, WorkingChange, PAGE_SIZE, REVISION_LIMIT, STATUS_LIMIT,
 };
 use serde::Serialize;
 use std::{fs::File, io::Read, path::Path};
@@ -328,17 +328,34 @@ pub(super) fn parse_stored_blob(entry: &[u8]) -> Result<Option<String>> {
 }
 
 pub(super) fn file_content(bytes: Vec<u8>) -> FileContent {
-    match text_patch(bytes) {
-        Ok(text) => FileContent::Available { text },
-        Err("oversized") => FileContent::Oversized,
-        Err(_) => FileContent::Binary,
+    if bytes.contains(&0) {
+        return FileContent::Binary;
     }
+    let Ok(text) = String::from_utf8(bytes) else {
+        return FileContent::Binary;
+    };
+    // Bound the worker's line index separately from bytes, including CR-only files.
+    let mut lines = 0;
+    let mut previous = 0;
+    for byte in text.bytes() {
+        if byte == b'\r' || (byte == b'\n' && previous != b'\r') {
+            lines += 1;
+        }
+        previous = byte;
+    }
+    if !text.is_empty() && !matches!(previous, b'\r' | b'\n') {
+        lines += 1;
+    }
+    if lines > 524_288 {
+        return FileContent::Oversized;
+    }
+    FileContent::Available { text }
 }
 
 fn blob_content(git: &Path, root: &Path, hash: Option<String>) -> Result<FileContent> {
     match hash {
         Some(hash) => Ok(
-            bounded(git, root, &["cat-file", "blob", &hash], PATCH_LIMIT)?
+            bounded(git, root, &["cat-file", "blob", &hash], REVISION_LIMIT)?
                 .map_or(FileContent::Oversized, file_content),
         ),
         None => Ok(FileContent::Missing),
@@ -437,10 +454,10 @@ pub(super) fn working_content(root: &Path, path: &str) -> Result<FileContent> {
     let mut bytes = Vec::new();
     File::open(path)
         .map_err(|_| GitError::Unreadable)?
-        .take(PATCH_LIMIT + 1)
+        .take(REVISION_LIMIT + 1)
         .read_to_end(&mut bytes)
         .map_err(|_| GitError::Unreadable)?;
-    Ok(if bytes.len() as u64 > PATCH_LIMIT {
+    Ok(if bytes.len() as u64 > REVISION_LIMIT {
         FileContent::Oversized
     } else {
         file_content(bytes)
@@ -778,6 +795,60 @@ mod tests {
     }
 
     #[test]
+    fn revision_budget_counts_logical_lines_and_preserves_binary_detection() {
+        assert!(matches!(
+            file_content(b"\r\n".repeat(524_288)),
+            FileContent::Available { .. }
+        ));
+        assert!(matches!(
+            file_content(vec![b'\r'; 524_289]),
+            FileContent::Oversized
+        ));
+        assert!(matches!(
+            file_content(vec![0; 1024 * 1024]),
+            FileContent::Binary
+        ));
+    }
+
+    #[test]
+    fn compares_large_sql_revisions_independently_of_patch_limits() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let exe = executable().unwrap();
+        fixture(&exe, root);
+        git(&exe, root, &["config", "core.autocrlf", "false"]);
+        let path = root.join("large.sql");
+        let original = "SELECT 1234567;\n".repeat(65536);
+        assert_eq!(original.len(), 1024 * 1024);
+        fs::write(&path, &original).unwrap();
+        git(&exe, root, &["add", "."]);
+        git(&exe, root, &["commit", "-m", "Initial SQL"]);
+        let staged = original.replacen("1234567", "7654321", 1);
+        fs::write(&path, &staged).unwrap();
+        git(&exe, root, &["add", "."]);
+        fs::write(&path, "SELECT 1;\n").unwrap();
+        let changes = working_changes(&exe, root).unwrap();
+        assert_eq!(changes.len(), 2);
+        for change in changes {
+            let versions = super::super::working_diff(&exe, root, &change, true)
+                .unwrap()
+                .versions
+                .unwrap();
+            let (expected_left, expected_right) = if change.group == ChangeGroup::Staged {
+                (original.as_str(), staged.as_str())
+            } else {
+                (staged.as_str(), "SELECT 1;\n")
+            };
+            assert!(
+                matches!(versions.left, FileContent::Available { text } if text == expected_left)
+            );
+            assert!(
+                matches!(versions.right, FileContent::Available { text } if text == expected_right)
+            );
+        }
+    }
+
+    #[test]
     fn compares_a_merge_to_its_first_parent_and_reports_content_limits() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
@@ -788,7 +859,7 @@ mod tests {
         git(&exe, root, &["switch", "-c", "topic"]);
         fs::write(root.join("file.txt"), "new content\n").unwrap();
         fs::write(root.join("binary"), [0_u8, 1, 2]).unwrap();
-        fs::write(root.join("large"), vec![b'x'; PATCH_LIMIT as usize + 1]).unwrap();
+        fs::write(root.join("large"), vec![b'x'; REVISION_LIMIT as usize + 1]).unwrap();
         git(&exe, root, &["add", "."]);
         git(&exe, root, &["commit", "-m", "Topic change"]);
         git(&exe, root, &["switch", "main"]);

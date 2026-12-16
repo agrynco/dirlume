@@ -1,0 +1,6 @@
+{
+  "version": "0.1.118",
+  "highlights": [
+    "Review large text changes in Git View. The comparison opens at the first change, with controls to jump between changes or page through the file."
+  ]
+}

@@ -1209,6 +1209,8 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
   const leftSyntaxFile = left ?? readOnly?.left.file;
   const rightSyntaxFile = right ?? readOnly?.right.file;
   const usesNativeDiff = readOnly?.gitDiff !== undefined;
+  const gitComparison = !!readOnly;
+  const pageWorker = useRef<Worker | null>(null);
   const initialGitDiff = readOnly?.gitDiff?.initial;
   const [originals, setOriginals] = useState<Record<CompareSide, TextDocument> | null>(null);
   const [error, setError] = useState("");
@@ -1340,42 +1342,50 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
     const finish = (result: DiffResult) => setComparison({ documents: input, whitespace, result });
     const failed = () => finish({ error: "Could not compare the files." });
     async function prepare(input: Record<CompareSide, string>) {
-      const comparison = usesNativeDiff
+      const paged = gitComparison && [input.left, input.right].some((s) => s.length > 256 * 1024 || s.split("\n", 4001).length > 4000);
+      const comparison = usesNativeDiff && !paged
         ? (!whitespace && initialGitDiff) || await api.gitCompareText(input.left, input.right, whitespace)
         : undefined;
       if (cancelled) return;
       worker = new Worker(new URL("./compare.worker.ts", import.meta.url), { type: "module" });
       worker.onmessage = (event: MessageEvent<DiffResult>) => {
         finish(event.data);
-        worker?.terminate();
+        if ("blocks" in event.data && event.data.page !== undefined) {
+          setCurrent(event.data.target ?? 0);
+          setExpanded([]);
+        } else worker?.terminate();
       };
       worker.onerror = () => {
         failed();
         worker?.terminate();
       };
-      const request: CompareRequest = { ...input, whitespace, files: { left: leftSyntaxFile, right: rightSyntaxFile }, comparison };
+      if (paged) pageWorker.current = worker;
+      const request: CompareRequest = { ...input, whitespace, files: { left: leftSyntaxFile, right: rightSyntaxFile }, comparison, paged };
       worker.postMessage(request);
     }
     void prepare(input).catch(() => { if (!cancelled) failed(); });
     return () => {
       cancelled = true;
       if (!worker) return;
+      pageWorker.current = null;
       worker.onmessage = null;
       worker.onerror = null;
       worker.terminate();
     };
-  }, [documents, whitespace, leftSyntaxFile, rightSyntaxFile, usesNativeDiff, initialGitDiff]);
+  }, [documents, whitespace, leftSyntaxFile, rightSyntaxFile, usesNativeDiff, initialGitDiff, gitComparison]);
 
   function jump(offset: number) {
     if (!groups) return;
     const group = current === 0 ? offset > 0 ? 1 : groups : (current - 1 + offset + groups) % groups + 1;
+    pageWorker.current?.postMessage({ group });
     if (group === current) output.current?.querySelector(`[data-change="${group}"]`)?.scrollIntoView({ block: "start", inline: "nearest" });
     setCurrent(group);
   }
 
   useLayoutEffect(() => {
     if (current) output.current?.querySelector(`[data-change="${current}"]`)?.scrollIntoView({ block: "start", inline: "nearest" });
-  }, [current, layout]);
+    else if (computed?.page !== undefined) output.current?.scrollTo(0, 0);
+  }, [current, layout, computed]);
 
   useLayoutEffect(() => {
     const view = output.current;
@@ -1419,6 +1429,13 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
             onClick={() => jump(1)}><ArrowDown /></DialogIconButton>
           <span>{current ? t("{0} / {1}", current, groups) : countText(groups, "change")}</span>
         </div>
+        {computed?.page !== undefined && computed.pages && computed.pages > 1 && <div className="dialog-action-group">
+          <DialogIconButton label={t("Previous page")} disabled={!computed.page}
+            onClick={() => pageWorker.current?.postMessage({ page: computed.page! - 1 })}><ArrowLeft /></DialogIconButton>
+          <span>{t("Page {0} of {1}", computed.page + 1, computed.pages)}</span>
+          <DialogIconButton label={t("Next page")} disabled={computed.page + 1 >= computed.pages}
+            onClick={() => pageWorker.current?.postMessage({ page: computed.page! + 1 })}><ArrowRight /></DialogIconButton>
+        </div>}
         {files && <div className="dialog-action-group">
           <DialogIconButton label={t("Apply to left")} disabled={!activeGroup?.ranges} data-tooltip-on-focus="true"
             onClick={() => merge(rightFile, leftFile)}><ArrowLeftToLine /></DialogIconButton>
