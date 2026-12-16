@@ -109,7 +109,8 @@ async function testSharedHistory(browser, userAgent, windows) {
           if (command === "open_terminal") {
             const marker = (value) => args.output.onmessage({ event: "data",
               data: btoa("\x1b]2;" + args.request.promptToken + ":" + value + "\x07") });
-            window.submit = (text) => marker("command:1:" + btoa(text));
+            let sequence = 0;
+            window.submit = (text) => marker("command:" + (++sequence) + ":" + btoa(text));
             marker("0:" + btoa(path) + ":0::" + (windows ? "powershell" : "bash"));
             return true;
           }
@@ -124,17 +125,19 @@ async function testSharedHistory(browser, userAgent, windows) {
       await page.waitForFunction(() => !!window.submit);
       return page;
     }));
-    await Promise.all(pages.map((page, i) => page.evaluate((n) => window.submit("echo " + n), i)));
-    const commands = await pages[0].evaluate(async () => {
-      const key = "dirlume.command-history";
-      for (let i = 0; i < 100; i++) {
-        const items = JSON.parse(localStorage.getItem(key) ?? "[]");
-        if (items.length === 3) return items.map(({ text }) => text);
-        await new Promise((resolve) => setTimeout(resolve, 30));
-      }
-      return [];
-    });
-    assert.deepEqual([...commands].sort(), ["echo 0", "echo 1", "echo 2"]);
+    const expected = [];
+    for (let round = 0; round < 3; round++) {
+      await Promise.all(pages.map((page, i) => {
+        const command = "echo " + (round * pages.length + i);
+        expected.push(command);
+        return page.evaluate((text) => window.submit(text), command);
+      }));
+      await Promise.all(pages.map((page) => page.waitForFunction((count) =>
+        JSON.parse(localStorage.getItem("dirlume.command-history") ?? "[]").length === count, expected.length)));
+    }
+    const commands = await pages[0].evaluate(() =>
+      JSON.parse(localStorage.getItem("dirlume.command-history")).map(({ text }) => text));
+    assert.deepEqual([...commands].sort(), expected);
     for (const page of pages) {
       const input = page.locator(".terminal-card:not([hidden]) textarea");
       await input.press("Alt+F8");
