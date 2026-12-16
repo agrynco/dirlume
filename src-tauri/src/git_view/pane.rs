@@ -7,7 +7,7 @@ use super::{
     bounded, directory, executable, file, line, oid, optional_line, parse_working_changes, query,
     run, success,
     text_diff::{self, TextComparison},
-    working_changes, worktree_root, ChangeGroup, GitError, Result, WorkingChange, PATCH_LIMIT,
+    working_changes, worktree_root, ChangeGroup, GitError, Result, WorkingChange, REVISION_LIMIT,
     STATUS_LIMIT, WORKING_STATUS_ARGS,
 };
 use crate::{
@@ -223,7 +223,7 @@ impl Reader {
             return Ok(file::FileContent::Missing);
         };
         Ok(self
-            .bytes(root, &["cat-file", "blob", oid(&hash)?], PATCH_LIMIT)?
+            .bytes(root, &["cat-file", "blob", oid(&hash)?], REVISION_LIMIT)?
             .map_or(file::FileContent::Oversized, file::file_content))
     }
 
@@ -272,9 +272,9 @@ impl Reader {
                     [ -f \"$path\" ] && [ ! -L \"$path\" ] || exit 3\n\
                     real=$(realpath -e -- \"$path\") || exit 125\n\
                     case \"$real\" in \"$root\"/*) exec head -c {} -- \"$real\" ;; *) exit 3 ;; esac",
-                    ssh::quote(&absolute), ssh::quote(root.trim_end_matches('/')), PATCH_LIMIT + 1);
+                    ssh::quote(&absolute), ssh::quote(root.trim_end_matches('/')), REVISION_LIMIT + 1);
                 let result = connection
-                    .git_read(&script, PATCH_LIMIT as usize)
+                    .git_read(&script, REVISION_LIMIT as usize)
                     .map_err(|_| GitError::Unreadable)?;
                 if result.status == 3 {
                     return Ok(file::FileContent::Missing);

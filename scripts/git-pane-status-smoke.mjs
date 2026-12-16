@@ -189,6 +189,47 @@ async function verifyCollectionReview(page, leftFiles, rightFiles) {
   }
 }
 
+async function verifyLargeDiff(page, files) {
+  await files.getByRole("option", { name: /^note ł\.txt/ }).click();
+  await files.press("Control+k");
+  const review = page.getByRole("region", { name: "Git Changes", exact: true });
+  const staged = review.getByRole("group", { name: "Staged", exact: true }).getByRole("treeitem", { name: /^note ł\.txt/ });
+  const diff = page.getByRole("dialog", { name: "Show diff", exact: true });
+  const first = diff.locator('.diff-block[data-change="1"]').first();
+  for (const mode of ["cancel", "sparse", "dense"]) {
+    await page.evaluate((mode) => { window.fixture.sql = mode; }, mode);
+    const start = Date.now();
+    await staged.dblclick();
+    if (mode === "cancel") {
+      await page.waitForFunction(() => window.fixture.pendingComparison);
+    } else {
+      await first.waitFor();
+      await first.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+      console.log(`Git SQL ${mode}, 1048576 bytes, 65536 lines, first paint after open in ${Date.now() - start} ms`);
+      assert.ok((await diff.locator(".diff-row").count()) <= 160);
+      assert.match(await first.textContent(), /SELECT 7654321/);
+      if (mode === "sparse") {
+        assert.match(await first.textContent(), /32769/);
+        await diff.getByRole("combobox", { name: "Change to compare" }).selectOption("unstaged");
+        await diff.getByText("Working file", { exact: true }).waitFor();
+        await diff.locator(".diff-half.added").filter({ hasText: "SELECT 1;" }).first().waitFor();
+      } else {
+        await button(diff, "Next").click();
+        await diff.locator('.diff-block.current[data-change="2"]').waitFor();
+        await button(diff, "Previous").click();
+        await first.waitFor();
+        await button(diff, "Next page").click();
+        await diff.getByText(/^Page 2 of /).waitFor();
+      }
+    }
+    await button(diff, "Close").click();
+    await diff.waitFor({ state: "hidden" });
+    if (mode === "cancel") await page.waitForFunction(() => window.fixture.cancelledComparison);
+  }
+  await page.evaluate(() => { window.fixture.sql = null; });
+  await button(review, "Close Git Changes").click();
+}
+
 async function verifyDiffWrapping(page, files) {
   await page.evaluate(() => { window.fixture.longDiff = true; });
   await files.getByRole("option", { name: /^note ł\.txt/ }).click();
@@ -665,6 +706,23 @@ try {
       const content = (text) => ({ state: "available", text });
       const entries = [entry(note), entry("folder", true), ...["ignored.txt", "fresh.txt", "added.txt", "renamed.txt", "conflict.txt", "LICENSE"].map((name) => entry(name))];
       window.fixture = { root, nested, other, lastRead: null, fail: false, delay: false };
+      const NativeWorker = window.Worker;
+      window.Worker = class extends NativeWorker {
+        postMessage(data, ...args) {
+          if (window.fixture.sql === "cancel" && data?.paged) {
+            window.fixture.pendingComparison = this;
+            return;
+          }
+          super.postMessage(data, ...args);
+        }
+        terminate() {
+          if (window.fixture.pendingComparison === this) {
+            window.fixture.cancelledComparison = true;
+            window.fixture.pendingComparison = null;
+          }
+          super.terminate();
+        }
+      };
       Object.defineProperty(navigator, "clipboard", { value: {
         writeText: async (path) => { window.fixture.copiedPath = path; },
       } });
@@ -714,6 +772,17 @@ try {
             const { source, root: readRoot, request } = args;
             window.fixture.lastRead = args;
             if (readRoot !== (source.kind === "ssh" ? "/remote" : root)) throw "wrong root";
+            if (request.kind === "diff" && window.fixture.sql) {
+              const line = "SELECT 1234567;\n";
+              const edit = "SELECT 7654321;\n";
+              const head = content(line.repeat(65536));
+              const index = content(window.fixture.sql === "sparse" ? line.repeat(32768) + edit + line.repeat(32767)
+                : edit.repeat(32768) + line + edit.repeat(32767));
+              return [
+                { change: change("staged", "M", "report.sql"), versions: { left: head, right: index } },
+                { change: change("unstaged", "M", "report.sql"), versions: { left: index, right: content("SELECT 1;\n") } },
+              ];
+            }
             if (request.kind === "diff") return (window.fixture.reviewTree ? [...changes, ...treeChanges] : changes)
               .filter(({ path }) => path === request.path).map((change) => ({ change,
               versions: change.group === "staged" ? { left: content("Committed line"),
@@ -757,6 +826,7 @@ try {
       await leftFiles.getByRole("option", { name: new RegExp(`^${name}\\.txt.*${status}`) }).waitFor();
     }
     assert.equal(await leftFiles.getByRole("option", { name: /ignored.*Untracked/ }).count(), 0);
+    await verifyLargeDiff(page, leftFiles);
     await verifyRepositoryReview(page, leftFiles, rightFiles);
     await verifyDiffWrapping(page, leftFiles);
     await verifyEnvironmentSwitch(page);
