@@ -211,7 +211,14 @@ pub(super) fn compare_versions(left: &FileContent, right: &FileContent) -> Optio
             FileContent::Binary | FileContent::Oversized => None,
         }
     }
-    Some(compare(text(left)?, text(right)?, false))
+    let (left, right) = (text(left)?, text(right)?);
+    // The comparison worker pages large inputs without sending the full row tree over IPC.
+    if [left, right].iter().any(|s| {
+        s.len() > super::PATCH_LIMIT as usize || s.lines().nth(super::PATCH_LINES).is_some()
+    }) {
+        return None;
+    }
+    Some(compare(left, right, false))
 }
 
 #[tauri::command]

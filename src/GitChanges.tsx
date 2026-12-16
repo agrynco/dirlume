@@ -64,7 +64,8 @@ export function WorkingFileComparison({ root, diff, change, compareShortcuts, co
   const menu = useGitMenu();
   const { left: before, right: after } = diff.versions ?? {};
   const contentFailure = [before, after].find((item) => item?.state === "binary" || item?.state === "oversized")?.state;
-  const unavailable = diff.fallback ?? (contentFailure === "binary" || contentFailure === "oversized" ? contentFailure : null);
+  const patchFailure = diff.fallback === "oversized" && compareShortcuts && before && after ? null : diff.fallback;
+  const unavailable = patchFailure ?? (contentFailure === "binary" || contentFailure === "oversized" ? contentFailure : null);
   if (unavailable) return <p className="pane-empty">{t(fallbacks[unavailable])}</p>;
   if (compareShortcuts && before && after && (before.state !== "missing" || after.state !== "missing")) {
     const beforeLabel = change.group === "staged" ? diff.unborn ? "Empty tree" : "HEAD" :

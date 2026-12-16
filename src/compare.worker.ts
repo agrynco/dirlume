@@ -1,5 +1,5 @@
 import { Text } from "@codemirror/state";
-import { diffChars, diffLines } from "diff";
+import { diffArrays, diffChars, diffLines } from "diff";
 import type { NamedFile } from "./api";
 import { sourceHighlight } from "./sourceHighlight";
 import { normalized } from "./textFormat";
@@ -10,6 +10,7 @@ export interface CompareRequest {
   whitespace: boolean;
   files?: Partial<Record<"left" | "right", NamedFile>>;
   comparison?: DiffResult;
+  paged?: boolean;
 }
 
 export type DiffFragment = { text: string; changed: boolean; syntax?: string };
@@ -19,7 +20,7 @@ export type DiffRange = { start: number; length: number };
 export type DiffBlock =
   | { group: null; rows: DiffRow[]; ranges?: undefined }
   | { group: number; rows: DiffRow[]; ranges: Record<"left" | "right", DiffRange> };
-export type DiffResult = { blocks: DiffBlock[]; groups: number } | { error: string };
+export type DiffResult = { blocks: DiffBlock[]; groups: number; page?: number; pages?: number; target?: number } | { error: string };
 
 function highlight(left: DiffLine, right: DiffLine, deadline: number) {
   const remaining = deadline - performance.now();
@@ -130,7 +131,7 @@ function colorFragments(line: DiffLine, syntax: SyntaxSpan[]) {
   line.fragments = fragments;
 }
 
-async function highlightSyntax(blocks: DiffBlock[], side: "left" | "right", text: string, file?: NamedFile) {
+async function highlightSyntax(blocks: DiffBlock[], side: "left" | "right", text: string, file?: NamedFile, offset = 0) {
   if (!file || !text) return;
   try {
     const { detectLanguage } = await import("./syntaxCatalog");
@@ -154,14 +155,94 @@ async function highlightSyntax(blocks: DiffBlock[], side: "left" | "right", text
     }
     for (const block of blocks) for (const row of block.rows) {
       const line = row[side];
-      if (line && syntax[line.number]) colorFragments(line, syntax[line.number]);
+      if (line && syntax[line.number - offset]) colorFragments(line, syntax[line.number - offset]);
     }
   } catch {
     // A language parser can be unavailable. The comparison still uses plain text.
   }
 }
 
+// Keep the alignment in the worker. Only the visible page crosses the WebView boundary.
+async function pagedComparison({ left, right, files, whitespace }: CompareRequest) {
+  const lines = (s: string) => s.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+  const a = lines(left);
+  const b = lines(right);
+  const key = (s: string) => whitespace ? s : s.trim();
+  const changes = diffArrays(a, b, { comparator: (x, y) => key(x) === key(y), timeout: 500, maxEditLength: 2000 });
+  const pageSize = 160;
+  const spans: { start: number; old: number; next: number; removed: number; added: number; group: number }[] = [];
+  const starts: number[] = [];
+  let old = 0, next = 0, count = 0;
+  function append(removed: number, added: number, changed: boolean) {
+    if (!removed && !added) return;
+    const group = changed ? starts.push(count) : 0;
+    spans.push({ start: count, old, next, removed, added, group });
+    old += removed;
+    next += added;
+    count += Math.max(removed, added);
+  }
+  if (changes) {
+    let removed = 0, added = 0;
+    for (const part of changes) {
+      if (part.removed) removed += part.count;
+      else if (part.added) added += part.count;
+      else {
+        append(removed, added, true);
+        removed = added = 0;
+        append(part.count, part.count, false);
+      }
+    }
+    append(removed, added, true);
+  } else {
+    // A dense rewrite can exhaust the edit search. Compare corresponding lines in linear time.
+    const length = Math.min(a.length, b.length);
+    while (old < length) {
+      const changed = key(a[old]) !== key(b[old]);
+      let end = old + 1;
+      while (end < length && (key(a[end]) !== key(b[end])) === changed) end++;
+      append(end - old, end - old, changed);
+    }
+    append(a.length - old, b.length - next, true);
+  }
+  const pages = Math.max(1, Math.ceil(count / pageSize));
+  let request = 0;
+  async function render(page: number, target = 0) {
+    const id = ++request;
+    const first = page * pageSize;
+    const last = first + pageSize;
+    const blocks: DiffBlock[] = [];
+    const deadline = performance.now() + 35;
+    for (const span of spans) {
+      if (span.start >= last) break;
+      const end = Math.min(Math.max(span.removed, span.added), last - span.start);
+      const begin = Math.max(0, first - span.start);
+      if (begin >= end) continue;
+      const rows: DiffRow[] = [];
+      for (let i = begin; i < end; i++) {
+        const line = (source: string[], index: number) => ({ number: index + 1, text: source[index].replace(/\n$/, "") });
+        const left = i < span.removed ? line(a, span.old + i) : null;
+        const right = i < span.added ? line(b, span.next + i) : null;
+        if (span.group && left && right && Math.max(left.text.length, right.text.length) <= 8192) highlight(left, right, deadline);
+        rows.push({ left, right });
+      }
+      blocks.push(span.group ? { group: span.group, rows, ranges: {
+        left: { start: span.old, length: span.removed }, right: { start: span.next, length: span.added },
+      } } : { group: null, rows });
+    }
+    await Promise.all((["left", "right"] as const).map(async (side) => {
+      const visible = blocks.flatMap(({ rows }) => rows.map((row) => row[side])).filter((line) => line !== null);
+      if (visible.length && visible.every((line) => line.text.length <= 8192))
+        await highlightSyntax(blocks, side, visible.map((line) => line.text).join("\n"), files?.[side], visible[0].number - 1);
+    }));
+    if (id === request) self.postMessage({ blocks, groups: starts.length, page, pages, target });
+  }
+  const jump = (group: number) => render(Math.floor(starts[group - 1] / pageSize), group);
+  self.onmessage = ({ data }) => void (data.group ? jump(data.group) : render(data.page));
+  await (starts.length ? jump(1) : render(0));
+}
+
 self.onmessage = async ({ data }: MessageEvent<CompareRequest>) => {
+  if (data.paged) return pagedComparison(data);
   const result = data.comparison ?? compare(data.left, data.right, data.whitespace);
   if ("blocks" in result) await Promise.all([
     highlightSyntax(result.blocks, "left", data.left, data.files?.left),

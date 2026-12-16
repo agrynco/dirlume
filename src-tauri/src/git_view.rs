@@ -34,6 +34,7 @@ pub enum GitError {
 type Result<T> = std::result::Result<T, GitError>;
 const PAGE_SIZE: usize = 50;
 const STATUS_LIMIT: u64 = 8 * 1024 * 1024;
+const REVISION_LIMIT: u64 = 8 * 1024 * 1024;
 const PATCH_LIMIT: u64 = 512 * 1024;
 const PATCH_LINES: usize = 4000;
 
@@ -708,11 +709,12 @@ fn working_diff(
         Ok(patch) => (Some(patch), None),
         Err(reason) => (None, Some(reason)),
     };
-    let versions = if compare && fallback.is_none() && change.status != 'T' {
-        file::working_versions(git, root, change, head.as_deref()).ok()
-    } else {
-        None
-    };
+    let versions =
+        if compare && matches!(fallback, None | Some("oversized")) && change.status != 'T' {
+            file::working_versions(git, root, change, head.as_deref()).ok()
+        } else {
+            None
+        };
     Ok(WorkingDiff {
         working_path,
         working_text,
