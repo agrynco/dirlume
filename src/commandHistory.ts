@@ -54,16 +54,68 @@ export function readCommandHistory(): CommandEntry[] {
   } catch { return []; }
 }
 
+// Web Locks serialize callbacks, but Chromium can grant the next lock before
+// the previous renderer's localStorage write has arrived. Keep a revision
+// in transactional storage so the next writer can wait for its local mirror.
+// Never duplicate command text in a second persistent store.
+const revisionKey = historyKey + ".revision";
+
+async function historyRevision(next?: string): Promise<string | undefined> {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open(revisionKey, 1);
+    open.onupgradeneeded = () => open.result.createObjectStore("revision");
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction("revision", next ? "readwrite" : "readonly");
+      const store = tx.objectStore("revision");
+      const read = next ? undefined : store.get(0);
+      if (next) store.put(next, 0);
+      tx.oncomplete = () => resolve(read?.result);
+      tx.onabort = () => reject(tx.error);
+      db.close();
+    };
+  });
+}
+
+async function waitForHistoryRevision() {
+  const expected = await historyRevision();
+  if (!expected || localStorage.getItem(revisionKey) === expected) return;
+  await new Promise<void>((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      window.removeEventListener("storage", changed);
+      resolve();
+    };
+    const changed = (event: StorageEvent) => {
+      if (event.key === revisionKey && event.newValue === expected) finish();
+    };
+    // A profile may have cleared localStorage independently of IndexedDB.
+    const timer = setTimeout(finish, 500);
+    window.addEventListener("storage", changed);
+  });
+}
+
 export function appendCommandHistory(entry: CommandEntry, update: (items: CommandEntry[]) => void,
   fallback: () => void) {
   // WebViews sharing the profile must read the latest list inside the same lock as the write.
   const append = () => {
     const items = [entry, ...readCommandHistory()].slice(0, historyLimit);
     try { localStorage.setItem(historyKey, JSON.stringify(items)); }
-    catch { fallback(); return; }
+    catch { fallback(); return false; }
     update(items);
+    return true;
   };
-  if (navigator.locks) void navigator.locks.request(historyKey, append).catch(fallback);
+  if (navigator.locks) void navigator.locks.request(historyKey, async () => {
+    try { await waitForHistoryRevision(); }
+    catch { append(); return; }
+    if (!append()) return;
+    try {
+      const revision = crypto.randomUUID();
+      localStorage.setItem(revisionKey, revision);
+      await historyRevision(revision);
+    } catch { /* The history write already succeeded. */ }
+  }).catch(fallback);
   else append();
 }
 
