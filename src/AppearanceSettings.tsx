@@ -549,7 +549,8 @@ function ColorField({ label, value, custom, surface, onChange, onOpen }: {
   onOpen: () => void;
 }) {
   const [hex, setHex] = useState(value);
-  useEffect(() => setHex(value), [value]);
+  // Finish resets and scheme changes before the field is painted or accepts another edit.
+  useLayoutEffect(() => setHex(value), [value]);
 
   return (
     <div className="color-setting">
