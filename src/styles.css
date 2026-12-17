@@ -1975,14 +1975,11 @@ kbd { background: var(--raised); border-radius: 3px; color: var(--muted); paddin
 .user-menu-empty p { color: var(--muted); }
 .user-menu-tools { display: flex; flex-wrap: wrap; gap: 6px; }
 .user-menu-tools > .user-menu-create {
-  max-width: 100%; border-color: var(--line); background: var(--raised);
-  text-align: start; white-space: normal; overflow-wrap: anywhere;
+  max-width: 100%; text-align: start; white-space: normal; overflow-wrap: anywhere;
 }
 .user-menu-tools > .user-menu-create-command {
-  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  --button-tint: color-mix(in srgb, var(--accent) 14%, var(--surface));
 }
-.user-menu-tools > .user-menu-create:hover:not(:disabled) { border-color: var(--accent); background: var(--hover); }
-.user-menu-tools > .user-menu-create:active:not(:disabled) { background: var(--active-row); }
 .user-menu-prompt { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap: 6px; align-items: end; }
 @media (max-width: 560px) {
   .file-operation-history-grid { grid-template-columns: minmax(0, 1fr); }
@@ -3828,7 +3825,7 @@ button.color-swatch {
   .preview-dialog-actions > *, .space-toolbar > *, .dialog-heading-actions > *,
   .comparison-toolbar > *, .file-type-toolbar > *, .git-status-toolbar > *, [role="toolbar"] > *,
   .dialog-body > *, .dialog-body form > *, .field > *, .setting > *, [type="submit"]
-):not(.icon-button, .dialog-icon-button, .color-swatch, .menu-entry, .primary, .secondary, .negative, .danger, .alert-confirm, [role], [aria-selected], [aria-label]:has(> svg:only-child)) {
+):not(.icon-button, .dialog-icon-button, .color-swatch, .menu-entry, .dialog-donation, .primary, .secondary, .negative, .danger, .alert-confirm, [role], [aria-selected], [aria-label]:has(> svg:only-child)) {
   border-color: transparent;
   border-radius: 6px;
   box-shadow: var(--command-shadow);
@@ -3860,7 +3857,10 @@ button.primary {
   font-weight: 600;
   &:enabled:not([aria-disabled="true"]):hover { background: color-mix(in srgb, var(--accent-fill) 90%, var(--ink)); }
   &:enabled:not([aria-disabled="true"]):active { background: color-mix(in srgb, var(--accent-fill) 80%, var(--ink)); }
-  &:is(:disabled, [aria-disabled="true"]) { opacity: .5; cursor: default; }
+  &:is(:disabled, [aria-disabled="true"]) {
+    background: color-mix(in srgb, var(--accent-fill) 55%, var(--surface));
+    opacity: .65; cursor: default;
+  }
 }
 button.secondary {
   border-color: var(--line);
