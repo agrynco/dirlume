@@ -93,7 +93,7 @@ export function AppearanceSettings({ section, preferences, onChange, fontGroup, 
   const picked = selection && pickedSurface(selection);
   const surfaces: readonly Surface[] = selection ? picked ? [picked] : [] :
     fontGroup === "viewer" || fontGroup === "editor" || fontGroup === "terminal" ? optionSurfaces[fontGroup] :
-      section === "text" ? optionSurfaces.text : [];
+      fontGroup === "compare" ? optionSurfaces.diff : [];
   const groups = surfaces.length ? [] : selection ? selection.font ? [selection.font] : [] :
     fontGroup ? [fontGroup] : section === "fonts" ? sharedFonts : section === "dialogs" ? dialogFonts : [];
   const showingFonts = groups.length > 0 || surfaces.length > 0;
@@ -570,7 +570,7 @@ function FontFields({ group, font, inherited, installed, monospaced, disabled, s
 
   return (
     <fieldset className={surface ? "font-setting text-surface-settings" : "font-setting"}>
-      <legend><SettingSearchLabel label={label} /></legend>
+      <legend><SettingSearchLabel label={group === "compare" ? "Font and colors" : label} /></legend>
       <div className={surface ? "surface-font-family" : undefined}>
         <FontFamilyField label={label} value={font?.family ?? ""} fallback={t(inherited.family)}
           installed={terminalFont(group) ? monospaced : installed} limitHistoryToInstalled={terminalFont(group)} builtIn={disabled}

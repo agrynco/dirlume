@@ -1,3 +1,6 @@
+import type { DiffOptions } from "./diffOptions";
+import type { DiffBlock } from "./compare.worker";
+import { DiffRows } from "./DiffRows";
 import { t } from "./i18n";
 import { useLayoutEffect, useRef, type CSSProperties } from "react";
 import { Check, File, Folder, FolderTree, Settings2 } from "lucide-react";
@@ -126,7 +129,28 @@ function PickPreview({ pick, preferences }: { pick: AppearancePick; preferences:
     style={style}>{pick.target === "mainToolbarIcon" && <Settings2 style={toolbarIconStyle} aria-hidden="true" />}{pickLabel(pick)}</div>;
 }
 
-export function SettingsPreview({ page, preferences, pick }: { page: PreviewPage; preferences: Preferences; pick?: AppearancePick }) {
+function DiffPreview({ diff, size }: { diff: DiffOptions; size?: number }) {
+  const row = (number: number, left: string, right = left) => ({ left: { number, text: left }, right: { number, text: right } });
+  const range = (start: number) => ({ start, length: 1 });
+  const indent = row(3, '  "enabled": true,', '    "enabled": true,');
+  const blocks: DiffBlock[] = [
+    { group: 0, rows: [row(1, '{ "version": 1,', '{ "version": 2,')], ranges: { left: range(1), right: range(1) } },
+    { group: null, rows: [row(2, '  "path": "Documents/Projects/Dirlume/Examples/Comparisons/Settings/Long file name.json",')] },
+    diff.whitespace ? { group: 1, rows: [indent], ranges: { left: range(3), right: range(3) } } : { group: null, rows: [indent] },
+    { group: null, rows: Array.from({ length: 8 }, (_, i) => row(i + 4, '  "item' + i + '": ' + i + ',')) },
+    { group: null, rows: [row(12, '  "zoom": 100 }')] },
+  ];
+  return <div className="comparison" data-layout={diff.layout} data-wrap={diff.wrap}
+    style={{ "--comparison-columns": "minmax(0,1fr) var(--comparison-gutter) minmax(0,1fr)",
+      fontSize: size ?? "var(--compare-size)" } as CSSProperties}>
+    {blocks.map((block, index) => diff.collapse && block.group === null && block.rows.length > 6
+      ? <div key={index} className="diff-unchanged">{t("Show {0} unchanged lines", block.rows.length)}</div>
+      : <DiffRows key={index} block={block} current={0} split={diff.layout === "side-by-side"}
+        connectors={diff.connectors} wrap={diff.wrap} />)}
+  </div>;
+}
+
+export function SettingsPreview({ page, preferences, pick, diff }: { diff: DiffOptions; page: PreviewPage; preferences: Preferences; pick?: AppearancePick }) {
   const preview = useRef<HTMLDivElement>(null);
   const { theme, scheme } = resolveAppearance(preferences, useSystemTheme());
   const groups = fileTypeIndex(scheme?.fileTypes);
@@ -142,7 +166,9 @@ export function SettingsPreview({ page, preferences, pick }: { page: PreviewPage
     <section className="settings-preview" aria-label={t("Settings preview")}>
       <h3>{t("Preview")}</h3>
       <div className="preview-frame" ref={preview}>
-        {pick ? surface ? <SurfacePreview surface={surface} preferences={preferences} /> : <PickPreview pick={pick} preferences={preferences} /> : page === "dialogs" ? (
+        {pick ? surface ? <SurfacePreview surface={surface} preferences={preferences} /> : <PickPreview pick={pick} preferences={preferences} /> : page === "diff" ? (
+          <DiffPreview diff={diff} size={preferences.viewFontSizes.compare} />
+        ) : page === "dialogs" ? (
           <DialogFontSamples showRows />
         ) : fontViews ? (
           <dl className="preview-view-fonts">
