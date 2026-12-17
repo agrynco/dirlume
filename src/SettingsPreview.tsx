@@ -180,10 +180,14 @@ export function SettingsPreview({ page, preferences, pick, diff }: { diff: DiffO
               </div>;
             })}
           </dl>
+        ) : page === "text" ? (
+          <>
+            <pre className="preview-code">AddScoped&lt;<span className="identifier-generic-interface">IService</span>, <span className="identifier-generic-class">Service</span>&gt;();</pre>
+            <CodeSample />
+          </>
         ) : surfaces.length ? (
           <>
             {surfaces.map((surface) => <SurfacePreview key={surface} surface={surface} preferences={preferences} />)}
-            {page === "text" && <CodeSample />}
           </>
         ) :
           page === "files" ? <Samples hidden={preferences.hidden} groups={groups} all /> :
