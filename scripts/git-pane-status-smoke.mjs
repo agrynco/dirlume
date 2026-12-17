@@ -755,6 +755,12 @@ try {
           case "connect_ssh": return { kind: "connected", id: 37, address: "Linux fixture", origin: "sftp://fixture",
             segments: ["remote"], listing: { entries: [entry(note)], omitted: 0, elevated: false } };
           case "list_ssh": return { entries: [entry(note)], omitted: 0, elevated: false };
+          case "git_child_status": {
+            if (args.parent !== other || !args.names.includes("folder")) return [];
+            if (window.fixture.delayChild) await new Promise(resolve => { window.fixture.releaseChild = resolve; });
+            if (window.fixture.childError) throw "unreadable";
+            return [["folder", !!window.fixture.childChanged]];
+          }
           case "git_pane_status": {
             await initialStatus;
             const ssh = args.source.kind === "ssh";
@@ -946,9 +952,24 @@ try {
     await left.getByText("local-main", { exact: true }).waitFor({ state: "hidden" });
     await page.evaluate(() => window.fixture.release());
     await leftFiles.getByRole("option", { name: /^note ł\.txt(?!.*Modified)/ }).waitFor();
+    const childMarker = leftFiles.getByRole("option", { name: /^folder/ }).locator(".file-git-status");
+    await childMarker.getByText("Clean", { exact: true }).waitFor();
+    await childMarker.click();
+    await page.evaluate(() => { window.fixture.childChanged = true; });
+    await childMarker.getByText("Changed", { exact: true }).waitFor();
+    await page.evaluate(() => { window.fixture.childChanged = false; });
+    await childMarker.getByText("Clean", { exact: true }).waitFor();
+    await page.evaluate(() => { window.fixture.childError = true; });
+    await childMarker.waitFor({ state: "hidden" });
+    await page.evaluate(() => { window.fixture.childError = false; window.fixture.delayChild = true; });
+    await button(left, "Refresh folder").click();
+    await page.waitForFunction(() => !!window.fixture.releaseChild);
     await page.evaluate(() => { window.fixture.delay = false; window.fixture.unborn = true; });
     await openLocation("Home", "root");
     await left.getByText("local-main · No commits yet", { exact: true }).waitFor();
+    await page.evaluate(() => window.fixture.releaseChild());
+    await childMarker.getByText("Δ", { exact: true }).waitFor();
+    assert.equal(await childMarker.textContent(), "Δ");
     await note.waitFor();
     await note.click({ button: "right" });
     await action("Compare with HEAD");

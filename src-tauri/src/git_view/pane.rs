@@ -388,6 +388,49 @@ pub enum PaneReadResult {
     Revision(file::FileContent),
 }
 
+fn child_status(parent: &std::path::Path, names: Vec<String>) -> Result<Vec<(String, bool)>> {
+    let mut roots = Vec::new();
+    let candidates = names.into_iter().filter_map(|name| {
+        let path = parent.join(crate::local::name_component(&name).ok()?);
+        // Linked worktrees have a .git file. Never discover an ancestor repo
+        // if the marker disappears between the filesystem probe and status.
+        path.join(".git").exists().then_some((name, path))
+    });
+    let exe = std::cell::LazyCell::new(executable);
+    for (name, path) in candidates {
+        let Ok(exe) = &*exe else { break };
+        let Ok(root) = worktree_root(exe, &path) else {
+            continue;
+        };
+        let Ok(actual) = path.canonicalize() else {
+            continue;
+        };
+        if std::fs::canonicalize(root).ok().as_ref() != Some(&actual) {
+            continue;
+        }
+        let args = [
+            "--git-dir=.git",
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--no-renames",
+            "--untracked-files=normal",
+            "--ignore-submodules=none",
+        ];
+        // One porcelain byte proves a change. Only an empty, successful
+        // command proves that the worktree is clean.
+        if let Ok(output) = bounded(exe, &path, &args, 0) {
+            roots.push((name, output.is_none()));
+        }
+    }
+    Ok(roots)
+}
+
+#[tauri::command]
+pub async fn git_child_status(parent: String, names: Vec<String>) -> Result<Vec<(String, bool)>> {
+    query(move || child_status(directory(&parent)?, names)).await
+}
+
 #[tauri::command]
 pub async fn git_pane_status(state: State<'_, SshState>, source: PaneSource) -> Result<PaneStatus> {
     let reader = source.reader(&state)?;
@@ -541,6 +584,40 @@ mod tests {
         );
 
         let nested = linked.join("nested ł");
+        let check = |changed| {
+            let names = [
+                "primary",
+                "worktree ł",
+                "ordinary",
+                "broken",
+                "ordinary/deeper",
+                "..",
+            ];
+            assert_eq!(
+                child_status(parent, names.map(String::from).to_vec()).unwrap(),
+                [
+                    ("primary".to_string(), false),
+                    ("worktree ł".to_string(), changed)
+                ]
+            );
+        };
+        fs::create_dir_all(parent.join("ordinary/deeper")).unwrap();
+        git(&parent.join("ordinary/deeper"), &["init"]);
+        fs::create_dir(parent.join("broken")).unwrap();
+        fs::write(parent.join("broken/.git"), "invalid").unwrap();
+        fs::write(nested.join("ignored.txt"), "ignored").unwrap();
+        check(false);
+        fs::write(nested.join("note.txt"), "edit").unwrap();
+        check(true);
+        git(&linked, &["restore", "."]);
+        check(false);
+        fs::write(nested.join("new.txt"), "new").unwrap();
+        check(true);
+        git(&linked, &["add", "."]);
+        check(true);
+        git(&linked, &["restore", "--staged", "."]);
+        fs::remove_file(nested.join("new.txt")).unwrap();
+        check(false);
         git(
             &linked,
             &["mv", "nested ł/note.txt", "nested ł/renamed.txt"],
