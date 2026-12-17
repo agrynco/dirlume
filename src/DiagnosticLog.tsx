@@ -292,7 +292,7 @@ export function LogViewer({ active, file, shortcuts, fontSize, onClose, onMoveTo
         {clear.error && <p role="alert" className="dialog-error">{errorText(clear.error)}</p>}
       </div>
       <footer className="dialog-footer">
-        <Button data-initial-focus disabled={clear.clearing} onClick={() => setClear(null)}>{t("Cancel")}</Button>
+        <Button className="secondary" data-initial-focus disabled={clear.clearing} onClick={() => setClear(null)}>{t("Cancel")}</Button>
         <Button className="alert-confirm" disabled={clear.clearing} onClick={() => void clearLog()}>{t("Clear error log")}</Button>
       </footer>
     </Dialog>}

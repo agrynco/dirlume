@@ -268,6 +268,8 @@ try {
   await openOptions();
   await openPage("Viewer");
   await field("Viewer text background").fill("#122639");
+  assert.ok(await exactButton(options, "Apply").isEnabled());
+  assert.notEqual(await style(exactButton(options, "Apply"), "box-shadow"), "none");
   await field("Hex Viewer background").fill("#293257");
   await field("Markdown background").fill("#f1e8db");
   await field("Markdown links").fill("#1b5063");
@@ -762,6 +764,47 @@ try {
   await recentSearches.waitFor();
   assert.deepEqual(await historyEntries(), ["Middle", "value", " missing text "]);
   console.log("Verified Editor search history with mouse and keyboard, submitted queries only, duplicate order, and persistence across local and SSH paged documents and reload.");
+  await page.route("http://dirlume.test/blank.html", route => route.fulfill({ contentType: "text/html", body: "<html></html>" }));
+  for (const [theme, width, size, language, title, applyLabel, doneLabel] of [
+    ["light", 1640, 14, "en", "Options", "Apply", "Done"],
+    ["lavender", 1180, 16, "uk", "Налаштування", "Застосувати", "Готово"],
+    ["dark", 780, 20, "ru", "Настройки", "Применить", "Готово"],
+  ]) {
+    await page.setViewportSize({ width, height: 820 });
+    // Start from the file panes, independent of previously restored Editor tabs.
+    await page.goto("http://dirlume.test/blank.html");
+    await page.evaluate(({ theme, size, language }) => {
+      localStorage.clear();
+      localStorage.setItem("dirlume.preferences.v1", JSON.stringify({ theme, language, viewFontSizes: { ui: size }, layout: "twin" }));
+    }, { theme, size, language });
+    await page.goto("http://dirlume.test/");
+    await page.locator('html[data-theme="' + theme + '"]').waitFor();
+    const bar = page.locator(".actionbar");
+    const copy = bar.locator('[data-command="copy"]');
+    await copy.waitFor();
+    assert.equal(await style(copy, "border-radius"), "6px");
+    assert.equal(await style(copy, "border-top-width"), "0px");
+    assert.notEqual(await style(copy, "box-shadow"), "none");
+    assert.deepEqual(await bar.evaluate(node => [...node.querySelectorAll("button > span")]
+      .filter(label => label.scrollWidth > label.clientWidth + 1).map(label => label.textContent)), [], theme);
+    if (await copy.locator("kbd").isVisible()) assert.equal(await style(copy.locator("kbd"), "order"), "1");
+    await exactButton(page, title).click();
+    const settings = page.getByRole("dialog", { name: title, exact: true });
+    const apply = exactButton(settings, applyLabel);
+    const confirm = exactButton(settings, doneLabel);
+    assert.notEqual(await style(settings.locator(".settings-archive-actions > button"), "box-shadow"), "none");
+    await confirm.waitFor();
+    assert.ok(await apply.isDisabled());
+    assert.equal(await style(apply, "box-shadow"), "none");
+    assert.notEqual(await style(confirm, "background-color"), await style(apply, "background-color"));
+    assert.equal(await style(confirm, "height"), await style(apply, "height"));
+    assert.equal(await style(confirm, "border-radius"), "6px");
+    await confirm.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    assert.ok(await settings.locator("button:focus-visible").evaluate(b => getComputedStyle(b).outlineStyle !== "none"));
+    await confirm.click();
+  }
+  console.log("Verified command buttons, focus, label fit and dialog actions in light, Lavender and dark themes.");
 } finally {
   await browser.close();
 }

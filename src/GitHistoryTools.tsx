@@ -331,7 +331,7 @@ export function GitHistoryTools({ repository, initialTarget, initialRef, initial
     {confirmation && <Dialog title={t(heading)} helpTopic="gitView" wide={action === "cherryPick" || action === "revert"}
       onClose={pending ? undefined : () => setConfirmation(undefined)}
       footer={<>
-        <Button disabled={pending} data-initial-focus={destructive || undefined} onClick={() => setConfirmation(undefined)}>{t("Cancel")}</Button>
+        <Button className="secondary" disabled={pending} data-initial-focus={destructive || undefined} onClick={() => setConfirmation(undefined)}>{t("Cancel")}</Button>
         <Button disabled={pending || confirmation.kind === "recover" && !confirmation.branch.trim()}
           className={destructive ? "negative" : undefined}
           onClick={() => void runConfirmed()}>{t(heading)}</Button>

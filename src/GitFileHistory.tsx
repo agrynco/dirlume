@@ -174,7 +174,7 @@ export function GitFileHistory({ repository, tip, side, initial, refresh, histor
       }}>
         <RevisionInput label="Comparison revision" choiceName="Comparison reference" initial={repository.head ?? undefined} repository={repository} />
         <div className="dialog-actions">
-          <Button type="button" onClick={() => setComparing(false)}>{t("Cancel")}</Button>
+          <Button className="secondary" type="button" onClick={() => setComparing(false)}>{t("Cancel")}</Button>
           <Button type="submit" className="primary">{t("Compare")}</Button>
         </div>
       </form>

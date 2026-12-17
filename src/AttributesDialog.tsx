@@ -113,7 +113,7 @@ export function AttributesDialog({ item, onClose, onApplied }: {
           {error && <p role="alert" className="dialog-error">{errorText(error)}</p>}
         </div>
         <footer className="dialog-footer">
-          <Button type="button" onClick={onClose} disabled={busy}>{t("Cancel")}</Button>
+          <Button className="secondary" type="button" onClick={onClose} disabled={busy}>{t("Cancel")}</Button>
           <Button type="submit" className="primary" disabled={busy || !changes.length}>{t("Apply")}</Button>
         </footer>
       </form>

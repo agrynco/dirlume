@@ -61,7 +61,7 @@ export function SudoDialog({ address, path, operation, onConfirm, onClose }: {
         {error && <p className="dialog-error" role="alert">{errorText(error)}</p>}
       </div>
       <footer className="dialog-footer">
-        <Button type="button" disabled={busy} onClick={onClose}>{t("Cancel")}</Button>
+        <Button className="secondary" type="button" disabled={busy} onClick={onClose}>{t("Cancel")}</Button>
         <Button type="submit" className="alert-confirm" disabled={busy}>{t(busy ? "Working…" : "Continue with sudo")}</Button>
       </footer>
     </form>

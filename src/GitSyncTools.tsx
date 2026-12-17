@@ -278,7 +278,7 @@ export function GitSyncTools({ repository, refresh, initial, onRefresh, onCompar
       <GitActionButtons actions={[{ ...refReview, label: "Review changes" }]} />
     </form> : <p>{t("No Git remotes are configured.")}</p>)}
     {review && <Dialog title={t(review.title)} helpTopic="gitView" onClose={pending ? undefined : () => setReview(undefined)}
-      footer={<><Button disabled={pending} data-initial-focus={destructiveReview || undefined}
+      footer={<><Button className="secondary" disabled={pending} data-initial-focus={destructiveReview || undefined}
         onClick={() => setReview(undefined)}>{t("Cancel")}</Button>
         <Button disabled={pending} className={destructiveReview ? "negative" : undefined}
           onClick={() => void execute()}>{t(review.title)}</Button></>}>

@@ -104,7 +104,7 @@ export function FileBookmarksDialog({ bookmarks, addKey, onOpen, onRename, onRem
             onChange={(event) => setRename({ ...rename, value: event.target.value })} />
         </label></div>
         <footer className="dialog-footer">
-          <Button type="button" onClick={() => setRename(null)}>{t("Cancel")}</Button>
+          <Button className="secondary" type="button" onClick={() => setRename(null)}>{t("Cancel")}</Button>
           <Button type="submit" className="primary">{t("Save")}</Button>
         </footer>
       </form>

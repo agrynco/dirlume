@@ -65,7 +65,7 @@ export function CropToolbar({ crop, image, original, ratio, onCrop, onRatio, onA
         </label>)}
     </div>
     <div className="image-controls">
-      <Button onClick={onCancel} shortcut={cancelKey}>{t("Cancel crop")}</Button>
+      <Button className="secondary" onClick={onCancel} shortcut={cancelKey}>{t("Cancel crop")}</Button>
       <Button className="primary" onClick={onApply} shortcut={applyKey}>{t("Apply crop")}</Button>
     </div>
   </div>;
