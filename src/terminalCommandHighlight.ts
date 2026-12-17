@@ -2,7 +2,7 @@ import type { IDecoration, IMarker, Terminal } from "@xterm/xterm";
 import { bashCommandColors } from "./commandHistory";
 
 type Cell = { row: number; column: number; width: number; end: number; plain: boolean };
-type Command = { marker: IMarker; prefix: string; text?: string; decorations: IDecoration[]; extraMarkers: IMarker[] };
+type Command = { marker: IMarker; prefix: string; directoryStart?: number; text?: string; decorations: IDecoration[]; extraMarkers: IMarker[] };
 
 // Apply colors to visible command cells without rewriting PTY output or changing what the shell receives.
 export function createTerminalCommandHighlight(term: Terminal) {
@@ -20,8 +20,13 @@ export function createTerminalCommandHighlight(term: Terminal) {
     draft = undefined;
   }
 
-  function start() {
-    cancel();
+  function start(directory?: string, cmd = false) {
+    if (directory && draft) {
+      const previous = draft;
+      draft = undefined;
+      if (paint(previous) !== undefined) submitted.add(previous);
+      else previous.marker.dispose();
+    } else cancel();
     const buffer = term.buffer.active;
     if (buffer.type !== "normal") return;
     const row = cursorRow();
@@ -34,7 +39,10 @@ export function createTerminalCommandHighlight(term: Terminal) {
     }
     const marker = term.registerMarker(first - row);
     if (!marker) return;
-    const command = { marker, prefix, decorations: [], extraMarkers: [] };
+    // Only a shell prompt marker can establish a path. Never scan output for prompt-like text.
+    const lead = cmd ? "" : "PS ";
+    const command: Command = { marker, prefix: directory ? lead + directory + ">" : prefix,
+      directoryStart: directory ? lead.length : undefined, decorations: [], extraMarkers: [] };
     marker.onDispose(() => {
       clear(command);
       submitted.delete(command);
@@ -81,11 +89,13 @@ export function createTerminalCommandHighlight(term: Terminal) {
     const markers = new Map([[command.marker.line, command.marker]]);
     const theme = term.options.theme;
     let index = 0;
-    for (const span of bashCommandColors(input)) {
-      const color = theme?.[span.color];
+    const spans = command.directoryStart === undefined
+      ? Array.from(bashCommandColors(input), span => ({ start: command.prefix.length + span.start,
+        end: command.prefix.length + span.end, color: theme?.[span.color] }))
+      : [{ start: command.directoryStart, end: command.prefix.length - 1,
+        color: getComputedStyle(document.documentElement).getPropertyValue("--terminal-directory").trim() }];
+    for (const { start, end, color } of spans) {
       if (!color) continue;
-      const start = command.prefix.length + span.start;
-      const end = command.prefix.length + span.end;
       while (index < visible.length && visible[index].end <= start) index++;
       for (; index < visible.length && visible[index].end <= end; index++) {
         const cell = visible[index];
@@ -121,7 +131,7 @@ export function createTerminalCommandHighlight(term: Terminal) {
   }
 
   return {
-    start, cancel, submit,
+    start: () => start(), directory: (path: string, cmd: boolean) => start(path, cmd), cancel, submit,
     update() { if (draft) paint(draft); },
     refresh() {
       for (const command of submitted) paint(command);

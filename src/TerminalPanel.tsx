@@ -205,7 +205,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       // ConPTY redraws the viewport on expansion. Pulling scrollback into it displaces the input row.
       windowsPty: windowsClient && session.kind === "local" ? { backend: "conpty" } : {},
       cursorStyle: "underline", cursorBlink: true, screenReaderMode: true, rightClickSelectsWord: false,
-      allowProposedApi: session.kind === "ssh",
+      allowProposedApi: session.kind === "ssh" || windowsClient,
       linkHandler: { activate: activateLink, hover: hoverLink, leave: hideLinkTooltip },
     });
     const fitAddon = new FitAddon();
@@ -214,6 +214,8 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     term.open(surface);
     const announcementObserver = session.kind === "ssh" ? limitTerminalAnnouncements(term) : undefined;
     const bashHighlight = session.kind === "ssh" ? createTerminalCommandHighlight(term) : undefined;
+    const promptHighlight = windowsClient && session.kind === "local" ? createTerminalCommandHighlight(term) : undefined;
+    const highlight = bashHighlight ?? promptHighlight;
 
     function trackLinkDrag(event: MouseEvent) {
       if (linkMouseDown && Math.hypot(linkMouseDown.x - event.clientX, linkMouseDown.y - event.clientY) > 4) {
@@ -297,7 +299,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
         positionCompactRow();
       }
     };
-    instance.current = { term, fit, paste, copy, openLink, refreshHighlight: () => bashHighlight?.refresh(),
+    instance.current = { term, fit, paste, copy, openLink, refreshHighlight: () => highlight?.refresh(),
       reportLayout: () => reportDebug("layout") };
     fit();
     const output = new Channel<TerminalOutput>();
@@ -859,6 +861,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       } catch { return true; }
       if (opened) clearTimeout(startupTimer);
       setShellDirectory(currentDirectory ?? "");
+      if (currentDirectory) promptHighlight?.directory(currentDirectory, cmd);
       // ConPTY can deliver the prompt redraw for a canceled edit after the next keystroke.
       if (atPrompt && editable?.text && editorSupported && currentDirectory === previousDirectory && sshSearchPath === previousSearchPath && environmentMarker === previousEnvironmentMarker) {
         return true;
@@ -1327,7 +1330,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     });
     const resized = term.onResize(({ rows, cols }) => {
       hoveredLink = null;
-      bashHighlight?.refresh();
+      highlight?.refresh();
       resizing = resizing.then(async () => {
         await opening;
         if (closed || stopped) return;
@@ -1348,12 +1351,12 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     });
     const outputChanged = term.onWriteParsed(() => {
       hoveredLink = null;
-      bashHighlight?.update();
+      highlight?.update();
       if (pendingRange) mirrorSelection(pendingRange.text, pendingRange.edge);
       drawCmdSelection();
       if (options.length) renderSuggestions();
     });
-    const bufferChanged = term.buffer.onBufferChange(() => bashHighlight?.refresh());
+    const bufferChanged = term.buffer.onBufferChange(() => highlight?.refresh());
     const resize = new ResizeObserver(() => {
       fit();
       renderSuggestions();

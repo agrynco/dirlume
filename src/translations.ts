@@ -2578,6 +2578,7 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Markdown search highlights": ["Підсвічування пошуку в Markdown", "Подсветка поиска в Markdown"],
   "Terminal background": ["Тло термінала", "Фон терминала"],
   "Terminal text": ["Текст термінала", "Текст терминала"],
+  "Current directory color": ["Колір поточної теки", "Цвет текущей папки"],
   "Terminal cursor": ["Курсор термінала", "Курсор терминала"],
   "Terminal selection": ["Виділення в терміналі", "Выделение в терминале"],
   "Terminal empty state": ["Порожній стан термінала", "Пустое состояние терминала"],
