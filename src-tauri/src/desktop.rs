@@ -5655,6 +5655,7 @@ pub fn run() {
         crate::git_view::file::git_file_blame,
         crate::git_view::file::git_file_context,
         crate::git_view::pane::git_pane_status,
+        crate::git_view::pane::git_child_status,
         crate::git_view::pane::git_pane_read,
         crate::git_view::text_diff::git_compare_text,
         crate::git_view::file::git_working_file_content,

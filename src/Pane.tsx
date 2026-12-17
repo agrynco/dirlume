@@ -24,7 +24,7 @@ import { markedQuickSearchName, QuickSearch, quickSearchFold, quickSearchRanges,
 import { SpaceControl } from "./SpaceControl";
 import { canAnalyze, type Metric, type SpacePlace } from "./spaceScan";
 import { useRightClickSelection } from "./useRightClickSelection";
-import { gitChangeLabel, gitChangeMarker, gitPanePath, type GitPaneListing } from "./gitPane";
+import { gitChangeLabel, gitChangeMarker, gitPanePath, useChildRepositories, type GitPaneListing } from "./gitPane";
 import { DrivesAndPlaces } from "./DrivesAndPlaces";
 import type { FolderShortcut, PlacesBar } from "./folderShortcuts";
 
@@ -218,8 +218,11 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
     ...(environmentPlace?.scope ? [{ field: "owner", width: "0" } as const] : []),
   ] } : catalog ? defaultPanelModes.full : mode;
   const tree = !catalog && fileView === "tree";
-  const sourceColumns = definition.list.filter(({ field }) => field !== "git" || gitListing);
-  const withGit = gitListing && !sourceColumns.some(({ field }) => field === "git") ? sourceColumns.flatMap((column) =>
+  const repositories = useChildRepositories(tree || pane.search || processView || pane.loading ? null : pane.place, pane.entries);
+  const hasRoots = !!repositories?.size;
+  const showGit = gitListing || hasRoots;
+  const sourceColumns = definition.list.filter(({ field }) => field !== "git" || showGit);
+  const withGit = showGit && !sourceColumns.some(({ field }) => field === "git") ? sourceColumns.flatMap((column) =>
     isNameField(column.field) ? [column, { field: "git" as const, width: "0" }] : [column]) : sourceColumns;
   const modeGroups = panelColumnGroups(withGit);
   const configuredGroups = tree ? modeGroups.slice(0, 1) : modeGroups;
@@ -461,10 +464,14 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
       const tabular = field !== "owner" && !isNameField(field);
       const add = (label: string) => samples.set(tabular ? label.replace(/\p{Decimal_Number}/gu, "0") : label, label);
       for (const entry of entries) add(itemValue(entry, field, true));
+      if (field === "git" && hasRoots) {
+        add(t("Clean"));
+        add(t("Changed") + " Δ");
+      }
       result[field] = [...samples.values()];
     }
     return result;
-  }, [automaticFields, entries, processView, netbox, metadata, pane, language, dateLabel, timeLabel, definition, listOwner, listLinks]);
+  }, [automaticFields, entries, processView, netbox, metadata, pane, language, dateLabel, timeLabel, definition, listOwner, listLinks, hasRoots]);
   const statusSamples: ColumnSamples = {};
   if (!processView && !netbox && current && current.name !== "..") {
     for (const { field, width } of statusColumns) {
@@ -701,7 +708,10 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
             const gitPath = gitListing && entry.name !== ".." ? gitPanePath(gitListing, entry) : undefined;
             const gitChanges = gitPath !== undefined ? gitListing?.files.get(gitPath) : undefined;
             const gitFolder = !!(entry.directory && gitPath !== undefined && gitListing?.folders.has(gitPath));
-            const gitLabel = gitFolder ? t("Changes in this folder") : gitChanges?.map(gitChangeLabel).join(" · ");
+            const changed = entry.directory ? repositories?.get(entry.name) : undefined;
+            const rootLabel = changed === undefined ? undefined : t(changed ? "Changed" : "Clean");
+            const markerLabel = gitFolder ? t("Changes in this folder") : gitChanges?.map(gitChangeLabel).join(" · ");
+            const gitLabel = [rootLabel, markerLabel].filter(Boolean).join(" · ");
             const marked = markedSet.has(entry.name);
             const appearance = fileAppearance(entry.googleDrive || entry.collection || entry.extension ? { ...entry, name: entryLabel(entry) } : entry, fileTypes);
             const branchError = entry.tree?.error && (entry.tree.stale
@@ -765,6 +775,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
                     {renderName(entry, field, true)}
                     {entry.link && <Link2 className="link-icon" aria-label={t("Link")} />}
                   </span> : field === "git" ? <span key={slot} className="file-git-status">
+                    {rootLabel && <span data-tooltip={gitLabel}>{rootLabel}</span>}
                     {gitFolder ? <span data-tooltip={gitLabel} aria-label={gitLabel}>Δ</span> : gitChanges && <Button type="button"
                       tabIndex={-1} aria-label={gitLabel} tooltip={gitLabel} onPointerDown={(event) => event.stopPropagation()}
                       onDoubleClick={(event) => event.stopPropagation()} onClick={(event) => {
