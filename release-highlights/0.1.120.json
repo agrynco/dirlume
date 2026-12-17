@@ -1,0 +1,6 @@
+{
+  "version": "0.1.120",
+  "highlights": [
+    "Choose a separate color for the current directory in local PowerShell and Command Prompt sessions under Options → Terminal."
+  ]
+}

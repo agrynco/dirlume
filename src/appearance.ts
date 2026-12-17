@@ -252,6 +252,7 @@ export const surfaceColors = {
   terminal: {
     "terminal-bg": ["Terminal background", "var(--text-bg)"],
     "terminal-ink": ["Terminal text", "var(--text-ink)"],
+    "terminal-directory": ["Current directory color", "var(--terminal-ink)"],
     "terminal-cursor": ["Terminal cursor", "var(--accent)"],
     "terminal-selection": ["Terminal selection", "var(--panel-selection)"],
   },

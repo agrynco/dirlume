@@ -94,6 +94,9 @@ function SurfacePreview({ surface, preferences }: { surface: Surface; preference
     <div className="surface-preview-label">{t(fontGroups[surface].label)}</div>
     {surface === "viewer" || surface === "editor" ? <CodeSample surface={surface} style={style} /> :
       <pre className="preview-code" style={style}>
+        {windowsClient && (surface === "terminal" || surface === "command") && <>
+          {cmd ? "" : "PS "}<span style={{ color: "var(--terminal-directory)" }}>C:\Demo</span>{cmd ? ">" : "> "}
+        </>}
         {surface === "compare" ? <><span style={{ background: "var(--compare-removed)" }}>− dirlume.txt</span>{"\n"}
           <span style={{ background: "var(--compare-added)" }}>+ README.txt</span></> :
           surface === "markdown" ? <><span style={{ color: "var(--markdown-link)", textDecoration: "underline" }}>{t(sample)}</span>{" "}

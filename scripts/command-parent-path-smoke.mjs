@@ -45,6 +45,13 @@ async function fixture(browser, userAgent, directory, parent, bindings, terminal
     const showPrompt = (session, command = "") => {
       const { request, emit } = session;
       const encode = (value) => btoa(String.fromCharCode(...new TextEncoder().encode(value)));
+      if (localStorage.getItem("prompt-test")) {
+        const path = request.directory;
+        const marker = request.shell === "cmd" ? `\x1b]133;A;${request.promptToken}:${path}\x07` :
+          `\x1b]2;${request.promptToken}:1:${encode(path)}:::powershell\x07PS `;
+        emit({ event: "data", data: encode(`\r\n${marker}${path}> cd ${path}`) });
+        return;
+      }
       if (request.shell === "cmd") {
         emit({ event: "data", data: encode(`\x1b]133;A;${request.promptToken}:${request.directory}\x1b\\fixture> `) });
         return;
@@ -140,6 +147,30 @@ async function fixture(browser, userAgent, directory, parent, bindings, terminal
   return page;
 }
 
+async function checkDirectoryColor(browser, shell) {
+  const page = await fixture(browser, windows, "C:\\Demo", "C:\\");
+  await page.evaluate(shell => {
+    localStorage.setItem("prompt-test", "1");
+    localStorage.setItem("dirlume.preferences.v1", JSON.stringify({
+      windowsTerminalShell: shell, activeScheme: "path-test",
+      schemes: [{ id: "path-test", name: "Path", base: "dark", colors: { "terminal-directory": "#ff66cc" } }],
+    }));
+  }, shell);
+  await page.reload();
+  const check = async path => page.waitForFunction(path => {
+    const rows = [...document.querySelectorAll(".terminal-card:not([hidden]) .xterm-rows > div")];
+    return rows.some(row => row.textContent.includes(path) &&
+      [...row.querySelectorAll("span")].filter(span => getComputedStyle(span).color === "rgb(255, 102, 204)")
+        .map(span => span.textContent).join("") === path);
+  }, path);
+  await check("C:\\Demo");
+  await commandLine(page).press("F12");
+  await check("C:\\Demo");
+  await page.evaluate(() => window.fileOpenFixture.changeWorkingDirectory("C:\\Projects"));
+  await check("C:\\Projects");
+  await page.close();
+}
+
 async function checkCmdOption(browser) {
   const page = await browser.newPage({ viewport: { width: 1100, height: 735 }, userAgent: windows });
   await page.route("http://dirlume.test/**", (route) => {
@@ -155,14 +186,25 @@ async function checkCmdOption(browser) {
   };
   let options = await openOptions();
   const shell = page.getByRole("combobox", { name: "Local shell", exact: true });
+  await options.getByText("Current directory color", { exact: true }).first().waitFor();
+  const directoryColor = page.getByLabel("Current directory color hex", { exact: true });
+  await directoryColor.fill("#ff66cc");
+  assert.equal(await options.locator(".settings-preview .preview-code span").first()
+    .evaluate(node => getComputedStyle(node).color), "rgb(255, 102, 204)");
+  assert.match(await options.locator(".settings-preview").innerText(), /PS C:\\Demo> Get-Location/);
   assert.equal(await shell.inputValue(), "powershell");
   await shell.focus();
   await shell.selectOption("cmd");
   assert.equal(await shell.inputValue(), "cmd");
+  assert.match(await options.locator(".settings-preview").innerText(), /C:\\Demo>dir \/w/);
   if (process.env.DIRLUME_CMD_SETTINGS_SCREENSHOT) await options.screenshot({ path: process.env.DIRLUME_CMD_SETTINGS_SCREENSHOT });
   await options.getByRole("button", { name: "Done", exact: true }).click();
+  await page.getByRole("button", { name: "Save scheme", exact: true }).click();
   await page.reload();
   options = await openOptions();
+  assert.equal(await directoryColor.inputValue(), "#ff66cc");
+  await options.getByRole("button", { name: "Reset current directory color", exact: true }).click();
+  assert.equal(await directoryColor.inputValue(), await page.getByLabel("Terminal text hex", { exact: true }).inputValue());
   assert.equal(await options.getByRole("combobox", { name: "Local shell", exact: true }).inputValue(), "cmd");
   await page.close();
 
@@ -657,6 +699,7 @@ try {
     await page.close();
   }
   await checkCmdOption(browser);
+  for (const shell of ["powershell", "cmd"]) await checkDirectoryColor(browser, shell);
   for (const [userAgent, directory, parent, inserted, shortcut] of [
     [windows, "C:\\Example\\Parent\\Current", "C:\\Example\\Parent", "C:\\Example\\Parent\\Current", "Control+f"],
     [windows, "C:\\Program Files\\Common Files", "C:\\Program Files", "'C:\\Program Files\\Common Files'", "Control+f"],
