@@ -47,6 +47,14 @@ const nameOf = (node: Node) => field(node, "name");
 const matches = (left: Node | undefined, right: Node) => left?.id === right.id;
 const prefix = (node: Node, name: Node, source: string) => source.slice(node.startIndex, name.startIndex);
 
+function isTypeArgument(node: Node) {
+  let parent = node.parent;
+  while (parent && ["nullable_type", "array_type", "generic_name", "qualified_name", "tuple_element", "tuple_type"].includes(parent.type)) {
+    parent = parent.parent;
+  }
+  return parent?.type === "type_argument_list";
+}
+
 function annotationType(node: Node | undefined): string | undefined {
   if (!node) return undefined;
   if (names.has(node.type)) return node.text;
@@ -155,8 +163,12 @@ function spans(root: Node, grammar: Grammar, source: string): IdentifierSpan[] {
     }
     const shellExpansion = grammar === "bash" && node.type === "variable_name" && parent.type === "simple_expansion";
     const role = binding?.role ?? (shellExpansion && /^\d+$/u.test(node.text) ? "parameter" : undefined);
+    // Only resolved C# type arguments qualify. A name prefix or a less-than operator is insufficient.
+    const argument = grammar === "csharp" && (role === "class" || role === "interface") &&
+      isTypeArgument(node);
     if (role) declarations.set(node.startIndex, {
-      from: shellExpansion ? parent.startIndex : node.startIndex, to: node.endIndex, style: `identifier-${role}`,
+      from: shellExpansion ? parent.startIndex : node.startIndex, to: node.endIndex,
+      style: argument ? (role === "class" ? "identifier-generic-class" : "identifier-generic-interface") : `identifier-${role}`,
     });
   }
   return [...declarations.values()].sort((left, right) => left.from - right.from);

@@ -4,6 +4,19 @@ import { resolve } from "node:path";
 
 const source = `// A comment with a unicode character: é
 interface IWork {}
+interface IService {}
+class Service : IService {}
+class DocumentUploadOptions {}
+class Installation {
+  void Configure<T>(int a, int b) {
+    AddScoped<IService, Service>();
+    Dictionary<Service, List<IService>> map;
+    AddOptions<DocumentUploadOptions>();
+    var key = DocumentUploadOptions.SectionName;
+    Register<Installation, IUnknown, T, Point>();
+    if (a < b) return;
+  }
+}
 struct Point {}
 enum Mode { Ready }
 record Row(int Key);
@@ -20,7 +33,7 @@ class Worker<TValue> : IWork {
 }`;
 
 export async function testIdentifierRoles(browser) {
-  const page = await browser.newPage({ viewport: { width: 1050, height: 780 }, colorScheme: "light" });
+  const page = await browser.newPage({ viewport: { width: 1050, height: 1300 }, colorScheme: "light" });
   page.setDefaultTimeout(10000);
   try {
     await page.route("http://dirlume.test/**", (route) => {
@@ -32,8 +45,11 @@ export async function testIdentifierRoles(browser) {
         "before.sh": 'echo "$HOME"\necho "old"\n', "after.sh": 'echo "$HOME"\necho "new"\n',
       };
       const path = /Windows/.test(navigator.userAgent) ? "C:\\fixture" : "/fixture";
-      localStorage.setItem("dirlume.preferences.v1", JSON.stringify({ theme: "system", systemLightScheme: "custom:roles", showTitlebarScheme: true, schemes: [{
-        id: "roles", name: "Role colors", base: "light", fonts: {}, colors: {
+      if (!localStorage.getItem("dirlume.preferences.v1")) localStorage.setItem("dirlume.preferences.v1", JSON.stringify({ theme: "system", systemLightScheme: "custom:roles", showTitlebarScheme: true, schemes: [{
+        id: "roles", name: "Role colors", base: "light", fonts: {},
+        argumentStyles: { "identifier-generic-class": { bold: true }, "identifier-generic-interface": { italic: true } },
+        colors: {
+          "identifier-generic-class": "#123456", "identifier-generic-interface": "#654321",
           "identifier-class": "#294e76", "editor-identifier-class": "#742c4d", "identifier-interface": "#31683c",
           "syntax-property": "#1e4a7b",
         },
@@ -65,7 +81,25 @@ export async function testIdentifierRoles(browser) {
       "type-parameter": "TValue", "enum-member": "Ready", function: "Run", property: "Property",
       field: "field", parameter: "value", local: "local", constant: "Limit",
     };
+    async function verifyArguments(scope) {
+      const classes = role(scope, "generic-class", "Service");
+      const interfaces = role(scope, "generic-interface", "IService");
+      await interfaces.first().waitFor();
+      assert.equal(await classes.count(), 2);
+      assert.equal(await interfaces.count(), 2);
+      assert.equal(await role(scope, "generic-class", "DocumentUploadOptions").count(), 1);
+      assert.equal(await role(scope, "class", "DocumentUploadOptions").count(), 2);
+      assert.equal(await role(scope, "generic-class", "Installation").count(), 1);
+      assert.equal(await scope.locator(".identifier-generic-interface, .identifier-generic-class").count(), 6);
+      const visual = locator => locator.first().evaluate(node => {
+        const { color, fontWeight, fontStyle } = getComputedStyle(node);
+        return [color, fontWeight, fontStyle];
+      });
+      assert.deepEqual(await visual(classes), ["rgb(18, 52, 86)", "700", "normal"]);
+      assert.deepEqual(await visual(interfaces), ["rgb(101, 67, 33)", "400", "italic"]);
+    }
     let window = await open("symbols.cs", "F4");
+    await verifyArguments(window);
     for (const [kind, text] of Object.entries(expected)) await role(window, kind, text).first().waitFor();
     for (const kind of ["interface", "struct", "enum", "type-parameter", "enum-member", "function", "field", "parameter"]) {
       assert.ok(await role(window, kind, expected[kind]).count() > 1, `Expected matching ${kind} declarations and references.`);
@@ -77,6 +111,7 @@ export async function testIdentifierRoles(browser) {
     await role(window, "class", "Worker").waitFor({ state: "hidden" });
     await close(window);
     window = await open("symbols.cs", "F3");
+    await verifyArguments(window);
     assert.equal(await role(window, "class", "Worker").evaluate((node) => getComputedStyle(node).color), "rgb(41, 78, 118)");
     await close(window);
     await select("symbols.cs");
@@ -124,6 +159,21 @@ export async function testIdentifierRoles(browser) {
       await comparison.waitFor({ state: "hidden" });
     }
     assert.equal(schemeColors.size, 3);
+    await scheme.selectOption("custom:roles");
+    await page.getByRole("button", { name: "Options", exact: true }).click();
+    const options = page.getByRole("dialog", { name: "Options", exact: true });
+    const search = options.getByRole("searchbox", { name: "Search settings" });
+    await search.fill("Generic class arguments");
+    await options.getByRole("button", { name: "Text tools", exact: true }).click();
+    await options.getByRole("checkbox", { name: "Generic class arguments Italic", exact: true }).check();
+    await options.getByLabel("Generic interface arguments hex", { exact: true }).fill("#663399");
+    await options.getByRole("button", { name: "Done", exact: true }).click();
+    await options.waitFor({ state: "hidden" });
+    await page.reload();
+    window = await open("symbols.cs", "F3");
+    assert.equal(await role(window, "generic-class", "Service").first().evaluate(node => getComputedStyle(node).fontStyle), "italic");
+    assert.equal(await color(role(window, "generic-interface", "IService").first()), "rgb(102, 51, 153)");
+    await close(window);
 
     const assets = await readdir("dist/assets");
     const workerPath = (name) => "/assets/" + assets.find((file) => file.startsWith(`${name}.worker-`) && file.endsWith(".js"));
@@ -148,6 +198,9 @@ export async function testIdentifierRoles(browser) {
     });
     const fragments = (side) => comparison.blocks.flatMap(({ rows }) => rows.flatMap((row) => row[side]?.fragments ?? []));
     for (const [side, name] of [["left", "Ready"], ["right", "Waiting"]]) {
+      for (const kind of ["generic-class", "generic-interface"]) {
+        assert.ok(fragments(side).some(fragment => fragment.syntax?.includes("identifier-" + kind)), side + kind);
+      }
       const colored = fragments(side).filter(({ syntax }) => syntax?.includes("identifier-enum-member"));
       assert.ok(colored.some(({ text }) => text === name) || colored.map(({ text }) => text).join("").includes(name), side);
     }

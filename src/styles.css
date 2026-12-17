@@ -31,6 +31,8 @@
   --identifier-enum: #f2ca89;
   --identifier-record: #bee3a0;
   --identifier-delegate: #e0bbff;
+  --identifier-generic-class: var(--identifier-class);
+  --identifier-generic-interface: var(--identifier-interface);
   --identifier-type-parameter: #f6b7d3;
   --identifier-enum-member: #ffd99a;
   --identifier-function: #ffe09b;
@@ -2738,6 +2740,8 @@ button.color-swatch {
   --document-identifier-enum: var(--viewer-identifier-enum);
   --document-identifier-record: var(--viewer-identifier-record);
   --document-identifier-delegate: var(--viewer-identifier-delegate);
+  --document-identifier-generic-class: var(--viewer-identifier-generic-class);
+  --document-identifier-generic-interface: var(--viewer-identifier-generic-interface);
   --document-identifier-type-parameter: var(--viewer-identifier-type-parameter);
   --document-identifier-enum-member: var(--viewer-identifier-enum-member);
   --document-identifier-function: var(--viewer-identifier-function);
@@ -2766,6 +2770,8 @@ button.color-swatch {
   --document-identifier-enum: var(--editor-identifier-enum);
   --document-identifier-record: var(--editor-identifier-record);
   --document-identifier-delegate: var(--editor-identifier-delegate);
+  --document-identifier-generic-class: var(--editor-identifier-generic-class);
+  --document-identifier-generic-interface: var(--editor-identifier-generic-interface);
   --document-identifier-type-parameter: var(--editor-identifier-type-parameter);
   --document-identifier-enum-member: var(--editor-identifier-enum-member);
   --document-identifier-function: var(--editor-identifier-function);
@@ -2977,6 +2983,8 @@ button.color-swatch {
   --identifier-enum: #6b4311;
   --identifier-record: #4f5b16;
   --identifier-delegate: #6d3482;
+  --identifier-generic-class: var(--identifier-class);
+  --identifier-generic-interface: var(--identifier-interface);
   --identifier-type-parameter: #8a3260;
   --identifier-enum-member: #784618;
   --identifier-function: #745304;
@@ -2992,6 +3000,16 @@ button.color-swatch {
 .identifier-enum { color: var(--document-identifier-enum, var(--identifier-enum)); }
 .identifier-record { color: var(--document-identifier-record, var(--identifier-record)); }
 .identifier-delegate { color: var(--document-identifier-delegate, var(--identifier-delegate)); }
+.identifier-generic-class {
+  color: var(--document-identifier-generic-class, var(--identifier-generic-class));
+  font-weight: var(--identifier-generic-class-weight);
+  font-style: var(--identifier-generic-class-style);
+}
+.identifier-generic-interface {
+  color: var(--document-identifier-generic-interface, var(--identifier-generic-interface));
+  font-weight: var(--identifier-generic-interface-weight);
+  font-style: var(--identifier-generic-interface-style);
+}
 .identifier-type-parameter { color: var(--document-identifier-type-parameter, var(--identifier-type-parameter)); }
 .identifier-enum-member { color: var(--document-identifier-enum-member, var(--identifier-enum-member)); }
 .identifier-function { color: var(--document-identifier-function, var(--identifier-function)); }

@@ -1,6 +1,7 @@
 {
   "version": "0.1.120",
   "highlights": [
+    "Distinguish C# classes and interfaces in generic arguments with independent colors, bold and italic in Appearance → Text tools.",
     "Recognize commands across Dirlume by their compact fills, subtle shadows and distinct confirmation buttons.",
     "Preview comparison settings in Options → Diff and share display choices across file comparisons and Git diffs.",
     "Choose a separate color for the current directory in local PowerShell and Command Prompt sessions under Options → Terminal."
