@@ -514,7 +514,7 @@ function FileTypeSettings({ groups, palette, installed, paneFont, onChange }: {
     </>}
     {error && <p className="dialog-error" role="alert">{error}</p>}
     {move && <Dialog title={t("Move extension")} onClose={() => setMove(null)} footer={<>
-      <Button type="button" data-initial-focus onClick={() => setMove(null)}>{t("Cancel")}</Button>
+      <Button className="secondary" type="button" data-initial-focus onClick={() => setMove(null)}>{t("Cancel")}</Button>
       <Button type="button" className="primary" onClick={moveExtension}>{t("Move extension")}</Button>
     </>}><div className="dialog-body">{t("Move {0} from {1} to {2}?", "." + move.extension, label(move.owner), label(group))}</div></Dialog>}
     {picker && <ColorPicker label={t("Filename color")} initial={picker.initial}

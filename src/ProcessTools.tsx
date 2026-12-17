@@ -93,7 +93,7 @@ function EndProcesses({ items, onClose, onFinished, onAttempted }: {
         {error && <p className="dialog-error process-error" role="alert">{errorText(error)}</p>}
       </div>
       <footer className="dialog-footer">
-        <Button type="button" data-initial-focus disabled={working} onClick={onClose}>{t("Cancel")}</Button>
+        <Button className="secondary" type="button" data-initial-focus disabled={working} onClick={onClose}>{t("Cancel")}</Button>
         <Button type="button" className="alert-confirm" disabled={working} onClick={() => { void end(); }}>
           {items.length === 1 ? t("End process") : t("End {0}", countText(items.length, "process"))}
         </Button>

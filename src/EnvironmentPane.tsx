@@ -211,7 +211,7 @@ function RenameDialog({ scope, name, source, close, renamed }: {
   }
 
   return <Dialog title={t("Rename environment variable")} helpTopic="environment" onClose={busy ? undefined : close} footer={<>
-    <Button type="button" disabled={busy} onClick={close}>{t("Cancel")}</Button>
+    <Button className="secondary" type="button" disabled={busy} onClick={close}>{t("Cancel")}</Button>
     <Button type="submit" className="primary environment-primary" form={form} disabled={!canRename}>{t("Rename")}</Button>
   </>}>
     <form id={form} className="dialog-body" onSubmit={(event) => void submit(event)}>
@@ -613,7 +613,7 @@ function IntegrationDialog({ scope, info, close, changed }: {
     }
   }
   return <Dialog title={t("Enable login shell integration")} onClose={busy ? undefined : close} helpTopic="terminal" footer={<>
-    <Button onClick={close} disabled={busy}>{t("Cancel")}</Button>
+    <Button className="secondary" onClick={close} disabled={busy}>{t("Cancel")}</Button>
     <Button onClick={() => void enable()} disabled={busy}>{t("Enable")}</Button>
   </>}>
     <Source scope={scope} info={info} />

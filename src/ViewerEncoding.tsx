@@ -73,7 +73,7 @@ export function EncodingDialog({ value = "", onChange, onClose }: { value?: stri
   }
 
   return <Dialog title={t("Encoding")} onClose={close} helpTopic="viewer" footer={<>
-    <Button type="button" onClick={close}>{t("Cancel")}</Button>
+    <Button className="secondary" type="button" onClick={close}>{t("Cancel")}</Button>
     <Button type="submit" form={id} className="primary">{t("Apply")}</Button>
   </>}>
     <form id={id} className="dialog-body encoding-picker" onSubmit={apply}>

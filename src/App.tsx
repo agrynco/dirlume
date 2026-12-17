@@ -1408,7 +1408,9 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     const fitButtons = () => {
       for (const content of ["all", "text-and-shortcuts", "text-only"]) {
         bar.dataset.buttonContent = content;
-        if (bar.scrollWidth <= bar.clientWidth) break;
+        const clipped = [...bar.querySelectorAll<HTMLElement>("button, button > span")]
+          .some(item => item.scrollWidth > item.clientWidth + 1);
+        if (!clipped && bar.scrollWidth <= bar.clientWidth) break;
       }
     };
     const resize = new ResizeObserver(fitButtons);

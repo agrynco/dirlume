@@ -405,10 +405,10 @@ function GitViewContent({ path, side, refresh, onRefresh, onClose, onOpen, onOpe
       onOpen={(folder) => { setSetup(false); onOpenWorktree(folder); onRefresh(); }} />}
     {branchReview && <Dialog title={t(branchActions[branchReview.request.action])} helpTopic="gitView"
       onClose={branchWorking ? undefined : () => setBranchReview(undefined)} footer={<>
-        <Button disabled={branchWorking} data-initial-focus={branchReview.request.action === "delete" || undefined}
+        <Button className="secondary" disabled={branchWorking} data-initial-focus={branchReview.request.action === "delete" || undefined}
           onClick={() => setBranchReview(undefined)}>{t("Cancel")}</Button>
         <Button disabled={branchWorking || (["create", "track", "rename"].includes(branchReview.request.action) && !branchReview.request.name?.trim())}
-          className={branchReview.request.action === "delete" ? "negative" : undefined}
+          className={branchReview.request.action === "delete" ? "negative" : "primary"}
           onClick={() => void applyBranch()}>{t(branchActions[branchReview.request.action])}</Button>
       </>}>
       <div className="dialog-body git-tools-review">

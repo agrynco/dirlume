@@ -61,7 +61,7 @@ export function GitPaneWriteReview({ root, review, onClose, onFinished }: {
   return <Dialog title={t(title)} tone={review.kind === "discard" ? "warning" : undefined}
     wide helpTopic="gitView" onClose={busy ? undefined : onClose}
     footer={<>
-      <Button type="button" data-initial-focus disabled={busy} onClick={onClose}>{t("Cancel")}</Button>
+      <Button className="secondary" type="button" data-initial-focus disabled={busy} onClick={onClose}>{t("Cancel")}</Button>
       <Button type="button" className={review.kind === "discard" ? "alert-confirm" : "primary"}
         disabled={busy} onClick={() => void apply()}>{t(submit)}</Button>
     </>}>

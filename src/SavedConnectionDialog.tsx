@@ -100,7 +100,7 @@ function LocationConnectionDialog({ source, profile, onSaved, onClose }: {
         {error && <p className="dialog-error" role="alert">{errorText(error)}</p>}
       </div>
       <footer className="dialog-footer">
-        <Button type="button" disabled={working} onClick={onClose}>{t("Cancel")}</Button>
+        <Button className="secondary" type="button" disabled={working} onClick={onClose}>{t("Cancel")}</Button>
         <Button type="submit" className="primary" disabled={working || !label.trim()}>
           {t(working ? "Saving…" : "Save connection")}</Button>
       </footer>
@@ -132,7 +132,7 @@ export function RemoveConnectionDialog({ profile, onRemoved, onClose }: {
       {error && <p className="dialog-error" role="alert">{errorText(error)}</p>}
     </div>
     <footer className="dialog-footer">
-      <Button type="button" data-initial-focus disabled={working} onClick={onClose}>{t("Cancel")}</Button>
+      <Button className="secondary" type="button" data-initial-focus disabled={working} onClick={onClose}>{t("Cancel")}</Button>
       <Button type="button" className="alert-confirm" disabled={working} onClick={() => { void remove(); }}>{t("Remove connection")}</Button>
     </footer>
   </Dialog>;

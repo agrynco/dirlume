@@ -80,7 +80,7 @@ export function CollectionTransferDialog({ moving, count, collections, destinati
         {error && <p className="dialog-error" role="alert">{error}</p>}
       </div>
       <footer className="dialog-footer">
-        <Button type="button" onClick={onClose}>{t("Cancel")}</Button>
+        <Button className="secondary" type="button" onClick={onClose}>{t("Cancel")}</Button>
         <Button type="submit" className="primary" data-initial-focus={focusCopy || undefined} disabled={!canSubmit}>{t(action)}</Button>
       </footer>
     </form>
@@ -729,7 +729,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
               : "Enter a new name or keep the destination shown when the dialog opened.")}</p>}
           </div>
           <footer className="dialog-footer">
-            <Button type="button" disabled={checkingDestination} onClick={onClose}>{t("Cancel")}</Button>
+            <Button className="secondary" type="button" disabled={checkingDestination} onClick={onClose}>{t("Cancel")}</Button>
             <Button type="submit" className="primary transfer-confirm" data-initial-focus={focusCopy || focusMove || undefined}
               disabled={!focusCopy && submitDisabled} aria-disabled={focusCopy && submitDisabled || undefined}>{t(renameName ? "Rename" : verb)}</Button>
           </footer>
@@ -775,7 +775,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
           <footer className="dialog-footer">
             {phase === "done" && error ? (
               <>
-                <Button type="button" onClick={cancel}>{t("Cancel")}</Button>
+                <Button className="secondary" type="button" onClick={cancel}>{t("Cancel")}</Button>
                 <Button ref={action} type="button" className="primary" onClick={() => {
                   if (offerSshRelay) {
                     setDirectSsh(false);
@@ -787,7 +787,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
             ) : phase === "done" ? (
               <Button ref={action} type="button" className="primary" onClick={onClose}>{t("Done")}</Button>
             ) : (
-              <Button type="button" onClick={cancel} disabled={canceling}>{canceling ? t("Canceling…") : t("Cancel")}</Button>
+              <Button className="secondary" type="button" onClick={cancel} disabled={canceling}>{canceling ? t("Canceling…") : t("Cancel")}</Button>
             )}
           </footer>
         </>
@@ -832,7 +832,7 @@ export function TransferConflictDialog({ conflict, answering, remember, onRememb
       {conflict.replaceable && <Button type="button" disabled={answering}
         onClick={() => onResolve("overwrite_all")}>{t("Overwrite all")}</Button>}
       <Button type="button" data-initial-focus disabled={answering} onClick={() => onResolve("skip")}>{t("Skip")}</Button>
-      <Button type="button" onClick={onCancel}>{t("Cancel")}</Button>
+      <Button className="secondary" type="button" onClick={onCancel}>{t("Cancel")}</Button>
     </footer>
   </Dialog>;
 }

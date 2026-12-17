@@ -344,13 +344,13 @@ export function UserMenuDialog({ context, canRun, commandSyntax, onRun, onClose 
     resizeKey={commandEditor ? "user-menu-command" : undefined}
     headingActions={editor && source ? <span className="user-menu-source" title={source.path}>{sourceLabel(source)}</span> :
       !editor && !parameters && !review ? sourcePicker : undefined}
-    footer={editor ? <><Button disabled={busy} onClick={cancelEditor}>{t("Cancel")}</Button>
+    footer={editor ? <><Button className="secondary" disabled={busy} onClick={cancelEditor}>{t("Cancel")}</Button>
       <Button className="primary" disabled={busy || !editor.entry.label.trim() ||
         commandEditor && (!commandSteps.length || tooManySteps)} onClick={() => void commitEditor()}>
         {t(managing ? "Apply" : busy ? "Saving…" : editor.entry.kind === "command" ? "Save command" : "Save submenu")}</Button></> :
-      parameters ? <><Button onClick={() => setParameters(undefined)}>{t("Cancel")}</Button><Button className="primary" disabled={busy || promptPreview?.some(({ missing }) => missing.length > 0)}
+      parameters ? <><Button className="secondary" onClick={() => setParameters(undefined)}>{t("Cancel")}</Button><Button className="primary" disabled={busy || promptPreview?.some(({ missing }) => missing.length > 0)}
         onClick={() => void begin(parameters.entry, parameters.index, parameters.inputs)}>{t("Run")}</Button></> :
-      review ? <><Button onClick={() => setReview(false)}>{t("Cancel")}</Button><Button className="primary" disabled={busy || !source?.revision} onClick={() => void approve()}>{t("Approve this version")}</Button></> :
+      review ? <><Button className="secondary" onClick={() => setReview(false)}>{t("Cancel")}</Button><Button className="primary" disabled={busy || !source?.revision} onClick={() => void approve()}>{t("Approve this version")}</Button></> :
       managing ? <><Button className="negative user-menu-manage" disabled={!canArrange || !current} onClick={() => setRemoval(current)}>
         <Trash2 aria-hidden="true" />{t("Remove")}</Button><Button disabled={busy} onClick={() => {
         if (dirty) { setLevel([]); setSelected(undefined); }
@@ -480,7 +480,7 @@ export function UserMenuDialog({ context, canRun, commandSyntax, onRun, onClose 
     <div className="dialog-body"><p>{t(confirmClose === "editor" ? "Discard the unsaved changes to this entry?" : "Close User Menu and discard the unsaved menu changes?")}</p></div>
   </Dialog>}
   {removal && <Dialog title={t("Remove menu item?")} tone="warning" onClose={() => setRemoval(undefined)} footer={<>
-    <Button data-initial-focus onClick={() => setRemoval(undefined)}>{t("Cancel")}</Button>
+    <Button className="secondary" data-initial-focus onClick={() => setRemoval(undefined)}>{t("Cancel")}</Button>
     <Button className="alert-confirm" onClick={() => {
       change((items) => items.filter((_, index) => index !== removal.index));
       setSelected(Math.min(removal.index, items.length - 2));

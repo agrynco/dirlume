@@ -105,7 +105,7 @@ export function McpRequests({ context, ready }: { context: McpContext; ready: bo
       {approval.action === "terminate" && <p>{t("Ending processes may cause unsaved work to be lost.")}</p>}
     </div>
     <footer className="dialog-footer">
-      <Button type="button" data-initial-focus onClick={decline}>{t("Cancel")}</Button>
+      <Button className="secondary" type="button" data-initial-focus onClick={decline}>{t("Cancel")}</Button>
       <Button type="button" className="alert-confirm" onClick={() => { void decide(true).catch(() => {}); }}>{t(titles[approval.action])}</Button>
     </footer>
   </Dialog>;

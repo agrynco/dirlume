@@ -118,7 +118,7 @@ function BulkSelection({ root, index, onClose, onRefresh }: {
   }
   return <Dialog title={t(review ? verb : "Select changed files")} helpTopic="gitView" wide
     onClose={pending ? undefined : onClose} footer={<>
-      <Button disabled={pending} onClick={onClose}>{t("Cancel")}</Button>
+      <Button className="secondary" disabled={pending} onClick={onClose}>{t("Cancel")}</Button>
       <Button disabled={pending || !marked.length} onClick={() => void next()}>{t(review ? verb : "Review changes")}</Button>
     </>}>
     <p><code>{root}</code></p>
@@ -454,7 +454,7 @@ export function GitChanges({ side, root, refresh, selected, onSelect, header, pa
     </section>
     {replacement && <Dialog title={t("Replace staged changes?")} helpTopic="gitView" onClose={() => setReplacement(undefined)}
       footer={<>
-        <Button onClick={() => setReplacement(undefined)}>{t("Cancel")}</Button>
+        <Button className="secondary" onClick={() => setReplacement(undefined)}>{t("Cancel")}</Button>
         <Button onClick={() => {
           setReplacement(undefined);
           void changeIndex(replacement.change, replacement.snapshot, "stage", true);
@@ -465,8 +465,8 @@ export function GitChanges({ side, root, refresh, selected, onSelect, header, pa
     {review && <Dialog title={t(amend ? "Amend current commit" : "Commit staged changes")} helpTopic="gitView" wide onClose={() => {
       if (!writing.current) setReview(undefined);
     }} footer={<>
-      <Button disabled={!!pending} onClick={() => setReview(undefined)}>{t("Cancel")}</Button>
-      <Button disabled={!!pending || !commitMessage.trim()}
+      <Button className="secondary" disabled={!!pending} onClick={() => setReview(undefined)}>{t("Cancel")}</Button>
+      <Button className="primary" disabled={!!pending || !commitMessage.trim()}
         onClick={() => void commit()}>{t(pending === "commit" ? "Committing…" : amend ? "Amend commit" : "Commit")}</Button>
     </>}>
       <p className="git-commit-context"><strong>{root}</strong><span>{t("Branch {0}", review.snapshot.headRef?.replace(/^refs\/heads\//, "") ?? "")}</span></p>
@@ -490,7 +490,7 @@ export function GitChanges({ side, root, refresh, selected, onSelect, header, pa
     {stash && <GitStashes root={root} index={index} refresh={refresh} onClose={() => setStash(false)} onRefresh={onRefresh} shortcuts={compareShortcuts} />}
     {patchReview && <Dialog title={t(patchReview.kind === "discard" ? "Discard working change" : "Review text hunks")}
       helpTopic="gitView" wide onClose={() => setPatchReview(undefined)} footer={<>
-        <Button onClick={() => setPatchReview(undefined)}>{t("Cancel")}</Button>
+        <Button className="secondary" onClick={() => setPatchReview(undefined)}>{t("Cancel")}</Button>
         <Button disabled={!!pending} onClick={applyPatch}>{t(patchReview.kind === "discard" ? "Discard working change" :
           patchReview.plan.review.change.group === "staged" ? "Unstage this hunk" : "Stage this hunk")}</Button>
       </>}>

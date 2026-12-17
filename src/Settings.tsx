@@ -435,7 +435,7 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
       {saveError && <p className="dialog-error settings-save-error" role="alert">
         {t("Could not save settings. Try again, or close Options to discard unapplied changes.")} {saveError}
       </p>}
-      {(standalone || modePage) && <Button type="button" disabled={saving} onClick={close}>{t("Cancel")}</Button>}
+      {(standalone || modePage) && <Button className="secondary" type="button" disabled={saving} onClick={close}>{t("Cancel")}</Button>}
       <Button type="button" disabled={saving || !hasChanges || invalidModes.length > 0 || invalidSettings} onClick={() => void apply(false)}>{t("Apply")}</Button>
       <Button type="button" className="primary" disabled={saving || invalidModes.length > 0 || invalidSettings} onClick={() => void apply(true)}>{t("Done")}</Button>
     </>}>
@@ -732,7 +732,7 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
                     <label className="field-checkbox"><input type="checkbox" checked={distinguishControl}
                       onChange={(event) => setDistinguishControl(event.target.checked)} /><span>{t("Distinguish left and right Ctrl")}</span></label>
                     {assignableEscapeCommands.has(command) &&
-                      <Button type="button" onClick={() => finishCapture(command)}>{t("Cancel")}</Button>}
+                      <Button className="secondary" type="button" onClick={() => finishCapture(command)}>{t("Cancel")}</Button>}
                   </div>}
                 </div>}
               </div>;
@@ -757,7 +757,7 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
     </Dialog>}
     {schemeDialog && "name" in schemeDialog && <Dialog title={t(renameScheme ? "Rename shortcut scheme" : "New shortcut scheme")}
       onClose={() => setSchemeDialog(null)} footer={<>
-        <Button type="button" onClick={() => setSchemeDialog(null)}>{t("Cancel")}</Button>
+        <Button className="secondary" type="button" onClick={() => setSchemeDialog(null)}>{t("Cancel")}</Button>
         <Button type="submit" className="primary" form="shortcut-scheme-form" disabled={!schemeName || duplicateSchemeName}>
           {t(renameScheme ? "Save" : "Create")}
         </Button>
@@ -781,7 +781,7 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
     </Dialog>}
     {schemeDialog?.kind === "delete" && activeScheme && <Dialog title={t("Delete shortcut scheme")} tone="warning"
       onClose={() => setSchemeDialog(null)} footer={<>
-        <Button type="button" data-initial-focus onClick={() => setSchemeDialog(null)}>{t("Cancel")}</Button>
+        <Button className="secondary" type="button" data-initial-focus onClick={() => setSchemeDialog(null)}>{t("Cancel")}</Button>
         <Button type="button" className="alert-confirm" onClick={() => {
           onChange({ ...preferences, activeShortcutScheme: null, shortcutSchemes: shortcutSchemes.filter(({ id }) => id !== activeScheme.id) });
           setSchemeDialog(null);
@@ -812,7 +812,7 @@ function NameColorSchemeDialog({ proposed, onConfirm, onClose }: {
   const [name, setName] = useState(proposed);
   useLayoutEffect(() => { input.current?.select(); }, []);
   return <Dialog title={t("Name color scheme")} onClose={onClose} footer={<>
-    <Button type="button" onClick={onClose}>{t("Cancel")}</Button>
+    <Button className="secondary" type="button" onClick={onClose}>{t("Cancel")}</Button>
     <Button type="submit" form={form} className="primary" disabled={!name.trim()}>{t("Save scheme")}</Button>
   </>}>
     <form id={form} className="dialog-body" onSubmit={(event) => {

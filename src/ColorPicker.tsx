@@ -142,7 +142,7 @@ export function ColorPicker({ label, initial, onChange, onCommit, onCancel }: {
           {sampleError && <p role="alert">{t("Could not pick a color from the screen.")}</p>}
         </div>
         <footer className="dialog-footer">
-          <Button type="button" onClick={onCancel} disabled={sampling}>{t("Cancel")}</Button>
+          <Button className="secondary" type="button" onClick={onCancel} disabled={sampling}>{t("Cancel")}</Button>
           <Button type="submit" className="primary" disabled={!valid || sampling}>{t("Use color")}</Button>
         </footer>
       </form>

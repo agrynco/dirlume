@@ -65,7 +65,7 @@ function PairDialog({ attempt, onRefresh }: {
   const cancel = () => void act(() => api.cancelLanPairing(attempt.id));
   return <Dialog title={t(attempt.incoming ? "Incoming LAN pairing" : "Pair with a computer")}
     onClose={checking ? undefined : cancel} helpTopic="remote"
-    footer={<Button data-initial-focus disabled={checking} onClick={cancel}>{t("Cancel")}</Button>}>
+    footer={<Button className="secondary" data-initial-focus disabled={checking} onClick={cancel}>{t("Cancel")}</Button>}>
     <div className="dialog-body lan-pairing-dialog">
       <div className="lan-pairing-peer"><Monitor aria-hidden="true" /><strong>{attempt.peer}</strong></div>
       {attempt.finishing ? <p role="status">{t("Finishing pairing…")}</p> : attempt.incoming ? <>
@@ -163,7 +163,7 @@ export function LanPairingSettings() {
     {attempt && <PairDialog key={attempt.id} attempt={attempt} onRefresh={refresh} />}
     {forgetting && <Dialog title={t("Forget computer")} tone="warning"
       onClose={working ? undefined : () => setForgetting(null)} footer={<>
-        <Button data-initial-focus disabled={working} onClick={() => setForgetting(null)}>{t("Cancel")}</Button>
+        <Button className="secondary" data-initial-focus disabled={working} onClick={() => setForgetting(null)}>{t("Cancel")}</Button>
         <Button className="danger" disabled={working} onClick={() => void act(async () => {
           await api.forgetLanPairing(forgetting.id);
           setForgetting(null);

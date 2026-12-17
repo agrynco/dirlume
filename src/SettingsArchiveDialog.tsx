@@ -78,7 +78,7 @@ export function SettingsArchiveDialog({ action, preferences, onImport, onClose }
 
   return <>
     <Dialog title={title} onClose={() => { if (!saving) onClose(); }} footer={<>
-      <Button type="button" disabled={saving} onClick={onClose}>{t("Cancel")}</Button>
+      <Button className="secondary" type="button" disabled={saving} onClick={onClose}>{t("Cancel")}</Button>
       <Button type="button" className="primary" disabled={saving || !selection.groups.length && !selection.schemes.length}
         onClick={() => void submit()}>{t(archive ? "Import" : "Export")}</Button>
     </>}>
@@ -107,7 +107,7 @@ export function SettingsArchiveDialog({ action, preferences, onImport, onClose }
       </div>
     </Dialog>
     {archive && confirmation && <Dialog title={t("Replace color schemes?")} tone="warning" onClose={() => { if (!saving) setConfirmation(null); }} footer={<>
-      <Button type="button" data-initial-focus disabled={saving} onClick={() => setConfirmation(null)}>{t("Cancel")}</Button>
+      <Button className="secondary" type="button" data-initial-focus disabled={saving} onClick={() => setConfirmation(null)}>{t("Cancel")}</Button>
       <Button type="button" className="alert-confirm" disabled={saving} onClick={() => void applyImport(archive, true)}>{t("Replace and import")}</Button>
     </>}>
       <div className="dialog-body">

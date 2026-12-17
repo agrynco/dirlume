@@ -51,7 +51,7 @@ export function DeletedDocumentNotice({ file, busy, onSave }: {
           {error && <p role="alert" className="dialog-error">{errorText(error)}</p>}
         </div>
         <footer className="dialog-footer">
-          <Button type="button" disabled={saving} onClick={() => setDestination(undefined)}>{t("Cancel")}</Button>
+          <Button className="secondary" type="button" disabled={saving} onClick={() => setDestination(undefined)}>{t("Cancel")}</Button>
           <Button className="primary" type="submit" disabled={saving || !destination.trim()}>
             {t(saving ? "Saving…" : "Save a copy")}
           </Button>

@@ -131,7 +131,7 @@ export function SortCriteriaDialog({ mode, criteria, onSave, onClose }: {
     setDraft(draft.map((item, i) => i === index ? criterion : item));
   return <Dialog title={t("Tie-breakers for {0}", t(sortModes[mode].label))} onClose={onClose} footer={<>
     <Button type="button" onClick={() => setDraft(defaultSortCriteria(mode))}><RotateCcw /> {t("Reset")}</Button>
-    <Button type="button" onClick={onClose}>{t("Cancel")}</Button>
+    <Button className="secondary" type="button" onClick={onClose}>{t("Cancel")}</Button>
     <Button type="button" className="primary" onClick={() => onSave(draft)}>{t("Apply")}</Button>
   </>}>
     <div className="dialog-body sort-sequence">

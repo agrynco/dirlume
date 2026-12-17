@@ -44,7 +44,7 @@ export default function SyntaxPicker({ syntax, editing, onSelect, onClose }: {
       onClose();
     }
   }} footer={
-    <Button onClick={onClose}>{t("Cancel")}</Button>
+    <Button className="secondary" onClick={onClose}>{t("Cancel")}</Button>
   }>
     <div className="syntax-picker">
       <input type="search" aria-label={t("Search syntax")} placeholder={t("Search syntax")} value={query}

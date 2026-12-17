@@ -837,7 +837,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
             <span>{loadingLabel}</span>
             {pane.loadingPath && <span className="pane-progress-path">{pane.loadingPath}</span>}
           </div>
-          <Button type="button" aria-label={t(preparing ? "Cancel opening archive" : "Cancel folder navigation")}
+          <Button className="secondary" type="button" aria-label={t(preparing ? "Cancel opening archive" : "Cancel folder navigation")}
             shortcut={cancelKey} onClick={onCancelFolderOperation}>
             {t("Cancel")}{cancelKey && <kbd aria-hidden="true">{cancelKey}</kbd>}
           </Button>

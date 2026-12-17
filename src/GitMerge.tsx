@@ -170,7 +170,7 @@ export function GitMerge({ root, source, state, refresh, onRefresh, onOpen, canE
           </div>}
       </>}
     {confirmation && <Dialog title={t(reviewTitle)} helpTopic="gitView" onClose={() => setConfirmation(undefined)}
-      footer={<><Button data-initial-focus={confirmation.action === "finish" && confirmation.abort || undefined}
+      footer={<><Button className="secondary" data-initial-focus={confirmation.action === "finish" && confirmation.abort || undefined}
         onClick={() => setConfirmation(undefined)}>{t("Cancel")}</Button>
         <Button className={confirmation.action === "finish" && confirmation.abort ? "negative" : undefined}
           onClick={applyReview}>{t(reviewTitle)}</Button></>}>
@@ -183,7 +183,7 @@ export function GitMerge({ root, source, state, refresh, onRefresh, onOpen, canE
     </Dialog>}
     {resolution && <Dialog title={t(resolutionLabels[resolution.method])} helpTopic="gitView"
       onClose={pending ? undefined : () => setResolution(undefined)} footer={<>
-        <Button disabled={pending} data-initial-focus={resolution.method !== "working" || undefined}
+        <Button className="secondary" disabled={pending} data-initial-focus={resolution.method !== "working" || undefined}
           onClick={() => setResolution(undefined)}>{t("Cancel")}</Button>
         <Button disabled={pending} className={resolution.method === "working" ? undefined : "negative"} onClick={() => {
           setResolution(undefined);

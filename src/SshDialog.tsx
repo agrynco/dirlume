@@ -27,7 +27,7 @@ export function VerifyHostDialog({ verification, testing, onCancel, onApprove }:
       {testing && <p>{t("This approval applies only to this test.")}</p>}
     </div>
     <footer className="dialog-footer">
-      <Button type="button" data-initial-focus onClick={onCancel}>{t("Cancel")}</Button>
+      <Button className="secondary" type="button" data-initial-focus onClick={onCancel}>{t("Cancel")}</Button>
       <Button type="button" className="alert-confirm" onClick={onApprove}>{t(testing ? "Verify and test" : "Trust and connect")}</Button>
     </footer>
   </Dialog>;
@@ -322,7 +322,7 @@ export function SshProfileDialog({ profile, draft, onUseFtp, bindings, onSave, o
               setError("");
             }} onError={setError} />
             <div className="dialog-actions">
-              <Button type="button" onClick={() => {
+              <Button className="secondary" type="button" onClick={() => {
                 closeEditor(jumps.some((host) => host.id === editor.id) ? editor.id : undefined);
                 setError("");
               }}>{t("Cancel")}</Button>

@@ -217,7 +217,7 @@ export function ImageEditor({ ref, directory, name, active, shortcuts, revision,
     {dialog && createPortal(<Dialog title={t(dialog === "discard" ? "Unsaved changes" : dialog === "replace" ? "Replace original" : "Save a copy")}
       tone={dialog === "copy" ? undefined : "warning"} onClose={cancelDialog}
       footer={<>
-        <Button disabled={saving} data-initial-focus={dialog !== "copy" || undefined} onClick={cancelDialog}>{t("Cancel")}</Button>
+        <Button className="secondary" disabled={saving} data-initial-focus={dialog !== "copy" || undefined} onClick={cancelDialog}>{t("Cancel")}</Button>
         {dialog === "discard" && <Button onClick={() => finishDialog(true)}>{t("Discard")}</Button>}
         {dialog === "replace" && <Button onClick={openCopy} disabled={saving}>{t("Save a copy")}</Button>}
         <Button className={dialog === "replace" ? "alert-confirm" : "primary"} form={dialog === "copy" ? destinationId + "-form" : undefined}
