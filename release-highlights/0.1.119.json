@@ -1,0 +1,6 @@
+{
+  "version": "0.1.119",
+  "highlights": [
+    "See which Git repositories have local changes directly in the parent folder. The Git column in List view shows Clean or Changed for each working tree."
+  ]
+}

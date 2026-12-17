@@ -9,6 +9,33 @@ function gitSource(place: Place | null): GitPaneSource | null {
   return null;
 }
 
+export function useChildRepositories(place: Place | null, entries: readonly Entry[]) {
+  const source = gitSource(place);
+  const parent = source?.kind === "local" ? source.directory : null;
+  const [result, setResult] = useState<{ parent: string; entries: readonly Entry[]; roots: Map<string, boolean> }>();
+  useEffect(() => {
+    if (!parent) return;
+    const names = entries.filter(e => e.directory && e.name !== "..").map(e => e.name);
+    if (!names.length) return;
+    let current = true;
+    // The parent watcher misses edits deep inside a worktree. Serialize
+    // refreshes and stop scheduling batches as soon as the pane navigates.
+    const refresh = async () => {
+      const roots = new Map<string, boolean>();
+      for (let i = 0; i < names.length; i += 12) {
+        const batch = await api.gitChildStatus(parent, names.slice(i, i + 12)).catch(() => []);
+        if (!current) return;
+        for (const [name, changed] of batch ?? []) roots.set(name, changed);
+      }
+      setResult({ parent, entries, roots });
+      timer = window.setTimeout(refresh, roots.size ? 4000 : 15000);
+    };
+    let timer = window.setTimeout(refresh, 150);
+    return () => { current = false; window.clearTimeout(timer); };
+  }, [parent, entries]);
+  return result?.parent === parent && result.entries === entries ? result.roots : undefined;
+}
+
 export function gitComparisonFile(root: string, path: string): NamedFile {
   const slash = path.lastIndexOf("/");
   const directory = slash < 0 ? root : root.replace(windowsClient ? /[\\/]$/ : /\/$/, "") + "/" + path.slice(0, slash);

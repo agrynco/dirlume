@@ -668,6 +668,8 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Checked out": ["Поточна", "Текущая"],
   "Detached HEAD": ["Відокремлений HEAD", "Отсоединённый HEAD"],
   "Detached HEAD {0}": ["Відокремлений HEAD {0}", "Отсоединённый HEAD {0}"],
+  "Clean": ["Без змін", "Без изменений"],
+  "Changed": ["Змінено", "Изменено"],
   "Git status unavailable": ["Статус Git недоступний", "Статус Git недоступен"],
   "Changes in this folder": ["Зміни в цій папці", "Изменения в этой папке"],
   "Compare with HEAD": ["Порівняти з HEAD", "Сравнить с HEAD"],

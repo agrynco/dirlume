@@ -1032,6 +1032,7 @@ export const api = {
     invoke<GitFileBlame>("git_file_blame", { root, tip, path }),
   gitFileContext: (directory: string, name: string) => invoke<GitFileContext>("git_file_context", { directory, name }),
   gitPaneStatus: (source: GitPaneSource) => invoke<GitPaneStatus>("git_pane_status", { source }),
+  gitChildStatus: (parent: string, names: string[]) => invoke<[string, boolean][]>("git_child_status", { parent, names }),
   gitPaneRead: <Request extends GitPaneRequest>(source: GitPaneSource, root: string, request: Request) =>
     invoke<GitPaneReadResults[Request["kind"]]>("git_pane_read", { source, root, request }),
   gitCompareText: (left: string, right: string, whitespace: boolean) =>
