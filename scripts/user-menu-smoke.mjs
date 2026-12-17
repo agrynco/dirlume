@@ -191,13 +191,14 @@ try {
   await page.mouse.move(2, 2);
   const controls = await creation.evaluateAll((buttons) => buttons.map((node) => {
     const style = getComputedStyle(node);
-    return { top: node.getBoundingClientRect().top, border: style.borderTopColor,
+    return { top: node.getBoundingClientRect().top, border: style.borderTopColor, shadow: style.boxShadow, radius: style.borderRadius,
       background: style.backgroundColor, icon: node.querySelector("svg")?.getAttribute("class"),
       clipped: node.scrollWidth > node.clientWidth };
   }));
   assert.equal(controls.length, 3);
-  assert.ok(controls.every(({ border, background, icon, clipped }) =>
-    border !== "rgba(0, 0, 0, 0)" && background !== "rgba(0, 0, 0, 0)" && icon && !clipped));
+  assert.ok(controls.every(({ border, background, shadow, radius, icon, clipped }) =>
+    border === "rgba(0, 0, 0, 0)" && background !== "rgba(0, 0, 0, 0)" &&
+    shadow !== "none" && radius === "6px" && icon && !clipped));
   assert.equal(new Set(controls.map(({ icon }) => icon)).size, 3);
   assert.notEqual(controls[0].background, controls[1].background);
   assert.ok(controls[2].top > controls[0].top);
@@ -260,7 +261,9 @@ try {
   await shell().fill(Array(101).fill("pwd").join("\n"));
   await editor.getByRole("alert").filter({ hasText: "A command can contain up to 100 steps." }).waitFor();
   assert.equal(await button("Save command").isDisabled(), true);
-  await shell().fill("");
+  await shell().press("ControlOrMeta+a");
+  await shell().press("Backspace");
+  assert.equal(await shellText(), "");
   const pasted = "pwd\n\n  \necho ordered\n";
   await pasteTerminal(shell(), pasted);
   assert.equal(await shellText(), pasted);

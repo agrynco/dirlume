@@ -78,8 +78,17 @@ async function colors(button) {
     const luminance = (color) => rgb(color).map((value) => value / 255).map((value) =>
       value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
       .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
+    // The title-bar icon rests on transparent chrome. Composite its ancestor fills first.
+    const layers = [];
+    for (let node = element; node; node = node.parentElement) layers.unshift(getComputedStyle(node).backgroundColor);
+    context.clearRect(0, 0, 1, 1);
+    for (const layer of layers) {
+      context.fillStyle = layer;
+      context.fillRect(0, 0, 1, 1);
+    }
+    const backdrop = "rgb(" + [...context.getImageData(0, 0, 1, 1).data].slice(0, 3).join(",") + ")";
     const contrast = (color) => {
-      const [foreground, background] = [luminance(color), luminance(style.backgroundColor)].sort((a, b) => b - a);
+      const [foreground, background] = [luminance(color), luminance(backdrop)].sort((a, b) => b - a);
       return (foreground + 0.05) / (background + 0.05);
     };
     return { label: contrast(style.color), icon: contrast(icon), iconRgb: rgb(icon), background: style.backgroundColor, border: style.borderColor };
