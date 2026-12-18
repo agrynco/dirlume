@@ -352,7 +352,12 @@ button:focus-visible { outline-color: var(--button-highlight); }
   font: .9em/1.3 var(--ui-font);
 }
 .folder-drag-preview:not([hidden]) { display: flex; }
-.folder-drag-preview > svg { flex: none; width: 1.05em; height: 1.05em; color: var(--folder); }
+.folder-drag-preview > :is(svg, img) { display: none; flex: none; width: 1.05em; height: 1.05em; }
+.folder-drag-preview[data-icon="folder"] > .lucide-folder { display: block; color: var(--folder); }
+.folder-drag-preview[data-icon="file"] > .lucide-file,
+.folder-drag-preview[data-icon="native"] > img { display: block; }
+.folder-drag-preview > strong:empty { display: none; }
+.folder-drag-preview > strong { flex: none; padding: 0 .4em; border-radius: var(--radius); background: var(--ink); color: var(--surface); }
 .folder-drag-preview > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .app {
