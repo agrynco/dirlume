@@ -66,6 +66,8 @@ pub struct PaneStatus {
     #[serde(flatten)]
     worktree: Worktree,
     changes: Vec<WorkingChange>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tracked: Option<Vec<String>>,
 }
 
 fn ssh_git(
@@ -171,6 +173,21 @@ impl Reader {
                 None,
             ),
         };
+        // A missing porcelain record alone cannot distinguish clean from ignored.
+        // Keep changes available even if the tracked inventory exceeds its budget.
+        let tracked = match self {
+            Self::Local { git, .. } => bounded(
+                git,
+                directory(&root)?,
+                &["ls-files", "--cached", "-z"],
+                STATUS_LIMIT,
+            )
+            .ok()
+            .flatten()
+            .and_then(|data| String::from_utf8(data).ok())
+            .map(|paths| paths.split_terminator('\0').map(str::to_owned).collect()),
+            Self::Ssh { .. } => None,
+        };
         let changes = self.changes(&root)?;
         Ok(PaneStatus {
             worktree: Worktree {
@@ -181,6 +198,7 @@ impl Reader {
                 metadata,
             },
             changes,
+            tracked,
         })
     }
 
@@ -432,6 +450,22 @@ pub async fn git_child_status(parent: String, names: Vec<String>) -> Result<Vec<
 }
 
 #[tauri::command]
+pub async fn git_pane_location(path: String) -> Result<(String, String)> {
+    query(move || {
+        let git = executable()?;
+        let folder = directory(&path)?;
+        let root = worktree_root(&git, folder)?;
+        let prefix = line(success(run(
+            &git,
+            folder,
+            &["rev-parse", "--show-prefix"],
+        )?)?)?;
+        Ok((root, prefix))
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn git_pane_status(state: State<'_, SshState>, source: PaneSource) -> Result<PaneStatus> {
     let reader = source.reader(&state)?;
     query(move || reader.status()).await
@@ -631,6 +665,12 @@ mod tests {
             directory: nested,
         };
         let status = reader.status().unwrap();
+        let tracked = status.tracked.as_ref().unwrap();
+        assert!(tracked.iter().any(|p| p == ".gitignore"));
+        assert!(tracked.iter().any(|p| p == "nested ł/renamed.txt"));
+        assert!(!tracked
+            .iter()
+            .any(|p| p.ends_with("/ignored.txt") || p.ends_with("/untracked.txt")));
         let Worktree {
             root,
             prefix,

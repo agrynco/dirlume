@@ -587,6 +587,7 @@ export interface GitFileContext {
 export type GitFileLaunch = { path: string; action: "history" | "blame" | "compare"; head: string } | { path: string; action: "diff" };
 export type GitPaneSource = { kind: "local"; directory: string } | { kind: "ssh"; id: number; segments: string[] };
 export interface GitPaneStatus {
+  tracked?: string[];
   root: string;
   prefix: string;
   head: string | null;
@@ -1032,6 +1033,7 @@ export const api = {
   gitFileBlame: (root: string, tip: string, path: string) =>
     invoke<GitFileBlame>("git_file_blame", { root, tip, path }),
   gitFileContext: (directory: string, name: string) => invoke<GitFileContext>("git_file_context", { directory, name }),
+  gitPaneLocation: (path: string) => invoke<[string, string]>("git_pane_location", { path }),
   gitPaneStatus: (source: GitPaneSource) => invoke<GitPaneStatus>("git_pane_status", { source }),
   gitChildStatus: (parent: string, names: string[]) => invoke<[string, boolean][]>("git_child_status", { parent, names }),
   gitPaneRead: <Request extends GitPaneRequest>(source: GitPaneSource, root: string, request: Request) =>
