@@ -278,6 +278,7 @@ impl Relay<'_> {
                         return Err("The archive is read-only.".to_owned());
                     }
                     if !archive.copy_to(
+                        self.transfer.archive_batch(&self.request.source),
                         segments,
                         &staged,
                         &stage_options(),

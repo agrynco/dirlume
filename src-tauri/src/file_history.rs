@@ -27,7 +27,7 @@ pub(crate) struct OperationStart {
     moving: bool,
     source: String,
     destination: String,
-    multiple_destinations: bool,
+    pub(crate) multiple_destinations: bool,
 }
 
 #[derive(Default)]

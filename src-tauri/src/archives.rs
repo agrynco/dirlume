@@ -26,6 +26,8 @@ use crate::{
     text_pages,
 };
 
+mod batch;
+pub(crate) use batch::{Batch, Selection};
 mod updates;
 
 #[derive(Default)]
@@ -81,6 +83,7 @@ pub struct Archive {
     index: Index,
     revision: FileRevision,
     generation: String,
+    content_epoch: Uuid,
     writable: bool,
     byte_cache: Option<MemberCache>,
     _staged: Option<PreparedArchive>,
@@ -449,6 +452,7 @@ impl Archive {
             index,
             revision,
             generation: Uuid::new_v4().to_string(),
+            content_epoch: Uuid::new_v4(),
             writable,
             byte_cache: None,
             _staged: None,
@@ -596,8 +600,10 @@ impl Archive {
         self.extract(entry, Vec::new(), |_| Ok(()))
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn copy_to(
         &self,
+        batch: Option<&Batch>,
         segments: &[String],
         target: &Path,
         options: &Options,
@@ -606,7 +612,7 @@ impl Archive {
         committed: impl FnMut(&Path, &Path),
     ) -> Result<bool> {
         crate::remote_transfer::download(
-            &mut ArchiveReader(self),
+            &mut ArchiveReader(self, batch),
             segments,
             target,
             options,
@@ -616,8 +622,10 @@ impl Archive {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn move_to(
         &mut self,
+        batch: Option<&Batch>,
         segments: &[String],
         target: &Path,
         options: &Options,
@@ -654,7 +662,15 @@ impl Archive {
                 "Choose a destination outside the source archive's containing subtree.".to_owned(),
             );
         }
-        if !self.copy_to(segments, target, options, &mut progress, ask, committed)? {
+        if !self.copy_to(
+            batch,
+            segments,
+            target,
+            options,
+            &mut progress,
+            ask,
+            committed,
+        )? {
             return Ok(MoveOutcome::Skipped);
         }
         let cleanup = progress(target, 0, None).map_err(message).and_then(|()| {
@@ -779,6 +795,7 @@ impl Archive {
         }) {
             return Err("The archive update would change an unrelated entry.".to_owned());
         }
+        let deletion = updated.is_none();
         if let Some(data) = updated {
             let member = new_index
                 .members
@@ -794,7 +811,13 @@ impl Archive {
         } else if new_index.members.keys().any(|name| modifies(name)) {
             return Err("An archive entry could not be deleted.".to_owned());
         }
-        self.commit_update(&staged, new_index, || check().map_err(message))
+        let epoch = self.content_epoch;
+        self.commit_update(&staged, new_index, || check().map_err(message))?;
+        // A deletion has already verified every surviving member above.
+        if deletion {
+            self.content_epoch = epoch;
+        }
+        Ok(())
     }
 
     fn stage_update(&self) -> Result<(tempfile::TempDir, PathBuf)> {
@@ -834,13 +857,14 @@ impl Archive {
         )
         .map_err(message)?;
         self.byte_cache = None;
+        self.content_epoch = Uuid::new_v4();
         self.index = new_index;
         self.generation = Uuid::new_v4().to_string();
         Ok(())
     }
 }
 
-struct ArchiveReader<'a>(&'a Archive);
+struct ArchiveReader<'a>(&'a Archive, Option<&'a Batch>);
 #[derive(PartialEq)]
 struct ArchiveEntry(String, Member);
 impl crate::remote_transfer::Entry for ArchiveEntry {
@@ -885,6 +909,18 @@ impl crate::remote_transfer::DownloadSession for ArchiveReader<'_> {
             .filter(|(key, _)| key.len() == path.len() + 1)
             .map(|(key, member)| ArchiveEntry(key[path.len()].clone(), member.clone()))
             .collect())
+    }
+    fn take_staged_file(
+        &mut self,
+        path: &[String],
+        target: &Path,
+        mut progress: impl FnMut(u64) -> Result<()>,
+    ) -> Result<Option<fs::File>> {
+        self.0.file(path)?;
+        match self.1 {
+            Some(batch) => batch.stage(self.0, path, target, &mut progress),
+            None => Ok(None),
+        }
     }
     fn download(
         &mut self,
@@ -1133,6 +1169,7 @@ mod tests {
             };
             assert!(!archive
                 .copy_to(
+                    None,
                     &note,
                     &target,
                     &options,
@@ -1170,6 +1207,7 @@ mod tests {
                 assert_eq!(extract(&archive, &created), b"\xEF\xBB\xBF");
                 assert!(archive
                     .move_to(
+                        None,
                         &created,
                         &path,
                         &options,
@@ -1183,6 +1221,7 @@ mod tests {
                 assert!(matches!(
                     archive
                         .move_to(
+                            None,
                             &created,
                             &extracted,
                             &options,
@@ -1198,6 +1237,7 @@ mod tests {
                 assert!(matches!(
                     archive
                         .move_to(
+                            None,
                             &created,
                             &extracted,
                             &options,
@@ -1222,6 +1262,7 @@ mod tests {
                 assert!(matches!(
                     archive
                         .move_to(
+                            None,
                             &created,
                             &extracted,
                             &options,
@@ -1245,6 +1286,7 @@ mod tests {
                 assert!(matches!(
                     archive
                         .move_to(
+                            None,
                             &moved_folder,
                             &destination,
                             &options,
