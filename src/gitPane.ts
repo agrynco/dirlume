@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { api, documentPath, remoteFileAddress, smbHost, watchDirectory, windowsClient, type Entry, type GitPaneSource, type GitPaneStatus, type GitWorkingChange, type NamedFile, type Place } from "./api";
 import { t } from "./i18n";
 import { gitStatusName } from "./gitStatusColors";
@@ -9,7 +9,7 @@ function gitSource(place: Place | null): GitPaneSource | null {
   return null;
 }
 
-export function useChildRepositories(place: Place | null, entries: readonly Entry[]) {
+function useChildRepositories(place: Place | null, entries: readonly Entry[]) {
   const source = gitSource(place);
   const parent = source?.kind === "local" ? source.directory : null;
   const [result, setResult] = useState<{ parent: string; entries: readonly Entry[]; roots: Map<string, boolean> }>();
@@ -27,7 +27,9 @@ export function useChildRepositories(place: Place | null, entries: readonly Entr
         if (!current) return;
         for (const [name, changed] of batch ?? []) roots.set(name, changed);
       }
-      setResult({ parent, entries, roots });
+      setResult(previous => previous?.parent === parent && previous.entries === entries &&
+        previous.roots.size === roots.size && [...roots].every(([name, changed]) => previous.roots.get(name) === changed)
+        ? previous : { parent, entries, roots });
       timer = window.setTimeout(refresh, roots.size ? 4000 : 15000);
     };
     let timer = window.setTimeout(refresh, 150);
@@ -56,7 +58,7 @@ export type GitPaneListing = {
   folders: ReadonlySet<string>;
 };
 
-export function useGitPane(place: Place | null, pending: boolean, entries: readonly Entry[], revision: number) {
+export function useGitPane(place: Place | null, pending: boolean, entries: readonly Entry[], revision: number, tree: boolean) {
   const key = JSON.stringify(gitSource(place));
   const [result, setResult] = useState<{ key: string; listing?: GitPaneListing; unavailable?: string }>();
   const [metadataRevision, setMetadataRevision] = useState(0);
@@ -94,7 +96,25 @@ export function useGitPane(place: Place | null, pending: boolean, entries: reado
     }, 100);
     return () => { current = false; window.clearTimeout(timer); };
   }, [key, pending, entries, revision, metadataRevision]);
-  return result?.key === key ? result : undefined;
+  const current = result?.key === key ? result : undefined;
+  const listing = current?.listing;
+  const roots = useChildRepositories(tree || pending ? null : place, entries);
+  const sortValue = useCallback((entry: Entry) => {
+    const { changed, gitFolder, gitChanges } = gitRowStatus(entry, listing, roots);
+    const marker = gitFolder ? "Δ" : gitChanges?.map(gitChangeMarker).join("");
+    if (changed === undefined) return marker;
+    return (changed ? "0" : "1") + (marker ?? "");
+  }, [listing, roots]);
+  return { ...current, roots, sortValue };
+}
+
+export function gitRowStatus(entry: Entry, listing?: GitPaneListing, roots?: ReadonlyMap<string, boolean>) {
+  const path = listing && entry.name !== ".." ? gitPanePath(listing, entry) : undefined;
+  return {
+    changed: entry.directory && entry.name !== ".." ? roots?.get(entry.name) : undefined,
+    gitChanges: path !== undefined ? listing?.files.get(path) : undefined,
+    gitFolder: !!(entry.directory && path !== undefined && listing?.folders.has(path)),
+  };
 }
 
 export function gitPanePath(listing: GitPaneListing, entry: Entry) {

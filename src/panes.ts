@@ -82,7 +82,8 @@ export function entryLabel(entry: Entry) {
 }
 
 export function visibleEntries(pane: PaneState, hidden: boolean, settings: SortSettings,
-  canSort: (mode: SortMode) => boolean, metadata: ReadonlyMap<string, PanelMetadata>, descriptions: ReadonlyMap<string, string>, pending: boolean) {
+  canSort: (mode: SortMode) => boolean, metadata: ReadonlyMap<string, PanelMetadata>, descriptions: ReadonlyMap<string, string>, pending: boolean,
+  gitValue?: (entry: Entry) => string | undefined) {
   const filter = pane.filter.toLocaleLowerCase();
   const chosen = sortMode(pane.sort.column);
   const available = canSort(chosen) && !pending;
@@ -98,6 +99,7 @@ export function visibleEntries(pane: PaneState, hidden: boolean, settings: SortS
     (entry) => pane.search?.matches.get(entry.name)?.entry.name ?? entry.tree?.segments.at(-1) ?? entryLabel(entry),
     (entry, field) => {
       switch (field) {
+        case "git": return gitValue?.(entry);
         case "modified": return entry.modified;
         case "size": {
           const computed = pane.backgroundSizes?.get(entry.name);

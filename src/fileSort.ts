@@ -17,6 +17,7 @@ export const sortModes = {
   hardLinks: { label: "Number of hard links", key: "", asc: false },
   streamCount: { label: "Number of streams", key: "", asc: false },
   streamSize: { label: "Size of streams", key: "", asc: false },
+  git: { label: "Git", key: "", asc: true },
 } as const;
 export type SortMode = keyof typeof sortModes;
 export const sortModeIds = Object.keys(sortModes) as SortMode[];

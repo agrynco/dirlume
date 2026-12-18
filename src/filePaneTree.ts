@@ -155,6 +155,7 @@ export function useFilePaneTree(root: TreePlace | null, enabled: boolean, revisi
   const visible = useCallback((
     pane: PaneState, top: Entry[], hidden: boolean, settings: SortSettings, canSort: (mode: SortMode) => boolean,
     measures: (entries: readonly Entry[]) => ReadonlyMap<string, PaneBackgroundSize> | undefined,
+    gitValue: (entry: Entry) => string | undefined,
   ) => {
     if (!enabled || !root) return top;
     const output: Entry[] = [];
@@ -166,7 +167,7 @@ export function useFilePaneTree(root: TreePlace | null, enabled: boolean, revisi
       if (!branch?.entries || !entry.directory || entry.link) continue;
       const nested = branch.entries.map((child) => row(child, branch.place, branch.segments));
       const children = visibleEntries({ ...pane, place: null, entries: nested, backgroundSizes: measures(nested) },
-        hidden, settings, canSort, emptyMetadata, emptyDescriptions, false);
+        hidden, settings, canSort, emptyMetadata, emptyDescriptions, false, gitValue);
       for (let index = children.length - 1; index >= 0; index--) stack.push(children[index]);
     }
     return output;
