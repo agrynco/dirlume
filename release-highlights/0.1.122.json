@@ -1,0 +1,8 @@
+{
+  "version": "0.1.122",
+  "highlights": [
+    "See the file name, icon and selection count beside the pointer while dragging files.",
+    "Copy groups of files and folders from archives faster with batch extraction.",
+    "Identify the current dropdown choice by its checkmark while a thin outline follows keyboard focus."
+  ]
+}

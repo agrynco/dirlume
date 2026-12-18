@@ -326,9 +326,13 @@ select :is(option, optgroup) { background: var(--surface); color: var(--ink); }
     background: var(--surface); color: var(--ink);
     border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 5px 18px var(--overlay);
   }
-  select:not([multiple], [size]) option { padding: 5px 8px; border-radius: 4px; }
-  select:not([multiple], [size]) option:is(:hover, :focus-visible) { background: var(--hover); color: var(--ink); }
-  select:not([multiple], [size]) option:checked { background: var(--panel-selection); color: var(--panel-selected-ink); }
+  select:not([multiple], [size]) option {
+    padding: 5px 8px; border-radius: 4px; font-weight: 400;
+    background: var(--surface); color: var(--ink); outline: none;
+  }
+  select:not([multiple], [size]) option::checkmark { color: var(--accent); }
+  select:not([multiple], [size]) option:hover { background: var(--hover); }
+  select:not([multiple], [size], [data-pointer-open]) option:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
   select::picker-icon { color: currentColor; }
 }
 input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }

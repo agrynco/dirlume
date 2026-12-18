@@ -22,6 +22,13 @@ import "./styles.css";
 installDiagnosticListeners();
 trackControlKeys();
 installTooltips();
+// Chromium can keep :focus-visible on the checked option after reopening with the mouse.
+function trackPickerInput(event: Event) {
+  if (!(event.target instanceof Element)) return;
+  event.target.closest("select:not([multiple], [size])")?.toggleAttribute("data-pointer-open", event.type === "pointerdown");
+}
+document.addEventListener("pointerdown", trackPickerInput, true);
+document.addEventListener("keydown", trackPickerInput, true);
 document.addEventListener("click", (event) => {
   const target = event.target;
   if (event.detail === 0 || !(target instanceof Element) || target.closest("select, button, input, textarea, a[href], summary, [contenteditable]")) return;
