@@ -257,6 +257,23 @@ async function testBrowserTerminalLinks() {
           await open();
           await menu.getByRole("menuitem", { name: "Copy", exact: true }).click();
           await page.waitForFunction(() => window.terminalLinks.copies.at(-1) === "alpha ");
+          await input.press("End");
+          await highlight.waitFor({ state: "hidden" });
+          // A stale PSReadLine range must not restore Copy after plain End.
+          await page.evaluate(() => {
+            window.terminalLinks.copies.length = 0;
+            window.terminalLinks.range = btoa("alpha ") + ":end";
+          });
+          await open();
+          await menu.waitFor();
+          assert.equal(await menu.getByRole("menuitem", { name: "Copy", exact: true }).isDisabled(), true);
+          await page.keyboard.press("Escape");
+          await menu.waitFor({ state: "hidden" });
+          assert.equal(await page.evaluate(() => window.terminalLinks.selectionRequests), 1);
+          await input.press("Control+Shift+ArrowRight");
+          await input.press("Control+Shift+c");
+          await page.waitForFunction(() => window.terminalLinks.copies.at(-1) === "alpha ");
+          await highlight.waitFor();
           const start = await textPoint(terminal, "alpha beta", { offset: 0 });
           const end = await textPoint(terminal, "alpha beta", { offset: 6 });
           const inset = (end.x - start.x) / 24;
@@ -275,7 +292,7 @@ async function testBrowserTerminalLinks() {
           await menu.getByRole("menuitem", { name: "Copy", exact: true }).click();
           await page.waitForFunction(() => window.terminalLinks.copies.length > 0);
           assert.equal(await page.evaluate(() => window.terminalLinks.copies.at(-1)), "alpha ");
-          assert.equal(await page.evaluate(() => window.terminalLinks.selectionRequests), 1);
+          assert.equal(await page.evaluate(() => window.terminalLinks.selectionRequests), 2);
         }
         if (ssh && platform.startsWith("Windows")) await checkSshScreenReaderAnnouncements(page, terminal);
         await page.close();

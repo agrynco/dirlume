@@ -333,6 +333,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     let powershellSelectionKeys = false;
     let cmdInputStart: { marker: IMarker; column: number } | null = null;
     let cmdSelectionAnchor: number | null = null;
+    let promptRangeCleared = false;
     let selectionRequest: { receive: (value: string) => void; timer: number } | null = null;
     let overwrite = false;
     const sessionHistory: string[] = [];
@@ -989,6 +990,9 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       if (closed || stopped) return;
       if (!terminalReport.test(data)) {
         recall = null;
+        // Plain Home/End collapse the range. A PSReadLine query can still
+        // report the old range before ConPTY finishes the cursor redraw.
+        promptRangeCleared = atPrompt && promptSelectionSupported && /^\x1b(?:\[|O)[HF]$/.test(data);
         clearPromptSelection();
       }
       if (data === "\x03" || internalPrefix && data.startsWith(internalPrefix)) bashHighlight?.cancel();
@@ -1137,7 +1141,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       clearTimeout(request.timer);
       selectionRequest = null;
       // ConPTY can emit the title before the cursor update in the same frame.
-      if (value && edge) pendingRange = { text: value, edge };
+      if (!promptRangeCleared && value && edge) pendingRange = { text: value, edge };
       request.receive(value);
     }
     function readSelection(receive: (value: string) => void) {
@@ -1151,7 +1155,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
         ? (term.hasSelection()
           ? editable.text.slice(Math.min(cmdSelectionAnchor, editable.caret), Math.max(cmdSelectionAnchor, editable.caret)) : "")
         : term.getSelection();
-      if (selection || !atPrompt || !draft || !promptSelectionSupported || closed || stopped) {
+      if (selection || promptRangeCleared || !atPrompt || !draft || !promptSelectionSupported || closed || stopped) {
         receive(selection);
         return;
       }
@@ -1205,6 +1209,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       if (!binding) return terminalSelectionKeys.some(({ key }) => key === shortcut);
       hideSuggestions();
       if (!cmd) {
+        promptRangeCleared = false;
         clearPromptSelection();
         if (draft) editable = null;
         syncSnippetInput();
