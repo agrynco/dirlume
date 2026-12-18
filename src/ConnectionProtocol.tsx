@@ -146,7 +146,7 @@ export function NetBoxSession({ editing, protocol, onChangeProtocol, working, sa
         {feedback && <div className="netbox-feedback">{feedback}</div>}
       </div>
       <footer className="dialog-footer">
-        <Button type="button" disabled={working === "save"} onClick={cancel}>{t(working === "test" ? "Cancel test" : "Cancel")}</Button>
+        <Button className="secondary" type="button" disabled={working === "save"} onClick={cancel}>{t(working === "test" ? "Cancel test" : "Cancel")}</Button>
         <Button type="submit" className="primary" disabled={!!working || saveDisabled}>{t(working === "save" ? "Saving…" : "Save connection")}</Button>
       </footer>
     </form>

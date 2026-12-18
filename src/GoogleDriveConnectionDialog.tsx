@@ -96,7 +96,7 @@ export function GoogleDriveConnectionDialog({ profile, onSaved, onRemove, onClos
       <footer className="dialog-footer">
         {profile && !signingIn && <Button type="button" className="google-drive-remove" disabled={working}
           onClick={() => onRemove(profile)}>{t("Remove connection")}</Button>}
-        <Button ref={cancelButton} type="button" disabled={working} onClick={close}>
+        <Button className="secondary" ref={cancelButton} type="button" disabled={working} onClick={close}>
           {t(signingIn ? "Cancel sign-in" : "Cancel")}
         </Button>
         {!profile && browserButton}

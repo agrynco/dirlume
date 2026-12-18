@@ -6919,7 +6919,7 @@ function FileDialog({ modal, affectedDocuments, onClose, onSubmit, hasNonemptyFo
           )}>{t("Find locking processes")}</Button></div>}
         </div>
         <footer className="dialog-footer">
-          <Button type="button" data-initial-focus={removing ? true : undefined} onClick={close}
+          <Button className="secondary" type="button" data-initial-focus={removing ? true : undefined} onClick={close}
             disabled={waiting && (canCancelRemote ? cancelingRemote : !updatesArchive || archiveChange.canceling)}>
             {t(sshDeleting ? "Cancel deletion" : archiveChange.canceling || cancelingRemote ? "Canceling…" : "Cancel")}
           </Button>

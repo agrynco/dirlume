@@ -3866,7 +3866,7 @@ button.secondary {
   border-color: var(--line);
   background: color-mix(in srgb, var(--button-highlight) 4%, var(--surface));
   color: var(--ink);
-  &:enabled:is(:hover, :focus-visible) { background: var(--button-hover); }
+  &:enabled:hover { background: var(--button-hover); }
   &:enabled:active { background: var(--button-selected); }
 }
 :root .app[data-layout] .actionbar[data-help-topic="operations"] {
