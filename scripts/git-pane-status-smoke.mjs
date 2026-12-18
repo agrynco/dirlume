@@ -5,6 +5,7 @@ import { pickSource, sourcePicker } from "./pane-source-smoke-helpers.mjs";
 import { openCommandTools } from "./menu-header-smoke.mjs";
 import { checkChangeOutlines } from "./compare-layouts-smoke.mjs";
 
+await import("./git-status-cache-smoke.mjs");
 const browser = await chromium.launch({ channel: "chrome" });
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
 
@@ -995,9 +996,11 @@ try {
     if (first[0] !== "beta") await gitHeader.click();
     assert.equal(await childRow.getAttribute("data-current"), "true");
     await page.evaluate(() => { window.fixture.childChanged = true; });
+    await button(left, "Refresh folder").click();
     await verifyBadge("Changed", "circle");
     assert.deepEqual(await folderOrder(), ["zeta", "beta", "folder", "plain"]);
     await page.evaluate(() => { window.fixture.childChanged = false; });
+    await button(left, "Refresh folder").click();
     await verifyBadge("Clean", "path");
     assert.deepEqual(await folderOrder(), cleanFirst);
     await left.locator(".file-columns .col-name button").first().click();
@@ -1014,6 +1017,7 @@ try {
     await toggleGit();
     await verifyBadge("Clean", "path");
     await page.evaluate(() => { window.fixture.childError = true; });
+    await button(left, "Refresh folder").click();
     await badge.waitFor({ state: "hidden" });
     await page.evaluate(() => { window.fixture.childError = false; window.fixture.delayChild = true; });
     await button(left, "Refresh folder").click();
