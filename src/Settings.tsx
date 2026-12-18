@@ -129,6 +129,14 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
   const [pickHistory, setPickHistory] = useState(readPickHistory);
   const [historyExpanded, setHistoryExpanded] = useState(false);
   const pickButton = useRef<HTMLButtonElement>(null);
+  const restorePickerFocus = useRef(false);
+  useLayoutEffect(() => {
+    // Restore focus when the dialog resumes, before a new edit can start.
+    if (!picking && restorePickerFocus.current) {
+      restorePickerFocus.current = false;
+      pickButton.current?.focus();
+    }
+  }, [picking]);
   const historyDates = new Map<string, PickHistoryEntry[]>();
   for (const entry of pickHistory) {
     const date = localPickDate(entry.time);
@@ -256,8 +264,8 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
     } catch {
       setPickError(true);
     } finally {
+      restorePickerFocus.current = true;
       setPicking(false);
-      requestAnimationFrame(() => pickButton.current?.focus());
     }
   }
 
