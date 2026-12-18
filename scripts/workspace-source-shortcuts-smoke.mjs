@@ -89,6 +89,7 @@ try {
               args.output.onmessage({ kind: "finished" });
               return;
             case "git_repository": return { root: home, name: "Fixture", headRef: null, head: null, branches: [] };
+            case "git_pane_location": return [args.path, ""];
             case "git_pane_status":
               if (sessionStorage.getItem("collection-extension-fixture")) throw "notRepository";
               return { root: args.source.directory, prefix: "", head: null, headRef: null, metadata: null, changes: [] };

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { setImmediate as tick } from "node:timers/promises";
-import { RepositorySummaries, worktreeKey } from "../src/gitStatusCache.ts";
+import { indexGitPaths } from "../src/gitPathStatus.ts";
+import { RepositorySummaries, WorktreeDetails, worktreeKey } from "../src/gitStatusCache.ts";
 
 assert.equal(worktreeKey("C:\\Work\\Repo"), worktreeKey("c:/work/repo"));
 assert.notEqual(worktreeKey("/Work/Repo"), worktreeKey("/work/repo"));
@@ -77,3 +78,63 @@ assert.equal(cache.read(paths).size, 62);
 stop();
 Date.now = clock;
 console.log("Git summary cache passed");
+
+const changes = [
+  { status: "M", group: "staged", path: "src/a/file" },
+  { status: "M", group: "unstaged", path: "src/a/file" },
+  { status: "U", group: "unstaged", path: "src/b/conflict" },
+  { status: "D", group: "unstaged", path: "src/b/gone" },
+  { status: "R", group: "staged", path: "dest/new", previousPath: "old/deep/original" },
+];
+const snapshot = indexGitPaths({ tracked: ["src/a/file", "src/clean/file"], changes });
+assert.equal(snapshot.files.get("src/a/file").length, 2);
+assert.equal(snapshot.folders.get("src"), "Conflict");
+assert.equal(snapshot.folders.get("src/b"), "Conflict");
+assert.equal(snapshot.folders.get("src/a"), "Changed");
+assert.equal(snapshot.folders.get("src/clean"), "Clean");
+assert.equal(snapshot.folders.get("old"), "Changed");
+assert.equal(indexGitPaths({ changes: changes.slice(3) }).folders.get("src"), "Changed");
+assert.equal(indexGitPaths({ changes: [] }).states.size, 0);
+
+const details = new WorktreeDetails();
+const panes = [];
+let reads = 0;
+const reset = indexGitPaths({ tracked: ["src/a/file"], changes: [] });
+const load = async () => ++reads === 1 ? snapshot : reset;
+const open = i => details.watch("/repo", load, value => { panes[i] = value; });
+Date.now = () => now;
+const left = open(0);
+const right = open(1);
+await tick();
+assert.equal(reads, 1);
+assert.equal(panes[0], panes[1]);
+right();
+now += 29999;
+const back = open(1);
+assert.equal(reads, 1);
+now++;
+const expired = open(2);
+assert.equal(panes[2], snapshot);
+await tick();
+assert.equal(reads, 2);
+assert.ok(panes.every(pane => pane === reset));
+details.invalidate("/linked");
+assert.equal(reads, 2);
+details.invalidate("/repo");
+await tick();
+assert.equal(reads, 3);
+left();
+back();
+expired();
+let stale;
+const close = details.watch("/linked", () => new Promise(resolve => { stale = resolve; }), () => {});
+close();
+details.invalidate("/linked");
+const latest = details.watch("/linked", async () => reset, value => { panes[0] = value; });
+await tick();
+stale(snapshot);
+await tick();
+assert.equal(panes[0], reset);
+latest();
+Date.now = clock;
+console.log("Git worktree snapshots passed");

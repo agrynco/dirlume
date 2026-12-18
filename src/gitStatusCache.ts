@@ -1,3 +1,5 @@
+import type { GitPaths } from "./gitPathStatus";
+
 const ttl = 30_000;
 const queue: (() => Promise<void>)[] = [];
 let active = 0;
@@ -94,4 +96,65 @@ export const summaries = new RepositorySummaries();
 
 export function invalidateWorktree(root: string) {
   summaries.invalidate([worktreeKey(root)]);
+  details.invalidate(root);
 }
+
+type DetailRecord = {
+  expires: number;
+  pending?: boolean;
+  result?: GitPaths;
+  error?: string;
+  listeners: Set<() => void>;
+};
+
+export class WorktreeDetails {
+  private cache = new Map<string, DetailRecord>();
+
+  invalidate(root: string) {
+    const key = worktreeKey(root);
+    const record = this.cache.get(key);
+    if (!record) return;
+    this.cache.set(key, { ...record, expires: 0, pending: false });
+    for (const notify of record.listeners) notify();
+  }
+
+  watch(root: string, load: () => Promise<GitPaths>, render: (paths?: GitPaths, error?: string) => void) {
+    const key = worktreeKey(root);
+    const listeners = this.cache.get(key)?.listeners ?? new Set<() => void>();
+    let previous: DetailRecord | undefined;
+    const check = () => {
+      const current = this.cache.get(key);
+      if (current && (current.result || current.error) && current !== previous) {
+        render(current.result, current.error);
+        previous = current;
+      }
+      if (current && (current.pending || current.expires > Date.now())) return;
+      const record: DetailRecord = { ...current, listeners, pending: true, expires: 0 };
+      this.cache.delete(key);
+      this.cache.set(key, record);
+      scheduleGitCheck(async () => {
+        if (this.cache.get(key) !== record) return;
+        let result, error;
+        try { result = await load(); } catch (failure) { error = String(failure); }
+        if (this.cache.get(key) !== record) return;
+        this.cache.set(key, { result, error, listeners, expires: Date.now() + ttl });
+        for (const notify of listeners) notify();
+        this.trim();
+      });
+    };
+    listeners.add(check);
+    check();
+    const timer = setInterval(check, 1000);
+    return () => { clearInterval(timer); listeners.delete(check); this.trim(); };
+  }
+
+  private trim() {
+    if (this.cache.size <= 8) return;
+    for (const [key, item] of this.cache) {
+      if (!item.listeners.size && !item.pending) this.cache.delete(key);
+      if (this.cache.size <= 8) break;
+    }
+  }
+}
+
+export const details = new WorktreeDetails();

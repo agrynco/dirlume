@@ -3310,7 +3310,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       if (trees[side].enabled) setFileRevision((revision) => revision + 1);
       if (explicit) {
         folderSizes[side].refresh();
-        refreshGitFolder(place, latest.current[side].entries);
+        refreshGitFolder(place, latest.current[side].entries, gitPanes[side].root);
       }
       void load(side, place, "refresh");
     }
