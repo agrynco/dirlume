@@ -105,7 +105,7 @@ async function testFilePreview() {
   await source.click();
   await preview.waitFor({ state: "hidden" });
   const other = row("left", "second.txt");
-  for (const file of [source, other]) await file.click({ modifiers: ["Control"] });
+  for (const file of [source, other]) await file.click({ modifiers: ["ControlOrMeta"] });
   const from = await source.boundingBox();
   await page.mouse.move(from.x + 44, from.y + from.height / 2);
   await page.mouse.down();
@@ -119,7 +119,7 @@ async function testFilePreview() {
   await page.keyboard.press("Escape");
   await preview.waitFor({ state: "hidden" });
   await page.mouse.up();
-  for (const file of [source, other]) await file.click({ modifiers: ["Control"] });
+  for (const file of [source, other]) await file.click({ modifiers: ["ControlOrMeta"] });
 }
 
 async function testPaneDrops() {
