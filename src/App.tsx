@@ -18,7 +18,7 @@ import type { TerminalMcpHandle } from "./terminalMcp";
 import {
   Archive, ArrowLeft, ArrowLeftRight, ArrowRight, ArrowUp, ArrowUpDown, ArrowUpRight, Bookmark, Braces, Calculator,
   CheckSquare, CircleHelp, ClipboardCopy, ClipboardPaste, Coffee, Columns2, Columns3, Copy, Eye, EyeOff, FileClock, FileDiff,
-  FilePlus, Folder, FolderPlus, FolderTree, GitBranch, GitCompareArrows, HardDrive, History, Link2, LockKeyhole, Moon, Pencil,
+  File as FileGlyph, FilePlus, Folder, FolderPlus, FolderTree, GitBranch, GitCompareArrows, HardDrive, History, Link2, LockKeyhole, Moon, Pencil,
   Plug, Redo2, RefreshCw, Rows3, ScanEye, Search, Settings2, ShieldAlert, Sun, Table, TableProperties, Terminal as TerminalIcon,
   TextCursorInput, Trash2, Undo2, Users, Wrench, type LucideIcon,
 } from "lucide-react";
@@ -618,7 +618,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   const drag = useRef<({
     kind: "files"; source: Transfer["source"]; items: Transfer["items"]; shortcuts: FolderShortcut[];
   } | { kind: "place"; key: string }) & {
-    side: Side; folder?: string; pointer: number; x: number; y: number; moving: boolean;
+    side: Side; label: string; icon: string; pointer: number; x: number; y: number; moving: boolean;
   } | null>(null);
   const dragPreview = useRef<HTMLDivElement>(null);
   const outboundDrag = useRef<Side | null>(null);
@@ -3760,12 +3760,14 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       return shortcut ? [{ ...shortcut, title: entry.googleDrive?.name ?? entry.extension?.name ?? entry.name }] : [];
     });
     drag.current = { kind: "files", side, source: state.place, items, shortcuts, pointer: event.pointerId,
-      folder: entry.directory ? entryLabel(entry) : undefined, x: event.clientX, y: event.clientY, moving: false };
+      label: entryLabel(entry), icon: entry.directory ? "folder" :
+        event.currentTarget.querySelector<HTMLImageElement>("img.native-file-icon")?.src ?? "file",
+      x: event.clientX, y: event.clientY, moving: false };
   }
 
   function startPlaceReorder(side: Side, key: string, folder: string, event: PointerEvent<HTMLButtonElement>) {
     if (!event.isPrimary || event.button !== 0 || event.pointerType === "touch" || modal) return;
-    drag.current = { kind: "place", side, key, folder, pointer: event.pointerId, x: event.clientX, y: event.clientY, moving: false };
+    drag.current = { kind: "place", side, key, label: folder, icon: "folder", pointer: event.pointerId, x: event.clientX, y: event.clientY, moving: false };
   }
 
   function placesSide(x: number, y: number): Side | null {
@@ -3791,7 +3793,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       event.currentTarget.setPointerCapture(event.pointerId);
       current.moving = true;
     }
-    if (current.folder !== undefined) positionDragPreview(current.folder, event.clientX, event.clientY);
+    positionDragPreview(current, event.clientX, event.clientY);
     if (current.kind === "place") {
       const target = placesReorderTarget(current.side, current.key, event.clientX, event.clientY);
       if (placeMarker.current && placeMarker.current !== target?.marker) delete placeMarker.current.dataset.insertPlace;
@@ -3819,11 +3821,18 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     setDropTarget(bar ? null : dropSide(event.clientX, event.clientY, current.source.kind === "local", current.side));
   }
 
-  function positionDragPreview(folder: string, x: number, y: number) {
+  function positionDragPreview(current: NonNullable<typeof drag.current>, x: number, y: number) {
     const preview = dragPreview.current;
     if (!preview) return;
     if (preview.hidden) {
-      preview.querySelector("span")!.textContent = folder;
+      const { icon, label } = current;
+      preview.dataset.icon = icon === "folder" || icon === "file" ? icon : "native";
+      const image = preview.querySelector("img")!;
+      if (preview.dataset.icon === "native") image.src = icon;
+      else image.removeAttribute("src");
+      preview.querySelector("span")!.textContent = label;
+      const count = current.kind === "files" ? current.items.length : 1;
+      preview.querySelector("strong")!.textContent = count > 1 ? String(count) : "";
       preview.hidden = false;
     }
     const width = preview.offsetWidth;
@@ -5555,7 +5564,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       }}
       onPointerMove={moveDrag} onPointerUp={finishDrag} onPointerCancel={stopDrag} onLostPointerCapture={stopDrag}>
       <div className="folder-drag-preview" ref={dragPreview} hidden aria-hidden="true">
-        <Folder /><span dir="auto" />
+        <Folder /><FileGlyph /><img alt="" /><span dir="auto" /><strong />
       </div>
       <header className={windowsClient && isTauri() ? "topbar window-titlebar" : "topbar"} data-help-topic="workspace"
         data-menu-position={preferences.mainMenuAlignment} data-tauri-drag-region={windowsClient && isTauri() ? "deep" : undefined}>

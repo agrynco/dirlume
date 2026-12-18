@@ -6,6 +6,42 @@ import { openMainMenu } from "./menu-header-smoke.mjs";
 import { openSourcePicker, pickSource } from "./pane-source-smoke-helpers.mjs";
 import { installTerminalOutputFixture } from "./terminal-smoke-helpers.mjs";
 
+async function checkDropdown(page, select) {
+  if (!await page.evaluate(() => CSS.supports("appearance: base-select") && CSS.supports("selector(select::picker(select))"))) return;
+  await select.click();
+  const chosen = select.locator("option:checked");
+  const other = select.locator("option:not(:checked):enabled").first();
+  await chosen.waitFor();
+  await page.mouse.move(2, 2);
+  const style = (option) => option.evaluate((row) => {
+    const css = getComputedStyle(row);
+    const probe = document.createElement("span");
+    probe.style.color = css.getPropertyValue("--accent");
+    document.body.append(probe);
+    const accent = getComputedStyle(probe).color;
+    probe.remove();
+    return { bg: css.backgroundColor, weight: css.fontWeight, outline: css.outlineStyle === "none" ? "none" : css.outlineWidth,
+      mark: getComputedStyle(row, "::checkmark").color, accent };
+  });
+  const initial = await style(chosen);
+  assert.equal(initial.bg, (await style(other)).bg);
+  assert.equal(initial.weight, "400");
+  assert.equal(initial.outline, "none");
+  assert.equal(initial.mark, initial.accent);
+  await chosen.hover();
+  assert.notEqual((await style(chosen)).bg, initial.bg);
+  await other.hover();
+  assert.equal((await style(chosen)).bg, initial.bg);
+  await page.mouse.move(2, 2);
+  await page.keyboard.press(await chosen.evaluate(row => row.index === 0) ? "End" : "Home");
+  const focused = select.locator("option:focus-visible");
+  await focused.waitFor();
+  assert.equal((await style(focused)).outline, "1px");
+  assert.equal((await style(chosen)).outline, "none");
+  await page.keyboard.press("Escape");
+  await chosen.waitFor({ state: "hidden" });
+}
+
 const legacy = {
   id: "legacy", base: "light", name: "Legacy light",
   colors: { "viewer-bg": "#ddeeff", "text-bg": "#f0ede8", accent: "#416083", "panel-selection": "#591d70" },
@@ -460,6 +496,7 @@ try {
   const scheme = options.getByRole("combobox", { name: "Color scheme", exact: true });
   assert.equal(await keepFonts.isChecked(), false);
   await keepFonts.check();
+  await checkDropdown(page, scheme);
   await scheme.selectOption("lavender");
   const preview = options.locator(".preview-frame");
   assert.equal(await preview.getAttribute("data-theme"), "lavender");
@@ -470,8 +507,10 @@ try {
   assert.deepEqual(await typography(root), originalFonts);
   await done();
   const titlebar = page.locator(".topbar-scheme");
+  await checkDropdown(page, titlebar);
   await titlebar.selectOption("midnight");
   await page.locator('html[data-theme="midnight"]').waitFor();
+  await checkDropdown(page, titlebar);
   assert.deepEqual(await typography(root), originalFonts);
   await exactButton(page, "Switch to favorite light scheme").click();
   await page.locator('html[data-theme="light"]').waitFor();
@@ -627,6 +666,7 @@ try {
   await page.waitForFunction(() => !document.querySelector(".topbar-scheme").hasAttribute("data-tooltip"));
   assert.equal(await isTruncated(), false);
   assert.equal(await label.textContent(), longName);
+  await checkDropdown(page, titlebar);
   await titlebar.click();
   await page.waitForFunction(() => document.querySelector(".topbar-scheme").matches(":open"));
   await titlebar.locator('option[value="light"]').click();

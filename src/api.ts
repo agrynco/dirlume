@@ -1366,8 +1366,9 @@ export const api = {
     { kind: "google_drive"; profile: string; folders: Record<string, string> }, names: string[], output: Channel<SizeResult>) =>
     invoke<void>("measure_folders", { id, source, names, output }),
   cancelMeasurement: (id: number) => invoke<void>("cancel_measurement", { id }),
-  beginTransfer: (id: number, history?: { moving: boolean; source: string; destination: string; multipleDestinations: boolean }) =>
-    invoke<void>("begin_transfer", { id, history }),
+  beginTransfer: (id: number, history?: { moving: boolean; source: string; destination: string; multipleDestinations: boolean },
+    archiveSelections?: { archive: number; segments: string[] }[]) =>
+    invoke<void>("begin_transfer", { id, history, archiveSelections }),
   fileOperationHistory: () => invoke<FileHistory>("file_operation_history"),
   reverseFileOperation: (direction: FileHistoryDirection, expected: number) =>
     invoke<FileHistory>("reverse_file_operation", { direction, expected }),

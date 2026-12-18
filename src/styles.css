@@ -326,9 +326,13 @@ select :is(option, optgroup) { background: var(--surface); color: var(--ink); }
     background: var(--surface); color: var(--ink);
     border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 5px 18px var(--overlay);
   }
-  select:not([multiple], [size]) option { padding: 5px 8px; border-radius: 4px; }
-  select:not([multiple], [size]) option:is(:hover, :focus-visible) { background: var(--hover); color: var(--ink); }
-  select:not([multiple], [size]) option:checked { background: var(--panel-selection); color: var(--panel-selected-ink); }
+  select:not([multiple], [size]) option {
+    padding: 5px 8px; border-radius: 4px; font-weight: 400;
+    background: var(--surface); color: var(--ink); outline: none;
+  }
+  select:not([multiple], [size]) option::checkmark { color: var(--accent); }
+  select:not([multiple], [size]) option:hover { background: var(--hover); }
+  select:not([multiple], [size], [data-pointer-open]) option:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
   select::picker-icon { color: currentColor; }
 }
 input[type=checkbox] { accent-color: var(--accent-fill); align-self: center; }
@@ -352,7 +356,12 @@ button:focus-visible { outline-color: var(--button-highlight); }
   font: .9em/1.3 var(--ui-font);
 }
 .folder-drag-preview:not([hidden]) { display: flex; }
-.folder-drag-preview > svg { flex: none; width: 1.05em; height: 1.05em; color: var(--folder); }
+.folder-drag-preview > :is(svg, img) { display: none; flex: none; width: 1.05em; height: 1.05em; }
+.folder-drag-preview[data-icon="folder"] > .lucide-folder { display: block; color: var(--folder); }
+.folder-drag-preview[data-icon="file"] > .lucide-file,
+.folder-drag-preview[data-icon="native"] > img { display: block; }
+.folder-drag-preview > strong:empty { display: none; }
+.folder-drag-preview > strong { flex: none; padding: 0 .4em; border-radius: var(--radius); background: var(--ink); color: var(--surface); }
 .folder-drag-preview > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .app {

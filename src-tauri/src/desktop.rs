@@ -1162,6 +1162,7 @@ struct TransferSessions(Mutex<HashMap<u32, Arc<TransferSession>>>);
 
 #[derive(Default)]
 struct TransferSession {
+    archive_batches: HashMap<u32, crate::archives::Batch>,
     cancelled: CancellationToken,
     pending: Mutex<Option<PendingConflict>>,
     sudo: ssh_transfer::SudoRequest,
@@ -1192,6 +1193,13 @@ struct PendingConflict {
 }
 
 impl TransferSession {
+    fn archive_batch(&self, source: &TransferSource) -> Option<&crate::archives::Batch> {
+        match source {
+            TransferSource::Archive { archive, .. } => self.archive_batches.get(archive),
+            _ => None,
+        }
+    }
+
     fn ensure_running(&self) -> io::Result<()> {
         if self.cancelled.is_cancelled() {
             return Err(io::Error::new(
@@ -1336,16 +1344,24 @@ impl TransferSessions {
 #[tauri::command]
 fn begin_transfer(
     id: u32,
+    archive_selections: Option<Vec<crate::archives::Selection>>,
     history: Option<crate::file_history::OperationStart>,
     file_history: State<'_, crate::file_history::History>,
     state: State<'_, TransferSessions>,
 ) -> Result<()> {
+    let reusable = history
+        .as_ref()
+        .is_some_and(|start| start.multiple_destinations);
     let history = history
         .map(|start| file_history.begin(id, start))
         .transpose()?;
     state.0.lock().map_err(message)?.insert(
         id,
         Arc::new(TransferSession {
+            archive_batches: crate::archives::Batch::group(
+                archive_selections.unwrap_or_default(),
+                reusable,
+            ),
             history,
             ..Default::default()
         }),
@@ -2099,6 +2115,7 @@ fn move_local_to_archive(
 }
 
 fn transfer_archive_member(
+    batch: Option<&crate::archives::Batch>,
     source: &Arc<Mutex<crate::archives::Archive>>,
     target: &Arc<Mutex<crate::archives::Archive>>,
     segments: &[String],
@@ -2153,6 +2170,7 @@ fn transfer_archive_member(
             copy: local::CopyOptions::default(),
         };
         if !archive.copy_to(
+            batch,
             segments,
             &staged,
             &options,
@@ -3182,6 +3200,7 @@ async fn transfer_item(
                 if let TransferSource::Archive { segments, .. } = &request.source {
                     let archive = archive.as_ref().ok_or("Open the source archive first.")?;
                     return transfer_archive_member(
+                        session.archive_batch(&request.source),
                         archive,
                         &destination,
                         segments,
@@ -3549,7 +3568,15 @@ async fn transfer_item(
                 if request.moving {
                     use crate::archives::MoveOutcome;
                     return archive
-                        .move_to(segments, &target, &options, progress, ask, committed)
+                        .move_to(
+                            session.archive_batch(&request.source),
+                            segments,
+                            &target,
+                            &options,
+                            progress,
+                            ask,
+                            committed,
+                        )
                         .map(|outcome| match outcome {
                             MoveOutcome::Completed => TransferOutcome::Completed,
                             MoveOutcome::Skipped => TransferOutcome::Skipped,
@@ -3561,7 +3588,15 @@ async fn transfer_item(
                         });
                 }
                 return archive
-                    .copy_to(segments, &target, &options, progress, ask, committed)
+                    .copy_to(
+                        session.archive_batch(&request.source),
+                        segments,
+                        &target,
+                        &options,
+                        progress,
+                        ask,
+                        committed,
+                    )
                     .map(transfer_outcome);
             }
             if let TransferSource::Ftp { segments, .. } = &request.source {

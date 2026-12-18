@@ -47,7 +47,7 @@ await page.addInitScript(({ root, drive, secondDrive }) => {
         case "list_directory": {
           const path = args.path.replaceAll("\\", "/");
           return { path: args.path, parent: path.slice(0, path.lastIndexOf("/")) || "/", omitted: 0,
-            entries: path === root ? [directory("Documents"), directory("Local project"), file] : [] };
+            entries: path === root ? [directory("Documents"), directory("Local project"), file, { ...file, name: "second.txt" }] : [] };
         }
         case "windows_drag_files":
           window.outboundFileDrags.push(args.items);
@@ -90,10 +90,36 @@ async function drag(side, name, target, addsFolder = true) {
     assert.equal(await preview.innerText(), name);
     assert.equal(await preview.locator("svg.lucide-folder").count(), 1);
     await page.waitForFunction((side) => document.querySelector(`[data-places-drop="${side}"]`)?.hasAttribute("data-drop-active"), target);
-  } else await preview.waitFor({ state: "hidden" });
+  } else {
+    await preview.waitFor();
+    assert.equal(await preview.innerText(), name);
+    await preview.locator("svg.lucide-file").waitFor();
+  }
   await page.mouse.up();
   await preview.waitFor({ state: "hidden" });
   assert.equal(await page.getByRole("dialog", { name: "Copy", exact: true }).count(), 0);
+}
+
+async function testFilePreview() {
+  const source = row("left", "regular.txt");
+  await source.click();
+  await preview.waitFor({ state: "hidden" });
+  const other = row("left", "second.txt");
+  for (const file of [source, other]) await file.click({ modifiers: ["ControlOrMeta"] });
+  const from = await source.boundingBox();
+  await page.mouse.move(from.x + 44, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 58, from.y + from.height / 2);
+  await preview.waitFor();
+  assert.equal(await preview.locator("strong").innerText(), "2");
+  assert.equal(await preview.locator("span").innerText(), "regular.txt");
+  const first = await preview.boundingBox();
+  await page.mouse.move(200, 400);
+  assert.notEqual((await preview.boundingBox()).x, first.x);
+  await page.keyboard.press("Escape");
+  await preview.waitFor({ state: "hidden" });
+  await page.mouse.up();
+  for (const file of [source, other]) await file.click({ modifiers: ["ControlOrMeta"] });
 }
 
 async function testPaneDrops() {
@@ -107,7 +133,11 @@ async function testPaneDrops() {
   await page.mouse.move(rowBounds.x + 44, rowBounds.y + rowBounds.height / 2);
   await page.mouse.down();
   await page.mouse.move(target.x, target.y, { steps: 10 });
+  await preview.waitFor();
+  assert.equal(await preview.locator("span").innerText(), "regular.txt");
+  assert.equal(await preview.locator("strong").textContent(), windows ? "2" : "");
   await page.mouse.up();
+  await preview.waitFor({ state: "hidden" });
   await copy.waitFor();
   await copy.press("Escape");
   await copy.waitFor({ state: "hidden" });
@@ -130,6 +160,8 @@ async function testExternalDrag() {
     await page.mouse.move(start.x, start.y);
     await page.mouse.down();
     await page.mouse.move(start.x + 14, start.y);
+    await preview.waitFor();
+    if (side === "right") assert.equal(await preview.innerText(), name);
     await page.mouse.move(-10, start.y, { steps: 10 });
     await page.mouse.up();
     await preview.waitFor({ state: "hidden" });
@@ -321,6 +353,7 @@ try {
   await ready("left", root);
   await ready("right", "/remote");
   for (const side of ["left", "right"]) await button(side, drive).waitFor();
+  await testFilePreview();
   await testFolderPreview();
   await orderIs("Home", "Documents", drive, secondDrive);
   await reorder("right", "Documents", "Home", "before");
