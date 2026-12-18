@@ -500,10 +500,6 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   const showingEnvironment = environmentPanels.left !== null || environmentPanels.right !== null;
   const previewSide = quickViewSource === null ? null : opposite(quickViewSource);
   const [processPanels, setProcessPanels] = useState<Record<Side, { path?: string } | null>>({ left: null, right: null });
-  const gitPanes = {
-    left: useGitPane(panes.left.search || processPanels.left ? null : panes.left.place, panes.left.loading, panes.left.entries, fileRevision),
-    right: useGitPane(panes.right.search || processPanels.right ? null : panes.right.place, panes.right.loading, panes.right.entries, fileRevision),
-  };
   const [preferences, setPreferences] = useState(initialPreferences);
   const savedPreferences = useRef(new WeakSet<Preferences>());
   const rowsPerGroup = useRef<Record<Side, number>>({ left: 0, right: 0 });
@@ -675,6 +671,10 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   const leftTree = useFilePaneTree(leftRoot, leftTreeOn, leftRevision, treeBrowseSudo.authorize);
   const rightTree = useFilePaneTree(rightRoot, rightTreeOn, rightRevision, treeBrowseSudo.authorize);
   const trees = { left: leftTree, right: rightTree };
+  const gitPanes = {
+    left: useGitPane(panes.left.search || processPanels.left ? null : panes.left.place, panes.left.loading, panes.left.entries, fileRevision, leftTree.enabled),
+    right: useGitPane(panes.right.search || processPanels.right ? null : panes.right.place, panes.right.loading, panes.right.entries, fileRevision, rightTree.enabled),
+  };
   const folderSizes = {
     left: usePaneFolderSizes(panes.left, folderSizesEnabled.left, leftTreeOn, disconnect),
     right: usePaneFolderSizes(panes.right, folderSizesEnabled.right, rightTreeOn, disconnect),
@@ -684,18 +684,18 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   const lists = {
     left: useMemo(() => visibleEntries(leftRootSizes ? { ...panes.left, backgroundSizes: leftRootSizes } : panes.left,
       preferences.hidden, preferences.sortSettings, leftCanSort,
-      leftSort.metadata, leftSort.descriptions, leftSort.pending),
-    [leftRootSizes, panes.left, preferences.hidden, preferences.sortSettings, leftCanSort, leftSort.metadata, leftSort.descriptions, leftSort.pending]),
+      leftSort.metadata, leftSort.descriptions, leftSort.pending, gitPanes.left.sortValue),
+    [leftRootSizes, panes.left, preferences.hidden, preferences.sortSettings, leftCanSort, leftSort.metadata, leftSort.descriptions, leftSort.pending, gitPanes.left.sortValue]),
     right: useMemo(() => visibleEntries(rightRootSizes ? { ...panes.right, backgroundSizes: rightRootSizes } : panes.right,
       preferences.hidden, preferences.sortSettings, rightCanSort,
-      rightSort.metadata, rightSort.descriptions, rightSort.pending),
-    [rightRootSizes, panes.right, preferences.hidden, preferences.sortSettings, rightCanSort, rightSort.metadata, rightSort.descriptions, rightSort.pending]),
+      rightSort.metadata, rightSort.descriptions, rightSort.pending, gitPanes.right.sortValue),
+    [rightRootSizes, panes.right, preferences.hidden, preferences.sortSettings, rightCanSort, rightSort.metadata, rightSort.descriptions, rightSort.pending, gitPanes.right.sortValue]),
   };
   const entries = {
-    left: useMemo(() => leftTree.visible(panes.left, lists.left, preferences.hidden, preferences.sortSettings, leftCanSort, folderSizes.left.measures),
-      [leftTree.visible, panes.left, lists.left, preferences.hidden, preferences.sortSettings, leftCanSort, folderSizes.left.measures]),
-    right: useMemo(() => rightTree.visible(panes.right, lists.right, preferences.hidden, preferences.sortSettings, rightCanSort, folderSizes.right.measures),
-      [rightTree.visible, panes.right, lists.right, preferences.hidden, preferences.sortSettings, rightCanSort, folderSizes.right.measures]),
+    left: useMemo(() => leftTree.visible(panes.left, lists.left, preferences.hidden, preferences.sortSettings, leftCanSort, folderSizes.left.measures, gitPanes.left.sortValue),
+      [leftTree.visible, panes.left, lists.left, preferences.hidden, preferences.sortSettings, leftCanSort, folderSizes.left.measures, gitPanes.left.sortValue]),
+    right: useMemo(() => rightTree.visible(panes.right, lists.right, preferences.hidden, preferences.sortSettings, rightCanSort, folderSizes.right.measures, gitPanes.right.sortValue),
+      [rightTree.visible, panes.right, lists.right, preferences.hidden, preferences.sortSettings, rightCanSort, folderSizes.right.measures, gitPanes.right.sortValue]),
   };
   const paneSizes = {
     left: useMemo(() => leftTree.enabled ? folderSizes.left.measures(entries.left) : leftRootSizes,
@@ -5439,7 +5439,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       layout={preferences.layout} showHidden={preferences.hidden} rightClickSelection={preferences.rightClickSelection}
       pane={paneSizes[side] ? { ...panes[side], backgroundSizes: paneSizes[side] } : panes[side]}
       entries={entries[side]} fileTypes={fileTypes} locations={locations} addressPlace={treeFolder(side)}
-      gitListing={gitPanes[side]?.listing} gitUnavailable={!!gitPanes[side]?.unavailable}
+      repositories={gitPanes[side].roots} gitListing={gitPanes[side].listing} gitUnavailable={!!gitPanes[side]?.unavailable}
       fileView={trees[side].enabled ? "tree" : "list"} onFileView={(view) => void setFilePaneView(side, view)}
       onTreeBranch={(entry) => toggleTreeBranch(side, entry)} folderSizes={folderSizes[side]}
       onFolderSizes={() => {
@@ -5527,7 +5527,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       }}
       onFilter={(filter) => updatePane(side, (pane) => ({ ...pane, filter }))} onSort={(column) => sort(side, column, true)}
       sourceMenu={paneSources(side)} fontSize={preferences.viewFontSizes[side]} {...(bindings && {
-        addressPlace: undefined, rename: undefined, gitListing: undefined, gitUnavailable: false, locations: [],
+        addressPlace: undefined, rename: undefined, repositories: undefined, gitListing: undefined, gitUnavailable: false, locations: [],
         fileView: "list", processView: null, dropTarget: false, preserveScroll: false,
         folderSizes: { ...folderSizes[side], active: false, branchActive: false, scanning: false, support: false, error: undefined },
         fileOpenFeedback: null, onGroupLayout: ignoreVirtualPane, onPage: ignoreVirtualPane,

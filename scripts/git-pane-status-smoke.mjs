@@ -735,7 +735,8 @@ try {
           case "user_folders": return [{ label: "Home", userFolder: true, path: root }, { label: "Downloads", userFolder: true, path: other }];
           case "list_directory": return { path: args.path, parent: null,
             entries: window.fixture.reviewTree && /[\\/](Controllers|Models)$/.test(args.path) ? [entry("same.txt")] :
-              args.path === nested ? [entry("nested.txt")] : entries, omitted: 0 };
+              args.path === nested ? [entry("nested.txt")] :
+              args.path === other ? [...entries, entry("beta", true), entry("plain", true), entry("zeta", true)] : entries, omitted: 0 };
           case "file_icons": return args.items.map(() => null);
           case "read_text":
             window.fixture.lastWorkingRead = args;
@@ -759,7 +760,7 @@ try {
             if (args.parent !== other || !args.names.includes("folder")) return [];
             if (window.fixture.delayChild) await new Promise(resolve => { window.fixture.releaseChild = resolve; });
             if (window.fixture.childError) throw "unreadable";
-            return [["folder", !!window.fixture.childChanged]];
+            return [["folder", !!window.fixture.childChanged], ["beta", true], ["zeta", false]];
           }
           case "git_pane_status": {
             await initialStatus;
@@ -832,6 +833,15 @@ try {
       await leftFiles.getByRole("option", { name: new RegExp(`^${name}\\.txt.*${status}`) }).waitFor();
     }
     assert.equal(await leftFiles.getByRole("option", { name: /ignored.*Untracked/ }).count(), 0);
+    const gitHeader = left.locator(".file-columns .col-git button");
+    const fileOrder = () => leftFiles.getByRole("option").evaluateAll(rows =>
+      rows.map(row => row.getAttribute("aria-label").split(" ")[0]).filter(name =>
+        ["added.txt", "renamed.txt", "ignored.txt"].includes(name)));
+    await gitHeader.click();
+    assert.deepEqual(await fileOrder(), ["added.txt", "renamed.txt", "ignored.txt"]);
+    await gitHeader.click();
+    assert.deepEqual(await fileOrder(), ["renamed.txt", "added.txt", "ignored.txt"]);
+    await left.locator(".file-columns .col-name button").first().click();
     await verifyLargeDiff(page, leftFiles);
     await verifyRepositoryReview(page, leftFiles, rightFiles);
     await verifyDiffWrapping(page, leftFiles);
@@ -952,15 +962,59 @@ try {
     await left.getByText("local-main", { exact: true }).waitFor({ state: "hidden" });
     await page.evaluate(() => window.fixture.release());
     await leftFiles.getByRole("option", { name: /^note ł\.txt(?!.*Modified)/ }).waitFor();
-    const childMarker = leftFiles.getByRole("option", { name: /^folder/ }).locator(".file-git-status");
-    await childMarker.getByText("Clean", { exact: true }).waitFor();
-    await childMarker.click();
+    const childRow = leftFiles.getByRole("option", { name: /^folder/ });
+    const childMarker = childRow.locator(".file-git-status");
+    const badge = childRow.locator("svg.folder-icon[data-tooltip]");
+    const verifyBadge = async (status, shape) => {
+      await badge.locator(`g > ${shape}`).first().waitFor();
+      assert.equal(await badge.getAttribute("data-tooltip"), status);
+      assert.ok((await childRow.getAttribute("aria-label")).includes(status));
+      assert.equal(await childMarker.textContent(), status);
+      assert.equal(await leftFiles.getByRole("option", { name: /^plain/ }).locator(".folder-icon[data-tooltip]").count(), 0);
+      const icon = await badge.boundingBox();
+      const mark = await badge.locator("g").boundingBox();
+      for (const [axis, size] of [["x", "width"], ["y", "height"]]) {
+        const center = mark[axis] + mark[size] / 2;
+        assert.ok(center > icon[axis] + icon[size] / 2 && center < icon[axis] + icon[size]);
+      }
+    };
+    await verifyBadge("Clean", "path");
+    await badge.click();
+    const folderOrder = () => leftFiles.getByRole("option").evaluateAll(rows =>
+      rows.map(row => row.getAttribute("aria-label").split(" ")[0]).filter(name =>
+        ["beta", "folder", "plain", "zeta"].includes(name)));
+    await gitHeader.click();
+    const first = await folderOrder();
+    const arrow = await gitHeader.locator("svg").getAttribute("class");
+    const changedFirst = ["beta", "folder", "zeta", "plain"];
+    const cleanFirst = ["folder", "zeta", "beta", "plain"];
+    assert.deepEqual(first, first[0] === "beta" ? changedFirst : cleanFirst);
+    await gitHeader.click();
+    assert.notEqual(await gitHeader.locator("svg").getAttribute("class"), arrow);
+    assert.deepEqual(await folderOrder(), first[0] === "beta" ? cleanFirst : changedFirst);
+    if (first[0] !== "beta") await gitHeader.click();
+    assert.equal(await childRow.getAttribute("data-current"), "true");
     await page.evaluate(() => { window.fixture.childChanged = true; });
-    await childMarker.getByText("Changed", { exact: true }).waitFor();
+    await verifyBadge("Changed", "circle");
+    assert.deepEqual(await folderOrder(), ["zeta", "beta", "folder", "plain"]);
     await page.evaluate(() => { window.fixture.childChanged = false; });
-    await childMarker.getByText("Clean", { exact: true }).waitFor();
-    await page.evaluate(() => { window.fixture.childError = true; });
+    await verifyBadge("Clean", "path");
+    assert.deepEqual(await folderOrder(), cleanFirst);
+    await left.locator(".file-columns .col-name button").first().click();
+    const toggleGit = async () => {
+      await left.locator(".file-columns .col-name").first().click({ button: "right" });
+      await page.getByRole("menuitemcheckbox", { name: "Git", exact: true }).click();
+      await page.keyboard.press("Escape");
+      await page.getByRole("menu", { name: "Columns" }).waitFor({ state: "hidden" });
+    };
+    await toggleGit();
     await childMarker.waitFor({ state: "hidden" });
+    assert.ok(await badge.isVisible());
+    assert.match(await childRow.getAttribute("aria-label"), /Clean/);
+    await toggleGit();
+    await verifyBadge("Clean", "path");
+    await page.evaluate(() => { window.fixture.childError = true; });
+    await badge.waitFor({ state: "hidden" });
     await page.evaluate(() => { window.fixture.childError = false; window.fixture.delayChild = true; });
     await button(left, "Refresh folder").click();
     await page.waitForFunction(() => !!window.fixture.releaseChild);
@@ -970,6 +1024,7 @@ try {
     await page.evaluate(() => window.fixture.releaseChild());
     await childMarker.getByText("Δ", { exact: true }).waitFor();
     assert.equal(await childMarker.textContent(), "Δ");
+    assert.equal(await badge.count(), 0);
     await note.waitFor();
     await note.click({ button: "right" });
     await action("Compare with HEAD");
