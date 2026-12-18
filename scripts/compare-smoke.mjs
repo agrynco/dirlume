@@ -58,9 +58,13 @@ export async function testCompareWorker(page, root) {
   await compare("spaces.txt");
   const next = dialog.getByRole("button", { name: "Next", exact: true });
   await dialog.getByLabel("File differences").waitFor();
+  // The earlier worker comparison enabled whitespace changes for subsequent windows.
+  await showComparisonOptions(dialog);
+  assert.equal(await whitespace.isChecked(), true);
+  await dialog.getByText("1 change", { exact: true }).waitFor();
+  await whitespace.uncheck();
   await dialog.getByText("0 changes", { exact: true }).waitFor();
   assert.equal(await next.isEnabled(), false);
-  await showComparisonOptions(dialog);
   await whitespace.check();
   await dialog.getByText("1 change", { exact: true }).waitFor();
   assert.equal(await next.isEnabled(), true);
