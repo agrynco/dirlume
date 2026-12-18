@@ -237,7 +237,7 @@ export function ArchiveDialog({ directory, names, showHidden, onClose, onCreated
           </>}
         </div>
         <footer className="dialog-footer">
-          <Button type="button" disabled={canceling} onClick={close}>{t(warning ? "Done" : canceling ? "Canceling…" : "Cancel")}</Button>
+          <Button className={warning ? "primary" : "secondary"} type="button" disabled={canceling} onClick={close}>{t(warning ? "Done" : canceling ? "Canceling…" : "Cancel")}</Button>
           {progress === null && !warning && <Button type="submit" className="primary" disabled={!capabilities?.formats.length || !destination.trim()}>{t("Create")}</Button>}
         </footer>
       </form>

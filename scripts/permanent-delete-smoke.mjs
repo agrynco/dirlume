@@ -240,6 +240,7 @@ export async function testAlertDialogStyles() {
         const ordinary = await dialogColors(copy, "Copy");
         await copy.getByRole("button", { name: "Cancel", exact: true }).click();
 
+        await page.mouse.move(0, 0);
         await list.press("Shift+Delete");
         const alert = page.getByRole("dialog", { name: "Delete permanently", exact: true });
         await alert.waitFor();
@@ -307,12 +308,14 @@ export async function testAlertDialogStyles() {
           const retry = locked.getByRole("button", { name: "Retry", exact: true });
           const appearance = (button) => button.evaluate((node) => {
             const style = getComputedStyle(node);
-            return [style.borderColor, style.backgroundColor];
+            return [style.borderColor, style.backgroundColor, style.boxShadow];
           });
           await page.mouse.move(0, 0);
           const style = await appearance(inspect);
           assert.deepEqual(style, await appearance(retry));
-          assert.notEqual(style[0], "rgba(0, 0, 0, 0)");
+          assert.equal(style[0], "rgba(0, 0, 0, 0)");
+          assert.notEqual(style[1], "rgba(0, 0, 0, 0)");
+          assert.notEqual(style[2], "none");
           const cancel = locked.getByRole("button", { name: "Cancel", exact: true });
           await cancel.press("Shift+Tab");
           await page.keyboard.press("Shift+Tab");
