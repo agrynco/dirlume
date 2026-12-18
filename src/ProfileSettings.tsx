@@ -116,7 +116,7 @@ export function ProfileSettings({ preferences, saved, onChange }: {
     </div>}
 
     {dialog?.kind === "switch" && <Dialog title={t("Switch profile")} onClose={close} footer={<>
-      <Button type="button" data-initial-focus onClick={close}>{t("Cancel")}</Button>
+      <Button className="secondary" type="button" data-initial-focus onClick={close}>{t("Cancel")}</Button>
       <Button type="button" onClick={() => { onChange(applySettingsProfile(preferences, dialog.profile)); close(); }}>{t("Discard and switch")}</Button>
       <Button type="button" className="primary" onClick={() =>
         setDialog({ kind: "name", action: "save", name: "", switchTo: dialog.profile })}>{t("Save as profile and switch")}</Button>
@@ -124,7 +124,7 @@ export function ProfileSettings({ preferences, saved, onChange }: {
       <div className="dialog-body"><p>{t("Switching to {0} replaces the current profile settings. Save the current setup first to use it again.", dialog.profile.name)}</p></div>
     </Dialog>}
     {dialog?.kind === "delete" && <Dialog title={t("Delete profile")} onClose={close} footer={<>
-      <Button type="button" data-initial-focus onClick={close}>{t("Cancel")}</Button>
+      <Button className="secondary" type="button" data-initial-focus onClick={close}>{t("Cancel")}</Button>
       <Button type="button" className="negative" onClick={() => {
         onChange({ ...preferences, activeSettingsProfile: null, settingsProfiles: preferences.settingsProfiles.filter(({ id }) => id !== dialog.profile.id) });
         close();
@@ -134,7 +134,7 @@ export function ProfileSettings({ preferences, saved, onChange }: {
     </Dialog>}
     {dialog?.kind === "name" && <Dialog title={t(dialog.action === "rename" ? "Rename profile" :
       dialog.action === "duplicate" ? "Duplicate profile" : "Save current setup as profile")} onClose={close} footer={<>
-      <Button type="button" onClick={close}>{t("Cancel")}</Button>
+      <Button className="secondary" type="button" onClick={close}>{t("Cancel")}</Button>
       <Button type="submit" className="primary" form={form} disabled={!name || duplicateName}>{t("Save profile")}</Button>
     </>}>
       <form id={form} className="dialog-body" onSubmit={(event) => { event.preventDefault(); saveName(); }}>

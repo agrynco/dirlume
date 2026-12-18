@@ -55,7 +55,7 @@ export function RemoteScriptDialog({ source, route, onRun, onClose }: {
         {draft.terminalRoot && !mapped && <p role="status">{t("Enter absolute paths. The file path root must contain this script.")}</p>}
       </div>
       <footer className="dialog-footer">
-        <Button type="button" onClick={onClose}>{t("Cancel")}</Button>
+        <Button className="secondary" type="button" onClick={onClose}>{t("Cancel")}</Button>
         <Button type="submit" className="primary" disabled={!valid}>{t("Save and run")}</Button>
       </footer>
     </form>

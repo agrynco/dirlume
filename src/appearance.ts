@@ -252,6 +252,7 @@ export const surfaceColors = {
   terminal: {
     "terminal-bg": ["Terminal background", "var(--text-bg)"],
     "terminal-ink": ["Terminal text", "var(--text-ink)"],
+    "terminal-directory": ["Current directory color", "var(--terminal-ink)"],
     "terminal-cursor": ["Terminal cursor", "var(--accent)"],
     "terminal-selection": ["Terminal selection", "var(--panel-selection)"],
   },
@@ -307,7 +308,20 @@ export type Font = { family?: string; size?: number };
 export type Palette = Partial<Record<Color, string>>;
 export type Fonts = Partial<Record<FontGroup, Font>>;
 
+export const genericArguments = ["identifier-generic-class", "identifier-generic-interface"] as const;
+type ArgumentStyles = Partial<Record<typeof genericArguments[number], { bold: boolean; italic: boolean }>>;
+
+function readArgumentStyles(value: ArgumentStyles | undefined) {
+  const result: ArgumentStyles = {};
+  for (const key of genericArguments) {
+    const entry = value?.[key];
+    if (entry?.bold === true || entry?.italic === true) result[key] = { bold: entry.bold === true, italic: entry.italic === true };
+  }
+  return Object.keys(result).length ? result : undefined;
+}
+
 export interface Scheme {
+  argumentStyles?: ArgumentStyles;
   // Draft-only name suggested for a scheme created while editing appearance.
   suggestedName?: string;
   id: string;
@@ -451,7 +465,7 @@ export function readSchemes(value: unknown): Scheme[] {
     }
     result.push({ id: scheme.id, name: scheme.name.slice(0, maxSchemeNameLength), base, colors: palette, fonts,
       documentHeaderUsesTheme: scheme.documentHeaderUsesTheme === true ? true : undefined,
-      fileTypes: readFileTypeGroups(scheme.fileTypes) });
+      argumentStyles: readArgumentStyles(scheme.argumentStyles), fileTypes: readFileTypeGroups(scheme.fileTypes) });
   }
   return result;
 }
@@ -506,6 +520,11 @@ export function captureFonts(theme: BaseTheme, scheme: Scheme | null): RetainedF
 
 function applyColors(root: HTMLElement, scheme?: Scheme | null) {
   const palette = scheme?.colors;
+  for (const key of genericArguments) {
+    const style = scheme?.argumentStyles?.[key];
+    root.style.setProperty(`--${key}-weight`, style?.bold ? "bold" : "normal");
+    root.style.setProperty(`--${key}-style`, style?.italic ? "italic" : "normal");
+  }
   // Existing custom schemes used the dialog header for documents.
   const legacyDocumentHeader = scheme && !scheme.documentHeaderUsesTheme ? "var(--dialog-header)" : undefined;
   for (const color of colors) {

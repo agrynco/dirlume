@@ -5,6 +5,8 @@ export const identifierColors = {
   "identifier-enum": "Enums",
   "identifier-record": "Records",
   "identifier-delegate": "Delegates",
+  "identifier-generic-class": "Generic class arguments",
+  "identifier-generic-interface": "Generic interface arguments",
   "identifier-type-parameter": "Generic type parameters",
   "identifier-enum-member": "Enum members",
   "identifier-function": "Methods and functions",

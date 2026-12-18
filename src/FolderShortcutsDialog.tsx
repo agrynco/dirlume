@@ -107,7 +107,7 @@ function FolderShortcutEditor({ group, entry, onSubmit, onClose }: {
         {error && <p className="dialog-error" role="alert">{error}</p>}
       </div>
       <footer className="dialog-footer">
-        <Button type="button" onClick={onClose}>{t("Cancel")}</Button>
+        <Button className="secondary" type="button" onClick={onClose}>{t("Cancel")}</Button>
         <Button type="submit" className="primary">{t("Save")}</Button>
       </footer>
     </form>

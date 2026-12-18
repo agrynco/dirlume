@@ -81,7 +81,7 @@ export function SmbDialog({ path, onClose, onConnect }: {
         {error && <div role="alert">{error}</div>}
       </div>
       <footer className="dialog-footer">
-        <Button type="button" onClick={onClose}>{t("Cancel")}</Button>
+        <Button className="secondary" type="button" onClick={onClose}>{t("Cancel")}</Button>
         <Button type="submit" className="primary" disabled={busy}>{t("Connect")}</Button>
       </footer>
     </form>

@@ -1,3 +1,4 @@
+import { useDiffOptions, saveDiffOptions, diffLabels, type DiffOptions } from "./diffOptions";
 import { Button } from "./Button";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -55,6 +56,7 @@ const appearancePages = [
 
 function optionsHelpTopic(page: Page): HelpTopic {
   if (page === "filePanels" || page === "sortGroups" || isPanelMode(page)) return "files";
+  if (page === "diff") return "compare";
   if (page === "files") return "fileTypes";
   if (page === "text") return "textTools";
   if (page === "computers") return "remote";
@@ -116,6 +118,10 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
   const pageBody = useRef<HTMLDivElement>(null);
   const schemeSelect = useRef<HTMLSelectElement>(null);
   const [preferences, onChange] = useState(saved);
+  const savedDiff = useDiffOptions();
+  const [diffPatch, setDiffPatch] = useState<Partial<DiffOptions>>({});
+  const diff = { ...savedDiff, ...diffPatch };
+  const diffChanged = (Object.keys(diffPatch) as (keyof DiffOptions)[]).some(key => diff[key] !== savedDiff[key]);
   const lastSaved = useRef(saved);
   const [picking, setPicking] = useState(false);
   const [pickError, setPickError] = useState(false);
@@ -123,6 +129,14 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
   const [pickHistory, setPickHistory] = useState(readPickHistory);
   const [historyExpanded, setHistoryExpanded] = useState(false);
   const pickButton = useRef<HTMLButtonElement>(null);
+  const restorePickerFocus = useRef(false);
+  useLayoutEffect(() => {
+    // Restore focus when the dialog resumes, before a new edit can start.
+    if (!picking && restorePickerFocus.current) {
+      restorePickerFocus.current = false;
+      pickButton.current?.focus();
+    }
+  }, [picking]);
   const historyDates = new Map<string, PickHistoryEntry[]>();
   for (const entry of pickHistory) {
     const date = localPickDate(entry.time);
@@ -153,7 +167,7 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
   const { shortcutSchemes, activeShortcutScheme, profileBindings } = preferences;
   const activeScheme = profileBindings ? undefined : shortcutSchemes.find(({ id }) => id === activeShortcutScheme);
   const shortcuts = shortcutBindings(preferences);
-  const hasChanges = JSON.stringify(preferences) !== JSON.stringify(saved);
+  const hasChanges = diffChanged || JSON.stringify(preferences) !== JSON.stringify(saved);
   const terms = settingsSearchTerms(query);
   const searching = terms.length > 0;
   const showGeneral = matchesSettingsPage("general", terms);
@@ -250,14 +264,14 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
     } catch {
       setPickError(true);
     } finally {
+      restorePickerFocus.current = true;
       setPicking(false);
-      requestAnimationFrame(() => pickButton.current?.focus());
     }
   }
 
   async function apply(closeAfter: boolean, draft = preferences) {
     if (saving || invalidModes.length || invalidSettings) return;
-    if (JSON.stringify(draft) === JSON.stringify(saved)) {
+    if (!diffChanged && JSON.stringify(draft) === JSON.stringify(saved)) {
       if (closeAfter) close();
       return;
     }
@@ -271,6 +285,8 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
     try {
       const schemes = draft.schemes.map(({ suggestedName, ...scheme }) => scheme);
       onChange(await applyPreferences({ ...draft, schemes }));
+      if (diffChanged) saveDiffOptions(diffPatch);
+      setDiffPatch({});
       setSaveError("");
       if (closeAfter) close();
     } catch (error) {
@@ -427,7 +443,7 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
       {saveError && <p className="dialog-error settings-save-error" role="alert">
         {t("Could not save settings. Try again, or close Options to discard unapplied changes.")} {saveError}
       </p>}
-      {(standalone || modePage) && <Button type="button" disabled={saving} onClick={close}>{t("Cancel")}</Button>}
+      {(standalone || modePage) && <Button className="secondary" type="button" disabled={saving} onClick={close}>{t("Cancel")}</Button>}
       <Button type="button" disabled={saving || !hasChanges || invalidModes.length > 0 || invalidSettings} onClick={() => void apply(false)}>{t("Apply")}</Button>
       <Button type="button" className="primary" disabled={saving || invalidModes.length > 0 || invalidSettings} onClick={() => void apply(true)}>{t("Done")}</Button>
     </>}>
@@ -602,6 +618,23 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
         </div>
       ) : isFeaturePage(page) ? (
         <>
+          {page === "diff" && <div className="dialog-body settings-general">
+            <fieldset className="view-font-group">
+              <legend><SettingSearchLabel label="Comparison" /></legend>
+              <label className="setting"><SettingSearchLabel label="Layout" />
+                <select aria-label={t("Layout")} value={diff.layout}
+                  onChange={event => setDiffPatch({ ...diffPatch, layout: event.target.value as DiffOptions["layout"] })}>
+                  <option value="unified">{t("Unified")}</option>
+                  <option value="side-by-side">{t("Side-by-side")}</option>
+                </select>
+              </label>
+              {(Object.keys(diffLabels) as (keyof typeof diffLabels)[]).map(key =>
+                <label key={key} className="field-checkbox"><SettingSearchLabel label={diffLabels[key]} />
+                  <input type="checkbox" checked={diff[key]} disabled={key === "connectors" && diff.layout !== "side-by-side"}
+                    onChange={event => setDiffPatch({ ...diffPatch, [key]: event.target.checked })} />
+                </label>)}
+            </fieldset>
+          </div>}
           {page === "terminal" && <div className="dialog-body settings-general">
             {windowsClient && <>
               <label className="setting"><SettingSearchLabel label="Local shell" aliases={["PowerShell", "Command Prompt", "CMD"]} />
@@ -707,7 +740,7 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
                     <label className="field-checkbox"><input type="checkbox" checked={distinguishControl}
                       onChange={(event) => setDistinguishControl(event.target.checked)} /><span>{t("Distinguish left and right Ctrl")}</span></label>
                     {assignableEscapeCommands.has(command) &&
-                      <Button type="button" onClick={() => finishCapture(command)}>{t("Cancel")}</Button>}
+                      <Button className="secondary" type="button" onClick={() => finishCapture(command)}>{t("Cancel")}</Button>}
                   </div>}
                 </div>}
               </div>;
@@ -717,7 +750,7 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
       )}
           </div>
           {page !== "computers" && page !== "profiles" && ((!isPanelMode(page) && page !== "sortGroups") || selection) &&
-            <SettingsPreview page={isPanelMode(page) || page === "sortGroups" ? "general" : page} preferences={preferences} pick={selection ?? undefined} />}
+            <SettingsPreview diff={diff} page={isPanelMode(page) || page === "sortGroups" ? "general" : page} preferences={preferences} pick={selection ?? undefined} />}
         </div>
       </div>
     </Dialog>
@@ -732,7 +765,7 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
     </Dialog>}
     {schemeDialog && "name" in schemeDialog && <Dialog title={t(renameScheme ? "Rename shortcut scheme" : "New shortcut scheme")}
       onClose={() => setSchemeDialog(null)} footer={<>
-        <Button type="button" onClick={() => setSchemeDialog(null)}>{t("Cancel")}</Button>
+        <Button className="secondary" type="button" onClick={() => setSchemeDialog(null)}>{t("Cancel")}</Button>
         <Button type="submit" className="primary" form="shortcut-scheme-form" disabled={!schemeName || duplicateSchemeName}>
           {t(renameScheme ? "Save" : "Create")}
         </Button>
@@ -756,7 +789,7 @@ export function Settings({ preferences: saved, onChange: applyPreferences, onClo
     </Dialog>}
     {schemeDialog?.kind === "delete" && activeScheme && <Dialog title={t("Delete shortcut scheme")} tone="warning"
       onClose={() => setSchemeDialog(null)} footer={<>
-        <Button type="button" data-initial-focus onClick={() => setSchemeDialog(null)}>{t("Cancel")}</Button>
+        <Button className="secondary" type="button" data-initial-focus onClick={() => setSchemeDialog(null)}>{t("Cancel")}</Button>
         <Button type="button" className="alert-confirm" onClick={() => {
           onChange({ ...preferences, activeShortcutScheme: null, shortcutSchemes: shortcutSchemes.filter(({ id }) => id !== activeScheme.id) });
           setSchemeDialog(null);
@@ -787,7 +820,7 @@ function NameColorSchemeDialog({ proposed, onConfirm, onClose }: {
   const [name, setName] = useState(proposed);
   useLayoutEffect(() => { input.current?.select(); }, []);
   return <Dialog title={t("Name color scheme")} onClose={onClose} footer={<>
-    <Button type="button" onClick={onClose}>{t("Cancel")}</Button>
+    <Button className="secondary" type="button" onClick={onClose}>{t("Cancel")}</Button>
     <Button type="submit" form={form} className="primary" disabled={!name.trim()}>{t("Save scheme")}</Button>
   </>}>
     <form id={form} className="dialog-body" onSubmit={(event) => {

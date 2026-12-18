@@ -4,7 +4,7 @@ import { Button } from "./Button";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ArrowRight, Plus, RotateCcw, Trash2 } from "lucide-react";
 import {
-  basePalette, baseThemes, builtInThemes, captureFonts, colorGroups, colorKeysForSurface, colorLabels, defaultFileTypeGroups, effectiveFontSize,
+  genericArguments, basePalette, baseThemes, builtInThemes, captureFonts, colorGroups, colorKeysForSurface, colorLabels, defaultFileTypeGroups, effectiveFontSize,
   fileAppearance, fileTypeColor, fileTypeIndex, fontGroups, inheritedFont, normalizeExtension,
   isAvailableFont, isHexColor, surfaceColors,
   maxFontSize, maxSchemeNameLength, mermaidColors, minFontSize, readSystemScheme, resolveAppearance, selectAppearance, systemTheme, useSystemTheme, viewerColors,
@@ -93,7 +93,7 @@ export function AppearanceSettings({ section, preferences, onChange, fontGroup, 
   const picked = selection && pickedSurface(selection);
   const surfaces: readonly Surface[] = selection ? picked ? [picked] : [] :
     fontGroup === "viewer" || fontGroup === "editor" || fontGroup === "terminal" ? optionSurfaces[fontGroup] :
-      section === "text" ? optionSurfaces.text : [];
+      fontGroup === "compare" ? optionSurfaces.diff : [];
   const groups = surfaces.length ? [] : selection ? selection.font ? [selection.font] : [] :
     fontGroup ? [fontGroup] : section === "fonts" ? sharedFonts : section === "dialogs" ? dialogFonts : [];
   const showingFonts = groups.length > 0 || surfaces.length > 0;
@@ -121,14 +121,14 @@ export function AppearanceSettings({ section, preferences, onChange, fontGroup, 
   }
 
   function create({
-    fonts = applied?.fonts ?? {}, colors = applied?.colors ?? {}, fileTypes = applied?.fileTypes,
+    argumentStyles = applied?.argumentStyles, fonts = applied?.fonts ?? {}, colors = applied?.colors ?? {}, fileTypes = applied?.fileTypes,
     viewFontSizes = preferences.viewFontSizes, automaticName = true,
-  }: { fonts?: Scheme["fonts"]; colors?: Palette; fileTypes?: FileTypeGroup[]; viewFontSizes?: Preferences["viewFontSizes"]; automaticName?: boolean } = {}) {
+  }: { argumentStyles?: Scheme["argumentStyles"]; fonts?: Scheme["fonts"]; colors?: Palette; fileTypes?: FileTypeGroup[]; viewFontSizes?: Preferences["viewFontSizes"]; automaticName?: boolean } = {}) {
     let number = 1;
     while (preferences.schemes.some(({ id }) => id === `scheme-${number}`)) number++;
     const name = number === 1 ? t("Custom scheme") : t("Custom scheme {0}", number);
     const scheme: Scheme = {
-      id: `scheme-${number}`, name, base, colors, fonts: { ...fonts, options: fonts.options ?? {} }, fileTypes,
+      id: `scheme-${number}`, name, base, colors, argumentStyles, fonts: { ...fonts, options: fonts.options ?? {} }, fileTypes,
       documentHeaderUsesTheme: applied ? applied.documentHeaderUsesTheme : true,
       ...(automaticName ? { suggestedName: name } : {}),
     };
@@ -176,10 +176,27 @@ export function AppearanceSettings({ section, preferences, onChange, fontGroup, 
     return keys.map((color) => {
       const label = colorLabels[color];
       const value = palette[color] ?? (color === "editor-active-line" || color === "viewer-outside-bg" ? "" : "#000000");
-      return <ColorField key={color} label={label} value={value} surface={surface}
+      const control = <ColorField key={color} label={label} value={value} surface={surface}
         custom={Boolean((surface || color === "viewer-outside-bg" ? applied : active)?.colors[color])}
         onChange={(value) => setColor(color, value, surface)}
         onOpen={() => setPicker({ color, label, initial: value || "#000000", previous: preferences, surface })} />;
+      const key = genericArguments.find(id => id === color);
+      if (!key) return control;
+      const style = applied?.argumentStyles?.[key] ?? { bold: false, italic: false };
+      return <div key={key}>
+        {control}
+        <div className="dialog-actions">
+          {(["bold", "italic"] as const).map(flag => <label className="field-checkbox" key={flag}>
+            <input type="checkbox" checked={style[flag]} aria-label={t(label) + " " + t(flag === "bold" ? "Bold" : "Italic")}
+              onChange={event => {
+                const argumentStyles = { ...applied?.argumentStyles, [key]: { ...style, [flag]: event.target.checked } };
+                if (active) update({ ...active, argumentStyles });
+                else create({ argumentStyles });
+              }} />
+            {t(flag === "bold" ? "Bold" : "Italic")}
+          </label>)}
+        </div>
+      </div>;
     });
   }
 
@@ -514,7 +531,7 @@ function FileTypeSettings({ groups, palette, installed, paneFont, onChange }: {
     </>}
     {error && <p className="dialog-error" role="alert">{error}</p>}
     {move && <Dialog title={t("Move extension")} onClose={() => setMove(null)} footer={<>
-      <Button type="button" data-initial-focus onClick={() => setMove(null)}>{t("Cancel")}</Button>
+      <Button className="secondary" type="button" data-initial-focus onClick={() => setMove(null)}>{t("Cancel")}</Button>
       <Button type="button" className="primary" onClick={moveExtension}>{t("Move extension")}</Button>
     </>}><div className="dialog-body">{t("Move {0} from {1} to {2}?", "." + move.extension, label(move.owner), label(group))}</div></Dialog>}
     {picker && <ColorPicker label={t("Filename color")} initial={picker.initial}
@@ -532,7 +549,8 @@ function ColorField({ label, value, custom, surface, onChange, onOpen }: {
   onOpen: () => void;
 }) {
   const [hex, setHex] = useState(value);
-  useEffect(() => setHex(value), [value]);
+  // Finish resets and scheme changes before the field is painted or accepts another edit.
+  useLayoutEffect(() => setHex(value), [value]);
 
   return (
     <div className="color-setting">
@@ -570,7 +588,7 @@ function FontFields({ group, font, inherited, installed, monospaced, disabled, s
 
   return (
     <fieldset className={surface ? "font-setting text-surface-settings" : "font-setting"}>
-      <legend><SettingSearchLabel label={label} /></legend>
+      <legend><SettingSearchLabel label={group === "compare" ? "Font and colors" : label} /></legend>
       <div className={surface ? "surface-font-family" : undefined}>
         <FontFamilyField label={label} value={font?.family ?? ""} fallback={t(inherited.family)}
           installed={terminalFont(group) ? monospaced : installed} limitHistoryToInstalled={terminalFont(group)} builtIn={disabled}

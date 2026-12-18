@@ -29,6 +29,8 @@ function surfaceControls(surfaces: readonly Surface[]) {
 }
 
 const featureControls: Record<FeaturePage, Setting[]> = {
+  diff: settings(["Comparison", "Layout", "Unified", "Side-by-side", "Show change connectors",
+    "Show whitespace changes", "Wrap long lines", "Collapse unchanged sections", "Font and colors"]),
   filePanels: [
     setting("Show hidden files"), setting("Right-click selection"),
     setting("Panel layout", ...Object.values(panelLayouts)),

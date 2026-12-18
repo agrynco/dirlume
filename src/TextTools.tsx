@@ -1,3 +1,4 @@
+import { useDiffOptions, saveDiffOptions, type DiffOptions } from "./diffOptions";
 import { countText, errorText, locale, t } from "./i18n";
 import { Message } from "./Message";
 import { Button } from "./Button";
@@ -1146,21 +1147,8 @@ function WholeTextWindow({ file, editing, viewingDraft = false, active, theme, s
   );
 }
 
-type CompareLayout = "unified" | "side-by-side";
-const compareLayoutKey = "dirlume.compare-layout";
-const compareConnectorsKey = "dirlume.compare-connectors";
-const compareCollapseKey = "dirlume.compare-collapse";
-const compareWrapKey = "dirlume.compare-wrap";
 const compareSides = ["left", "right"] as const;
 type CompareSide = typeof compareSides[number];
-
-function compareOption(key: string, fallback: string) {
-  try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; }
-}
-
-function saveCompareOption(key: string, value: string) {
-  try { localStorage.setItem(key, value); } catch { /* Keep the setting for this dialog. */ }
-}
 
 export type ComparisonShortcuts = {
   previousShortcut: readonly string[];
@@ -1214,14 +1202,11 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
   const initialGitDiff = readOnly?.gitDiff?.initial;
   const [originals, setOriginals] = useState<Record<CompareSide, TextDocument> | null>(null);
   const [error, setError] = useState("");
-  const [whitespace, setWhitespace] = useState(false);
-  const [layout, setLayout] = useState<CompareLayout>(() => compareOption(compareLayoutKey, "side-by-side") === "unified"
-    ? "unified" : "side-by-side");
+  const { layout, connectors, collapse, wrap, whitespace } = useDiffOptions();
   const [swapped, setSwapped] = useState(false);
-  const [connectors, setConnectors] = useState(() => compareOption(compareConnectorsKey, "true") === "true");
-  const [collapse, setCollapse] = useState(() => compareOption(compareCollapseKey, "false") === "true");
-  const [wrap, setWrap] = useState(() => compareOption(compareWrapKey, "true") === "true");
   const [expanded, setExpanded] = useState<number[]>([]);
+  useEffect(() => setExpanded([]), [collapse]);
+  useEffect(() => setCurrent(0), [whitespace]);
   const [editing, setEditing] = useState(false);
   const [confirm, setConfirm] = useState(false);
   const [destinations, setDestinations] = useState<Record<CompareSide, string | null>>({ left: null, right: null });
@@ -1445,9 +1430,7 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
         <DialogDisclosure className="comparison-options" label={t("Options")} icon={files ? <Settings2 /> : undefined}>
           <label className="comparison-layout">{t("Layout")}
             <select aria-label={t("Layout")} value={layout} onChange={(event) => {
-              const next = event.target.value as CompareLayout;
-              setLayout(next);
-              saveCompareOption(compareLayoutKey, next);
+              saveDiffOptions({ layout: event.target.value as DiffOptions["layout"] });
             }}>
               <option value="unified">{t("Unified")}</option>
               <option value="side-by-side">{t("Side-by-side")}</option>
@@ -1456,18 +1439,16 @@ function FileComparison({ files, readOnly, previousShortcut, nextShortcut, swapS
           {files && <label className="field-checkbox"><input type="checkbox" checked={editing} disabled={!documents}
             onChange={(event) => setEditing(event.target.checked)} /><span>{t("Edit files")}</span></label>}
           {split && <label className="field-checkbox"><input type="checkbox" checked={connectors} onChange={(event) => {
-            setConnectors(event.target.checked);
-            saveCompareOption(compareConnectorsKey, String(event.target.checked));
+            saveDiffOptions({ connectors: event.target.checked });
           }} /><span>{t("Show change connectors")}</span></label>}
           <label className="field-checkbox"><input type="checkbox" checked={whitespace} onChange={(event) => {
-            setWhitespace(event.target.checked); setCurrent(0);
+            saveDiffOptions({ whitespace: event.target.checked });
           }} /><span>{t("Show whitespace changes")}</span></label>
           <label className="field-checkbox"><input type="checkbox" checked={wrap} onChange={(event) => {
-            setWrap(event.target.checked);
-            saveCompareOption(compareWrapKey, String(event.target.checked));
+            saveDiffOptions({ wrap: event.target.checked });
           }} /><span>{t("Wrap long lines")}</span></label>
           <label className="field-checkbox"><input type="checkbox" checked={collapse} onChange={(event) => {
-            setCollapse(event.target.checked); setExpanded([]); saveCompareOption(compareCollapseKey, String(event.target.checked));
+            saveDiffOptions({ collapse: event.target.checked });
           }} /><span>{t("Collapse unchanged sections")}</span></label>
         </DialogDisclosure>
         {readOnly?.toolbarExtra}

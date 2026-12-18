@@ -64,7 +64,7 @@ function LockDecision({ locked, suspended, onCancel, onInspect, onDecide, waitin
         onChange={(event) => setRemember(event.currentTarget.checked)} /><span>{t("Apply to all remaining locked items")}</span></label>
     </div>
     <footer className="dialog-footer">
-      <Button type="button" data-initial-focus onClick={onCancel}>{t("Cancel")}</Button>
+      <Button className="secondary" type="button" data-initial-focus onClick={onCancel}>{t("Cancel")}</Button>
       <Button type="button" disabled={waiting} onClick={() => onDecide("retry")}>{t("Retry")}</Button>
       <Button type="button" className="primary" disabled={waiting} onClick={() => onDecide(remember ? "skipRemaining" : "skip")}>{t("Skip")}</Button>
     </footer>

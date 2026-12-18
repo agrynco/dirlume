@@ -145,7 +145,7 @@ export function GitStashes({ root, index, refresh, onRefresh, onClose, shortcuts
     </div>
     {review && <Dialog title={t(actions[review.action])} helpTopic="gitView"
       onClose={pending ? undefined : () => setReview(undefined)} footer={<>
-        <Button disabled={pending} data-initial-focus={review.action === "drop" || undefined}
+        <Button className="secondary" disabled={pending} data-initial-focus={review.action === "drop" || undefined}
           onClick={() => setReview(undefined)}>{t("Cancel")}</Button>
         <Button disabled={pending || !index} className={review.action === "drop" ? "negative" : undefined}
           onClick={() => void update()}>{t(actions[review.action])}</Button>

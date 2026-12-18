@@ -122,7 +122,7 @@ export function RecentLocationsPane({ side, active, locations, sourceMenu, error
         <Button disabled={loading} onClick={() => onEdit(current)}>{t("Edit connection")}</Button>}
     </footer>
     {confirmClear && <Dialog title={t("Clear Recent")} onClose={() => setConfirmClear(false)} footer={<>
-      <Button data-initial-focus onClick={() => setConfirmClear(false)}>{t("Cancel")}</Button>
+      <Button className="secondary" data-initial-focus onClick={() => setConfirmClear(false)}>{t("Cancel")}</Button>
       <Button onClick={() => {
         onClear();
         setConfirmClear(false);

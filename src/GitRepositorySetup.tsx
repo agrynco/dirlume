@@ -59,7 +59,7 @@ export function GitRepositorySetup({ initialPath, onOpen, onClose }: {
     }
   }
   return <Dialog title={t(title)} helpTopic="gitView" onClose={pending ? undefined : onClose} footer={<>
-    <Button disabled={pending} onClick={review ? () => setReview(false) : onClose}>{t(review ? "Back" : "Cancel")}</Button>
+    <Button className={review ? undefined : "secondary"} disabled={pending} onClick={review ? () => setReview(false) : onClose}>{t(review ? "Back" : "Cancel")}</Button>
     <Button disabled={blocked || pending} onClick={() => void execute()}>{t(review ? labels[action] : "Review changes")}</Button>
   </>}>
     {error && <p role="alert" className="git-write-feedback">{error}</p>}

@@ -197,7 +197,7 @@ export function NewFolderDialog({ directory, archive, kswitcher, remote, googleD
           <ElevationButton directory={directory} />}
       </div>
       <div className="dialog-footer">
-        <Button type="button" disabled={waiting && (!archive || archiveChange.canceling)} onClick={close}>
+        <Button className="secondary" type="button" disabled={waiting && (!archive || archiveChange.canceling)} onClick={close}>
           {t(archiveChange.canceling ? "Canceling…" : "Cancel")}
         </Button>
         <Button type="submit" className="primary" disabled={waiting || !name.trim() || (linkType !== "none" && !target.trim())}>

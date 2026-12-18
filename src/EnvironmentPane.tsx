@@ -132,7 +132,7 @@ function ValueDialog({ scope, info, kind, name, close, changed }: {
 
   return <Dialog title={t(kind === "inspect" ? "Inspect environment variable" : kind === "edit" ? "Edit environment variable" : "New environment variable")}
     onClose={busy ? undefined : close} resizeKey={editable ? "environment-value" : undefined} helpTopic="environment" footer={<>
-      <Button onClick={close} disabled={busy}>{t(editable ? "Cancel" : "Close")}</Button>
+      <Button className={editable ? "secondary" : undefined} onClick={close} disabled={busy}>{t(editable ? "Cancel" : "Close")}</Button>
       {editable && <Button className={kind === "new" ? "primary environment-primary" : "primary"}
         type="submit" form={form} disabled={!canSave}>{t("Save")}</Button>}
     </>}>
@@ -211,7 +211,7 @@ function RenameDialog({ scope, name, source, close, renamed }: {
   }
 
   return <Dialog title={t("Rename environment variable")} helpTopic="environment" onClose={busy ? undefined : close} footer={<>
-    <Button type="button" disabled={busy} onClick={close}>{t("Cancel")}</Button>
+    <Button className="secondary" type="button" disabled={busy} onClick={close}>{t("Cancel")}</Button>
     <Button type="submit" className="primary environment-primary" form={form} disabled={!canRename}>{t("Rename")}</Button>
   </>}>
     <form id={form} className="dialog-body" onSubmit={(event) => void submit(event)}>
@@ -357,7 +357,7 @@ function CopyDialog({ source, to, moving, close, changed }: {
       }
       setRows(null); setError(""); setResult(null); setReload((value) => value + 1);
     }}>{t("Review current definitions")}</Button>}
-    <Button className={result ? "primary environment-primary" : undefined} onClick={close} disabled={busy}>
+    <Button className={result ? "primary environment-primary" : "secondary"} onClick={close} disabled={busy}>
       {t(result ? "Close" : "Cancel")}
     </Button>
     {!result && <Button ref={action === "Copy" ? copyButton : undefined} type="button"
@@ -548,7 +548,7 @@ function ExportDialog({ source, directory, moving, close, changed }: {
   return <>
     <Dialog title={t(moving ? "Move environment variables to files" : "Export environment variables")} helpTopic="environment"
       wide={!!rows && rows.length > 1} onClose={canceling ? undefined : cancel} footer={<>
-        <Button onClick={cancel} disabled={canceling} className={results ? "primary environment-primary" : undefined}>
+        <Button onClick={cancel} disabled={canceling} className={results ? "primary environment-primary" : "secondary"}>
           {t(results ? "Close" : "Cancel")}
         </Button>
         {!results && <Button ref={action} className="primary environment-primary environment-transfer-submit"
@@ -613,7 +613,7 @@ function IntegrationDialog({ scope, info, close, changed }: {
     }
   }
   return <Dialog title={t("Enable login shell integration")} onClose={busy ? undefined : close} helpTopic="terminal" footer={<>
-    <Button onClick={close} disabled={busy}>{t("Cancel")}</Button>
+    <Button className="secondary" onClick={close} disabled={busy}>{t("Cancel")}</Button>
     <Button onClick={() => void enable()} disabled={busy}>{t("Enable")}</Button>
   </>}>
     <Source scope={scope} info={info} />

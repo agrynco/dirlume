@@ -284,11 +284,14 @@ export async function testDocumentHeaders(browser, platform) {
       await overlay(page).waitFor();
       await glyph.click();
       await heading(page, "Main toolbar icon").waitFor();
-      await hex(page, toolbarColor).fill(value);
+      assert.ok(await pickerButton(page).evaluate(button => document.activeElement === button));
+      const toolbarField = hex(page, toolbarColor);
+      await toolbarField.fill(value);
       await page.waitForFunction((expected) => {
         const preview = document.querySelector(".preview-picked-element > svg");
         return preview && getComputedStyle(preview).color === expected;
       }, expected);
+      assert.ok(await toolbarField.evaluate(field => document.activeElement === field));
       await button(options, "Done").click();
       assert.equal(await color(glyph), expected);
       assert.deepEqual([await color(menuTitle), await color(panelGlyph)], unaffected);

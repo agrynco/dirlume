@@ -267,7 +267,7 @@ export function GitRepositoryTools({ repository, refresh, bisectTarget, onRefres
     </form>)}
     {review && <Dialog title={t(review.title)} helpTopic="gitView" tone={review.destructive ? "warning" : undefined}
       onClose={pending ? undefined : () => setReview(undefined)}
-      footer={<><Button disabled={pending} data-initial-focus={review.destructive || undefined}
+      footer={<><Button className="secondary" disabled={pending} data-initial-focus={review.destructive || undefined}
         onClick={() => setReview(undefined)}>{t("Cancel")}</Button>
         <Button disabled={pending} className={review.destructive ? "negative" : undefined}
           onClick={() => void execute()}>{t(review.title)}</Button></>}>

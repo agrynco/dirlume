@@ -31,6 +31,8 @@
   --identifier-enum: #f2ca89;
   --identifier-record: #bee3a0;
   --identifier-delegate: #e0bbff;
+  --identifier-generic-class: var(--identifier-class);
+  --identifier-generic-interface: var(--identifier-interface);
   --identifier-type-parameter: #f6b7d3;
   --identifier-enum-member: #ffd99a;
   --identifier-function: #ffe09b;
@@ -279,17 +281,17 @@ body {
 button, input, select, textarea { font: inherit; color: inherit; }
 button {
   --button-highlight: var(--button-accent, var(--accent));
-  --button-outline: color-mix(in srgb, var(--button-highlight) 20%, var(--line));
-  --button-tint: color-mix(in srgb, var(--button-highlight) 4%, transparent);
-  --button-hover: color-mix(in srgb, var(--button-highlight) 10%, transparent);
+  --command-shadow: 0 1px 3px rgb(0 0 0 / 10%);
+  --button-tint: color-mix(in srgb, var(--ink) 6%, transparent);
+  --button-hover: color-mix(in srgb, var(--ink) 13%, transparent);
   --button-selected: color-mix(in srgb, var(--button-highlight) 17%, transparent);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 6px;
-  border: 1px solid var(--button-border, transparent);
-  border-radius: 999px;
-  background: var(--button-background, transparent);
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
   min-height: 28px;
   padding: 4px 9px;
   white-space: nowrap;
@@ -297,16 +299,10 @@ button {
 }
 button:where(:hover:not(:disabled, [aria-disabled="true"])) { background: var(--button-hover); }
 button:disabled { opacity: .45; cursor: default; }
-button:where(.icon-button, .dialog-icon-button) { border-radius: 8px; }
-button:where(.dialog-actions > *, .dialog-action-group > *, .dialog-footer > *,
-  .pane-view-modes *, .quick-view-modes *, .space-view-modes *,
-  .git-tabs *, .viewer-actions > *, .text-toolbar *, .comparison-toolbar *) {
-  --button-border: var(--button-outline);
-  --button-background: var(--button-tint);
-}
+button:is(:disabled, [aria-disabled="true"], :active) { --command-shadow: none; }
 button[aria-pressed="true"], button:where(.icon-button, .location-trigger)[aria-expanded="true"] {
   color: var(--button-highlight);
-  border-color: var(--button-highlight);
+  border-color: transparent;
   background: var(--button-selected);
 }
 button > svg, .file-name svg, .pane-title svg, .pane-filter > svg, .statusbar svg {
@@ -509,7 +505,7 @@ button.menu-entry {
 .brand-icon { flex: none; width: 29px; height: 29px; }
 .top-actions { gap: 4px; }
 .window-titlebar .top-actions { margin-inline-end: 20px; }
-.top-actions .toolbar-button { border-color: var(--button-outline); background: var(--button-tint); }
+.top-actions .toolbar-button { background: var(--button-tint); }
 .top-actions .toolbar-button:hover:not(:disabled) { background: var(--button-hover); }
 .separator { display: block; height: 19px; margin: 0 5px; border-right: 1px solid var(--line); }
 .icon-button { width: 28px; height: 28px; padding: 0; color: var(--muted); }
@@ -743,7 +739,7 @@ button.menu-entry {
 .location-menu[data-overlay="left"] { grid-column: 1; }
 .location-menu[data-overlay="right"] { grid-column: 3; }
 .location-popup kbd { min-inline-size: 2ch; margin-inline-start: auto; padding: 0; text-align: center; background: transparent; font-size: .85em; }
-.location-trigger { width: 38px; gap: 2px; border-color: var(--button-outline); border-radius: 8px; }
+.location-trigger { width: 38px; gap: 2px; border-radius: 8px; }
 .location-trigger svg:last-child { width: 11px; }
 .location-popup, .file-column-menu {
   max-height: 55vh;
@@ -1564,23 +1560,28 @@ button.menu-entry {
 .environment-review { padding: 5px; background: var(--raised); }
 .dot { display: inline-block; width: 3px; height: 3px; margin: 0 7px 2px; border-radius: 50%; background: var(--muted); }
 .actionbar { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: center; gap: 4px; padding: 0 8px 4px; overflow: hidden; }
+.actionbar[data-button-content="text-only"] {
+  grid-auto-columns: minmax(max-content, 1fr);
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
 .actionbar-row, .document-bar-row { display: grid; min-width: 0; position: relative; }
 .actionbar-row { background-color: var(--file-actions-bg, transparent); }
 .actionbar-row[hidden] { display: none; }
 :is(.actionbar-row, .document-bar-row):has(> .window-resize-marker) { padding-right: 28px; }
 .document-bar-row[data-populated] { background: var(--raised); box-shadow: inset 0 1px var(--line); }
-.actionbar button { justify-content: flex-start; gap: 7px; min-width: 0; min-height: 30px; padding: 0 7px; background: var(--button-tint); border-color: var(--button-outline); overflow: hidden; }
+.actionbar button { justify-content: flex-start; gap: 7px; min-width: 0; min-height: 30px; padding: 0 7px; background: var(--button-tint); overflow: hidden; }
 .actionbar button:hover:not(:disabled) { background: var(--button-hover); }
-.actionbar button[aria-pressed="true"] { border-color: var(--button-highlight); background: var(--button-selected); }
+.actionbar button[aria-pressed="true"] { border-color: transparent; background: var(--button-selected); }
 .actionbar button > svg { display: none; }
 .actionbar button > span { overflow: hidden; text-overflow: ellipsis; }
-.actionbar kbd { flex: none; min-width: 2.3em; padding: 0 5px; text-align: center; color: var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent); font-weight: 600; }
+.actionbar kbd { flex: none; text-align: center; }
 .actionbar:where([data-button-width="compact"]) { display: flex; min-width: 0; overflow-x: auto; overflow-y: hidden; }
 .actionbar:where([data-button-width="compact"]) button { flex: none; }
 @media (max-width: 1100px) { .actionbar button { gap: 5px; padding: 0 4px; } }
 .document-bar { display: flex; gap: 5px; align-items: center; min-width: 0; height: var(--document-bar-height); padding: 0 12px; overflow-x: auto; background: var(--surface); }
 .document-bar:empty { height: 0; }
-.document-bar button { flex: none; max-width: 220px; border-color: var(--line); }
+.document-bar button { flex: none; max-width: 220px; }
 .document-bar button span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .document-bar.document-workspace-tabs:not(:empty) {
   align-items: stretch; gap: 0; padding: 0; overflow: hidden;
@@ -1828,6 +1829,8 @@ kbd { background: var(--raised); border-radius: 3px; color: var(--muted); paddin
 .terminal-shortcut-hint .terminal-shortcut-help { flex: none; width: 24px; min-height: 24px; height: 24px; padding: 0; }
 .terminal-shortcut-help svg { width: 15px; height: 15px; }
 .terminal-surface { flex: 1; min-height: 0; margin: 6px 8px; }
+/* Prompt and command colors are paint-only, even underneath an open pane menu. */
+.terminal-surface .xterm-decoration { pointer-events: none; }
 .terminal-card[data-compact] { background: var(--command-strip-bg, var(--command-bg)); }
 .terminal-card[data-compact] > .terminal-surface { overflow: clip; }
 .terminal-card[data-compact] > header { display: none; }
@@ -1974,14 +1977,11 @@ kbd { background: var(--raised); border-radius: 3px; color: var(--muted); paddin
 .user-menu-empty p { color: var(--muted); }
 .user-menu-tools { display: flex; flex-wrap: wrap; gap: 6px; }
 .user-menu-tools > .user-menu-create {
-  max-width: 100%; border-color: var(--line); background: var(--raised);
-  text-align: start; white-space: normal; overflow-wrap: anywhere;
+  max-width: 100%; text-align: start; white-space: normal; overflow-wrap: anywhere;
 }
 .user-menu-tools > .user-menu-create-command {
-  background: color-mix(in srgb, var(--accent) 14%, var(--surface));
+  --button-tint: color-mix(in srgb, var(--accent) 14%, var(--surface));
 }
-.user-menu-tools > .user-menu-create:hover:not(:disabled) { border-color: var(--accent); background: var(--hover); }
-.user-menu-tools > .user-menu-create:active:not(:disabled) { background: var(--active-row); }
 .user-menu-prompt { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap: 6px; align-items: end; }
 @media (max-width: 560px) {
   .file-operation-history-grid { grid-template-columns: minmax(0, 1fr); }
@@ -2311,26 +2311,7 @@ button.dialog-icon-button svg { width: 16px; height: 16px; }
 .dialog-disclosure-panel > :is(button, label) { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .dialog-disclosure-panel > button:focus-visible { outline-offset: -2px; }
 .dialog-disclosure-panel.menu-surface:not([hidden]) { min-width: 0; gap: 4px 0; }
-.dialog .deletion-inspect { border-color: var(--button-outline); background: var(--button-tint); }
-button.primary { color: var(--button-highlight); background: var(--button-selected); border-color: var(--button-highlight); }
-button.primary:hover:not(:disabled, [aria-disabled="true"]) {
-  background: color-mix(in srgb, var(--button-highlight) 25%, transparent);
-}
-:is(.dialog button.primary, button.primary.environment-primary) {
-  color: var(--on-accent);
-  background: var(--accent-fill);
-  border-color: var(--accent-fill);
-}
-:is(.dialog button.primary, button.primary.environment-primary):hover:not(:disabled, [aria-disabled="true"]) {
-  border-color: var(--on-accent);
-}
-:is(.dialog button.primary, button.primary.environment-primary):is(:disabled, [aria-disabled="true"]) {
-  color: var(--muted);
-  background: var(--button-tint);
-  border-color: var(--button-outline);
-  opacity: .65;
-  cursor: default;
-}
+.dialog .deletion-inspect { background: var(--button-tint); }
 .transfer-confirm[aria-disabled="true"] { opacity: .45; cursor: default; filter: none; }
 button.negative, button.negative:hover:not(:disabled) { color: var(--danger); background: var(--danger-bg); border-color: currentColor; }
 .dialog button.alert-confirm, .dialog button.alert-confirm:hover:not(:disabled) {
@@ -2758,6 +2739,8 @@ button.color-swatch {
   --document-identifier-enum: var(--viewer-identifier-enum);
   --document-identifier-record: var(--viewer-identifier-record);
   --document-identifier-delegate: var(--viewer-identifier-delegate);
+  --document-identifier-generic-class: var(--viewer-identifier-generic-class);
+  --document-identifier-generic-interface: var(--viewer-identifier-generic-interface);
   --document-identifier-type-parameter: var(--viewer-identifier-type-parameter);
   --document-identifier-enum-member: var(--viewer-identifier-enum-member);
   --document-identifier-function: var(--viewer-identifier-function);
@@ -2786,6 +2769,8 @@ button.color-swatch {
   --document-identifier-enum: var(--editor-identifier-enum);
   --document-identifier-record: var(--editor-identifier-record);
   --document-identifier-delegate: var(--editor-identifier-delegate);
+  --document-identifier-generic-class: var(--editor-identifier-generic-class);
+  --document-identifier-generic-interface: var(--editor-identifier-generic-interface);
   --document-identifier-type-parameter: var(--editor-identifier-type-parameter);
   --document-identifier-enum-member: var(--editor-identifier-enum-member);
   --document-identifier-function: var(--editor-identifier-function);
@@ -2997,6 +2982,8 @@ button.color-swatch {
   --identifier-enum: #6b4311;
   --identifier-record: #4f5b16;
   --identifier-delegate: #6d3482;
+  --identifier-generic-class: var(--identifier-class);
+  --identifier-generic-interface: var(--identifier-interface);
   --identifier-type-parameter: #8a3260;
   --identifier-enum-member: #784618;
   --identifier-function: #745304;
@@ -3012,6 +2999,16 @@ button.color-swatch {
 .identifier-enum { color: var(--document-identifier-enum, var(--identifier-enum)); }
 .identifier-record { color: var(--document-identifier-record, var(--identifier-record)); }
 .identifier-delegate { color: var(--document-identifier-delegate, var(--identifier-delegate)); }
+.identifier-generic-class {
+  color: var(--document-identifier-generic-class, var(--identifier-generic-class));
+  font-weight: var(--identifier-generic-class-weight);
+  font-style: var(--identifier-generic-class-style);
+}
+.identifier-generic-interface {
+  color: var(--document-identifier-generic-interface, var(--identifier-generic-interface));
+  font-weight: var(--identifier-generic-interface-weight);
+  font-style: var(--identifier-generic-interface-style);
+}
 .identifier-type-parameter { color: var(--document-identifier-type-parameter, var(--identifier-type-parameter)); }
 .identifier-enum-member { color: var(--document-identifier-enum-member, var(--identifier-enum-member)); }
 .identifier-function { color: var(--document-identifier-function, var(--identifier-function)); }
@@ -3320,10 +3317,10 @@ button.color-swatch {
 
 /* Classic commander layout: dense rows, a drive bar, current-item details and a function-key strip. */
 .drive-bar { position: relative; display: flex; flex: 1; gap: 2px; min-width: 0; overflow: clip; }
-.drive-bar button { flex: none; min-height: 22px; padding: 0 7px; border-color: var(--button-outline); background: var(--button-tint); font: .84em/1.3 var(--panel-font); }
+.drive-bar button { flex: none; min-height: 22px; padding: 0 7px; background: var(--button-tint); font: .84em/1.3 var(--panel-font); }
 .drive-bar > button[data-place-hidden] { position: absolute; inset-inline-start: 0; inline-size: max-content; visibility: hidden; }
 .drive-bar > .places-overflow-button { font-variant-numeric: tabular-nums; }
-.drive-bar button[aria-pressed="true"] { color: var(--panel-ink); background: var(--button-selected); border-color: var(--button-highlight); }
+.drive-bar button[aria-pressed="true"] { color: var(--panel-ink); background: var(--button-selected); border-color: transparent; }
 .pane .drive-bar > button:enabled:not([aria-pressed="true"]):hover, .preview-drive-hover {
   --location-hover: var(--drive-place-hover, var(--accent));
   border-color: var(--location-hover);
@@ -3816,3 +3813,79 @@ button.color-swatch {
 .lan-pairing-number { justify-self: start; font: 600 2.5em/1.25 var(--mono); letter-spacing: .1em; }
 .lan-pairing-choices.dialog-actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .5em; }
 .lan-pairing-choices button { justify-content: center; min-height: 2.75em; font: 600 1.15em var(--mono); }
+
+/* Command surfaces share the same treatment in embedded and standalone windows.
+   Navigation rows, tabs, menu entries and swatches own their selection states. */
+:root button:is(.git-action, .toolbar-button, .appearance-button, .user-menu-create, .user-menu-manage,
+  .log-clear, .log-move-back, .git-load-more, .deletion-inspect, .document-encoding-button,
+  .dialog-actions > *, .dialog-action-group > *, .dialog-footer > *, .dialog-disclosure > *,
+  .actionbar > *, .drive-bar > *, .pane-tools > *, .pane-view-toolbar > *, .pane-view-modes > *,
+  .quick-view-modes > *, .space-view-modes > *, .viewer-actions > *, .text-toolbar > *,
+  .image-controls > *, .document-search-toolbar > *, .syntax-toolbar > *, .log-page-controls > *,
+  .about-actions > *, .process-footer-actions > *, .recent-actions > *, .saved-computer-actions > *,
+  .disk-readme-actions > *, .ssh-jump-actions > *, .git-working-comparison-controls > *, .log-file-actions > *,
+  .preview-dialog-actions > *, .space-toolbar > *, .dialog-heading-actions > *,
+  .comparison-toolbar > *, .file-type-toolbar > *, .git-status-toolbar > *, [role="toolbar"] > *,
+  .dialog-body > *, .dialog-body form > *, .field > *, .setting > *, [type="submit"]
+):not(.icon-button, .dialog-icon-button, .color-swatch, .menu-entry, .dialog-donation, .primary, .secondary, .negative, .danger, .alert-confirm, [role], [aria-selected], [aria-label]:has(> svg:only-child)) {
+  border-color: transparent;
+  border-radius: 6px;
+  box-shadow: var(--command-shadow);
+  background: var(--button-tint);
+  &:enabled:not([aria-disabled="true"]):is(:hover, :focus-visible) { background: var(--button-hover); }
+  &:enabled:not([aria-disabled="true"]):active { background: color-mix(in srgb, var(--ink) 19%, transparent); }
+  &:is([aria-pressed="true"], [aria-expanded="true"]) {
+    color: var(--button-highlight);
+    background: var(--button-selected);
+    & > svg { color: currentColor; }
+    &:enabled:hover { background: color-mix(in srgb, var(--button-highlight) 24%, transparent); }
+  }
+}
+button:is(.icon-button, .dialog-icon-button, .markdown-code-copy):not(:hover, :active, :focus-visible, [aria-pressed="true"], [aria-expanded="true"]) {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+}
+button:is(.primary, .secondary, .negative, .dialog-footer > button):not(.icon-button, .dialog-icon-button) {
+  min-height: 30px;
+  padding-inline: 12px;
+  border-radius: 6px;
+  box-shadow: var(--command-shadow);
+}
+button.primary {
+  color: var(--on-accent);
+  background: var(--accent-fill);
+  border-color: transparent;
+  font-weight: 600;
+  &:enabled:not([aria-disabled="true"]):hover { background: color-mix(in srgb, var(--accent-fill) 90%, var(--ink)); }
+  &:enabled:not([aria-disabled="true"]):active { background: color-mix(in srgb, var(--accent-fill) 80%, var(--ink)); }
+  &:is(:disabled, [aria-disabled="true"]) {
+    background: color-mix(in srgb, var(--accent-fill) 55%, var(--surface));
+    opacity: .65; cursor: default;
+  }
+}
+button.secondary {
+  border-color: var(--line);
+  background: color-mix(in srgb, var(--button-highlight) 4%, var(--surface));
+  color: var(--ink);
+  &:enabled:hover { background: var(--button-hover); }
+  &:enabled:active { background: var(--button-selected); }
+}
+:root .app[data-layout] .actionbar[data-help-topic="operations"] {
+  & > button { gap: 5px; border: 0; }
+  & > button[data-command="recycle"] { color: var(--danger); }
+  & > button > kbd {
+    order: 1;
+    min-width: 0;
+    padding: 1px 4px;
+    border-radius: 4px;
+    font: 600 .8em/1.45 var(--ui-font);
+    color: var(--muted);
+    background: color-mix(in srgb, var(--ink) 6%, transparent);
+  }
+  & > button > svg { width: 14px; height: 14px; }
+  & > button:is(:enabled:hover, :focus-visible, [aria-pressed="true"], [data-command="recycle"]) > svg {
+    color: currentColor;
+  }
+  & > button[aria-pressed="true"] > kbd { background: var(--button-hover); color: inherit; }
+}
