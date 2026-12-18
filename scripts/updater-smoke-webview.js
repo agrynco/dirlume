@@ -144,9 +144,13 @@ async ({ upgraded, reject, portable, replacementFailure, checkClipboard, checkSc
     pane.focus();
     send(pane, "F12", { ctrlKey: true });
     const popup = await waitFor("the Sort by menu", () => document.querySelector(".sort-menu"));
-    const entries = popup.querySelectorAll("[data-sort-mode]");
-    if (entries.length !== 15 || entries[0].dataset.sortMode !== "name" || entries[14].dataset.sortMode !== "streamSize") {
-      throw new Error("The Sort by menu omitted a sort mode.");
+    const expectedModes = [
+      "name", "baseName", "extension", "modified", "size", "unsorted", "created", "accessed", "changed",
+      "description", "owner", "allocated", "hardLinks", "streamCount", "streamSize", "git",
+    ];
+    const modes = Array.from(popup.querySelectorAll("[data-sort-mode]"), entry => entry.dataset.sortMode);
+    if (modes.length !== expectedModes.length || modes.some((mode, index) => mode !== expectedModes[index])) {
+      throw new Error("Unexpected Sort by menu order: " + modes.join(", "));
     }
     const current = popup.querySelector('button[data-sort-mode="name"]');
     if (current.getAttribute("aria-checked") !== "true") throw new Error("Name was not the initial selection.");

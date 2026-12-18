@@ -2087,13 +2087,16 @@ try {
   await closeToolWindow(optionsPage, () => optionsDialog.getByRole("button", { name: "Done", exact: true }).click());
 
   await showOptions();
+  // Options and the main window render independently after Apply or Done.
+  const waitForMainLanguage = (language) =>
+    page.locator(`html[lang="${language}"]`).waitFor({ state: "attached", timeout: 10000 });
   const englishOptions = optionsPage.getByRole("dialog", { name: "Options", exact: true });
   await englishOptions.getByRole("button", { name: "General", exact: true }).click();
   await englishOptions.getByLabel("Language", { exact: true }).selectOption("uk");
   await englishOptions.getByRole("button", { name: "Apply", exact: true }).click();
   const ukrainianOptions = optionsPage.getByRole("dialog", { name: "Налаштування", exact: true });
   assert.equal(await ukrainianOptions.getByLabel("Мова", { exact: true }).inputValue(), "uk");
-  assert.equal(await page.locator("html").getAttribute("lang"), "uk");
+  await waitForMainLanguage("uk");
   const ukrainianSearch = ukrainianOptions.getByRole("searchbox", { name: "Пошук налаштувань", exact: true });
   await ukrainianSearch.fill("Шрифти");
   await ukrainianSearch.press("F1");
@@ -2117,7 +2120,7 @@ try {
   await exitDesktop(page);
   page = await startDesktop();
   await page.getByRole("button", { name: "Знайти файли", exact: true }).waitFor();
-  assert.equal(await page.locator("html").getAttribute("lang"), "uk");
+  await waitForMainLanguage("uk");
   assert.equal(await page.locator("#left-pane .col-name button").textContent(), "Назва");
   await rightHeader().getByRole("button", { name: "Назва", exact: true }).click({ button: "right" });
   const ukrainianColumns = page.getByRole("menu", { name: "Колонки", exact: true });
@@ -2129,7 +2132,7 @@ try {
   await reopenedOptions.getByRole("button", { name: "Загальні", exact: true }).click();
   await reopenedOptions.getByLabel("Мова", { exact: true }).selectOption("ru");
   await closeToolWindow(optionsPage, () => reopenedOptions.getByRole("button", { name: "Готово", exact: true }).click());
-  assert.equal(await page.locator("html").getAttribute("lang"), "ru");
+  await waitForMainLanguage("ru");
   assert.equal(await page.locator("#left-pane .col-name button").textContent(), "Имя");
   await page.locator("#left-pane .file-list").press("F1");
   const russianHelp = page.getByRole("dialog", { name: "Справка", exact: true });
@@ -2147,7 +2150,7 @@ try {
   assert.equal(await russianOptions.getByLabel("Язык", { exact: true }).inputValue(), "ru");
   await russianOptions.getByLabel("Язык", { exact: true }).selectOption("en");
   await closeToolWindow(optionsPage, () => russianOptions.getByRole("button", { name: "Готово", exact: true }).click());
-  assert.equal(await page.locator("html").getAttribute("lang"), "en");
+  await waitForMainLanguage("en");
   await page.getByRole("button", { name: "Options", exact: true }).waitFor();
   console.log("Verified English, Ukrainian and Russian interface switching and language restoration after restart.");
 

@@ -7,7 +7,7 @@ import { openMainMenu } from "./menu-header-smoke.mjs";
 
 const modes = [
   "name", "baseName", "extension", "modified", "size", "unsorted", "created", "accessed", "changed",
-  "description", "owner", "allocated", "hardLinks", "streamCount", "streamSize",
+  "description", "owner", "allocated", "hardLinks", "streamCount", "streamSize", "git",
 ];
 
 export async function testFileSort({ page, root, startDesktop, exitDesktop }) {
@@ -63,7 +63,8 @@ export async function testFileSort({ page, root, startDesktop, exitDesktop }) {
   await left().focus();
   await left().press("Control+F12");
   await active().waitFor();
-  assert.deepEqual(await active().locator("[data-sort-mode]").evaluateAll((rows) => rows.map((row) => row.dataset.sortMode)), modes);
+  const ids = await active().locator("[data-sort-mode]").evaluateAll(rows => rows.map(row => row.dataset.sortMode));
+  assert.deepEqual(ids, modes);
   assert.equal(await active().getByRole("checkbox", { name: "Show directories first", exact: true }).getAttribute("aria-checked"), "true");
   for (const id of ["extension", "size", "modified", "unsorted"]) assert.equal(await name(id).getAttribute("aria-disabled"), null);
   await select("extension");

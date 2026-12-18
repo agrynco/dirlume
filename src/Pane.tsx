@@ -24,7 +24,7 @@ import { markedQuickSearchName, QuickSearch, quickSearchFold, quickSearchRanges,
 import { SpaceControl } from "./SpaceControl";
 import { canAnalyze, type Metric, type SpacePlace } from "./spaceScan";
 import { useRightClickSelection } from "./useRightClickSelection";
-import { gitChangeLabel, gitChangeMarker, gitPanePath, useChildRepositories, type GitPaneListing } from "./gitPane";
+import { gitChangeLabel, gitChangeMarker, gitRowStatus, type GitPaneListing } from "./gitPane";
 import { DrivesAndPlaces } from "./DrivesAndPlaces";
 import type { FolderShortcut, PlacesBar } from "./folderShortcuts";
 
@@ -131,6 +131,7 @@ export interface PaneProps {
   onContext: (x: number, y: number, entry?: Entry, held?: boolean) => void;
   onAnalyze: (place: SpacePlace) => void;
   spaceDisabled: boolean;
+  repositories?: ReadonlyMap<string, boolean>;
   gitListing?: GitPaneListing;
   gitUnavailable?: boolean;
 }
@@ -181,7 +182,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
   onStartDrag, dropTarget, processView, onProcesses, processContextMenuShortcut, fileContextMenuShortcut, onShowExecutable, onProcessFeedback,
   onContext, onCancelFolderOperation, cancelFolderShortcut,
   onPathAncestor, onOpenConnections, onAddConnection, onReconnectGoogleDrive, onCreateCollection, onCopyPath, onDismissError, onRetryWorkspaceLocation, onRetryWithSudo, onAnalyze, spaceDisabled,
-  gitListing, gitUnavailable, extraTools }: PaneProps) {
+  repositories, gitListing, gitUnavailable, extraTools }: PaneProps) {
   const section = useRef<HTMLElement>(null);
   const path = pane.place ? placeAddress(pane.place) : "";
   const environmentPlace = pane.place?.kind === "environment" ? pane.place : null;
@@ -218,7 +219,6 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
     ...(environmentPlace?.scope ? [{ field: "owner", width: "0" } as const] : []),
   ] } : catalog ? defaultPanelModes.full : mode;
   const tree = !catalog && fileView === "tree";
-  const repositories = useChildRepositories(tree || pane.search || processView || pane.loading ? null : pane.place, pane.entries);
   const hasRoots = !!repositories?.size;
   const showGit = gitListing || hasRoots;
   const sourceColumns = definition.list.filter(({ field }) => field !== "git" || showGit);
@@ -705,10 +705,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
               profile?.encryption === "implicitTls" ? t("FTPS (implicit)") : "FTP";
             const icon = icons.get(byName.get(entry.name) ?? "");
             const measuring = !search && entry.directory && !entry.link && pane.measuring.includes(entry.name);
-            const gitPath = gitListing && entry.name !== ".." ? gitPanePath(gitListing, entry) : undefined;
-            const gitChanges = gitPath !== undefined ? gitListing?.files.get(gitPath) : undefined;
-            const gitFolder = !!(entry.directory && gitPath !== undefined && gitListing?.folders.has(gitPath));
-            const changed = entry.directory ? repositories?.get(entry.name) : undefined;
+            const { gitChanges, gitFolder, changed } = gitRowStatus(entry, gitListing, repositories);
             const rootLabel = changed === undefined ? undefined : t(changed ? "Changed" : "Clean");
             const markerLabel = gitFolder ? t("Changes in this folder") : gitChanges?.map(gitChangeLabel).join(" · ");
             const gitLabel = [rootLabel, markerLabel].filter(Boolean).join(" · ");
@@ -726,7 +723,8 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
                 aria-expanded={entry.tree && entry.directory && !entry.link ? entry.tree.expanded : undefined}
                 aria-label={entry.collection ? [entry.collection.name, entry.description].filter(Boolean).join(" ") :
                   drive ? [drive.label, drive.email, signIn].join(" ") : profile ? [entry.name, protocol, profile.host].join(" ") :
-                  group.map(({ field }) => field === "git" ? gitLabel ?? "" : itemValue(entry, field, true)).filter(Boolean).join(" ")}
+                  [...group.map(({ field }) => field === "git" ? gitLabel : itemValue(entry, field, true)),
+                    visibility.git === false ? gitLabel : ""].filter(Boolean).join(" ")}
                 aria-description={branchError}
                 data-file-color={appearance.tone}
                 style={appearance.color || appearance.family ? { "--entry-color": appearance.color,
@@ -770,7 +768,15 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
                           entry.tree.expanded ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
                       </Button> : <span className="file-tree-spacer" aria-hidden="true" />)}
                     {field === "markedName" && <span className="panel-mode-mark" aria-hidden="true">{marked && <Check />}</span>}
-                    {entry.directory ? <Folder className="folder-icon" /> :
+                    {entry.directory ? <Folder className="folder-icon" data-tooltip={rootLabel}>
+                      {rootLabel && <g aria-hidden="true" stroke="white" strokeWidth="2" fill="none">
+                        {changed ? <circle cx="18" cy="17" r="5" fill="#e99505" /> :
+                          <>
+                            <path d="m12 17 4 4 6-8" strokeWidth="6" />
+                            <path d="m12 17 4 4 6-8" stroke="#107744" strokeWidth="3.5" />
+                          </>}
+                      </g>}
+                    </Folder> :
                       icon ? <img className="native-file-icon" alt="" src={`data:image/png;base64,${icon}`} /> : <File />}
                     {renderName(entry, field, true)}
                     {entry.link && <Link2 className="link-icon" aria-label={t("Link")} />}
