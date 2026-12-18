@@ -164,6 +164,13 @@ async function checkDirectoryColor(browser, shell) {
         .map(span => span.textContent).join("") === path);
   }, path);
   await check("C:\\Demo");
+  const decorations = page.locator(".terminal-card[data-compact] .xterm-decoration");
+  await decorations.first().waitFor({ state: "attached" });
+  assert.ok(await decorations.evaluateAll(nodes => nodes.every(node => getComputedStyle(node).pointerEvents === "none")),
+    "Prompt colors must not intercept clicks on the pane source picker");
+  await list(page, "left").press("Alt+F1");
+  await pane(page, "left").getByRole("button", { name: "Processes", exact: true }).click({ trial: true });
+  await page.keyboard.press("Escape");
   await commandLine(page).press("F12");
   await check("C:\\Demo");
   await page.evaluate(() => window.fileOpenFixture.changeWorkingDirectory("C:\\Projects"));

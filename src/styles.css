@@ -1829,6 +1829,8 @@ kbd { background: var(--raised); border-radius: 3px; color: var(--muted); paddin
 .terminal-shortcut-hint .terminal-shortcut-help { flex: none; width: 24px; min-height: 24px; height: 24px; padding: 0; }
 .terminal-shortcut-help svg { width: 15px; height: 15px; }
 .terminal-surface { flex: 1; min-height: 0; margin: 6px 8px; }
+/* Prompt and command colors are paint-only, even underneath an open pane menu. */
+.terminal-surface .xterm-decoration { pointer-events: none; }
 .terminal-card[data-compact] { background: var(--command-strip-bg, var(--command-bg)); }
 .terminal-card[data-compact] > .terminal-surface { overflow: clip; }
 .terminal-card[data-compact] > header { display: none; }
