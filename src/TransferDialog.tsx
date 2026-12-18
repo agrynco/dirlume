@@ -433,10 +433,12 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
     const movedPaths: string[] = [];
     try {
       if (!initialized) {
+        const archiveSelections = transfer.items.flatMap(({ place, entry }) => place.kind === "archive"
+          ? [{ archive: place.id, segments: [...place.segments, entry.name] }] : []);
         await api.beginTransfer(id, {
           moving, source: placePath(transfer.source), destination: targets.join(", "),
           multipleDestinations: manyDestinations && targets.length > 1,
-        });
+        }, archiveSelections.length ? archiveSelections : undefined);
         initialized = true;
       }
       if (transfer.collection?.folders.length && !cancelled.current) {

@@ -71,6 +71,7 @@ export async function testArchives(page, root) {
   await page.locator(".statusbar").getByText("Transfer complete", { exact: true }).waitFor();
   assert.equal(await readFile(join(destination, "folder", "note.txt"), "utf8"), "archived text");
 
+  assert.equal(await readFile(join(destination, "folder", "keep.txt"), "utf8"), "unrelated text");
   await row("folder").dblclick();
   const right = page.locator("#right-files");
   await right.getByRole("option", { name: /^incoming/ }).click();

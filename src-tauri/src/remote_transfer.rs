@@ -35,6 +35,16 @@ pub trait DownloadSession: Session {
     fn matches_file(&mut self, segments: &[String], expected: &Self::Entry) -> Result<bool> {
         Ok(self.stat(segments)?.as_ref() == Some(expected))
     }
+    // Providers with validated, private output can hand it to the transfer
+    // without writing a second copy. The target must still be created exclusively.
+    fn take_staged_file(
+        &mut self,
+        _segments: &[String],
+        _target: &Path,
+        _progress: impl FnMut(u64) -> Result<()>,
+    ) -> Result<Option<fs::File>> {
+        Ok(None)
+    }
     fn download(
         &mut self,
         segments: &[String],
@@ -275,16 +285,24 @@ impl<S: DownloadSession> Download<'_, S> {
             self.verify_files(segments, &children)?;
             return Ok(());
         }
-        let mut staged = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(target)
-            .map_err(message)?;
         let size = entry.size();
         (self.progress)(target, 0, size).map_err(message)?;
-        self.session.download(segments, &mut staged, |bytes| {
-            (self.progress)(target, bytes, size).map_err(message)
-        })?;
+        let mut report = |bytes| (self.progress)(target, bytes, size).map_err(message);
+        let staged = match self
+            .session
+            .take_staged_file(segments, target, &mut report)?
+        {
+            Some(file) => file,
+            None => {
+                let mut file = fs::OpenOptions::new()
+                    .write(true)
+                    .create_new(true)
+                    .open(target)
+                    .map_err(message)?;
+                self.session.download(segments, &mut file, report)?;
+                file
+            }
+        };
         let actual = staged.metadata().map_err(message)?.len();
         if size.is_some_and(|size| size != actual) {
             return Err(file_changed::<S>());
