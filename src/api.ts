@@ -1,3 +1,4 @@
+import { invalidateWorktree } from "./gitStatusCache";
 import { Channel, isTauri } from "@tauri-apps/api/core";
 import { invokeWithDiagnostics as invoke, reportFrontendError, type BackgroundListing } from "./diagnostics";
 import { t } from "./i18n";
@@ -586,6 +587,7 @@ export interface GitFileContext {
 export type GitFileLaunch = { path: string; action: "history" | "blame" | "compare"; head: string } | { path: string; action: "diff" };
 export type GitPaneSource = { kind: "local"; directory: string } | { kind: "ssh"; id: number; segments: string[] };
 export interface GitPaneStatus {
+  tracked?: string[];
   root: string;
   prefix: string;
   head: string | null;
@@ -1031,6 +1033,7 @@ export const api = {
   gitFileBlame: (root: string, tip: string, path: string) =>
     invoke<GitFileBlame>("git_file_blame", { root, tip, path }),
   gitFileContext: (directory: string, name: string) => invoke<GitFileContext>("git_file_context", { directory, name }),
+  gitPaneLocation: (path: string) => invoke<[string, string]>("git_pane_location", { path }),
   gitPaneStatus: (source: GitPaneSource) => invoke<GitPaneStatus>("git_pane_status", { source }),
   gitChildStatus: (parent: string, names: string[]) => invoke<[string, boolean][]>("git_child_status", { parent, names }),
   gitPaneRead: <Request extends GitPaneRequest>(source: GitPaneSource, root: string, request: Request) =>
@@ -1040,7 +1043,7 @@ export const api = {
   gitWorkingFileContent: (root: string, path: string) => invoke<GitFileContent>("git_working_file_content", { root, path }),
   gitDetails: (root: string, hash: string) => invoke<GitDetails>("git_details", { root, hash }),
   gitUpdateBranch: (root: string, request: GitBranchRequest) =>
-    invoke<GitRepository>("git_update_branch", { root, request }),
+    invoke<GitRepository>("git_update_branch", { root, request }).finally(() => invalidateWorktree(root)),
   gitCompareRevisions: (root: string, base: string, target: string) =>
     invoke<GitComparison>("git_compare_revisions", { root, base, target }),
   gitRevisionHistory: (root: string, included: string, excluded: string, offset: number) =>
@@ -1050,23 +1053,23 @@ export const api = {
   gitMergeState: (root: string) => invoke<GitMergeState | null>("git_merge_state", { root }),
   gitMergePlan: (root: string, source: string) => invoke<GitMergePlan>("git_merge_plan", { root, source }),
   gitStartMerge: (root: string, review: GitMergeReview, mode: GitMergeMode) =>
-    invoke<void>("git_start_merge", { root, review, mode }),
+    invoke<void>("git_start_merge", { root, review, mode }).finally(() => invalidateWorktree(root)),
   gitInspectMerge: (root: string, session: GitMergeSession, conflict: GitMergeConflict) =>
     invoke<GitConflictPreview>("git_inspect_merge", { root, session, conflict }),
   gitResolveMerge: (root: string, session: GitMergeSession, conflict: GitMergeConflict, resolution: GitMergeResolution) =>
-    invoke<void>("git_resolve_merge", { root, session, conflict, resolution }),
+    invoke<void>("git_resolve_merge", { root, session, conflict, resolution }).finally(() => invalidateWorktree(root)),
   gitFinishMerge: (root: string, session: GitMergeSession, abort: boolean) =>
-    invoke<void>("git_finish_merge", { root, session, abort }),
+    invoke<void>("git_finish_merge", { root, session, abort }).finally(() => invalidateWorktree(root)),
   gitHistoryPlan: (root: string, action: GitHistoryAction, target: string, parent: number | null) =>
     invoke<GitHistoryPlan>("git_history_plan", { root, action, target, parent }),
   gitEditHistory: (root: string, review: GitHistoryReview) =>
-    invoke<void>("git_edit_history", { root, review }),
+    invoke<void>("git_edit_history", { root, review }).finally(() => invalidateWorktree(root)),
   gitRebasePlan: (root: string, target: string) => invoke<GitRebasePlan>("git_rebase_plan", { root, target }),
   gitStartRebase: (root: string, review: GitRebaseReview, steps: GitRebaseStep[]) =>
-    invoke<void>("git_start_rebase", { root, review, steps }),
+    invoke<void>("git_start_rebase", { root, review, steps }).finally(() => invalidateWorktree(root)),
   gitReflog: (root: string, offset: number) => invoke<GitReflog>("git_reflog", { root, offset }),
   gitRecoverCommit: (root: string, target: string, name: string) =>
-    invoke<void>("git_recover_commit", { root, target, name }),
+    invoke<void>("git_recover_commit", { root, target, name }).finally(() => invalidateWorktree(root)),
   gitPushRemotes: (root: string) => invoke<string[]>("git_push_remotes", { root }),
   gitPushLeasePlan: (root: string, remote: string, branch: string) =>
     invoke<GitPushReview>("git_push_lease_plan", { root, remote, branch }),
@@ -1074,44 +1077,44 @@ export const api = {
     invoke<void>("git_push_with_lease", { root, review }),
   gitIndexState: (root: string) => invoke<GitWorkingIndex>("git_index_state", { root }),
   gitUpdateIndex: (root: string, expected: GitIndexSnapshot, change: GitWorkingChange, action: GitIndexAction, replace: boolean) =>
-    invoke<void>("git_update_index", { root, expected, change, action, replace }),
+    invoke<void>("git_update_index", { root, expected, change, action, replace }).finally(() => invalidateWorktree(root)),
   gitCommitChanges: (root: string, expected: GitIndexSnapshot, message: string) =>
-    invoke<string>("git_commit_changes", { root, expected, message }),
+    invoke<string>("git_commit_changes", { root, expected, message }).finally(() => invalidateWorktree(root)),
   gitAmendChanges: (root: string, expected: GitIndexSnapshot, message: string) =>
-    invoke<string>("git_amend_changes", { root, expected, message }),
+    invoke<string>("git_amend_changes", { root, expected, message }).finally(() => invalidateWorktree(root)),
   gitBulkPlan: (root: string, expected: GitIndexSnapshot, changes: GitWorkingChange[], action: GitIndexAction) =>
     invoke<GitBulkPlan>("git_bulk_plan", { root, expected, changes, action }),
-  gitApplyBulk: (root: string, plan: GitBulkPlan) => invoke<void>("git_apply_bulk", { root, plan }),
+  gitApplyBulk: (root: string, plan: GitBulkPlan) => invoke<void>("git_apply_bulk", { root, plan }).finally(() => invalidateWorktree(root)),
   gitHunkPlan: (root: string, expected: GitIndexSnapshot, change: GitWorkingChange) =>
     invoke<GitHunkPlan | null>("git_hunk_plan", { root, expected, change }),
   gitApplyHunk: (root: string, review: GitHunkReview, index: number) =>
-    invoke<void>("git_apply_hunk", { root, review, index }),
+    invoke<void>("git_apply_hunk", { root, review, index }).finally(() => invalidateWorktree(root)),
   gitDiscardPlan: (root: string, expected: GitIndexSnapshot, change: GitWorkingChange) =>
     invoke<GitDiscardPlan>("git_discard_plan", { root, expected, change }),
   gitDiscardWorktree: (root: string, review: GitDiscardReview) =>
-    invoke<void>("git_discard_worktree", { root, review }),
+    invoke<void>("git_discard_worktree", { root, review }).finally(() => invalidateWorktree(root)),
   gitStashes: (root: string) => invoke<GitStashEntry[]>("git_stashes", { root }),
   gitStashPreview: (root: string, entry: GitStashEntry) =>
     invoke<GitStashPreview>("git_stash_preview", { root, entry }),
   gitCreateStash: (root: string, expected: GitIndexSnapshot, message: string, untracked: boolean) =>
-    invoke<void>("git_create_stash", { root, expected, message, untracked }),
+    invoke<void>("git_create_stash", { root, expected, message, untracked }).finally(() => invalidateWorktree(root)),
   gitUpdateStash: (root: string, expected: GitIndexSnapshot, entry: GitStashEntry, action: GitStashAction, restoreIndex: boolean) =>
-    invoke<GitStashResult>("git_update_stash", { root, expected, entry, action, restoreIndex }),
+    invoke<GitStashResult>("git_update_stash", { root, expected, entry, action, restoreIndex }).finally(() => invalidateWorktree(root)),
   gitWorktrees: (root: string) => invoke<GitWorktree[]>("git_worktrees", { root }),
-  gitCreateWorktree: (root: string, review: GitWorktreeCreate) => invoke<void>("git_create_worktree", { root, review }),
-  gitRemoveWorktree: (root: string, review: GitWorktree) => invoke<void>("git_remove_worktree", { root, review }),
+  gitCreateWorktree: (root: string, review: GitWorktreeCreate) => invoke<void>("git_create_worktree", { root, review }).finally(() => invalidateWorktree(review.destination)),
+  gitRemoveWorktree: (root: string, review: GitWorktree) => invoke<void>("git_remove_worktree", { root, review }).finally(() => invalidateWorktree(review.path)),
   gitSubmodules: (root: string) => invoke<GitSubmodule[]>("git_submodules", { root }),
-  gitUpdateSubmodule: (root: string, review: GitSubmodule) => invoke<void>("git_update_submodule", { root, review }),
+  gitUpdateSubmodule: (root: string, review: GitSubmodule) => invoke<void>("git_update_submodule", { root, review }).finally(() => invalidateWorktree(root)),
   gitLfsState: (root: string) => invoke<GitLfsState>("git_lfs_state", { root }),
   gitLfsTransfer: (root: string, remote: string, action: GitLfsAction) =>
-    invoke<void>("git_lfs_transfer", { root, remote, action }),
+    invoke<void>("git_lfs_transfer", { root, remote, action }).finally(() => invalidateWorktree(root)),
   gitBisectState: (root: string) => invoke<GitBisectState | null>("git_bisect_state", { root }),
   gitStartBisect: (root: string, expectedRef: string | null, expectedHead: string, good: string, bad: string) =>
-    invoke<void>("git_start_bisect", { root, expectedRef, expectedHead, good, bad }),
+    invoke<void>("git_start_bisect", { root, expectedRef, expectedHead, good, bad }).finally(() => invalidateWorktree(root)),
   gitUpdateBisect: (root: string, review: GitBisectState, action: GitBisectAction) =>
-    invoke<void>("git_update_bisect", { root, review, action }),
+    invoke<void>("git_update_bisect", { root, review, action }).finally(() => invalidateWorktree(root)),
   gitRepositorySetup: (action: GitSetupAction, path: string, url: string | null) =>
-    invoke<string>("git_repository_setup", { action, path, url }),
+    invoke<string>("git_repository_setup", { action, path, url }).finally(() => action !== "open" && invalidateWorktree(path)),
   gitRemotes: (root: string) => invoke<GitRemote[]>("git_remotes", { root }),
   gitConfigureRemote: (root: string, action: GitRemoteAction, remote: GitRemote | null, value: string, url: string | null) =>
     invoke<void>("git_configure_remote", { root, action, remote, value, url }),
@@ -1123,7 +1126,7 @@ export const api = {
   gitRemoteRefReview: (root: string, remote: GitRemote, source: string | null, destination: string) =>
     invoke<GitRemoteRefReview>("git_remote_ref_review", { root, remote, source, destination }),
   gitTransferRemoteRef: (root: string, review: GitRemoteRefReview) =>
-    invoke<string>("git_transfer_remote_ref", { root, review }),
+    invoke<string>("git_transfer_remote_ref", { root, review }).finally(() => invalidateWorktree(root)),
   gitWorkingDiff: (root: string, change: GitWorkingChange, compare = false) => invoke<GitWorkingDiff>("git_working_diff", { root, change, compare }),
   environmentScope: (scope: EnvironmentScope) => invoke<{ rows: EnvironmentRow[]; info: EnvironmentInfo }>("environment_scope", { scope }),
   environmentValue: (scope: EnvironmentScope, name: string) => invoke<EnvironmentValue | null>("environment_value", { scope, name }),

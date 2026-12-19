@@ -1,5 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
-import { api, documentPath, remoteFileAddress, smbHost, watchDirectory, windowsClient, type Entry, type GitPaneSource, type GitPaneStatus, type GitWorkingChange, type NamedFile, type Place } from "./api";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { api, documentPath, remoteFileAddress, smbHost, windowsClient, type Entry, type GitPaneSource, type GitWorkingChange, type NamedFile, type Place } from "./api";
+import { indexGitPaths, type GitPaths } from "./gitPathStatus";
+import { details, summaries, worktreeKey } from "./gitStatusCache";
 import { t } from "./i18n";
 import { gitStatusName } from "./gitStatusColors";
 
@@ -9,33 +11,42 @@ function gitSource(place: Place | null): GitPaneSource | null {
   return null;
 }
 
-function useChildRepositories(place: Place | null, entries: readonly Entry[]) {
+function childPaths(parent: string, entries: readonly Entry[]) {
+  const prefix = worktreeKey(parent).replace(/\/$/, "") + "/";
+  const paths = new Map<string, string>();
+  for (const entry of entries) {
+    if (entry.directory && entry.name !== "..") paths.set(worktreeKey(prefix + entry.name), entry.name);
+  }
+  return paths;
+}
+
+export function refreshGitFolder(place: Place, entries: readonly Entry[], root?: string) {
+  const source = gitSource(place);
+  if (source?.kind !== "local") return;
+  summaries.invalidate([...childPaths(source.directory, entries).keys()]);
+  if (root) details.invalidate(root);
+}
+
+function useChildRepositories(place: Place | null, entries: readonly Entry[], pending: boolean) {
   const source = gitSource(place);
   const parent = source?.kind === "local" ? source.directory : null;
-  const [result, setResult] = useState<{ parent: string; entries: readonly Entry[]; roots: Map<string, boolean> }>();
+  const paths = useMemo(() => parent ? childPaths(parent, entries) : new Map<string, string>(), [parent, entries]);
+  const [snapshot, setSnapshot] = useState<{ paths: typeof paths; roots: Map<string, boolean> }>();
   useEffect(() => {
-    if (!parent) return;
-    const names = entries.filter(e => e.directory && e.name !== "..").map(e => e.name);
-    if (!names.length) return;
-    let current = true;
-    // The parent watcher misses edits deep inside a worktree. Serialize
-    // refreshes and stop scheduling batches as soon as the pane navigates.
-    const refresh = async () => {
-      const roots = new Map<string, boolean>();
-      for (let i = 0; i < names.length; i += 12) {
-        const batch = await api.gitChildStatus(parent, names.slice(i, i + 12)).catch(() => []);
-        if (!current) return;
-        for (const [name, changed] of batch ?? []) roots.set(name, changed);
-      }
-      setResult(previous => previous?.parent === parent && previous.entries === entries &&
-        previous.roots.size === roots.size && [...roots].every(([name, changed]) => previous.roots.get(name) === changed)
-        ? previous : { parent, entries, roots });
-      timer = window.setTimeout(refresh, roots.size ? 4000 : 15000);
+    if (!parent || pending || !paths.size) return;
+    const check = () => summaries.check(parent, paths, api.gitChildStatus);
+    const update = () => {
+      const roots = summaries.read(paths);
+      setSnapshot(old => old?.paths === paths && old.roots.size === roots.size &&
+        [...roots].every(([name, value]) => old.roots.get(name) === value) ? old : { paths, roots });
     };
-    let timer = window.setTimeout(refresh, 150);
-    return () => { current = false; window.clearTimeout(timer); };
-  }, [parent, entries]);
-  return result?.parent === parent && result.entries === entries ? result.roots : undefined;
+    const unsubscribe = summaries.subscribe(paths, () => { check(); update(); });
+    update();
+    const first = window.setTimeout(check, 150);
+    const timer = window.setInterval(check, 1000);
+    return () => { unsubscribe(); window.clearTimeout(first); window.clearInterval(timer); };
+  }, [parent, paths, pending]);
+  return useMemo(() => snapshot?.paths === paths ? snapshot.roots : summaries.read(paths), [paths, snapshot]);
 }
 
 export function gitComparisonFile(root: string, path: string): NamedFile {
@@ -51,58 +62,48 @@ export function gitComparisonPath(root: string, path: string, remoteOrigin?: str
   return documentPath(file);
 }
 
-export type GitPaneListing = {
-  source: GitPaneSource;
-  status: GitPaneStatus;
-  files: ReadonlyMap<string, GitWorkingChange[]>;
-  folders: ReadonlySet<string>;
-};
+export type GitPaneListing = GitPaths & { source: GitPaneSource };
 
 export function useGitPane(place: Place | null, pending: boolean, entries: readonly Entry[], revision: number, tree: boolean) {
   const key = JSON.stringify(gitSource(place));
-  const [result, setResult] = useState<{ key: string; listing?: GitPaneListing; unavailable?: string }>();
-  const [metadataRevision, setMetadataRevision] = useState(0);
-  const metadata = result?.key === key ? result.listing?.status.metadata : null;
-  useEffect(() => {
-    if (!metadata) return;
-    const watch = watchDirectory(metadata, () => setMetadataRevision((value) => value + 1));
-    void watch.ready.catch(() => {});
-    return watch.stop;
-  }, [metadata]);
+  const [result, setResult] = useState<{ key: string; root?: string; listing?: GitPaneListing; unavailable?: string }>();
   useEffect(() => {
     const source = JSON.parse(key) as GitPaneSource | null;
     if (!source || pending) return;
     let current = true;
-    const timer = window.setTimeout(() => {
-      void api.gitPaneStatus(source).then((status) => {
-        if (!current || !status) return;
-        const files = new Map<string, GitWorkingChange[]>();
-        const folders = new Set<string>();
-        for (const change of status.changes) {
-          const atPath = files.get(change.path);
-          if (atPath) atPath.push(change);
-          else files.set(change.path, [change]);
-          for (const path of [change.path, change.previousPath]) {
-            if (!path) continue;
-            for (let end = path.indexOf("/"); end >= 0; end = path.indexOf("/", end + 1)) folders.add(path.slice(0, end));
-          }
+    let stop: (() => void) | undefined;
+    const fail = (error: unknown, root?: string) => {
+      if (current) setResult({ key, root, unavailable: error === "notRepository" ? undefined : String(error) });
+    };
+    const timer = window.setTimeout(async () => {
+      try {
+        if (source.kind === "ssh") {
+          const status = await api.gitPaneStatus(source);
+          if (current && status) setResult({ key, listing: { source, ...indexGitPaths(status) } });
+          return;
         }
-        setResult({ key, listing: { source, status, files, folders } });
-      }, (failure: unknown) => {
-        if (!current) return;
-        const error = String(failure);
-        setResult({ key, unavailable: error === "notRepository" ? undefined : error });
-      });
+        const location = await api.gitPaneLocation(source.directory);
+        if (!current || !location) return;
+        const [root, prefix] = location;
+        stop = details.watch(root, async () => {
+          const status = await api.gitPaneStatus({ kind: "local", directory: root });
+          if (worktreeKey(status.root) !== worktreeKey(root)) throw Error("Worktree changed");
+          return indexGitPaths(status);
+        }, (snapshot, error) => {
+          if (!snapshot) return fail(error, root);
+          if (current) setResult({ key, root, listing: { ...snapshot, source, status: { ...snapshot.status, prefix } } });
+        });
+      } catch (error) { fail(error); }
     }, 100);
-    return () => { current = false; window.clearTimeout(timer); };
-  }, [key, pending, entries, revision, metadataRevision]);
+    return () => { current = false; stop?.(); window.clearTimeout(timer); };
+  }, [key, pending, entries, revision]);
   const current = result?.key === key ? result : undefined;
   const listing = current?.listing;
-  const roots = useChildRepositories(tree || pending ? null : place, entries);
+  const roots = useChildRepositories(tree ? null : place, entries, pending);
   const sortValue = useCallback((entry: Entry) => {
-    const { changed, gitFolder, gitChanges } = gitRowStatus(entry, listing, roots);
+    const { changed, gitFolder, gitChanges, state } = gitRowStatus(entry, listing, roots);
     const marker = gitFolder ? "Δ" : gitChanges?.map(gitChangeMarker).join("");
-    if (changed === undefined) return marker;
+    if (changed === undefined) return state ?? marker;
     return (changed ? "0" : "1") + (marker ?? "");
   }, [listing, roots]);
   return { ...current, roots, sortValue };
@@ -110,10 +111,13 @@ export function useGitPane(place: Place | null, pending: boolean, entries: reado
 
 export function gitRowStatus(entry: Entry, listing?: GitPaneListing, roots?: ReadonlyMap<string, boolean>) {
   const path = listing && entry.name !== ".." ? gitPanePath(listing, entry) : undefined;
+  const state = path !== undefined && listing?.source.kind === "local"
+    ? (entry.directory ? listing.folders : listing.states).get(path) : undefined;
   return {
+    state,
     changed: entry.directory && entry.name !== ".." ? roots?.get(entry.name) : undefined,
     gitChanges: path !== undefined ? listing?.files.get(path) : undefined,
-    gitFolder: !!(entry.directory && path !== undefined && listing?.folders.has(path)),
+    gitFolder: !!(entry.directory && path !== undefined && listing?.folders.has(path) && state !== "Clean"),
   };
 }
 

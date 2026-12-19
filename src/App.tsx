@@ -37,7 +37,7 @@ import { GitCommitDiff, GitPaneInspection, gitDiffTitle, type GitCommitDiffTarge
 import { openGitInspection, type GitInspectionTarget } from "./gitInspection";
 import { GitChangesPane } from "./GitChangesPane";
 import type { GitChangeFile, GitChangeFileCommand } from "./gitChangeFiles";
-import { gitPanePath, useGitPane, type GitPaneAction } from "./gitPane";
+import { gitPanePath, refreshGitFolder, useGitPane, type GitPaneAction } from "./gitPane";
 import { canAnalyze, scanSpace, spaceRelativePath, type SpaceItemCommand, type SpaceLocalItem, type SpacePlace } from "./spaceScan";
 import { useSudoFolderScan } from "./useSudoFolderScan";
 import type { SpaceAnalyzerHandle, SpaceNavigation } from "./SpaceAnalyzer";
@@ -3308,7 +3308,10 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
         return;
       }
       if (trees[side].enabled) setFileRevision((revision) => revision + 1);
-      if (explicit) folderSizes[side].refresh();
+      if (explicit) {
+        folderSizes[side].refresh();
+        refreshGitFolder(place, latest.current[side].entries, gitPanes[side].root);
+      }
       void load(side, place, "refresh");
     }
   }

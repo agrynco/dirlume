@@ -5,6 +5,7 @@ import { pickSource, sourcePicker } from "./pane-source-smoke-helpers.mjs";
 import { openCommandTools } from "./menu-header-smoke.mjs";
 import { checkChangeOutlines } from "./compare-layouts-smoke.mjs";
 
+await import("./git-status-cache-smoke.mjs");
 const browser = await chromium.launch({ channel: "chrome" });
 const button = (scope, name) => scope.getByRole("button", { name, exact: true });
 
@@ -762,6 +763,9 @@ try {
             if (window.fixture.childError) throw "unreadable";
             return [["folder", !!window.fixture.childChanged], ["beta", true], ["zeta", false]];
           }
+          case "git_pane_location":
+            if (![root, nested].includes(args.path)) throw "notRepository";
+            return [root, args.path === nested ? "folder/" : ""];
           case "git_pane_status": {
             await initialStatus;
             const ssh = args.source.kind === "ssh";
@@ -769,7 +773,7 @@ try {
             if (!ssh && window.fixture.reviewError) throw window.fixture.reviewError;
             if (!ssh && ![root, nested].includes(args.source.directory)) throw "notRepository";
             if (!ssh && window.fixture.delay) await new Promise((resolve) => { window.fixture.release = resolve; });
-            return { root: ssh ? "/remote" : root, prefix: args.source.directory === nested ? "folder/" : "",
+            return { tracked: ssh ? undefined : ["LICENSE", "folder/nested.txt"], root: ssh ? "/remote" : root, prefix: args.source.directory === nested ? "folder/" : "",
               headRef: window.fixture.detached ? null : ssh ? "refs/heads/remote-topic" : "refs/heads/local-main",
               head: window.fixture.unborn ? null : head, metadata: null, changes: window.fixture.clean ? [] : window.fixture.reviewTree ? [...changes, ...treeChanges] : window.fixture.reviewExtra
                 ? [...changes, change("untracked", "?", "elsewhere/added-after-refresh.txt")] : window.fixture.colorRows
@@ -842,6 +846,15 @@ try {
     await gitHeader.click();
     assert.deepEqual(await fileOrder(), ["renamed.txt", "added.txt", "ignored.txt"]);
     await left.locator(".file-columns .col-name button").first().click();
+    for (const [file, state] of [["LICENSE", "Clean"], ["note", "Modified"], ["added", "Added"], ["renamed", "Renamed"],
+      ["conflict", "Conflict"], ["fresh", "Untracked"], ["folder", "Changed"]]) {
+      const row = leftFiles.getByRole("option", { name: new RegExp("^" + file) }).first();
+      await row.locator('[data-path-badge="' + state + '"]').waitFor();
+      assert.ok((await row.locator(".file-git-status").textContent()).includes(state));
+      assert.ok((await row.getAttribute("aria-label")).includes(state));
+      assert.ok((await row.locator(".file-git-icon").getAttribute("data-tooltip")).includes(state));
+    }
+    assert.equal(await leftFiles.getByRole("option", { name: /^ignored/ }).locator("[data-path-badge]").count(), 0);
     await verifyLargeDiff(page, leftFiles);
     await verifyRepositoryReview(page, leftFiles, rightFiles);
     await verifyDiffWrapping(page, leftFiles);
@@ -995,9 +1008,11 @@ try {
     if (first[0] !== "beta") await gitHeader.click();
     assert.equal(await childRow.getAttribute("data-current"), "true");
     await page.evaluate(() => { window.fixture.childChanged = true; });
+    await button(left, "Refresh folder").click();
     await verifyBadge("Changed", "circle");
     assert.deepEqual(await folderOrder(), ["zeta", "beta", "folder", "plain"]);
     await page.evaluate(() => { window.fixture.childChanged = false; });
+    await button(left, "Refresh folder").click();
     await verifyBadge("Clean", "path");
     assert.deepEqual(await folderOrder(), cleanFirst);
     await left.locator(".file-columns .col-name button").first().click();
@@ -1014,16 +1029,20 @@ try {
     await toggleGit();
     await verifyBadge("Clean", "path");
     await page.evaluate(() => { window.fixture.childError = true; });
+    await button(left, "Refresh folder").click();
     await badge.waitFor({ state: "hidden" });
     await page.evaluate(() => { window.fixture.childError = false; window.fixture.delayChild = true; });
     await button(left, "Refresh folder").click();
     await page.waitForFunction(() => !!window.fixture.releaseChild);
     await page.evaluate(() => { window.fixture.delay = false; window.fixture.unborn = true; });
     await openLocation("Home", "root");
+    // Returning within the TTL reuses the previous checkout until Refresh.
+    await left.getByText(/^local-main( · No commits yet)?$/).waitFor();
+    await button(left, "Refresh folder").click();
     await left.getByText("local-main · No commits yet", { exact: true }).waitFor();
     await page.evaluate(() => window.fixture.releaseChild());
-    await childMarker.getByText("Δ", { exact: true }).waitFor();
-    assert.equal(await childMarker.textContent(), "Δ");
+    await childMarker.getByText("Changed", { exact: true }).waitFor();
+    assert.equal(await childMarker.textContent(), "Changed");
     assert.equal(await badge.count(), 0);
     await note.waitFor();
     await note.click({ button: "right" });
@@ -1033,6 +1052,7 @@ try {
     await left.locator(".file-columns .col-git").click({ button: "right" });
     await page.getByRole("menuitemcheckbox", { name: "Git", exact: true }).click();
     await left.locator(".file-columns .col-git").waitFor({ state: "hidden" });
+    await note.locator('[data-path-badge="Modified"]').waitFor();
     await page.reload();
     await left.getByText("local-main", { exact: true }).waitFor();
     assert.equal(await left.locator(".file-columns .col-git").count(), 0);

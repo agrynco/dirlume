@@ -990,6 +990,19 @@ button.menu-entry {
 .collection-base-name { flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .collection-origin { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
 .file-name svg { color: var(--muted); }
+.file-name .file-git-icon { overflow: visible; position: relative; display: inline-flex; flex: none; }
+.file-git-icon [data-path-badge] {
+  position: absolute; right: -4px; bottom: -2px; display: grid; place-items: center;
+  width: 12px; height: 12px; border-radius: 50%; background: white; color: #107744;
+  font: bold 11px/12px system-ui, sans-serif; box-shadow: 0 0 0 1px #0002;
+}
+.file-git-icon :is([data-path-badge="Changed"], [data-path-badge="Modified"]) { color: #b56100; }
+.file-git-icon [data-path-badge="Added"] { background: #1360be; color: white; }
+.file-git-icon [data-path-badge="Renamed"] { background: #7035af; color: white; }
+.file-git-icon [data-path-badge="Conflict"] { background: #bc2034; color: white; }
+.file-git-icon [data-path-badge="Untracked"] { background: #535f6e; color: white; }
+.file-git-status b { overflow: hidden; text-overflow: ellipsis; font-weight: normal; }
+.file-git-status [data-git-group] { flex: none; }
 .file-name img { width: 15px; height: 15px; object-fit: contain; flex: none; }
 .pane .file-name .folder-icon { color: var(--folder); }
 .file-name .link-icon { width: 12px; margin-left: -3px; }
@@ -3738,7 +3751,7 @@ button.color-swatch {
 [data-look="modern"] .pane:not([data-layout="classic"]) .file-row { min-height: max(27px, calc(1.45em + 6px)); border-radius: 8px; }
 [data-look="modern"] .pane:not([data-layout="classic"]) .file-name { gap: 9px; padding-left: 6px; }
 [data-look="modern"] .pane .file-name .folder-icon { fill: color-mix(in srgb, var(--folder) 78%, transparent); }
-[data-look="modern"] .pane .file-name > svg:not(.folder-icon) { color: var(--accent); }
+[data-look="modern"] .pane .file-name :is(svg.lucide-file, .file-git-icon > svg:not(.folder-icon)) { color: var(--accent); }
 [data-look="modern"] .pane .file-row[data-current="true"] {
   background: var(--panel-inactive-selection); border: 1px dashed color-mix(in srgb, var(--panel-muted) 60%, transparent); box-shadow: none;
 }

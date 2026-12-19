@@ -70,6 +70,9 @@ try {
           case "list_directory": return { path: args.path, parent: null, entries: args.path === outside ?
             [{ ...file, name: "repo ł", directory: true }] : fileContextFixture ?
               [file, { ...file, name: "another.txt" }, { ...file, name: "outside.txt" }] : [file], omitted: 0 };
+          case "git_pane_location":
+            if (args.path === outside || fileContextFixture) throw "notRepository";
+            return [root, args.path === sub ? "nested/" : ""];
           case "git_pane_status": {
             if (args.source.directory === outside || fileContextFixture) throw "notRepository";
             return { root, prefix: args.source.directory === sub ? "nested/" : "", head: hash("a"),

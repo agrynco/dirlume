@@ -54,6 +54,7 @@ try {
             case "connect_ssh":
               state.sshRequests.push(args);
               return { kind: "connected", id: 52, address: "SFTP fixture", origin: "sftp://fixture", segments: ["work"], listing };
+            case "git_pane_location": return [args.path, ""];
             case "git_pane_status":
               if (args.source.directory !== prefix + "/left") throw "notRepository";
               return { root: args.source.directory, prefix: "", head: null, headRef: "refs/heads/test", metadata: null,

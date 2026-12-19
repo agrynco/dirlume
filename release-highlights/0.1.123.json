@@ -1,0 +1,7 @@
+{
+  "version": "0.1.123",
+  "highlights": [
+    "Return to folders of Git repositories with cached badges and sorting shared across both panes.",
+    "See Git status on local files and nested folders, including conflicts and changes staged for commit."
+  ]
+}
