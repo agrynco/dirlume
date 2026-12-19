@@ -115,6 +115,8 @@ fn create_path(directory: &Path, input: &str, mounted: bool) -> Result<CreatedFo
         base.push(name);
         match fs::symlink_metadata(&base) {
             Ok(meta) if meta.is_dir() && !local::is_link(&meta) => continue,
+            // Absolute local paths may include system aliases such as /var on macOS.
+            Ok(meta) if path.is_absolute() && local::is_link(&meta) && base.is_dir() => continue,
             Ok(_) => return Err(format!("{}: An item already exists.", base.display())),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(format!("{}: {e}", base.display())),
