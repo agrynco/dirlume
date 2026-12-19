@@ -203,6 +203,27 @@ impl Session {
         let _ = remove_tree(self, stage);
     }
 
+    pub(crate) fn create_folder_path(
+        &mut self,
+        segments: &[String],
+        depth: usize,
+        failed: &std::cell::Cell<usize>,
+    ) -> SftpResult<()> {
+        Self::absolute(segments)?;
+        for end in segments.len() - depth + 1..segments.len() {
+            failed.set(end);
+            let parent = &segments[..end];
+            match self.wait(self.sftp.fs().metadata(Self::absolute(parent)?)) {
+                Ok(meta) if meta.file_type().is_some_and(|kind| kind.is_dir()) => (),
+                Ok(_) => return Err("An item already exists.".into()),
+                Err(SftpFailure::PathUnavailable(_)) => self.create_folder(parent)?,
+                Err(error) => return Err(error),
+            }
+        }
+        failed.set(segments.len());
+        self.create_folder(segments)
+    }
+
     pub(crate) fn create_folder(&mut self, segments: &[String]) -> SftpResult<()> {
         self.wait(self.sftp.fs().create_dir(Self::absolute(segments)?))
     }

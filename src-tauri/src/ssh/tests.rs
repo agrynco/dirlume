@@ -646,6 +646,16 @@ fn opens_a_two_hop_sftp_route() {
         fs::read(root.join("client.txt")).unwrap(),
         b"upload through the route"
     );
+    let failed = std::cell::Cell::new(0);
+    let path = ["usr", "local", "lib", "orange-fanctl"].map(String::from);
+    fs::create_dir(root.join("usr")).unwrap();
+    session.create_folder_path(&path, 4, &failed).unwrap();
+    assert!(root.join("usr/local/lib/orange-fanctl").is_dir());
+    assert!(session.create_folder_path(&path, 4, &failed).is_err());
+    let bad = ["server.txt".to_string(), "child".to_string()];
+    assert!(session.create_folder_path(&bad, 2, &failed).is_err());
+    assert_eq!(failed.get(), 1);
+    fs::remove_dir_all(root.join("usr")).unwrap();
     crate::desktop::verify_ssh_moves(&mut session, temp.path(), &root);
     verify_recycle_bin(session, &root);
 
