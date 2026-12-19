@@ -40,6 +40,13 @@ export async function testStoppedTransfer(page, root) {
     assert.ok(await retry.evaluate((button) => button.classList.contains("primary")));
   }
 
+  await row("denied.txt").waitFor();
+  // F6 processes marks in pane order. Earlier tests can leave Date sorting active.
+  const byName = page.locator("#left-pane").getByRole("button", { name: /^Name\b/ });
+  const order = () => files.locator('[role="option"][data-tooltip$=".txt"]').evaluateAll(rows => rows.map(row => row.dataset.tooltip));
+  await byName.click();
+  if ((await order())[0] !== names[0]) await byName.click();
+  assert.deepEqual(await order(), [...names, "denied.txt"]);
   await row("denied.txt").click();
   permissions("/deny", `*${sid}:(WD,AD)`);
   try {
