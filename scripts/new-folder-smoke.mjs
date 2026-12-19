@@ -70,6 +70,16 @@ export async function testNewFolder({ page, startDesktop, exitDesktop, root }) {
   await lastSelected("single-folder");
   assert.ok((await stat(join(source, "single-folder"))).isDirectory());
 
+  for (const input of ["reports/2026/december", join(source, "reports", "2027", "jan")]) {
+    await open();
+    await name().fill(input);
+    await create();
+    await dialog().waitFor({ state: "hidden" });
+    await lastSelected("reports");
+  }
+  assert.ok((await stat(join(source, "reports/2026/december"))).isDirectory());
+  assert.ok((await stat(join(source, "reports/2027/jan"))).isDirectory());
+
   const names = 'first, "comma,name"; "semicolon;name"; last';
   await open();
   await batch(names);

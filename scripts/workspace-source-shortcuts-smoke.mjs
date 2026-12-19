@@ -107,7 +107,7 @@ try {
             case "create_ftp_text_file":
             case "create_ssh_folder":
             case "create_ssh_text_file":
-              (window.remoteCreates ??= []).push({ command, segments: args.segments, encoding: args.encoding,
+              (window.remoteCreates ??= []).push({ command, segments: args.segments, encoding: args.encoding, pathDepth: args.pathDepth,
                 elevated: args.sudoPassword !== undefined });
               if (command.startsWith("create_ssh") && args.sudoPassword === undefined) throw "SSH permission denied.";
               return null;
@@ -549,14 +549,19 @@ try {
     await button(lanMkdir, "Create").click();
     await lanMkdir.waitFor({ state: "hidden" });
     assert.deepEqual(await page.evaluate(() => window.lastLanChange.segments), ["Files", "Projects"]);
+    await files("left").press("F7");
+    await lanMkdir.getByRole("textbox", { name: "Name", exact: true }).fill("nested/reports/december");
+    await button(lanMkdir, "Create").click();
+    await lanMkdir.waitFor({ state: "hidden" });
+    assert.deepEqual(await page.evaluate(() => window.lastLanChange.segments), ["Files", "nested", "reports", "december"]);
     await button(pane("left"), "Tree").click();
     const lanBranch = files("left").getByRole("treeitem", { name: /^nested/ });
     await lanBranch.click();
     await files("left").press("F7");
-    await lanMkdir.getByRole("textbox", { name: "Name", exact: true }).fill("Child");
+    await lanMkdir.getByRole("textbox", { name: "Name", exact: true }).fill("Child/2026/december");
     await button(lanMkdir, "Create").click();
     await lanMkdir.waitFor({ state: "hidden" });
-    assert.deepEqual(await page.evaluate(() => window.lastLanChange.segments), ["Files", "nested", "Child"]);
+    assert.deepEqual(await page.evaluate(() => window.lastLanChange.segments), ["Files", "nested", "Child", "2026", "december"]);
     await lanBranch.click();
     await files("left").press("Shift+F4");
     const lanNewFile = page.getByRole("dialog", { name: "New file", exact: true });
@@ -806,7 +811,9 @@ try {
       for (const [key, title, name, suffix] of [
         ["F7", "New folder", "Projects", "folder"],
         ["Shift+F4", "New file", "draft.txt", "text_file"],
+        ["F7", "New folder", provider === "ssh" ? "/usr/local/lib/orange-fanctl" : "reports/2026/december", "folder"],
       ]) {
+        await page.evaluate(() => { window.remoteCreates = []; });
         await files("left").press(key);
         const create = page.getByRole("dialog", { name: title, exact: true });
         await create.getByRole("textbox", { name: "Name", exact: true }).fill(name);
@@ -819,6 +826,19 @@ try {
         await create.waitFor({ state: "hidden" });
         const attempts = await page.evaluate(({ provider, suffix }) => window.remoteCreates.filter(({ command }) =>
           command === `create_${provider}_${suffix}`), { provider, suffix });
+        if (name.includes("/")) {
+          if (provider === "ssh") {
+            assert.deepEqual(attempts.map(a => a.elevated), [false, true]);
+            for (const attempt of attempts) {
+              assert.deepEqual(attempt.segments, ["usr", "local", "lib", "orange-fanctl"]);
+              assert.equal(attempt.pathDepth, 4);
+            }
+          } else {
+            assert.deepEqual(attempts.map(a => a.segments.join("/")),
+              ["nested/reports", "nested/reports/2026", "nested/reports/2026/december"]);
+          }
+          continue;
+        }
         assert.deepEqual(attempts.map(({ elevated }) => elevated), provider === "ssh" ? [false, true] : [false]);
         assert.deepEqual(attempts.at(-1).segments, ["nested", name]);
         if (suffix === "text_file") {

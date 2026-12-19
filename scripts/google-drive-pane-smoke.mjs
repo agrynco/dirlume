@@ -338,6 +338,15 @@ try {
       { kind: "rename", item: "created-2", name: "Renamed.txt" },
       { kind: "trash", item: "created-2" },
     ]);
+    await list("left").press("F7");
+    const nestedFolder = page.getByRole("dialog", { name: "New folder", exact: true });
+    await nestedFolder.getByRole("textbox", { name: "Name", exact: true }).fill("Demo folder/2026/december");
+    await button(nestedFolder, "Create").click();
+    await nestedFolder.waitFor({ state: "hidden" });
+    assert.deepEqual(await page.evaluate(() => window.driveFixture.changes.slice(4)), [
+      { kind: "createFolder", parent: "created-1", name: "2026" },
+      { kind: "createFolder", parent: "created-5", name: "december" },
+    ]);
     await row("left", "08.09.xlsx").click();
     await list("left").press("F4");
     await page.waitForFunction(() => window.driveFixture.opened === "https://drive.google.com/file/d/excel/view");

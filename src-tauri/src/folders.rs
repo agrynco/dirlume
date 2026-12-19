@@ -16,6 +16,8 @@ use crate::{
 pub struct Request {
     name: String,
     multiple: bool,
+    #[serde(default)]
+    mounted: bool,
     link_type: LinkType,
     target: String,
 }
@@ -76,7 +78,75 @@ fn create_collection_folders(root: &Path, paths: Vec<Vec<String>>) -> Result<()>
     Ok(())
 }
 
+fn create_path(directory: &Path, input: &str, mounted: bool) -> Result<CreatedFolders> {
+    let path = Path::new(input);
+    let invalid = || "Enter a valid file or folder name.".to_owned();
+    if (path.has_root() && (!path.is_absolute() || mounted))
+        || input
+            .split(std::path::is_separator)
+            .any(|part| matches!(part, "." | ".."))
+    {
+        return Err(invalid());
+    }
+    let mut base = directory.to_path_buf();
+    let mut parts = Vec::new();
+    for component in path.components() {
+        match component {
+            Component::Prefix(prefix)
+                if matches!(
+                    prefix.kind(),
+                    std::path::Prefix::Disk(_) | std::path::Prefix::UNC(_, _)
+                ) && path.is_absolute() =>
+            {
+                base = prefix.as_os_str().into();
+            }
+            Component::RootDir => base.push(component),
+            Component::Normal(value) => {
+                let name = value.to_str().ok_or_else(invalid)?;
+                local::name_component(name).map_err(|error| format!("{name}: {error}"))?;
+                parts.push(name);
+            }
+            _ => return Err(invalid()),
+        }
+    }
+    let (leaf, parents) = parts.split_last().ok_or_else(invalid)?;
+    let mut created = CreatedFolders::default();
+    for name in parents {
+        base.push(name);
+        match fs::symlink_metadata(&base) {
+            Ok(meta) if meta.is_dir() && !local::is_link(&meta) => continue,
+            Ok(_) => return Err(format!("{}: An item already exists.", base.display())),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("{}: {e}", base.display())),
+        }
+        fs::create_dir(&base).map_err(|e| format!("{}: {e}", base.display()))?;
+    }
+    base.push(leaf);
+    if let Err(error) = fs::create_dir(&base) {
+        created.failure = Some(FailedFolder {
+            name: base.display().to_string(),
+            error: message(error),
+        });
+    } else {
+        created.last = Some(
+            base.strip_prefix(directory)
+                .ok()
+                .and_then(|p| p.iter().next())
+                .and_then(|n| n.to_str())
+                .unwrap_or(leaf)
+                .to_owned(),
+        );
+    }
+    Ok(created)
+}
+
 fn create_at(directory: &Path, request: &Request) -> Result<CreatedFolders> {
+    if !request.multiple
+        && matches!(request.link_type, LinkType::None)
+        && request.name.contains(std::path::is_separator)
+    {
+        return create_path(directory, &request.name, request.mounted);
+    }
     let mut seen = HashSet::new();
     let names = parse_names(&request.name, request.multiple)?;
     let names = names
@@ -200,6 +270,36 @@ mod tests {
     use super::*;
 
     #[test]
+    fn nested_new_folder_paths() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let first = create_path(root, "reports/2026/december", false).unwrap();
+        assert_eq!(first.last.as_deref(), Some("reports"));
+        let existing = root.join("reports/2026/file");
+        fs::write(&existing, "keep").unwrap();
+        let absolute = root.join("reports").join("2027").join("jan");
+        create_path(
+            &root.join("reports/2026"),
+            absolute.to_str().unwrap(),
+            false,
+        )
+        .unwrap();
+        assert!(absolute.is_dir());
+        assert!(create_path(root, "reports/2026/december", false)
+            .unwrap()
+            .failure
+            .is_some());
+        assert!(create_path(root, "reports/2026/file/child", false)
+            .err()
+            .unwrap()
+            .contains("file"));
+        assert_eq!(fs::read_to_string(existing).unwrap(), "keep");
+        assert!(create_path(root, "bad/../escape", false).is_err());
+        assert!(!root.join("bad").exists());
+        assert!(create_path(root, absolute.to_str().unwrap(), true).is_err());
+    }
+
+    #[test]
     fn creates_nested_collection_folders_again_without_replacing_other_items() {
         let root = tempfile::tempdir().unwrap();
         let paths = vec![vec!["Delivery".into(), "Empty".into()]];
@@ -237,6 +337,7 @@ mod tests {
         let mut request = Request {
             name: "duplicate; duplicate".to_owned(),
             multiple: true,
+            mounted: false,
             link_type: LinkType::None,
             target: String::new(),
         };

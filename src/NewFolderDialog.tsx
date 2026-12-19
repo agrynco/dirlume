@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { api, describeError, isPermissionError, kswitcherPath, placePath, windowsClient, type ArchivePlace, type FileServerPlace, type FolderLinkType, type GoogleDrivePlace, type KSwitcherPlace, type WritableServerPlace } from "./api";
+import { api, describeError, isPermissionError, placePath, windowsClient, type ArchivePlace, type FileServerPlace, type FolderLinkType, type GoogleDrivePlace, type KSwitcherPlace, type WritableServerPlace } from "./api";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import { EditableDropdown } from "./EditableDropdown";
@@ -10,6 +10,7 @@ import { ElevationButton } from "./ProcessTools";
 import { timestampSeconds, useTimestamps } from "./useTimestamps";
 import { useArchiveChange } from "./useArchiveChange";
 import { SudoDialog } from "./SudoDialog";
+import { createSourcePath } from "./newFolderPath";
 
 const historyKey = "dirlume.folder-name-history.v1";
 type HistoryEntry = { name: string; date: number };
@@ -25,8 +26,9 @@ function folderHistory(): HistoryEntry[] {
   }
 }
 
-export function NewFolderDialog({ directory, archive, kswitcher, remote, googleDrive, virtual, showHidden, historyShortcut, onCreated, onClose }: {
+export function NewFolderDialog({ directory, mounted, archive, kswitcher, remote, googleDrive, virtual, showHidden, historyShortcut, onCreated, onClose }: {
   directory: string;
+  mounted?: boolean;
   archive?: ArchivePlace;
   kswitcher?: KSwitcherPlace;
   remote?: FileServerPlace | WritableServerPlace;
@@ -91,23 +93,15 @@ export function NewFolderDialog({ directory, archive, kswitcher, remote, googleD
         complete(name);
         return;
       }
-      if (googleDrive) {
-        const itemId = await api.changeGoogleDrive(googleDrive.id, {
-          kind: "createFolder", parent: googleDrive.folders.at(-1)?.id ?? "root", name,
-        });
-        await onCreated(name, itemId ?? undefined);
+      const source = googleDrive ?? archive ?? kswitcher ?? remote;
+      if (source) {
+        const result = await createSourcePath(source, name, (parent, part) =>
+          archiveChange.run(archive!.id, { kind: "folder", parent, name: part }));
+        await onCreated(result.name, result.itemId);
         complete(name);
         return;
       }
-      if (remote?.kind === "server") await api.changeServerItem(remote, [name], { kind: "folder" });
-      else if (remote) await api.createRemoteFolder(remote, name);
-      if (archive) await archiveChange.run(archive.id, { kind: "folder", parent: archive.segments, name });
-      if (kswitcher) {
-        if (!name || /[\\/]/.test(name) || name === "." || name === "..") throw new Error(t("Enter a valid folder name."));
-        await api.changeKSwitcher(kswitcher.peer, kswitcherPath(directory, name), { kind: "create_folder" });
-      }
-      const result = archive || kswitcher || remote ? { last: name, failure: null } :
-        await api.createFolders(directory, { name, multiple, linkType, target });
+      const result = await api.createFolders(directory, { name, multiple, linkType, target, mounted });
       if (result.last) await onCreated(result.last);
       if (result.failure) {
         setError(result.failure.error);
@@ -207,10 +201,10 @@ export function NewFolderDialog({ directory, archive, kswitcher, remote, googleD
     </form>
   </Dialog>
   {remote?.kind === "ssh" && sudoName !== undefined && <SudoDialog address={remote.address}
-    path={`/${[...remote.segments, sudoName].join("/")}`} operation="createFolder" onClose={() => setSudoName(undefined)}
+    path={sudoName.startsWith("/") ? sudoName : `/${[...remote.segments, sudoName].join("/")}`} operation="createFolder" onClose={() => setSudoName(undefined)}
     onConfirm={async (password) => {
-      await api.createRemoteFolder(remote, sudoName, password);
-      await onCreated(sudoName);
+      const result = await createSourcePath(remote, sudoName, undefined, password);
+      await onCreated(result.name);
       complete(sudoName);
     }} />}
   </>;
