@@ -89,6 +89,7 @@ import { persistRecentLocations, readRecentLocations, recentLocation, recentLoca
 import { connectionEntries, readRemoteProfiles, retireLegacyDesktopPairings } from "./savedConnections";
 import { cacheDirectory, directoryCacheRevision, forgetDirectoryProfile, invalidateDirectories, readCachedDirectory, registerDirectorySession, rememberDirectory,
   rememberedDirectory } from "./netboxDirectories";
+import { folderParts } from "./newFolderPath";
 import { NewFolderDialog } from "./NewFolderDialog";
 import { ArchiveDialog, ArchivePasswordDialog, isArchiveName, passwordError } from "./ArchiveDialog";
 import { findFiles, SearchDialog } from "./SearchDialog";
@@ -6370,7 +6371,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
           const files = folderComparisonFiles(folderComparison, path);
           if (files) void openFileComparison(files);
         }} />}
-      {modal?.kind === "mkdir" && <NewFolderDialog directory={placePath(modal.place)} showHidden={preferences.hidden}
+      {modal?.kind === "mkdir" && <NewFolderDialog mounted={modal.place.kind === "local" && !!modal.place.smb} directory={placePath(modal.place)} showHidden={preferences.hidden}
         virtual={modal.place.kind === "collection" ? modal.place.folders.length ? "folder" : "collection" : undefined}
         archive={modal.place.kind === "archive" ? modal.place : undefined}
         kswitcher={modal.place.kind === "kswitcher" ? modal.place : undefined}
@@ -6380,11 +6381,19 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
         onCreated={async (name, itemId) => {
           if (modal.place.kind === "collection") {
             const path = collectionPath(modal.place);
-            const { items } = collectionsRef.current;
-            const folder = createCollectionFolder(collectionEntries(items, path), name);
-            const updated = editCollectionEntries(items, path, (entries) => [...entries, folder]);
+            let updated = collectionsRef.current.items;
+            const parts = path.length ? folderParts(name) : [name];
+            for (const [index, part] of parts.entries()) {
+              const entries = collectionEntries(updated, path);
+              const existing = index < parts.length - 1 && entries.find(entry =>
+                entry.name.toLowerCase() === part.trim().toLowerCase());
+              if (existing && existing.kind !== "folder") throw new Error(t("Could not create {0}. {1}", part, t("An item already exists.")));
+              const folder = existing || createCollectionFolder(entries, part);
+              if (!existing) updated = editCollectionEntries(updated, path, siblings => [...siblings, folder]);
+              path.push(folder.id);
+            }
             saveCollections(updated);
-            await load(modal.side, collectionListing(updated, [...path, folder.id]).place);
+            await load(modal.side, collectionListing(updated, path).place);
             requestAnimationFrame(() => focus(modal.side));
             return;
           }

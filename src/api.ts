@@ -1172,11 +1172,11 @@ export const api = {
     netBoxRequest(signal, (request) => invoke<unknown>("analyze_editor_text", { analyzer, source, request })),
   formatTimestamps: (timestamps: number[], style: "date" | "time" | "date_time") =>
     invoke<(string | null)[]>("format_timestamps", { timestamps, style }),
-  createFolders: (directory: string, request: { name: string; multiple: boolean; linkType: FolderLinkType; target: string }) =>
+  createFolders: (directory: string, request: { name: string; multiple: boolean; mounted?: boolean; linkType: FolderLinkType; target: string }) =>
     invoke<FolderCreation>("create_folders", { directory, request }),
-  createRemoteFolder: (place: FileServerPlace, name: string, sudoPassword?: string) =>
+  createRemoteFolder: (place: FileServerPlace, name: string, sudoPassword?: string, pathDepth?: number) =>
     invoke<void>(place.kind === "ftp" ? "create_ftp_folder" : "create_ssh_folder",
-      { id: place.id, segments: [...place.segments, name], sudoPassword }),
+      { id: place.id, segments: [...place.segments, name], sudoPassword, pathDepth }),
   createRemoteTextFile: (place: FileServerPlace, name: string, encoding: TextEncoding, sudoPassword?: string) =>
     invoke<void>(place.kind === "ftp" ? "create_ftp_text_file" : "create_ssh_text_file",
       { id: place.id, segments: [...place.segments, name], encoding, sudoPassword }),

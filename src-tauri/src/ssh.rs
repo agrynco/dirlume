@@ -1035,6 +1035,7 @@ pub struct SshListing {
 
 #[tauri::command]
 pub async fn create_ssh_folder(
+    path_depth: Option<usize>,
     id: u32,
     segments: Vec<String>,
     sudo_password: Option<String>,
@@ -1043,7 +1044,17 @@ pub async fn create_ssh_folder(
     let connection = state.connection(id)?;
     let password = sudo_password.map(Zeroizing::new);
     blocking(move || {
-        connection.text_operation(password, false, |session| session.create_folder(&segments))
+        let depth = path_depth.unwrap_or(1);
+        if depth <= 1 || depth > segments.len() {
+            return connection
+                .text_operation(password, false, |session| session.create_folder(&segments));
+        }
+        let failed = std::cell::Cell::new(segments.len());
+        connection
+            .text_operation(password, false, |session| {
+                session.create_folder_path(&segments, depth, &failed)
+            })
+            .map_err(|error| format!("/{}: {error}", segments[..failed.get()].join("/")))
     })
     .await
 }

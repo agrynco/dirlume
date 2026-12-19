@@ -95,7 +95,7 @@ export async function testArchives(page, root) {
   await row("empty").waitFor();
   await page.keyboard.press("F7");
   const newFolder = dialog("New folder");
-  await newFolder.getByLabel("Name", { exact: true }).fill("created");
+  await newFolder.getByLabel("Name", { exact: true }).fill("created/2026/december");
   await button(newFolder, "Create").click();
   await newFolder.waitFor({ state: "hidden" });
   await row("created").waitFor();

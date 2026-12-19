@@ -1824,6 +1824,8 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Waiting for group members…": ["Очікуємо учасників групи…", "Ожидание участников группы…"],
   "The remote computer allows read access only.": ["Віддалений комп’ютер дозволяє лише читання.", "Удалённый компьютер разрешает только чтение."],
   "Choose a location inside a remote drive.": ["Виберіть розташування всередині віддаленого диска.", "Выберите расположение внутри удалённого диска."],
+  "An item already exists.": ["Елемент уже існує.", "Элемент уже существует."],
+  "Multiple items match this folder name.": ["Кілька елементів мають таку назву.", "Несколько элементов имеют такое имя."],
   "A folder with this name already exists here.": ["Папка з такою назвою вже є тут.", "Папка с таким именем здесь уже существует."],
   "Recent locations": ["Недавні папки", "Недавние папки"],
   "Recent locations in left pane": ["Недавні папки в лівій панелі", "Недавние папки в левой панели"],

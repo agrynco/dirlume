@@ -1,0 +1,6 @@
+{
+  "version": "0.1.124",
+  "highlights": [
+    "Create missing folders in one step by entering a path in New folder (F7), including absolute SFTP paths."
+  ]
+}
