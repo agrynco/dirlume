@@ -36,7 +36,7 @@ export async function testNativeCompactTerminal(page) {
   await page.keyboard.type("Write-Output ('compact-' + 'first-key')");
   assert.equal(await isFocused(input), true);
   await input.press("Enter");
-  await waitForScreen(/compact-first-key/);
+  await waitForScreen(/compact-first-key\s*PS [^\n]*?>\s*$/);
   assert.equal(await compact(), 0);
   await sameSession();
   assert.equal((await history()).filter(({ text }) => text === "Write-Output ('compact-' + 'first-key')").length, 1);
@@ -58,6 +58,8 @@ export async function testNativeCompactTerminal(page) {
   for (let cycle = 0; cycle < 3; cycle++) {
     await input.press("F12");
     assert.equal(await compact(), 1);
+    await terminal.locator(".terminal-draft-strip").waitFor();
+    assert.equal(await terminal.locator(".terminal-surface").getAttribute("data-tooltip"), longDraft);
     await input.press("F12");
     await sameSession();
     await waitForScreen(/PS [^\n]*?> echo (?:q\s*){320}end\s*$/);

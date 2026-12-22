@@ -1854,7 +1854,17 @@ kbd { background: var(--raised); border-radius: 3px; color: var(--muted); paddin
 /* Prompt and command colors are paint-only, even underneath an open pane menu. */
 .terminal-surface .xterm-decoration { pointer-events: none; }
 .terminal-card[data-compact] { background: var(--command-strip-bg, var(--command-bg)); }
-.terminal-card[data-compact] > .terminal-surface { overflow: clip; }
+.terminal-card[data-compact] > .terminal-surface { position: relative; overflow: clip; }
+.terminal-draft-strip {
+  position: absolute; inset: 0; z-index: 10; overflow: clip; pointer-events: none;
+  white-space: pre; background: var(--command-bg); color: var(--command-ink);
+  font: var(--font-zoom-command, var(--command-size))/var(--terminal-row-height) var(--command-font);
+}
+.terminal-draft-strip > span { position: relative; display: inline-block; padding-right: 1ch; }
+.terminal-draft-strip i { display: inline-block; width: 0; position: relative; }
+.terminal-surface:focus-within .terminal-draft-strip i::after {
+  content: ""; position: absolute; top: 1px; left: 0; width: 1ch; height: 2px; background: var(--command-caret);
+}
 .terminal-card[data-compact] > header { display: none; }
 .terminal-card[data-compact] > :is(.terminal-surface, .pane-empty) {
   flex: none; height: var(--terminal-row-height, calc(var(--command-size) * 1.5)); min-height: 0; margin-block: 0;

@@ -224,7 +224,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     }
 
     function activateLink(event: MouseEvent, href: string) {
-      if (event.button !== 0 || !linkMouseDown || !clipboard.current.visible) return;
+      if (!strip.hidden || event.button !== 0 || !linkMouseDown || !clipboard.current.visible) return;
       trackLinkDrag(event);
       const { dragged } = linkMouseDown;
       linkMouseDown = null;
@@ -241,7 +241,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     function hoverLink(event: MouseEvent, href: string, range: IBufferRange) {
       hideLinkTooltip();
       hoveredLink = isWebLink(href) ? { href, range } : null;
-      if (hoveredLink && !event.buttons) dismissLinkTooltip = showTooltipAtPointer(terminalSurface, href, event);
+      if (hoveredLink && !event.buttons && strip.hidden) dismissLinkTooltip = showTooltipAtPointer(terminalSurface, href, event);
     }
 
     function hideLinkTooltip() {
@@ -250,7 +250,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     }
     function linkAt(event: MouseEvent) {
       const screen = terminalSurface.querySelector(".xterm-screen")?.getBoundingClientRect();
-      if (!hoveredLink || !screen?.width || !screen.height || event.clientX < screen.left || event.clientX >= screen.right ||
+      if (!strip.hidden || !hoveredLink || !screen?.width || !screen.height || event.clientX < screen.left || event.clientX >= screen.right ||
           event.clientY < screen.top || event.clientY >= screen.bottom) return null;
       // xterm reports one-based buffer ranges and may not repeat hover on the same cell after the menu closes.
       const column = Math.floor((event.clientX - screen.left) * term.cols / screen.width) + 1;
@@ -280,7 +280,49 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       term.element.style.top = compact ? `${-term.buffer.active.cursorY * rowHeight.current}px` : "";
     }
     const cursorMoved = term.onCursorMove(positionCompactRow);
+    // Leave input, selection and the real wrapped rows in xterm. Only mirror
+    // known single-line prompt edits while their rendered width overflows.
+    const strip = document.createElement("div");
+    strip.className = "terminal-draft-strip";
+    strip.setAttribute("aria-hidden", "true");
+    strip.hidden = true;
+    const line = document.createElement("span");
+    const caret = document.createElement("i");
+    strip.append(line);
+    surface.append(strip);
+    let stripPrompt = "";
+    let frame = 0;
+    function scheduleStrip() {
+      if (!frame) frame = requestAnimationFrame(renderStrip);
+    }
+    function renderStrip() {
+      frame = 0;
+      const buffer = term.buffer.active;
+      const current = snippetDraft();
+      if (current && !current.text) {
+        stripPrompt = buffer.getLine(buffer.baseY + buffer.cursorY)?.translateToString(false, 0, buffer.cursorX) ?? "";
+      }
+      if (current?.text && terminalSurface.parentElement?.hasAttribute("data-compact") &&
+          !term.hasSelection() && !/\p{Cc}/u.test(current.text)) {
+        line.replaceChildren(stripPrompt + current.text.slice(0, current.caret), caret, current.text.slice(current.caret));
+        strip.hidden = false;
+        const width = strip.clientWidth;
+        const overflow = line.offsetWidth - width;
+        if (width && overflow > 0) {
+          const shift = Math.min(overflow, Math.max(0, caret.offsetLeft - Math.floor(width / 2)));
+          line.style.transform = "translateX(-" + shift + "px)";
+          terminalSurface.dataset.tooltipAlways = "true";
+          terminalSurface.dataset.tooltip = current.text;
+          return;
+        }
+      }
+      strip.hidden = true;
+      line.replaceChildren();
+      delete terminalSurface.dataset.tooltip;
+      delete terminalSurface.dataset.tooltipAlways;
+    }
     const fit = () => {
+      scheduleStrip();
       if (!surface.clientWidth || !surface.clientHeight) return;
       const dimensions = fitAddon.proposeDimensions();
       if (!dimensions) return;
@@ -380,6 +422,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     }
 
     function syncSnippetInput() {
+      scheduleStrip();
       if (!snippetInput) return;
       if (!snippetDraft()) snippetTicket = "";
       else if (!snippetTicket) snippetTicket = createTerminalSnippetTicket();
@@ -1354,7 +1397,9 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       if (term.buffer.active.viewportY !== term.buffer.active.baseY) hideSuggestions();
       else renderSuggestions();
     });
+    const draftSelection = term.onSelectionChange(scheduleStrip);
     const outputChanged = term.onWriteParsed(() => {
+      scheduleStrip();
       hoveredLink = null;
       highlight?.update();
       if (pendingRange) mirrorSelection(pendingRange.text, pendingRange.edge);
@@ -1388,6 +1433,11 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
       data.dispose();
       keys.dispose();
       cursorMoved.dispose();
+      draftSelection.dispose();
+      cancelAnimationFrame(frame);
+      strip.remove();
+      delete terminalSurface.dataset.tooltip;
+      delete terminalSurface.dataset.tooltipAlways;
       resized.dispose();
       scrolled.dispose();
       outputChanged.dispose();
