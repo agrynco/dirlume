@@ -1,0 +1,6 @@
+{
+  "version": "0.1.125",
+  "highlights": [
+    "Review long commands in the compact terminal. The row follows the cursor, and hovering shows the full command before you run it."
+  ]
+}

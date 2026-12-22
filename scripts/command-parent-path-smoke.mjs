@@ -251,6 +251,48 @@ async function checkCmdOption(browser) {
   console.log("Verified the saved Windows shell choice, CMD prompt suggestions, quoted path insertion, compact and expanded session, and remapped and disabled selection keys.");
 }
 
+async function checkLongCommand(page) {
+  const input = commandLine(page);
+  const surface = page.locator(".terminal-card[data-compact]:not([hidden]) .terminal-surface");
+  const strip = surface.locator(".terminal-draft-strip");
+  const tooltip = page.getByRole("tooltip");
+  await input.press("Control+c");
+  await input.pressSequentially("echo ");
+  assert.equal(await surface.getAttribute("data-tooltip"), null);
+  const body = "abc".repeat(115);
+  await pasteTerminal(input, body);
+  await input.pressSequentially("end");
+  const atEnd = async () => page.waitForFunction(() => {
+    const strip = document.querySelector(".terminal-card:not([hidden]) .terminal-draft-strip:not([hidden])");
+    const gap = strip && strip.getBoundingClientRect().right - strip.querySelector("i").getBoundingClientRect().left;
+    return gap > 0 && gap < 24 && strip.textContent.endsWith("end");
+  });
+  await atEnd();
+  await surface.hover();
+  await tooltip.waitFor();
+  assert.equal(await tooltip.textContent(), "echo " + body + "end");
+  await input.press("Home");
+  await input.press("ArrowRight");
+  await input.press("x");
+  await page.waitForFunction(() => document.getElementById("dirlume-tooltip")?.textContent.startsWith("excho "));
+  assert.equal(await tooltip.textContent(), "excho " + body + "end");
+  assert.ok(await strip.evaluate(el => {
+    const x = el.querySelector("i").getBoundingClientRect().left;
+    const bounds = el.getBoundingClientRect();
+    return x >= bounds.left && x < bounds.right;
+  }));
+  await input.press("End");
+  await atEnd();
+  await input.press("F12");
+  await strip.waitFor({ state: "hidden" });
+  await input.press("F12");
+  await atEnd();
+  assert.equal(await surface.getAttribute("data-tooltip"), "excho " + body + "end");
+  await input.press("Control+c");
+  await strip.waitFor({ state: "hidden" });
+  assert.equal(await surface.getAttribute("data-tooltip"), null);
+}
+
 async function checkTerminalCursor(page) {
   const command = commandLine(page);
   const terminal = page.locator(".terminal-card:not([hidden])");
@@ -680,6 +722,7 @@ const browser = await chromium.launch({ channel: "chrome" });
 try {
   for (const [agent, directory, parent] of [[windows, "C:\\fixture", "C:\\"], [linux, "/fixture", "/"]]) {
     const page = await fixture(browser, agent, directory, parent);
+    await checkLongCommand(page);
     for (const side of ["left", "right"]) {
       const name = side === "left" ? "ordinary.txt" : "subfolder";
       await expectPath(page, side, name, "Control+а", directory + (agent === windows ? "\\" : "/") + name, directory);
@@ -696,6 +739,7 @@ try {
       const remote = "/Remote space/child";
       await expectPath(page, side, name, "Control+f", `'${remote}/${name}'`, remote);
       await expectPath(page, side, name, "Control+Enter", name, remote);
+      if (side === "left") await checkLongCommand(page);
       const input = commandLine(page);
       await input.press("Control+c");
       await input.press("ArrowUp");

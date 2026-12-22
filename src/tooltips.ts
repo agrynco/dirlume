@@ -122,7 +122,9 @@ export function installTooltips() {
     return () => { if (pointerTooltip === hover) hide(); };
   };
 
-  function viewportChanged() {
+  function viewportChanged(event: Event) {
+    // The hidden xterm input scrolls on each edit without moving the tooltip anchor.
+    if (event.target instanceof Element && event.target.matches(".xterm-helper-textarea") && trigger?.contains(event.target)) return;
     if (!pointerTooltip && trigger && trigger === document.activeElement && trigger.dataset.tooltipOnFocus) {
       const bounds = trigger.getBoundingClientRect();
       pointerX = bounds.left + bounds.width / 2;
