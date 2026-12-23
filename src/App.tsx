@@ -412,6 +412,18 @@ async function connectWorkspaceRemote(location: SavedRemoteLocation, signal: Abo
   return { place: { ...connection, kind: "server", segments, profileId: profile.id }, listing };
 }
 
+const noSortMarks: string[] = [];
+
+function useListingInputs(pane: PaneState, backgroundSizes: PaneState["backgroundSizes"]) {
+  const { place, entries, filter, sort, search, sizes } = pane;
+  const marked = sort.markedFirst ? pane.marked : noSortMarks;
+  // A temporarily revealed hidden row disappears when the cursor leaves it.
+  const revealedHidden = pane.selected === pane.revealedHidden ? pane.revealedHidden : undefined;
+  return useMemo(() => ({ place, entries, filter, sort, search, marked, sizes, backgroundSizes,
+    revealedHidden, selected: revealedHidden ?? null }),
+  [place, entries, filter, sort, search, marked, sizes, backgroundSizes, revealedHidden]);
+}
+
 export default function App({ initialPreferences, initialWorkspace: startup, portableUpdateError, windowsSettingsError, administrator,
   administratorWorkspace, administratorWorkspaceUnavailable }: {
   initialPreferences: Preferences;
@@ -682,21 +694,23 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   };
   const leftRootSizes = useMemo(() => folderSizes.left.measures(panes.left.entries), [folderSizes.left.measures, panes.left.entries]);
   const rightRootSizes = useMemo(() => folderSizes.right.measures(panes.right.entries), [folderSizes.right.measures, panes.right.entries]);
+  const leftInputs = useListingInputs(panes.left, leftRootSizes);
+  const rightInputs = useListingInputs(panes.right, rightRootSizes);
   const lists = {
-    left: useMemo(() => visibleEntries(leftRootSizes ? { ...panes.left, backgroundSizes: leftRootSizes } : panes.left,
+    left: useMemo(() => visibleEntries(leftInputs,
       preferences.hidden, preferences.sortSettings, leftCanSort,
       leftSort.metadata, leftSort.descriptions, leftSort.pending, gitPanes.left.sortValue),
-    [leftRootSizes, panes.left, preferences.hidden, preferences.sortSettings, leftCanSort, leftSort.metadata, leftSort.descriptions, leftSort.pending, gitPanes.left.sortValue]),
-    right: useMemo(() => visibleEntries(rightRootSizes ? { ...panes.right, backgroundSizes: rightRootSizes } : panes.right,
+    [leftInputs, preferences.hidden, preferences.sortSettings, leftCanSort, leftSort.metadata, leftSort.descriptions, leftSort.pending, gitPanes.left.sortValue]),
+    right: useMemo(() => visibleEntries(rightInputs,
       preferences.hidden, preferences.sortSettings, rightCanSort,
       rightSort.metadata, rightSort.descriptions, rightSort.pending, gitPanes.right.sortValue),
-    [rightRootSizes, panes.right, preferences.hidden, preferences.sortSettings, rightCanSort, rightSort.metadata, rightSort.descriptions, rightSort.pending, gitPanes.right.sortValue]),
+    [rightInputs, preferences.hidden, preferences.sortSettings, rightCanSort, rightSort.metadata, rightSort.descriptions, rightSort.pending, gitPanes.right.sortValue]),
   };
   const entries = {
-    left: useMemo(() => leftTree.visible(panes.left, lists.left, preferences.hidden, preferences.sortSettings, leftCanSort, folderSizes.left.measures, gitPanes.left.sortValue),
-      [leftTree.visible, panes.left, lists.left, preferences.hidden, preferences.sortSettings, leftCanSort, folderSizes.left.measures, gitPanes.left.sortValue]),
-    right: useMemo(() => rightTree.visible(panes.right, lists.right, preferences.hidden, preferences.sortSettings, rightCanSort, folderSizes.right.measures, gitPanes.right.sortValue),
-      [rightTree.visible, panes.right, lists.right, preferences.hidden, preferences.sortSettings, rightCanSort, folderSizes.right.measures, gitPanes.right.sortValue]),
+    left: useMemo(() => leftTree.visible(leftInputs, lists.left, preferences.hidden, preferences.sortSettings, leftCanSort, folderSizes.left.measures, gitPanes.left.sortValue),
+      [leftTree.visible, leftInputs, lists.left, preferences.hidden, preferences.sortSettings, leftCanSort, folderSizes.left.measures, gitPanes.left.sortValue]),
+    right: useMemo(() => rightTree.visible(rightInputs, lists.right, preferences.hidden, preferences.sortSettings, rightCanSort, folderSizes.right.measures, gitPanes.right.sortValue),
+      [rightTree.visible, rightInputs, lists.right, preferences.hidden, preferences.sortSettings, rightCanSort, folderSizes.right.measures, gitPanes.right.sortValue]),
   };
   const paneSizes = {
     left: useMemo(() => leftTree.enabled ? folderSizes.left.measures(entries.left) : leftRootSizes,
@@ -1302,9 +1316,31 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   }
 
   const saveCurrentWorkspace = useEffectEvent(persistCurrentWorkspace);
+  // Coalesce cursor movement only. Structural changes save immediately and
+  // supersede any pending cursor save, including one from the same render.
+  const pendingCursorSave = useRef<number | undefined>(undefined);
   useEffect(() => {
+    if (!ready) return;
+    const flush = () => {
+      if (pendingCursorSave.current === undefined) return;
+      window.clearTimeout(pendingCursorSave.current);
+      pendingCursorSave.current = undefined;
+      saveCurrentWorkspace();
+    };
+    pendingCursorSave.current = window.setTimeout(flush, 150);
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.clearTimeout(pendingCursorSave.current);
+      window.removeEventListener("pagehide", flush);
+    };
+  }, [ready, panes.left.selected, panes.right.selected]);
+  useEffect(() => {
+    window.clearTimeout(pendingCursorSave.current);
+    pendingCursorSave.current = undefined;
     saveCurrentWorkspace();
-  }, [ready, panes, active, split, terminalHeight, documents, activeDocument, terminalVisible, panelsHidden, quickViewSource,
+  }, [ready, panes.left.place, panes.left.history, panes.left.position, panes.left.marked, panes.left.filter, panes.left.sort, panes.left.search,
+    panes.right.place, panes.right.history, panes.right.position, panes.right.marked, panes.right.filter, panes.right.sort, panes.right.search,
+    active, split, terminalHeight, documents, activeDocument, terminalVisible, panelsHidden, quickViewSource,
     quickViewSourceText, gitView, gitChanges, analysisPanes, diskPanes, recentPanes, environmentPanels, documentTabs.layout]);
 
   useEffect(() => {
@@ -4424,8 +4460,9 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     });
   }
 
-  const comparisonMarked = pane.marked.length < 2 ? [] : entries[active]
-    .filter(({ name }) => markedNames[active].has(name))
+  const markedRows = useMemo(() => markedNames[active].size
+    ? entries[active].filter(({ name }) => markedNames[active].has(name)) : [], [entries[active], markedNames[active]]);
+  const comparisonMarked = pane.marked.length < 2 ? [] : markedRows
     .map((entry) => fileFor(active, entry))
     .filter((file): file is NamedFile => file !== null);
   const comparisonLeft = comparisonMarked.length === 2 ? comparisonMarked[0] : fileFor("left");
@@ -4437,7 +4474,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     (["left", "right"] as const).every((side) => !paneCovered(side) && !processPanels[side] && !panes[side].loading && !panes[side].search) &&
     isComparisonFolder(leftFolder) && isComparisonFolder(rightFolder) ? { left: leftFolder, right: rightFolder } : null;
 
-  const markedFolders = entries[active].filter((entry) => entry.directory && !entry.link && markedNames[active].has(entry.name));
+  const markedFolders = markedRows.filter((entry) => entry.directory && !entry.link);
   const measurePlace = pane.place && (pane.place.kind === "googleDrive" || pane.place.kind === "archive" || canAnalyze(pane.place)) && !pane.search ? pane.place : null;
   const measureParent = !!measurePlace && currentRow?.name === "..";
   const measureEntries = !measurePlace || pane.loading ? [] : measureParent

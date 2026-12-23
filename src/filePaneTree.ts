@@ -2,7 +2,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { describeError, watchDirectory, windowsClient, type Entry, type Listing, type PanelMetadata, type SshPlace, type TreePlace } from "./api";
 import type { SortMode, SortSettings } from "./fileSort";
-import { childPlace, placeKey, readPlace, visibleEntries, type PaneBackgroundSize, type PaneState } from "./panes";
+import { childPlace, placeKey, readPlace, visibleEntries, type ListingInputs, type PaneBackgroundSize, type PaneState } from "./panes";
 type Branch = {
   place: TreePlace;
   segments: readonly string[];
@@ -153,7 +153,7 @@ export function useFilePaneTree(root: TreePlace | null, enabled: boolean, revisi
   }
 
   const visible = useCallback((
-    pane: PaneState, top: Entry[], hidden: boolean, settings: SortSettings, canSort: (mode: SortMode) => boolean,
+    pane: ListingInputs, top: Entry[], hidden: boolean, settings: SortSettings, canSort: (mode: SortMode) => boolean,
     measures: (entries: readonly Entry[]) => ReadonlyMap<string, PaneBackgroundSize> | undefined,
     gitValue: (entry: Entry) => string | undefined,
   ) => {
