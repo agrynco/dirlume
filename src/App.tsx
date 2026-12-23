@@ -1316,15 +1316,31 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   }
 
   const saveCurrentWorkspace = useEffectEvent(persistCurrentWorkspace);
+  // Coalesce cursor movement only. Structural changes save immediately and
+  // supersede any pending cursor save, including one from the same render.
+  const pendingCursorSave = useRef<number | undefined>(undefined);
   useEffect(() => {
-    const flush = () => saveCurrentWorkspace();
+    if (!ready) return;
+    const flush = () => {
+      if (pendingCursorSave.current === undefined) return;
+      window.clearTimeout(pendingCursorSave.current);
+      pendingCursorSave.current = undefined;
+      saveCurrentWorkspace();
+    };
+    pendingCursorSave.current = window.setTimeout(flush, 150);
     window.addEventListener("pagehide", flush);
-    return () => window.removeEventListener("pagehide", flush);
-  }, []);
+    return () => {
+      window.clearTimeout(pendingCursorSave.current);
+      window.removeEventListener("pagehide", flush);
+    };
+  }, [ready, panes.left.selected, panes.right.selected]);
   useEffect(() => {
-    const timer = window.setTimeout(() => saveCurrentWorkspace(), 150);
-    return () => window.clearTimeout(timer);
-  }, [ready, panes, active, split, terminalHeight, documents, activeDocument, terminalVisible, panelsHidden, quickViewSource,
+    window.clearTimeout(pendingCursorSave.current);
+    pendingCursorSave.current = undefined;
+    saveCurrentWorkspace();
+  }, [ready, panes.left.place, panes.left.history, panes.left.position, panes.left.marked, panes.left.filter, panes.left.sort, panes.left.search,
+    panes.right.place, panes.right.history, panes.right.position, panes.right.marked, panes.right.filter, panes.right.sort, panes.right.search,
+    active, split, terminalHeight, documents, activeDocument, terminalVisible, panelsHidden, quickViewSource,
     quickViewSourceText, gitView, gitChanges, analysisPanes, diskPanes, recentPanes, environmentPanels, documentTabs.layout]);
 
   useEffect(() => {
