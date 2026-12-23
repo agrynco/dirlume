@@ -210,7 +210,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
   const [quickSearch, setQuickSearch, returnSearchFocus] = useQuickSearch(side, !processView, paneId);
   const searchNeedle = !catalog && active && quickSearch ? quickSearchFold(quickSearch) : "";
   const list = useRef<HTMLDivElement>(null);
-  const markedSet = new Set(pane.marked);
+  const markedSet = useMemo(() => new Set(pane.marked), [pane.marked]);
   const itemGestures = !catalog && !processView && !covered && !pane.loading;
   const rightClick = useRightClickSelection({ list, entries: availableEntries, marked: markedSet, scope: path,
     enabled: rightClickSelection && itemGestures, openOnShortClick: itemGestures,
@@ -409,9 +409,9 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
   const measuringLabel = t("Calculating folder sizes…");
   const host = smbHost(pane.place);
   const isRemote = host || (pane.place && pane.place.kind !== "local" && pane.place.kind !== "collection" && !environment);
-  const folderItems = entries.filter(({ name }) => name !== "..");
-  const folders = folderItems.reduce((count, entry) => count + Number(entry.directory), 0);
-  const marked = entries.filter(({ name }) => markedSet.has(name));
+  const folderItems = useMemo(() => entries.filter(({ name }) => name !== ".."), [entries]);
+  const folders = useMemo(() => folderItems.reduce((count, entry) => count + Number(entry.directory), 0), [folderItems]);
+  const marked = useMemo(() => entries.filter(({ name }) => markedSet.has(name)), [entries, markedSet]);
   const complete = marked.every((entry) => {
     const background = pane.backgroundSizes?.get(entry.name);
     return background ? !background.incomplete && !background.unavailable :
@@ -476,7 +476,13 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
       const samples = new Map<string, string>();
       const tabular = field !== "owner" && !isNameField(field);
       const add = (label: string) => samples.set(tabular ? label.replace(/\p{Decimal_Number}/gu, "0") : label, label);
-      for (const entry of entries) add(itemValue(entry, field, true));
+      // Native timestamp labels arrive as rows scroll into view. Measure them separately
+      // so a new batch never invalidates the full listing's width samples.
+      if (field === "date" || field === "time") {
+        for (const { modified } of entries) add(modified === null ? missing : formatDate(modified, field));
+      } else {
+        for (const entry of entries) add(itemValue(entry, field, true));
+      }
       if (field === "git" && gitListing?.source.kind === "local") {
         for (const label of Object.keys(badgeSymbols)) add(t(label) + " SM WM");
       }
@@ -487,7 +493,12 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
       result[field] = [...samples.values()];
     }
     return result;
-  }, [automaticFields, entries, processView, netbox, metadata, pane, language, dateLabel, timeLabel, definition, listOwner, listLinks, hasRoots, gitListing?.source.kind]);
+  }, [automaticFields, entries, processView, netbox, metadata, pane.place, pane.search, pane.sizes, pane.backgroundSizes,
+    language, definition, listOwner, listLinks, hasRoots, gitListing?.source.kind]);
+  const timestampSamples: ColumnSamples = {};
+  for (const field of ["date", "time"] as const) {
+    if (widthSamples[field]) timestampSamples[field] = [...new Set(indices.map(index => itemValue(entries[index], field)))];
+  }
   const statusSamples: ColumnSamples = {};
   if (!processView && !netbox && current && current.name !== "..") {
     for (const { field, width } of statusColumns) {
@@ -657,7 +668,7 @@ export function Pane({ side, active, covered, preserveScroll, layout, modeId, mo
           <div className="file-column"><span className="file-column-label">{t(driveCatalog ? "Account email" : "Protocol")}</span></div>
           <div className="file-column"><span className="file-column-label">{t(driveCatalog ? "Status" : "Host")}</span></div>
         </div>
-      </div> : <FileColumns container={columnHeader} groups={groups} columns={withGit} tracks={tracks} samples={widthSamples} statusSamples={statusSamples}
+      </div> : <FileColumns container={columnHeader} groups={groups} columns={withGit} tracks={tracks} samples={widthSamples} timestampSamples={timestampSamples} statusSamples={statusSamples}
         labels={environmentPlace?.scope ? { name: "Variable name", owner: "Definition source" } : undefined}
         visibility={visibility} sort={sortAvailable ? pane.sort : { ...pane.sort, column: "name", asc: true }} onSort={onSort}
         onVisibility={(column, visible) => {

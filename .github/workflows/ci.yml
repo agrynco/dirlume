@@ -163,6 +163,9 @@ jobs:
         run: node scripts/transfer-estimate-smoke.mjs
       - name: Verify current marked row colors and keyboard navigation
         run: node scripts/marked-cursor-smoke.mjs
+      - name: Verify repeated navigation in large file panes
+        if: runner.os == 'Windows' || runner.os == 'Linux'
+        run: node scripts/pane-repeat-smoke.mjs
       - name: Verify right-click selection and held context menus
         run: node scripts/right-click-selection-smoke.mjs
       - name: Verify independent text surface appearance

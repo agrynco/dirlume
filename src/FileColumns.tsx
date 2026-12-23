@@ -114,12 +114,13 @@ export function panelColumnTracks(columns: PanelColumn[], status = false) {
   }).join(" ");
 }
 
-export function FileColumns({ container, groups, columns, tracks, samples, statusSamples, visibility, sort, onSort, onVisibility, labels }: {
+export function FileColumns({ container, groups, columns, tracks, samples, timestampSamples, statusSamples, visibility, sort, onSort, onVisibility, labels }: {
   container: Ref<HTMLDivElement>;
   groups: PanelColumn[][];
   columns: PanelColumn[];
   tracks: string;
   samples: ColumnSamples;
+  timestampSamples: ColumnSamples;
   statusSamples: ColumnSamples;
   visibility: ColumnVisibility;
   sort: PaneState["sort"];
@@ -192,6 +193,7 @@ export function FileColumns({ container, groups, columns, tracks, samples, statu
         {field === "owner" || isNameField(field)
           ? samples[field] && <span data-text-field={field} className={`file-column-probe-value probe-${field}`}>0</span>
           : samples[field]?.map((label) => <span key={label} className="file-column-probe-value">{label}</span>)}
+        {timestampSamples[field]?.map((label) => <span key={label} className="file-column-probe-value">{label}</span>)}
       </div>)}
       {panelColumnFields.map((field) => <div key={field} data-column={field} data-status="">
         {statusSamples[field]?.map((label) => <span key={label} className="file-column-probe-status">{label}</span>)}
