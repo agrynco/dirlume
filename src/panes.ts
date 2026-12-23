@@ -70,7 +70,7 @@ export const emptyPane: PaneState = {
 
 
 
-export function folderMeasurement(pane: PaneState, entry: Entry) {
+export function folderMeasurement(pane: Pick<PaneState, "search" | "backgroundSizes" | "sizes">, entry: Entry) {
   if (!entry.directory || entry.link || pane.search) return undefined;
   const computed = pane.backgroundSizes?.get(entry.name) ?? pane.sizes.get(entry.name);
   return computed?.unavailable ? undefined : computed;
@@ -81,7 +81,10 @@ export function entryLabel(entry: Entry) {
     (entry.connection?.kind === "googleDrive" ? entry.connection.label : entry.name);
 }
 
-export function visibleEntries(pane: PaneState, hidden: boolean, settings: SortSettings,
+export type ListingInputs = Pick<PaneState, "place" | "entries" | "filter" | "sort" | "search" | "marked" |
+  "backgroundSizes" | "sizes" | "selected" | "revealedHidden">;
+
+export function visibleEntries(pane: ListingInputs, hidden: boolean, settings: SortSettings,
   canSort: (mode: SortMode) => boolean, metadata: ReadonlyMap<string, PanelMetadata>, descriptions: ReadonlyMap<string, string>, pending: boolean,
   gitValue?: (entry: Entry) => string | undefined) {
   const filter = pane.filter.toLocaleLowerCase();
