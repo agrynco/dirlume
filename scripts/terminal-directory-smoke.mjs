@@ -264,6 +264,7 @@ async function testPowerShellDirectoryAcknowledgement(browser) {
       return route.fulfill({ path: resolve("dist", pathname === "/" ? "index.html" : "." + pathname) });
     });
     await page.addInitScript(({ left, destination }) => {
+      Object.defineProperty(navigator, "platform", { value: "Win32" });
       let shell, sequence = 0, pending = null;
       window.directoryWrites = [];
       window.directoryRequests = [];
@@ -316,11 +317,14 @@ async function testPowerShellDirectoryAcknowledgement(browser) {
     await address.press("Enter");
     await page.waitForFunction((right) => window.directoryRequests.includes(right), right);
     const input = terminal.locator(".xterm-helper-textarea");
-    await input.pressSequentially("cd destination");
+    await pasteTerminal(input, "cd destination");
     await input.press("Enter");
     assert.deepEqual(await page.evaluate(() => window.directoryWrites), [], "A regular prompt must not release deferred input");
     await page.evaluate(() => window.finishDirectoryRequest());
-    await header.getByText(destination, { exact: true }).waitFor();
+    await header.getByText(destination, { exact: true }).waitFor().catch(async (error) => {
+      const writes = await page.evaluate(() => window.directoryWrites);
+      throw new Error("PowerShell fixture input: " + JSON.stringify(writes), { cause: error });
+    });
     await page.waitForFunction((destination) => document.getElementById("right-path")?.dataset.path === destination, destination);
     assert.equal(await page.locator("#left-path").getAttribute("data-path"), left);
     assert.ok((await page.evaluate(() => window.directoryWrites)).every((entry) => !entry.pending));
