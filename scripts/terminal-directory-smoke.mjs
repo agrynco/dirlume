@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
 import { editPaneAddress } from "./pane-address-smoke.mjs";
@@ -32,7 +32,8 @@ export async function testRetainedTerminalDirectory(page, root) {
 
   async function expectDirectory(side, path) {
     await waitForIdle(path);
-    assert.equal(await page.locator(`#${side}-path`).getAttribute("data-path"), path);
+    await page.waitForFunction(({ side, path }) => document.getElementById(`${side}-path`)?.dataset.path === path &&
+      document.getElementById(`${side}-files`)?.getAttribute("aria-busy") === "false", { side, path });
   }
 
   async function submitProbe(side, path, tag) {
@@ -95,6 +96,35 @@ export async function testRetainedTerminalDirectory(page, root) {
   await files("right").focus();
   await expectDirectory("right", right);
   await submitProbe("right", right, "visible");
+  // Exercise actual PowerShell directory changes in both panes without a retry.
+  const destinations = [join(left, "first"), join(right, "second")];
+  for (const destination of destinations) {
+    await mkdir(destination);
+    await writeFile(join(destination, "destination.txt"), "");
+  }
+  let changeNumber = 0;
+  const changeFromShell = async (side, destination, expected = destination) => {
+    const marker = "directory-change-" + ++changeNumber;
+    await pasteTerminal(input, `cd -LiteralPath "${destination}"; Write-Output ('dirlume-' + '${marker}')`);
+    await input.press("Enter");
+    await waitForOutput("dirlume-" + marker);
+    await expectDirectory(side, expected);
+    if (expected === destination) {
+      await files(side).getByRole("option", { name: /^destination\.txt/ }).waitFor();
+    }
+  };
+  for (const side of ["right", "left"]) {
+    await files(side).focus();
+    await expectDirectory(side, side === "right" ? right : left);
+    for (const destination of [...destinations, ...destinations]) {
+      await changeFromShell(side, destination);
+    }
+    await changeFromShell(side, join(root, "absent-folder"), destinations[1]);
+    await openFolder(side, side === "right" ? right : left);
+  }
+  await files("right").focus();
+  await expectDirectory("right", right);
+
 
   await toggle.click();
   await page.locator(".terminal-card[data-compact]:not([hidden])").waitFor();
@@ -215,10 +245,93 @@ async function testBrowserTerminalDirectory() {
       await page.getByRole("alert").filter({ hasText: "Fixture terminal write failed." }).waitFor();
       await page.close();
     }
+    await testPowerShellDirectoryAcknowledgement(browser);
     await testQuietSshDirectory(browser);
     console.log("Verified retained terminal directory synchronization and silent SSH navigation with manual commands in history.");
   } finally {
     await browser.close();
+  }
+}
+
+async function testPowerShellDirectoryAcknowledgement(browser) {
+  const page = await browser.newPage({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", locale: "en-US" });
+  try {
+    const left = "C:/fixture/left";
+    const right = "C:/fixture/right";
+    const destination = "C:/fixture/destination";
+    await page.route("http://dirlume.test/**", (route) => {
+      const pathname = new URL(route.request().url()).pathname;
+      return route.fulfill({ path: resolve("dist", pathname === "/" ? "index.html" : "." + pathname) });
+    });
+    await page.addInitScript(({ left, destination }) => {
+      Object.defineProperty(navigator, "platform", { value: "Win32" });
+      let shell, sequence = 0, pending = null;
+      window.directoryWrites = [];
+      window.directoryRequests = [];
+      function prompt(path, result = "") {
+        shell.path = path;
+        const title = [shell.token, ++sequence, btoa(path), "", "", "powershell", "", "", "", "", "directory", result].join(":");
+        shell.output.onmessage({ event: "data", data: btoa("\x1b]2;" + title + "\x07\r\nPS " + path + "> ") });
+      }
+      window.finishDirectoryRequest = () => {
+        const path = pending;
+        pending = null;
+        prompt(path, "success");
+      };
+      window.__TAURI_INTERNALS__ = {
+        transformCallback: () => 1,
+        invoke: async (command, args) => {
+          if (command === "locations") return [{ label: "Home", path: left }];
+          if (command === "list_directory") return { path: args.path, parent: "C:/fixture", entries: [], omitted: 0 };
+          if (command === "open_terminal") {
+            shell = { token: args.request.promptToken, output: args.output, path: args.request.directory, draft: "" };
+            queueMicrotask(() => prompt(shell.path));
+            return true;
+          }
+          if (command === "follow_terminal_directory") {
+            pending = args.directory;
+            window.directoryRequests.push(pending);
+            // Simulate a regular queued prompt from before the directory handler ran.
+            prompt(shell.path);
+          }
+          if (command === "write_terminal") {
+            window.directoryWrites.push({ data: args.data, pending: pending !== null });
+            if (args.data === "\r") {
+              if (shell.draft === "cd destination") prompt(destination);
+              else prompt(shell.path);
+              shell.draft = "";
+            } else shell.draft += args.data;
+          }
+          return null;
+        },
+      };
+    }, { left, destination });
+    await page.goto("http://dirlume.test/");
+    await page.locator("#left-files").focus();
+    await page.getByRole("button", { name: "Toggle terminal", exact: true }).click();
+    const terminal = page.getByRole("region", { name: "Terminal", exact: true });
+    const header = terminal.locator(".terminal-location");
+    await header.getByText(left, { exact: true }).waitFor();
+    const address = await editPaneAddress(page, "right");
+    await address.fill(right);
+    await address.press("Enter");
+    await page.waitForFunction((right) => window.directoryRequests.includes(right), right);
+    const input = terminal.locator(".xterm-helper-textarea");
+    await pasteTerminal(input, "cd destination");
+    await input.press("Enter");
+    assert.deepEqual(await page.evaluate(() => window.directoryWrites), [], "A regular prompt must not release deferred input");
+    await page.evaluate(() => window.finishDirectoryRequest());
+    await header.getByText(destination, { exact: true }).waitFor().catch(async (error) => {
+      const writes = await page.evaluate(() => window.directoryWrites);
+      throw new Error("PowerShell fixture input: " + JSON.stringify(writes), { cause: error });
+    });
+    await page.waitForFunction((destination) => document.getElementById("right-path")?.dataset.path === destination, destination);
+    assert.equal(await page.locator("#left-path").getAttribute("data-path"), left);
+    assert.ok((await page.evaluate(() => window.directoryWrites)).every((entry) => !entry.pending));
+    assert.deepEqual(await page.evaluate(() => window.directoryRequests), [right]);
+    console.log("Verified PowerShell waits for the directory acknowledgement before submitting buffered commands.");
+  } finally {
+    await page.close();
   }
 }
 

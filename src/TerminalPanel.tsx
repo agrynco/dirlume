@@ -877,6 +877,8 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
         }
         const [directory, sequence, encoded, editor, searchPath, unixEnvironment, modeKey, selection, quiet, directoryResult, mcpId, mcpStatus] = path.split(":");
         if (encoded) recordMarker(encoded, sequence);
+        // Wait for the directory handler's result before releasing buffered input.
+        if (windows && quietDirectory && !directoryResult) return true;
         currentDirectory = directory ? decode(directory) : null;
         if (currentDirectory !== previousDirectory) directoryRevision++;
         editorSupported = cmd ? editor === "cmd" : windows ? editor === "powershell" : editor === "bash" || editor === "zsh";
@@ -886,7 +888,7 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
         if (windows) {
           quietDirectorySupported = quiet === "directory";
           directoryDeferred = directoryResult === "deferred";
-          if (directoryResult && !directoryDeferred) reportError.current(decode(directoryResult));
+          if (directoryResult && directoryResult !== "success" && !directoryDeferred) reportError.current(decode(directoryResult));
           if (mcpCommand && mcpId === mcpCommand.id) {
             if (mcpStatus === "changed") {
               rejectMcpCommand(new Error("The Terminal session or working directory changed. Submit a new MCP request."));
@@ -948,7 +950,9 @@ export default function TerminalPanel({ session, directory, directoryRequest, vi
     moveTo.current = (path) => {
       if (cmd) return;
       if (path !== null && path !== currentDirectory) directoryRevision++;
-      nextDirectory = path;
+      // Reasserting the current directory while a command runs must not
+      // schedule a change back to it after the next prompt.
+      nextDirectory = path === currentDirectory && !followingPane ? null : path;
       synchronize();
     };
     const decodeOutput = (data: string) => Uint8Array.from(atob(data), (byte) => byte.charCodeAt(0));
