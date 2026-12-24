@@ -89,7 +89,10 @@ if ($dirlumeReadLine) {
                     $cursor = [int]0
                     [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$line, [ref]$cursor)
                     if ($line.Length) { $global:DirlumeDirectoryResult = 'deferred' }
-                    else { Microsoft.PowerShell.Management\Set-Location -LiteralPath $target -ErrorAction Stop }
+                    else {
+                        Microsoft.PowerShell.Management\Set-Location -LiteralPath $target -ErrorAction Stop
+                        $global:DirlumeDirectoryResult = 'success'
+                    }
                 } catch {
                     $global:DirlumeDirectoryResult = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($_.Exception.Message))
                 }

@@ -1,0 +1,6 @@
+{
+  "version": "0.1.127",
+  "highlights": [
+    "Keep PowerShell directory changes synchronized with the active file pane on the first command."
+  ]
+}
