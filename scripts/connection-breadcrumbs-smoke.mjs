@@ -92,6 +92,9 @@ async function fixture(browser, platform, nestedLocal = false) {
         if (command === "open_archive") return { id: 7, path: args.path, parent: home,
           writable: !!state.archiveWritable, canAdd: !!state.archiveWritable, listing: listing(0) };
         if (command === "list_archive") {
+          if (state.extractHere && args.segments.length) return {
+            entries: ["a.jpg", "b.jpg", "not-selected.jpg"].map(name => ({ ...folder(name), directory: false, size: 16 })), omitted: 0,
+          };
           if (state.measureArchive && args.segments.length) return {
             entries: [{ ...folder("uncompressed.txt"), directory: false, size: 3072 }], omitted: 0,
           };
@@ -835,6 +838,25 @@ try {
     await page.close();
   }
   console.log("Verified NetBox cached Back and Forward, manual refresh, and the remembered path on reconnect.");
+  for (const platform of platforms.slice(0, 2)) {
+    const { page, home } = await fixture(browser, platform);
+    await page.evaluate(() => { window.connectionFixture.extractHere = true; });
+    await enterFromCatalog(page, "right", "NetBox", "Saved SFTP");
+    await browseArchiveEntry(row(page, "left", "fixture.zip"));
+    await row(page, "left", folders[0]).dblclick();
+    await row(page, "left", "a.jpg").click();
+    for (const name of ["a.jpg", "b.jpg"]) await row(page, "left", name).click({ modifiers: ["Control"] });
+    await list(page, "left").press("Alt+F6");
+    await page.waitForFunction(() => window.connectionFixture.transfers.length === 2);
+    await page.locator("dialog[open]").waitFor({ state: "hidden" });
+    const transfers = await page.evaluate(() => window.connectionFixture.transfers);
+    assert.deepEqual(transfers.map(({ source, destination, moving, multiple, sshDestination }) =>
+      ({ segments: source.segments, destination, moving, multiple, sshDestination })), ["a.jpg", "b.jpg"].map(name =>
+      ({ segments: [folders[0], name], destination: home, moving: false, multiple: true, sshDestination: undefined })));
+    assert.equal(await page.evaluate(() => window.connectionFixture.mutations.length), 0);
+    await page.close();
+  }
+  console.log("Verified Alt+F6 extraction beside an archive on Windows and Linux paths, independently of the opposite pane.");
   const archive = await fixture(browser, platforms[1]);
   await archive.page.evaluate(() => { window.connectionFixture.measureArchive = true; });
   await browseArchiveEntry(row(archive.page, "left", "fixture.zip"));

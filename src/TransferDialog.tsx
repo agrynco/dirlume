@@ -21,6 +21,7 @@ function isBareName(value: string) {
 }
 
 export function expandTransferName(mask: string, original: string) {
+  if (!mask.includes("*")) return mask;
   const dot = original.lastIndexOf(".");
   const base = dot > 0 ? original.slice(0, dot) : original;
   const extension = dot > 0 ? original.slice(dot + 1) : "";
@@ -46,6 +47,7 @@ export interface Transfer {
   moveTarget?: FilePlace;
   connectedPlaces?: readonly FilePlace[];
   chooseOperation?: boolean;
+  autoStart?: boolean;
   collection?: { folders: string[][]; unavailable: string[]; needsLocalDestination: boolean };
 }
 
@@ -230,7 +232,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
   const [directSsh, setDirectSsh] = useState(false);
   const [sshRoute, setSshRoute] = useState<{ leg: SshTransferLeg }>();
   const [offerSshRelay, setOfferSshRelay] = useState(false);
-  const [phase, setPhase] = useState<"setup" | "working" | "done">("setup");
+  const [phase, setPhase] = useState<"setup" | "working" | "done">(transfer.autoStart ? "working" : "setup");
   const [progress, setProgress] = useState<TransferProgress | null>(null);
   const [bytes, setBytes] = useState(0);
   const [processed, setProcessed] = useState(0);
@@ -249,6 +251,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
   const [canceling, setCanceling] = useState(false);
   const [estimatedTime, setEstimatedTime] = useState<string>();
   const running = useRef<number | null>(null);
+  const automaticStarted = useRef(false);
   const session = useRef<number | null>(null);
   const resolvedDestination = useRef<{ profile: string; parent: string } | undefined>(undefined);
   const resolvedMove = useRef<MoveDestination | undefined>(undefined);
@@ -524,7 +527,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
             { profile: prepared.id, parent: prepared.folders.at(-1)?.id ?? "root" } : driveDestination,
           kswitcherDestination: (move ? move.kswitcher : kswitcherTarget)?.peer,
           kswitcherBroker: move ? move.broker : transfer.kswitcherBroker,
-          multiple: !namedDestination && (!!transfer.collection || itemCount > 1 || manyDestinations), exactDestination: namedDestination, policy, askReadOnly, retry: retry && index === processed,
+          multiple: !namedDestination && (!!transfer.autoStart || !!transfer.collection || itemCount > 1 || manyDestinations), exactDestination: namedDestination, policy, askReadOnly, retry: retry && index === processed,
           copyOptions: localCopy ? { access, preserveTimestamps, followLinks, mask: useFilter ? mask.trim() : undefined } : undefined,
           skipSymbolicLinks: skippingLinks || undefined,
         };
@@ -601,6 +604,12 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
     }
   }
 
+  useEffect(() => {
+    if (!transfer.autoStart || automaticStarted.current) return;
+    automaticStarted.current = true;
+    void run(false);
+  }, [transfer.autoStart]);
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (phase !== "setup" || submitDisabled) return;
@@ -622,9 +631,10 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
             }
           }
           if (moving) {
-            const sourcePaths = new Set(transfer.items.map(({ place, entry }) => {
+            const sourcePaths = new Set(transfer.items.flatMap(({ place, entry }) => {
+              if (expandTransferName(destination, entry.name) === entry.name) return [];
               const path = placePath(childPlace(place, entry.name));
-              return windowsClient ? path.toLowerCase() : path;
+              return [windowsClient ? path.toLowerCase() : path];
             }));
             for (const { place, entry } of transfer.items) {
               const name = expandTransferName(destination, entry.name);

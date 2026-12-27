@@ -1,0 +1,7 @@
+{
+  "version": "0.1.128",
+  "highlights": [
+    "Copy and rename selected files using filename masks in F5 and F6.",
+    "Extract selected archive files directly into the folder containing the archive with Alt+F6."
+  ]
+}
