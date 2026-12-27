@@ -25,7 +25,7 @@ async function fixture(browser, remote = false, { platform = "Windows NT 10.0; W
     localStorage.setItem("dirlume.workspace.v1", JSON.stringify({
       panels: { left: pane(home), right: pane(remoteTarget ? home : target) }, active: "left", split: 50, documents: [],
     }));
-    const entries = ["a.bin", "b.bin", "c.bin"].map((name) =>
+    const entries = ["a.bin", "b.bin", "c.bin", "drawing.svg", "model.stl"].map((name) =>
       ({ name, directory: false, link: false, hidden: false, size: 600_000, modified: null }));
     entries.push({ ...entries[0], name: "folder", directory: true, size: null });
     if (remote === "download") entries.push({ ...entries[0], name: "link", link: true, size: null });
@@ -427,6 +427,33 @@ try {
   await complete(relay);
   await copyProgress.waitFor({ state: "hidden" });
   await relay.close();
+  for (const platform of ["Windows NT 10.0; Win64; x64", "X11; Linux x86_64"]) {
+    const windows = platform.startsWith("Windows");
+    for (const [moving, mask, expected] of [
+      [true, "*.bak", ["drawing.bak", "model.bak"]],
+      [true, "unicorn.*", ["unicorn.svg", "unicorn.stl"]],
+      [false, "unicorn.*", ["unicorn.svg", "unicorn.stl"]],
+      [false, "*.bak", ["drawing.bak", "model.bak"]],
+      [true, "unicorn.zip", ["unicorn.zip", "unicorn.zip"]],
+    ]) {
+      const page = await fixture(browser, false, { platform, mockClock: false });
+      const setup = await openTransfer(page, ["drawing.svg", "model.stl"], moving);
+      await setup.getByLabel("Destination", { exact: true }).fill(mask);
+      await button(setup, moving ? "Rename" : "Copy").click();
+      const root = moving ? (windows ? "C:\\source" : "/source") : (windows ? "D:\\target" : "/target");
+      for (const [index, name] of ["drawing.svg", "model.stl"].entries()) {
+        await waitForSource(page, name);
+        const request = await page.evaluate(() => window.transferFixture.current.request);
+        assert.equal(request.destination, root + (windows ? "\\" : "/") + expected[index]);
+        assert.equal(request.exactDestination, true);
+        assert.equal(request.multiple, false);
+        assert.equal(request.policy, "ask");
+        await complete(page);
+      }
+      await page.locator("dialog[open]").waitFor({ state: "hidden" });
+      await page.close();
+    }
+  }
   await verifySkipSymbolicLinks(browser);
   console.log("Verified opt-in direct SSH copy, same-server copy, confirmation before fallback, both relay legs, and a fresh ETA on upload.");
   console.log("Verified delayed, byte-based, stalled, conflict-paused, and retried transfer estimates in rendered Copy and Move dialogs.");

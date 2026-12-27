@@ -589,6 +589,7 @@ async fn copies_google_drive_files_and_nested_folders_in_both_directions() {
                 google_drive_destination: None,
                 kswitcher_broker: false,
                 multiple: true,
+                exact_destination: false,
                 moving: false,
                 policy: local_transfer::Policy::Skip,
                 ask_read_only: true,
