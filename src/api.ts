@@ -1393,7 +1393,7 @@ export const api = {
     directSshCopy?: boolean;
     archiveDestination?: Pick<ArchivePlace, "id" | "segments">;
     googleDriveDestination?: { profile: string; parent: string };
-    kswitcherDestination?: string; kswitcherBroker?: boolean; multiple: boolean; moving: boolean;
+    kswitcherDestination?: string; kswitcherBroker?: boolean; multiple: boolean; moving: boolean; exactDestination?: boolean;
     policy: ConflictPolicy; askReadOnly: boolean; retry?: boolean; copyOptions?: CopyOptions; skipSymbolicLinks?: boolean;
   }, output: Channel<TransferEvent>) => {
     const { source, destination, multiple, policy, askReadOnly, copyOptions } = request;

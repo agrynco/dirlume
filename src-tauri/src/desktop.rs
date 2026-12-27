@@ -1542,6 +1542,8 @@ struct TransferRequest {
     #[serde(default)]
     kswitcher_broker: bool,
     multiple: bool,
+    #[serde(default)]
+    exact_destination: bool,
     moving: bool,
     policy: local_transfer::Policy,
     ask_read_only: bool,
@@ -1797,6 +1799,7 @@ fn transfer_target(
     source: Option<&Path>,
     multiple: bool,
     allow_rename: bool,
+    exact_destination: bool,
 ) -> io::Result<PathBuf> {
     let name = local::name_component(name)?;
     let path = Path::new(destination);
@@ -1818,7 +1821,7 @@ fn transfer_target(
             "Choose an absolute destination folder.",
         ));
     };
-    if destination.is_dir() {
+    if !exact_destination && destination.is_dir() {
         return Ok(destination.join(name));
     }
     if multiple
@@ -1844,6 +1847,22 @@ fn transfer_target(
         })?;
     local::name_component(name)?;
     Ok(destination)
+}
+
+#[test]
+fn transfer_target_keeps_explicit_filename_when_a_directory_exists() {
+    let root = tempfile::tempdir().unwrap();
+    let target = root.path().join("unicorn.svg");
+    fs::create_dir(&target).unwrap();
+    let destination = target.to_str().unwrap();
+    assert_eq!(
+        transfer_target(destination, "drawing.svg", None, false, true, true).unwrap(),
+        target
+    );
+    assert_eq!(
+        transfer_target(destination, "drawing.svg", None, false, true, false).unwrap(),
+        target.join("drawing.svg")
+    );
 }
 
 fn upload_remote<S: remote_transfer::UploadSession>(
@@ -2565,6 +2584,7 @@ pub(crate) fn verify_ssh_moves(remote: &mut ssh::Session, local_root: &Path, rem
         google_drive_destination: None,
         kswitcher_broker: false,
         multiple: false,
+        exact_destination: false,
         moving: true,
         policy: Policy::Ask,
         ask_read_only: false,
@@ -2707,6 +2727,7 @@ async fn copy_extension_file(
                 None,
                 request.multiple,
                 true,
+                false,
             )
             .map_err(message)?;
             let parent = target
@@ -3548,6 +3569,7 @@ async fn transfer_item(
                         || archive.is_some()
                         || remote_folder
                         || from_drive,
+                    request.exact_destination,
                 )
                 .map_err(message)?,
             };
