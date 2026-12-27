@@ -16,6 +16,23 @@ import { estimateDelay, estimateInterval, TransferEstimate } from "./transferEst
 import { isLocalMovePath, movePath, resolveMoveDestination, type MoveDestination } from "./moveDestination";
 import type { CollectionFolder } from "./collections";
 
+function isBareName(value: string) {
+  return !!value.trim() && value !== "." && value !== ".." && !/[\\/:]/.test(value);
+}
+
+export function expandTransferName(mask: string, original: string) {
+  if (!mask.includes("*")) return mask;
+  const dot = original.lastIndexOf(".");
+  const base = dot > 0 ? original.slice(0, dot) : original;
+  const extension = dot > 0 ? original.slice(dot + 1) : "";
+  const separator = mask.lastIndexOf(".");
+  if (mask === "*") return original;
+  if (separator < 0) return mask.replaceAll("*", base);
+  const stem = mask.slice(0, separator).replaceAll("*", base);
+  const suffix = mask.slice(separator + 1).replaceAll("*", extension);
+  return suffix ? stem + "." + suffix : stem;
+}
+
 export interface Transfer {
   kind: "copy" | "move";
   source: FilePlace;
@@ -30,6 +47,7 @@ export interface Transfer {
   moveTarget?: FilePlace;
   connectedPlaces?: readonly FilePlace[];
   chooseOperation?: boolean;
+  autoStart?: boolean;
   collection?: { folders: string[][]; unavailable: string[]; needsLocalDestination: boolean };
 }
 
@@ -214,7 +232,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
   const [directSsh, setDirectSsh] = useState(false);
   const [sshRoute, setSshRoute] = useState<{ leg: SshTransferLeg }>();
   const [offerSshRelay, setOfferSshRelay] = useState(false);
-  const [phase, setPhase] = useState<"setup" | "working" | "done">("setup");
+  const [phase, setPhase] = useState<"setup" | "working" | "done">(transfer.autoStart ? "working" : "setup");
   const [progress, setProgress] = useState<TransferProgress | null>(null);
   const [bytes, setBytes] = useState(0);
   const [processed, setProcessed] = useState(0);
@@ -233,6 +251,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
   const [canceling, setCanceling] = useState(false);
   const [estimatedTime, setEstimatedTime] = useState<string>();
   const running = useRef<number | null>(null);
+  const automaticStarted = useRef(false);
   const session = useRef<number | null>(null);
   const resolvedDestination = useRef<{ profile: string; parent: string } | undefined>(undefined);
   const resolvedMove = useRef<MoveDestination | undefined>(undefined);
@@ -273,18 +292,22 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
     place.kind === "ssh" && place.id !== sshTarget.id && place.origin.toLowerCase() !== sshTarget.origin.toLowerCase());
   const singleFile = !transfer.collection && !manyDestinations && itemCount === 1 && !transfer.items[0].entry.directory;
   const [promptStart, promptEnd] = t(moving ? "Move {0} to:" : verb === "Download" ? "Download {0} to:" : "Copy {0} to:").split("{0}");
-  const renameName = moving && onRename && destination !== defaultDestination && destination.trim() &&
-    destination !== "." && destination !== ".." && !/[\\/:]/.test(destination) ? destination : null;
+  const namedDestination = !transfer.collection && !manyDestinations && destination !== defaultDestination && isBareName(destination) &&
+    (moving ? transfer.items.every(({ place }) => place.kind === "local") : !!transfer.target && localTarget);
+  const caseOnlyRename = namedDestination && moving && windowsClient && onRename && itemCount === 1 &&
+    destination.toLowerCase() === transfer.items[0].entry.name.toLowerCase() && destination !== transfer.items[0].entry.name;
+  const renameName = moving && onRename && destination !== defaultDestination && isBareName(destination) &&
+    (!namedDestination || caseOnlyRename) ? destination : null;
   const qualifiedDrivePath = !!driveRoot && (destination === driveRoot || destination.startsWith(driveRoot + "/"));
   const localPathEntered = !!driveTarget && isLocalMovePath(destination);
-  const unsupportedDestination = !resolveEnteredMove && !renameName && (!!archiveTarget && destination !== defaultDestination ||
+  const unsupportedDestination = !namedDestination && !resolveEnteredMove && !renameName && (!!archiveTarget && destination !== defaultDestination ||
     !!driveTarget && !qualifiedDrivePath && !localPathEntered || !!remoteCollectionRoot && destination !== defaultDestination);
   const submitDisabled = checkingDestination || unsupportedDestination || targets.some((path) => !path.trim()) ||
     (localCopy && useFilter && !mask.trim());
   const focusMove = transfer.kind === "move" && !submitDisabled;
   const focusCopy = verb === "Copy" && defaultDestination !== "";
   const focusDestination = !focusCopy && !focusMove;
-  const [setupPromptStart, setupPromptEnd] = moving && onRename
+  const [setupPromptStart, setupPromptEnd] = moving && (onRename || transfer.items.every(({ place }) => place.kind === "local"))
     ? t("Rename or move {0} to:").split("{0}") : [promptStart, promptEnd];
   const showConnection = !resolveEnteredMove || destination === defaultDestination;
   const connectionLabel = !showConnection ? undefined : transfer.remoteDestination
@@ -477,7 +500,15 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
         const remoteCopy = driveSource || !localTarget || isFileServer(transfer.source) || transfer.kswitcherBroker ||
           (place.kind === "server" || place.kind === "kswitcher") && entry.directory;
         const prepared = preparedFolders?.get(JSON.stringify(item.collectionDestination ?? []));
-        const target = move?.path ?? (prepared ? placePath(prepared) : item.collectionDestination?.length
+        const explicitName = namedDestination ? expandTransferName(destination, entry.name) : undefined;
+        const namedPath = explicitName !== undefined ? (moving ? placePath(place) : transfer.target).replace(/[\\/]+$/, "") + (windowsClient ? "\\" : "/") + explicitName : undefined;
+        if (moving && explicitName === entry.name) {
+          skippedItems++;
+          setSkipped(skippedItems);
+          setProcessed(index + 1);
+          continue;
+        }
+        const target = namedPath ?? move?.path ?? (prepared ? placePath(prepared) : item.collectionDestination?.length
           ? [destination.replace(/[\\/]+$/, ""), ...item.collectionDestination].join(separator)
           : remoteCopy && !manyDestinations && itemCount === 1 && transfer.target && !/[\\/:]/.test(destination)
           ? transfer.target.replace(/[\\/]+$/, "") + separator + destination
@@ -489,14 +520,14 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
           source: itemSource(place, entry), destination: target, moving,
           ftpDestination: remote?.kind === "ftp" ? remote.id : undefined,
           sshDestination: remote?.kind === "ssh" ? remote.id : undefined,
-          directSshCopy: useDirectSsh,
+          directSshCopy: namedDestination ? undefined : useDirectSsh,
           serverDestination: server?.id,
           archiveDestination: archive ? { id: archive.id, segments: archive.segments } : undefined,
           googleDriveDestination: move ? move.googleDrive : prepared?.kind === "googleDrive" ?
             { profile: prepared.id, parent: prepared.folders.at(-1)?.id ?? "root" } : driveDestination,
           kswitcherDestination: (move ? move.kswitcher : kswitcherTarget)?.peer,
           kswitcherBroker: move ? move.broker : transfer.kswitcherBroker,
-          multiple: !!transfer.collection || itemCount > 1 || manyDestinations, policy, askReadOnly, retry: retry && index === processed,
+          multiple: !namedDestination && (!!transfer.autoStart || !!transfer.collection || itemCount > 1 || manyDestinations), exactDestination: namedDestination, policy, askReadOnly, retry: retry && index === processed,
           copyOptions: localCopy ? { access, preserveTimestamps, followLinks, mask: useFilter ? mask.trim() : undefined } : undefined,
           skipSymbolicLinks: skippingLinks || undefined,
         };
@@ -573,6 +604,12 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
     }
   }
 
+  useEffect(() => {
+    if (!transfer.autoStart || automaticStarted.current) return;
+    automaticStarted.current = true;
+    void run(false);
+  }, [transfer.autoStart]);
+
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (phase !== "setup" || submitDisabled) return;
@@ -580,13 +617,36 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
     setError("");
     try {
       if (renameName && onRename) {
-        await onRename(renameName);
+        await onRename(expandTransferName(renameName, transfer.items[0].entry.name));
         onClose();
       } else {
         if (canSkipSymbolicLinks && !skippingLinks && transfer.items.some(({ entry }) => entry.link)) {
           throw new Error(t("Choose files or folders without symbolic links."));
         }
-        if (resolveEnteredMove) {
+        if (namedDestination) {
+          if (moving) resolvedMove.current = { path: placePath(transfer.source) };
+          for (const { entry } of transfer.items) {
+            if (!isBareName(expandTransferName(destination, entry.name)) || /[*?]/.test(expandTransferName(destination, entry.name))) {
+              throw new Error(t("Enter a valid file or folder name."));
+            }
+          }
+          if (moving) {
+            const sourcePaths = new Set(transfer.items.flatMap(({ place, entry }) => {
+              if (expandTransferName(destination, entry.name) === entry.name) return [];
+              const path = placePath(childPlace(place, entry.name));
+              return [windowsClient ? path.toLowerCase() : path];
+            }));
+            for (const { place, entry } of transfer.items) {
+              const name = expandTransferName(destination, entry.name);
+              const path = placePath(childPlace(place, name));
+              const original = placePath(childPlace(place, entry.name));
+              if ((windowsClient ? path.toLowerCase() !== original.toLowerCase() : path !== original) &&
+                  sourcePaths.has(windowsClient ? path.toLowerCase() : path)) {
+                throw new Error(t("Source and destination are the same item."));
+              }
+            }
+          }
+        } else if (resolveEnteredMove) {
           const target = await resolveMoveDestination(destination, transfer.moveTarget, transfer.connectedPlaces ?? [], transfer.source, itemCount > 1);
           for (const { place, entry } of transfer.items) {
             if (entry.link && (place.kind !== "local" || target.googleDrive || target.remote || target.server || target.archive || target.kswitcher || target.broker)) {
@@ -733,7 +793,7 @@ export function TransferDialog({ transfer, side, showHidden, onClose, onStarted,
           <footer className="dialog-footer">
             <Button className="secondary" type="button" disabled={checkingDestination} onClick={onClose}>{t("Cancel")}</Button>
             <Button type="submit" className="primary transfer-confirm" data-initial-focus={focusCopy || focusMove || undefined}
-              disabled={!focusCopy && submitDisabled} aria-disabled={focusCopy && submitDisabled || undefined}>{t(renameName ? "Rename" : verb)}</Button>
+              disabled={!focusCopy && submitDisabled} aria-disabled={focusCopy && submitDisabled || undefined}>{t(renameName || (moving && namedDestination) ? "Rename" : verb)}</Button>
           </footer>
         </form>
       ) : (

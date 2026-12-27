@@ -3506,7 +3506,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
   }
 
   function openTransfer(kind: Transfer["kind"], source: Transfer["source"], items: Transfer["items"], target: Place | null,
-    chooseOperation = false, side = active) {
+    chooseOperation = false, side = active, autoStart = false) {
     if (!items.length) return;
     if (kind === "move" && (source.kind === "archive" && !source.writable ||
       source.kind === "server" && !isWritableServerPlace(source))) {
@@ -3554,7 +3554,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       return;
     }
     setModal({ kind: "transfer", side, transfer: {
-      kind, source, items, chooseOperation,
+      kind, source, items, chooseOperation, autoStart,
       target: target && (archiveDestination || kswitcherDestination || serverDestination || target.kind === "local" || target.kind === "googleDrive" || isFileServer(target)) ? placePath(target) : "",
       remoteDestination, serverDestination, archiveDestination, kswitcherDestination, kswitcherBroker,
       googleDriveDestination: target?.kind === "googleDrive" ? target : undefined,
@@ -3701,6 +3701,20 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       });
       if (entries.length) confirmDeletion(command, root, entries, true);
     }
+  }
+
+  function extractHere(side = active, selected = current, useMarks = true) {
+    const state = panes[side];
+    if (busy || state.loading || !selected || state.place?.kind !== "archive") return;
+    const source = state.place;
+    const items = transferItems(side, selected, useMarks);
+    if (!items.length || items.some(({ place }) => place.kind !== "archive" || place.id !== source.id)) return;
+    const destination = source.remoteArchive?.folder ?? (source.parent ? localPath(source.parent) : null);
+    if (!destination) {
+      setStatus({ text: t("The archive's containing folder is unavailable."), error: true });
+      return;
+    }
+    openTransfer("copy", source, items, destination, false, side, true);
   }
 
   function transfer(kind: "copy" | "move", side = active, selected = current, useMarks = true) {
@@ -4878,6 +4892,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       case "restoreOperationMarks": restoreOperationMarks(active); break;
       case "copy": if (!busy) transfer("copy"); break;
       case "move": if (!busy) transfer("move"); break;
+      case "extractHere": extractHere(); break;
       case "fileOperationHistory": if (!modal) setModal({ kind: "fileHistory" }); break;
       case "undoFileOperation": if (!modal) setModal({ kind: "fileHistory", direction: "undo" }); break;
       case "redoFileOperation": if (!modal) setModal({ kind: "fileHistory", direction: "redo" }); break;
@@ -5202,7 +5217,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     const fileNavigation = command in rowCommands || command === "open" || isRangeCommand(command);
     if (inField && !fileKey && command !== "terminal" && command !== "toggleTerminal") return;
     if ((fileNavigation || command === "switchPane" || command === "mark") && !onFiles) return;
-    if (panelsHidden && (fileNavigation || (["mark", "copy", "move", "recycle", "recycleAlternate", "delete"].includes(command)))) return;
+    if (panelsHidden && (fileNavigation || (["mark", "copy", "move", "extractHere", "recycle", "recycleAlternate", "delete"].includes(command)))) return;
     event.preventDefault();
     if (command === "open" && onFiles?.id === active + "-files" && !inField && /Linux/i.test(navigator.userAgent) && currentRow &&
         currentItem?.place.kind === "local" && !smbHost(currentItem.place) && !currentItem.entry.directory && /\.sh$/i.test(currentItem.entry.name)) {
@@ -5443,6 +5458,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       commandWithIcon(ArrowUpRight, "openInSystem", !canOpenInSystem),
       browseArchiveCommand,
       commandWithIcon(Archive, "createArchive", !filesAvailable || !local || !current || !!pane.search, "Create archive"),
+      commandWithIcon(Archive, "extractHere", !filesAvailable || !archive || !current || busy),
       commandWithIcon(Settings2, "attributes", !filesAvailable || !currentItem || busy),
       ...(windowsClient ? [commandWithIcon(LockKeyhole, "lockingProcesses", !!previewSide || !filesAvailable || currentItem?.place.kind !== "local" || busy)] : []),
       commandWithIcon(ClipboardCopy, "copyClipboard", !filesAvailable || currentItem?.place.kind !== "local"),
@@ -6235,6 +6251,11 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
                 if (toCollection) collectFileItems(side, items);
                 else openTransfer("copy", item.place, items, target.search ? null : treeFolder(opposite(side)) ?? target.place, false, side);
               }} icon={<Copy />}>{actionLabel("Copy")}</ContextMenuAction>
+            {item.place.kind === "archive" &&
+              <ContextMenuAction bindings={shortcuts.extractHere} onClick={() => {
+                setFileMenu(null);
+                extractHere(side, entry, useMarks);
+              }} icon={<Archive />}>{t("Extract beside archive")}</ContextMenuAction>}
             {canRemove && !toCollection && !(item.entry.link && (item.place.kind === "kswitcher" || item.place.kind === "archive")) &&
               <ContextMenuAction bindings={shortcuts.move} onClick={() => {
                 setFileMenu(null);

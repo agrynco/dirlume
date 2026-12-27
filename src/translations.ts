@@ -812,6 +812,8 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Size in bytes": ["Розмір у байтах", "Размер в байтах"],
   "Links": ["Посилання", "Ссылки"],
   "Create archive": ["Створити архів", "Создать архив"],
+  "Extract beside archive": ["Розпакувати поруч з архівом", "Распаковать рядом с архивом"],
+  "The archive's containing folder is unavailable.": ["Папка, що містить архів, недоступна.", "Папка, содержащая архив, недоступна."],
   "Archives": ["Архіви", "Архивы"],
   "Read-only archive": ["Архів лише для читання", "Архив только для чтения"],
   "Archive path": ["Шлях до архіву", "Путь к архиву"],
