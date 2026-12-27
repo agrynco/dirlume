@@ -73,6 +73,14 @@ export async function testArchives(page, root) {
 
   assert.equal(await readFile(join(destination, "folder", "keep.txt"), "utf8"), "unrelated text");
   await row("folder").dblclick();
+  await row("note.txt").click();
+  for (const name of ["note.txt", "keep.txt"]) await row(name).click({ modifiers: ["Control"] });
+  await left.press("Alt+F6");
+  await page.locator("dialog[open]").first().waitFor({ state: "hidden" });
+  await page.locator(".statusbar").getByText("Transfer complete", { exact: true }).waitFor();
+  assert.equal(await readFile(join(source, "note.txt"), "utf8"), "archived text");
+  assert.equal(await readFile(join(source, "keep.txt"), "utf8"), "unrelated text");
+  assert.deepEqual(await readFile(join(source, "fixture.zip")), before);
   const right = page.locator("#right-files");
   await right.getByRole("option", { name: /^incoming/ }).click();
   await page.keyboard.press("F5");

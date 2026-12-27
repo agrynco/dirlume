@@ -113,6 +113,7 @@ export const commands = {
   edit: { label: "Edit text", key: "F4" },
   newFile: { label: "New file", key: "Shift+F4" },
   createArchive: { label: "Create archive", key: "Shift+F1" },
+  extractHere: { label: "Extract beside archive", key: "Alt+F6" },
   copy: { label: "Copy", key: "F5" },
   move: { label: "Move", key: "F6" },
   fileOperationHistory: { label: "File operation history", key: "" },
