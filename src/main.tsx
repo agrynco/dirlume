@@ -2,6 +2,7 @@ import { createRoot } from "react-dom/client";
 import { isTauri } from "@tauri-apps/api/core";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import App from "./App";
+import { EditableTextMenu } from "./EditableTextMenu";
 import { ToolWindow } from "./ToolWindows";
 import type { GitDiffTarget } from "./GitPaneInspection";
 import type { GitInspectionTarget } from "./gitInspection";
@@ -70,6 +71,7 @@ void windowsStartup.then(async (startup) => {
       optionsPage={optionsPage && isFeaturePage(optionsPage) ? optionsPage : undefined} /> :
       <App initialPreferences={preferences} initialWorkspace={workspace} portableUpdateError={settings?.updateError} windowsSettingsError={settings?.settingsError}
         administrator={startup?.administrator} administratorWorkspace={startup?.workspace} administratorWorkspaceUnavailable={startup?.workspaceUnavailable} />}
+    <EditableTextMenu />
     {label !== "options" && !folderComparison && !diagram && !gitDiff && !extensionView && isTauri() && <NativeAppearancePicker />}
     {label === "main" && !diagram && isTauri() && <IncomingLanPairing />}
   </>);
