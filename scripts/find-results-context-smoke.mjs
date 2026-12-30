@@ -31,8 +31,14 @@ export async function verifyFindResultsContext(find) {
     const events = await page.evaluate(() => window.findContextTest.events);
     assert.deepEqual(events.filter(([type]) => type === "contextmenu").slice(0, 3), Array(3).fill(["contextmenu", true]));
     assert.deepEqual(events.filter(([type]) => type === "keydown"), Array(2).fill(["keydown", true]));
-    assert.equal(await find.getByRole("textbox", { name: "File mask", exact: true }).evaluate((input) =>
-      input.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }))), true);
+    const mask = find.getByRole("textbox", { name: "File mask", exact: true });
+    assert.equal(await mask.evaluate((input) =>
+      input.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true }))), false);
+    const textMenu = find.getByRole("menu", { name: "Text actions", exact: true });
+    await textMenu.getByRole("menuitem", { name: "Paste", exact: true }).waitFor();
+    await page.keyboard.press("Escape");
+    await textMenu.waitFor({ state: "hidden" });
+    assert.equal(await mask.evaluate((input) => document.activeElement === input), true);
     await results.press("Home");
     await results.press("ArrowDown");
     assert.notEqual(await results.inputValue(), first);
