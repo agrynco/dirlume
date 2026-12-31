@@ -777,6 +777,8 @@ try {
   await query.press("Enter");
   await recentSearches.waitFor({ state: "hidden" });
   await closeDocument();
+  await documentWindow.waitFor({ state: "hidden" });
+  await right.waitFor();
 
   await pickSource(await openSourcePicker(page, "right"), "NetBox");
   await file(right, "SSH fixture").click();
