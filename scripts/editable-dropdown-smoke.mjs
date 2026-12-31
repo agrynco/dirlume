@@ -52,9 +52,16 @@ try {
       localStorage.setItem("dirlume.recent-locations.v1", JSON.stringify([{ kind: "local", name: "Home", source: "", path: home }]));
       localStorage.setItem("dirlume.field-history.settings-search", JSON.stringify(["Fonts"]));
       localStorage.setItem("dirlume.folder-name-history.v1", JSON.stringify([{ name: "Past folder", date: Date.now() }]));
+      window.fixtureClipboard = "";
+      Object.defineProperty(navigator, "clipboard", { value: {
+        writeText: async (text) => { window.fixtureClipboard = text; },
+        readText: async () => window.fixtureClipboard,
+      } });
       window.__TAURI_INTERNALS__ = {
         transformCallback: () => 1,
         invoke: async (command, args) => {
+          if (command === "copy_path") { window.fixtureClipboard = args.path; return null; }
+          if (command === "clipboard_text") return window.fixtureClipboard;
           if (command === "locations") return [{ label: "Home", path: home }];
           if (command === "list_directory") return { path: home, parent: null, entries: [], omitted: 0 };
           if (command === "file_icons") return args.items.map(() => null);
@@ -71,6 +78,22 @@ try {
     await left.locator('.address-breadcrumbs[data-editable="true"]').click();
     const address = left.locator("#left-address");
     backgrounds.add(await checkControl(address));
+    const originalPath = await address.inputValue();
+    await address.evaluate((input) => input.setSelectionRange(0, 3));
+    await address.press("Control+c");
+    await page.waitForFunction((expected) => window.fixtureClipboard === expected, originalPath.slice(0, 3));
+    await address.click({ button: "right" });
+    const textMenu = page.getByRole("menu", { name: "Text actions" });
+    await textMenu.getByRole("menuitem", { name: "Copy", exact: true }).click();
+    await page.waitForFunction((expected) => window.fixtureClipboard === expected, originalPath.slice(0, 3));
+    await page.evaluate(() => { window.fixtureClipboard = "abc"; });
+    await address.press("Control+v");
+    await page.waitForFunction((value) => document.querySelector("#left-address")?.value === value, "abc" + originalPath.slice(3));
+    await address.press("Control+a");
+    await page.evaluate((value) => { window.fixtureClipboard = value; }, originalPath);
+    await address.click({ button: "right" });
+    await textMenu.getByRole("menuitem", { name: "Paste", exact: true }).click();
+    await page.waitForFunction((value) => document.querySelector("#left-address")?.value === value, originalPath);
     await address.press("Alt+ArrowDown");
     const pathHistory = left.getByRole("listbox", { name: "Recent folders", exact: true });
     await pathHistory.getByRole("option").waitFor();
@@ -82,6 +105,15 @@ try {
     const folderDialog = page.getByRole("dialog", { name: "New folder", exact: true });
     const folderName = folderDialog.getByRole("textbox", { name: "Name", exact: true });
     await checkControl(folderName);
+    await folderName.fill("fixture name");
+    await folderName.evaluate((field) => field.setSelectionRange(0, 7));
+    await folderName.click({ button: "right" });
+    await textMenu.getByRole("menuitem", { name: "Cut", exact: true }).click();
+    assert.equal(await folderName.inputValue(), " name");
+    assert.equal(await page.evaluate(() => window.fixtureClipboard), "fixture");
+    await folderName.press("Control+v");
+    await page.waitForFunction(() => document.activeElement?.value === "fixture name");
+    await folderName.fill("");
     await folderDialog.getByRole("button", { name: "Folder name history", exact: true }).click();
     await folderDialog.getByRole("option", { name: "Past folder", exact: true }).click();
     assert.equal(await folderName.inputValue(), "Past folder");
@@ -92,6 +124,11 @@ try {
     const options = page.getByRole("dialog", { name: "Options", exact: true });
     const search = options.getByRole("searchbox", { name: "Search settings", exact: true });
     await checkControl(search);
+    await search.fill("Find settings");
+    await search.press("Control+a");
+    await search.press("Control+c");
+    await page.waitForFunction(() => window.fixtureClipboard === "Find settings");
+    await search.fill("");
     await search.press("Alt+ArrowDown");
     await options.getByRole("listbox", { name: "Entry history", exact: true }).getByRole("option", { name: "Fonts" }).waitFor();
     await search.press("ArrowDown");
@@ -109,10 +146,40 @@ try {
     await font.press("ArrowDown");
     await font.press("Enter");
     assert.equal(await font.inputValue(), "Fixture Sans");
+    await options.evaluate((dialog) => {
+      const multiline = document.createElement("textarea");
+      multiline.id = "clipboard-multiline";
+      multiline.value = "first\nsecond";
+      const password = document.createElement("input");
+      password.type = "password";
+      password.id = "clipboard-password";
+      password.value = "protected";
+      dialog.append(multiline, password);
+    });
+    const multiline = page.locator("#clipboard-multiline");
+    await multiline.focus();
+    await multiline.press("Control+a");
+    await page.evaluate(() => { window.isTauri = true; });
+    await multiline.press("Control+c");
+    await page.waitForFunction(() => window.fixtureClipboard === "first\nsecond");
+    await page.evaluate(() => { window.fixtureClipboard = "third\nfourth"; });
+    await multiline.press("Control+v");
+    await page.waitForFunction(() => document.activeElement?.value === "third\nfourth");
+    await page.evaluate(() => { delete window.isTauri; });
+    const password = page.locator("#clipboard-password");
+    await password.focus();
+    await password.press("Control+a");
+    await password.press("Control+c");
+    assert.equal(await page.evaluate(() => window.fixtureClipboard), "third\nfourth");
+    const passwordBox = await password.boundingBox();
+    await page.mouse.click(passwordBox.x + passwordBox.width / 2, passwordBox.y + passwordBox.height / 2, { button: "right" });
+    assert.ok(await textMenu.getByRole("menuitem", { name: "Copy", exact: true }).isDisabled());
+    assert.ok(await textMenu.getByRole("menuitem", { name: "Cut", exact: true }).isDisabled());
+    await page.keyboard.press("Escape");
     await page.close();
   }
   assert.equal(backgrounds.size, 2, "The shared control should use the active theme's input surface.");
-  console.log("Verified editable dropdown borders, keyboard focus, history, and font selection in light and dark themes.");
+  console.log("Verified text clipboard actions, password protection, editable dropdown borders, keyboard focus, history, and font selection in light and dark themes.");
 } finally {
   await browser.close();
 }

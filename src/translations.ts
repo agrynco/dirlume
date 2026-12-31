@@ -1649,6 +1649,7 @@ export const translations: Readonly<Record<string, readonly [uk: string, ru: str
   "Markdown view": ["Режим перегляду Markdown", "Режим просмотра Markdown"],
   "Copy report.pdf": ["Копіювати report.pdf", "Копировать report.pdf"],
   "Downloads": ["Завантаження", "Загрузки"],
+  "Cut": ["Вирізати", "Вырезать"],
   "Copy": ["Копіювати", "Копировать"],
   "Close terminal": ["Закрити термінал", "Закрыть терминал"],
   "Close document": ["Закрити документ", "Закрыть документ"],
