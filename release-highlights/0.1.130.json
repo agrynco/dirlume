@@ -1,0 +1,6 @@
+{
+  "version": "0.1.130",
+  "highlights": [
+    "Keep the file pane cursor on the next surviving file or folder after deletion, in the displayed order."
+  ]
+}
