@@ -594,7 +594,12 @@ try {
     assert.deepEqual(await page.evaluate(() => window.lastLanChange), {
       id: 10, segments: ["Files", "nested", "note.txt"], change: { kind: "delete", recursive: false },
     });
+    await files("left").getByRole("treeitem", { level: 1, name: /^note\.txt/ })
+      .and(files("left").locator("[data-current=true]")).waitFor();
     await button(pane("left"), "List").click();
+    await waitForPath("left", "/Files");
+    await files("left").getByRole("option", { name: /^nested/ }).dblclick();
+    await waitForPath("left", "/Files/nested");
     await files("right").press("Alt+F2");
     await pickSource(sources("right"), "Downloads");
     await waitForPath("right", downloads);
