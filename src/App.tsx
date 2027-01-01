@@ -208,6 +208,7 @@ type OperationMarks = {
   tree: boolean;
   original: readonly string[];
   removed: Set<string>;
+  deletion?: { order: string[]; removed: Set<string> };
 };
 
 type DeletionSource = { side: Side; started?: true };
@@ -3457,11 +3458,12 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
       state.search?.query === snapshot.search && trees[side].enabled === snapshot.tree;
   }
 
-  function rememberOperationMarks(side: Side) {
+  function rememberOperationMarks(side: Side, deletion = false) {
     const state = visiblePanes.current[side];
     if (!state.place || state.place.kind === "connections") return;
     operationMarks.current[side] = { location: placeKey(state.place), search: state.search?.query,
-      tree: trees[side].enabled, original: state.marked, removed: new Set() };
+      tree: trees[side].enabled, original: state.marked, removed: new Set(),
+      deletion: deletion ? { order: entries[side].map(({ name }) => name).filter((name) => name !== ".."), removed: new Set() } : undefined };
   }
 
   function completeOperationItem(side: Side, key: string, removed: boolean) {
@@ -3471,8 +3473,21 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
     if (removed) {
       for (const name of snapshot.original) if (includes(name)) snapshot.removed.add(name);
     }
-    updatePane(side, (state) => operationViewMatches(state, side, snapshot) && state.marked.some(includes)
-      ? { ...state, marked: state.marked.filter((name) => !includes(name)) } : state);
+    const deletion = snapshot.deletion;
+    if (removed && deletion) {
+      for (const name of deletion.order) if (includes(name)) deletion.removed.add(name);
+    }
+    const lastRemoved = deletion ? deletion.order.reduce((last, name, index) => deletion.removed.has(name) ? index : last, -1) : -1;
+    updatePane(side, (state) => {
+      if (!operationViewMatches(state, side, snapshot)) return state;
+      const marked = state.marked.filter((name) => !includes(name));
+      if (!deletion || lastRemoved < 0 || !removed) return marked.length === state.marked.length ? state : { ...state, marked };
+      const survives = (name: string) => !deletion.removed.has(name);
+      const selected = deletion.order.slice(lastRemoved + 1).find(survives) ??
+        deletion.order.slice(0, lastRemoved).reverse().find(survives) ??
+        (state.place && hasParentRow(state.place) ? ".." : null);
+      return { ...state, marked, selected };
+    });
   }
 
   function restoreOperationMarks(side: Side) {
@@ -6545,7 +6560,7 @@ export default function App({ initialPreferences, initialWorkspace: startup, por
           const source = "names" in modal ? modal.source : undefined;
           if (source && !source.started) {
             source.started = true;
-            rememberOperationMarks(source.side);
+            rememberOperationMarks(source.side, true);
           }
           const itemRemoved = (key: string, index: number) => {
             if (source) completeOperationItem(source.side, key, true);
