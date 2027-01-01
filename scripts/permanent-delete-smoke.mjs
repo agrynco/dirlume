@@ -49,6 +49,31 @@ export async function testBatchDeletion(page, root) {
   const lock = page.getByRole("dialog", { name: "Item is in use", exact: true });
   const apply = lock.getByRole("checkbox", { name: "Apply to all remaining locked items" });
 
+  for (const [index, [removedIndices, nextIndex]] of [
+    [[1], 2], [[1, 2], 3], [[3, 1], 4], [[3, 4], 2],
+    [[0, 1, 2, 3, 4], -1],
+  ].entries()) {
+    const directory = join(root, `delete-cursor-${index}`);
+    await mkdir(directory);
+    await Promise.all(["A", "B", "C", "D", "E"].map((name) => writeFile(join(directory, name), "")));
+    await navigate("left", directory);
+    const displayed = await left.locator(".file-row").evaluateAll((rows) =>
+      rows.map((item) => item.dataset.tooltip).filter((name) => name !== ".."));
+    assert.equal(displayed.length, 5);
+    const remove = removedIndices.map((position) => displayed[position]);
+    const expected = nextIndex < 0 ? ".." : displayed[nextIndex];
+    for (const name of remove) await row(name).click(remove.length > 1 ? { modifiers: ["Control"] } : {});
+    await left.press("Shift+Delete");
+    const confirmation = page.getByRole("dialog", { name: "Delete permanently", exact: true });
+    await confirmation.getByRole("button", { name: "Cancel", exact: true }).click();
+    await row(remove.at(-1)).and(left.locator("[data-current=true]")).waitFor();
+    if (remove.length > 1) for (const name of remove) await row(name).and(left.locator(".marked")).waitFor();
+    await left.press("Shift+Delete");
+    await confirmation.getByRole("button", { name: "Delete permanently", exact: true }).click();
+    for (const name of remove) await row(name).waitFor({ state: "detached" });
+    await row(expected).and(left.locator("[data-current=true]")).waitFor();
+  }
+
   for (const [permanent, command, title] of [[true, "Shift+Delete", "Delete permanently"], [false, "F8", "Move to Trash"]]) {
     const directory = join(root, permanent ? "permanent-batch-check" : "trash-batch-check");
     const folder = join(directory, "02-folder");

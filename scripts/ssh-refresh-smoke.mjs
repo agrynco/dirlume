@@ -753,12 +753,19 @@ try {
   const deletionProgress = sudoPage.getByRole("dialog", { name: "Deletion progress", exact: true });
   await deletionProgress.waitFor({ state: "hidden" });
   assert.equal(await row(sudoPage, "right", "upload.txt").count(), 1);
+  assert.equal(await row(sudoPage, "right", "upload.txt").getAttribute("data-current"), "true");
   await row(sudoPage, "right", "upload.txt").click();
+  const deletionOrder = await list(sudoPage, "right").locator(".file-row").evaluateAll((rows) =>
+    rows.map((item) => item.dataset.tooltip).filter((name) => name && name !== ".."));
+  const deletionIndex = deletionOrder.indexOf("upload.txt");
+  assert.ok(deletionIndex >= 0);
+  const nextAfterDeletion = deletionOrder[deletionIndex + 1] ?? deletionOrder[deletionIndex - 1];
   await list(sudoPage, "right").press("Shift+Delete");
   await button(deletion, "Delete permanently").click();
   await password.fill("fixture-password");
   await button(permissions, "Continue with sudo").click();
   await row(sudoPage, "right", "upload.txt").waitFor({ state: "detached" });
+  await row(sudoPage, "right", nextAfterDeletion).and(list(sudoPage, "right").locator("[data-current=true]")).waitFor();
   await row(sudoPage, "right", "first-file.txt").click();
   await (await openMainMenu(sudoPage, "Files")).getByRole("menuitem", { name: "Rename", exact: true }).click();
   const rename = sudoPage.getByRole("dialog", { name: "Rename", exact: true });
